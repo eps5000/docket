@@ -45,9 +45,33 @@ import {
   type StoredEvent,
 } from './model.js';
 
-/** Results per palette group (UI_SPEC §6.9). */
-export const PALETTE_ITEMS = 20;
+/** Non-exact results per project in the collapsed palette (UI_SPEC §6.9). */
+export const PALETTE_OTHERS_PER_PROJECT = 3;
 export const PALETTE_LABELS = 10;
+
+const PALETTE_COLUMNS =
+  'i.id, i.title, i.type, i.status, i.project_key, i.jira_key, i.archived_at, i.updated_at';
+/** Kept as the actual search statements so the query-plan contract checks their access paths. */
+export const PALETTE_EXACT_SQL = `SELECT ${PALETTE_COLUMNS}
+  FROM items i JOIN projects p ON p.key = i.project_key
+  WHERE i.id = ? AND p.deleted_at IS NULL`;
+// search_fts columns: id, title, description, outcome, labels, Jira key.
+export const PALETTE_FTS_SQL = `SELECT ${PALETTE_COLUMNS}, bm25(search_fts, 8, 10, 1, 1, 4, 4) AS relevance
+  FROM search_fts JOIN items i ON i.id = search_fts.id
+  JOIN projects p ON p.key = i.project_key
+  WHERE search_fts MATCH ? AND p.deleted_at IS NULL`;
+
+interface PaletteRow {
+  id: string;
+  title: string;
+  type: ItemSummary['type'];
+  status: ItemSummary['status'];
+  project_key: string;
+  jira_key: string | null;
+  archived_at: string | null;
+  updated_at: string;
+  relevance?: number;
+}
 
 /** The palette's "Go to" views (UI_SPEC §6.9), the same list the web client shows. */
 export const PALETTE_VIEWS = [
@@ -110,6 +134,7 @@ interface StepSourceHit {
   step_id: string;
   step_text: string;
   source: string;
+  updated_at: string;
 }
 
 /**
@@ -121,7 +146,7 @@ export function stepSourceHits(sql: Db['sqlite'], text: string): StepSourceHit[]
   if (text.length < 2 || /\s/.test(text)) return [];
   const rows = sql
     .prepare(
-      `SELECT i.id, i.title, i.type, i.status, i.project_key, i.jira_key, i.archived_at,
+      `SELECT i.id, i.title, i.type, i.status, i.project_key, i.jira_key, i.archived_at, i.updated_at,
               ws.id AS step_id, ws.text AS step_text, ws.source
        FROM work_steps ws
        JOIN items i ON i.id = ws.item_id
@@ -444,75 +469,90 @@ export function createSearchService(deps: ServiceDeps): SearchService {
     palette(r, input) {
       const sql = r.db.sqlite;
       const text = input.q.trim();
-      if (!text) return { items: [], labels: [], views: [] };
+      if (!text) return { items: [], total: 0, labels: [], views: [] };
       const lower = text.toLowerCase();
-      // Items, archived and imported ones included (FR-067): an exact ID or Jira key first,
-      // then full-text matches on ID, title, text, labels and Jira key.
+      // Exact IDs use the items primary key, independent of FTS ranking or the result count.
+      // A bare number resolves that ID in every active project; a compact ID accepts "dkt307".
+      const idQuery = /^([a-z]{2,5})-?(\d+)$/i.exec(text);
+      const numberQuery = /^\d+$/.test(text);
+      const exactIds = numberQuery
+        ? (
+            sql.prepare('SELECT key FROM projects WHERE deleted_at IS NULL').all() as {
+              key: string;
+            }[]
+          ).map((p) => `${p.key}-${text}`)
+        : idQuery
+          ? [`${idQuery[1]!.toUpperCase()}-${idQuery[2]}`]
+          : [];
+      const exact = sql.prepare(PALETTE_EXACT_SQL);
+      const exactRows = exactIds.flatMap((id) => {
+        const row = exact.get(id) as PaletteRow | undefined;
+        return row ? [row] : [];
+      });
+
+      // FTS5 uses its index for text and Jira-key hits; no items table scan or 200-row cutoff.
       const words = text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
       const fts = words.length > 0 ? words.map((w) => `"${w}"*`).join(' ') : null;
-      const rows = (
-        fts
-          ? sql
-              .prepare(
-                `SELECT i.id, i.title, i.type, i.status, i.project_key, i.jira_key, i.archived_at
-                 FROM items i JOIN projects p ON p.key = i.project_key
-                 WHERE p.deleted_at IS NULL AND (
-                   upper(i.id) = upper(?) OR upper(coalesce(i.jira_key, '')) = upper(?)
-                   OR i.id IN (SELECT id FROM search_fts WHERE search_fts MATCH ?))
-                 LIMIT 200`,
-              )
-              .all(text, text, fts)
-          : []
-      ) as {
-        id: string;
-        title: string;
-        type: ItemSummary['type'];
-        status: ItemSummary['status'];
-        project_key: string;
-        jira_key: string | null;
-        archived_at: string | null;
-      }[];
+      const ftsRows = fts ? (sql.prepare(PALETTE_FTS_SQL).all(fts) as PaletteRow[]) : [];
+      const rows = new Map<string, PaletteRow>(ftsRows.map((row) => [row.id, row]));
+      for (const row of exactRows) rows.set(row.id, row);
       // Work steps whose `source` holds the query as a whole token, such as a Jira sub-task's
       // key (B35): the parent item, with the step named. The current plan's steps only.
       const steps = stepSourceHits(sql, text);
       const stepOf = new Map<string, StepSourceHit>();
       for (const s of steps) if (!stepOf.has(s.id)) stepOf.set(s.id, s);
-      for (const s of stepOf.values()) {
-        if (!rows.some((x) => x.id === s.id)) rows.push(s);
-      }
-      // An exact ID or Jira key first, then a step-source match, then the rest.
-      const rank = (x: (typeof rows)[number]) =>
-        x.id.toLowerCase() === lower || x.jira_key?.toLowerCase() === lower
-          ? 0
-          : stepOf.has(x.id)
-            ? 1
-            : 2;
-      const items = rows
-        .sort(
-          (a, b) =>
-            rank(a) - rank(b) ||
+      for (const s of stepOf.values()) if (!rows.has(s.id)) rows.set(s.id, s);
+      const exactMatch = (row: PaletteRow) =>
+        exactIds.includes(row.id) || row.jira_key?.toLowerCase() === lower;
+      const selectedProjectOrder = (a: PaletteRow, b: PaletteRow) =>
+        Number(b.project_key === input.project) - Number(a.project_key === input.project);
+      const ranked = [...rows.values()].sort((a, b) => {
+        const group = Number(!exactMatch(a)) - Number(!exactMatch(b));
+        if (group) return group;
+        if (exactMatch(a)) {
+          const byProject =
+            selectedProjectOrder(a, b) || a.project_key.localeCompare(b.project_key);
+          if (byProject) return byProject;
+        } else {
+          const beforeRelevance =
+            selectedProjectOrder(a, b) ||
             Number(a.archived_at !== null) - Number(b.archived_at !== null) ||
-            compareIds(a.id, b.id),
-        )
-        .slice(0, PALETTE_ITEMS)
-        .map((x) => {
-          const step = rank(x) === 0 ? undefined : stepOf.get(x.id);
-          return {
-            id: x.id,
-            title: x.title,
-            type: x.type,
-            status: x.status,
-            project: x.project_key,
-            jira_key: x.jira_key,
-            archived: x.archived_at !== null,
-            ...(step
-              ? {
-                  matched: 'step_source' as const,
-                  step: { id: step.step_id, text: step.step_text, source: step.source },
-                }
-              : {}),
-          };
-        });
+            Number(!stepOf.has(a.id)) - Number(!stepOf.has(b.id));
+          if (beforeRelevance) return beforeRelevance;
+        }
+        return (
+          (a.relevance ?? 0) - (b.relevance ?? 0) ||
+          b.updated_at.localeCompare(a.updated_at) ||
+          a.id.localeCompare(b.id)
+        );
+      });
+      const others = new Map<string, number>();
+      const visible = input.expanded
+        ? ranked
+        : ranked.filter((row) => {
+            if (exactMatch(row)) return true;
+            const count = others.get(row.project_key) ?? 0;
+            others.set(row.project_key, count + 1);
+            return count < PALETTE_OTHERS_PER_PROJECT;
+          });
+      const items = visible.map((x) => {
+        const step = exactMatch(x) ? undefined : stepOf.get(x.id);
+        return {
+          id: x.id,
+          title: x.title,
+          type: x.type,
+          status: x.status,
+          project: x.project_key,
+          jira_key: x.jira_key,
+          archived: x.archived_at !== null,
+          ...(step
+            ? {
+                matched: 'step_source' as const,
+                step: { id: step.step_id, text: step.step_text, source: step.source },
+              }
+            : {}),
+        };
+      });
       const labels = (
         sql
           .prepare(
@@ -524,7 +564,7 @@ export function createSearchService(deps: ServiceDeps): SearchService {
       const views = PALETTE_VIEWS.filter((v) => v.label.toLowerCase().includes(lower)).map((v) => ({
         ...v,
       }));
-      return { items, labels, views };
+      return { items, total: ranked.length, labels, views };
     },
   };
 }

@@ -45,50 +45,71 @@ export function PaletteHost() {
 
 function Palette({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
+  const { scope } = useShell();
   const [q, setQ] = useState('');
+  const [expanded, setExpanded] = useState(false);
   const term = useDebounced(q.trim(), 150);
   const search = useQuery({
-    queryKey: queryKeys.search(term),
-    queryFn: () => apiClient['search.get']({ query: { q: term } }),
+    queryKey: queryKeys.search(term, scope, expanded),
+    queryFn: () =>
+      apiClient['search.get']({
+        query: {
+          q: term,
+          ...(scope === 'all' ? {} : { project: scope }),
+          ...(expanded ? { expanded: 'true' as const } : {}),
+        },
+      }),
     enabled: term.length > 0,
   });
   const lower = q.trim().toLowerCase();
   const groups: PaletteGroup[] = [
     {
       label: 'Work items',
-      options: (search.data?.items ?? []).map((i) => ({
-        key: `item:${i.id}`,
-        label: (
-          <span className="row" style={{ gap: 10 }}>
-            <span className="mono muted" style={{ width: 64 }}>
-              {i.id}
-            </span>
-            {i.step ? (
-              // A step whose source holds the query, such as a Jira sub-task key (B35).
-              <span className="grow one" title={`${i.step.text} · in ${i.title}`}>
-                step: {i.step.text} <span className="muted">· {i.title}</span>
+      options: [
+        ...(search.data?.items ?? []).map((i) => ({
+          key: `item:${i.id}`,
+          label: (
+            <span className="row" style={{ gap: 10 }}>
+              <span className="mono muted" style={{ width: 64 }}>
+                {i.id}
               </span>
-            ) : (
-              <span className="grow one">{i.title}</span>
-            )}
-          </span>
-        ),
-        meta: (
-          <>
-            {i.step ? (
-              <span className="src mono">{i.step.source}</span>
-            ) : (
-              i.jira_key && <span className="src mono">{i.jira_key}</span>
-            )}
-            <span className="src">{i.project}</span>
-            <StatusChip status={i.status} />
-          </>
-        ),
-        archived: i.archived,
-        // A step hit lands on the item's checklist with that step's dialog open.
-        onSelect: () =>
-          navigate(i.step ? paths.item(i.id, 'checklist', i.step.id) : paths.item(i.id)),
-      })),
+              {i.step ? (
+                // A step whose source holds the query, such as a Jira sub-task key (B35).
+                <span className="grow one" title={`${i.step.text} · in ${i.title}`}>
+                  step: {i.step.text} <span className="muted">· {i.title}</span>
+                </span>
+              ) : (
+                <span className="grow one">{i.title}</span>
+              )}
+            </span>
+          ),
+          meta: (
+            <>
+              {i.step ? (
+                <span className="src mono">{i.step.source}</span>
+              ) : (
+                i.jira_key && <span className="src mono">{i.jira_key}</span>
+              )}
+              <span className="src">{i.project}</span>
+              <StatusChip status={i.status} />
+            </>
+          ),
+          archived: i.archived,
+          // A step hit lands on the item's checklist with that step's dialog open.
+          onSelect: () =>
+            navigate(i.step ? paths.item(i.id, 'checklist', i.step.id) : paths.item(i.id)),
+        })),
+        ...(!expanded && search.data && search.data.total > search.data.items.length
+          ? [
+              {
+                key: 'show-all',
+                label: `Show all ${search.data.total} results`,
+                keepOpen: true,
+                onSelect: () => setExpanded(true),
+              },
+            ]
+          : []),
+      ],
     },
     {
       label: 'Labels',
@@ -128,7 +149,10 @@ function Palette({ onClose }: { onClose: () => void }) {
   return (
     <CommandPalette
       query={q}
-      onQueryChange={setQ}
+      onQueryChange={(value) => {
+        setQ(value);
+        setExpanded(false);
+      }}
       groups={groups}
       onClose={onClose}
       status={status}

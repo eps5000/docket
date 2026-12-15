@@ -26,6 +26,7 @@ let bootWebBundle = 'bundle-a';
 let bootApiCompatibility = 1;
 /** When set, `GET /api/needs-you` answers with this (decision 41's badge). */
 let needsYou: unknown = null;
+let paletteResponse: ((url: URL) => unknown) | null = null;
 const bootstrap = () => ({
   server_version: bootVersion,
   web_bundle_id: bootWebBundle,
@@ -49,6 +50,7 @@ beforeEach(() => {
   meta.content = 'bundle-a';
   document.head.append(meta);
   needsYou = null;
+  paletteResponse = null;
   calls.length = 0;
   sessionStorage.clear();
   localStorage.clear();
@@ -63,6 +65,8 @@ beforeEach(() => {
       const route = path.split('?')[0];
       if (route === '/api/bootstrap' && bootProjects) return json(200, bootstrap());
       if (route === '/api/needs-you' && needsYou) return json(200, needsYou);
+      if (route === '/api/search' && paletteResponse)
+        return json(200, paletteResponse(new URL(path, 'http://docket.test')));
       return json(501, {
         error: {
           code: 'unavailable',
@@ -243,6 +247,40 @@ describe('app shell', () => {
     expect(await screen.findByRole('dialog', { name: 'Search or jump to' })).toBeTruthy();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('shows ranked results and expands the list with the keyboard in the same palette', async () => {
+    sessionStorage.setItem(STORAGE_KEYS.scope, 'RCP');
+    const item = (id: string) => ({
+      id,
+      title: `Ticket ${id}`,
+      type: 'Bug',
+      status: 'inbox',
+      project: id.split('-')[0],
+      jira_key: null,
+      archived: false,
+    });
+    paletteResponse = (url) => ({
+      total: 10,
+      items: (url.searchParams.has('expanded')
+        ? ['RCP-307', 'DOC-307', ...Array.from({ length: 8 }, (_, n) => `RCP-${400 + n}`)]
+        : ['RCP-307', 'DOC-307', 'RCP-400', 'RCP-401', 'RCP-402']
+      ).map(item),
+      labels: [],
+      views: [],
+    });
+    const user = userEvent.setup();
+    renderAt('/');
+    await user.keyboard('{Control>}k{/Control}307');
+    const input = screen.getByRole('combobox', { name: 'Search' });
+    expect((await screen.findAllByRole('option'))[0]?.textContent).toContain('RCP-307');
+    expect(calls.some((call) => call.includes('/api/search?q=307&project=RCP'))).toBe(true);
+    expect(screen.getAllByRole('option')).toHaveLength(6);
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}');
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(10));
+    expect(document.activeElement).toBe(input);
+    expect(screen.getByRole('dialog', { name: 'Search or jump to' })).toBeTruthy();
+    expect(calls.some((call) => call.includes('expanded=true'))).toBe(true);
   });
 
   it('cycles the theme System → Light → Dark and keeps it in localStorage', async () => {

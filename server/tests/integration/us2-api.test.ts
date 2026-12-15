@@ -28,6 +28,7 @@ import type { z } from 'zod';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadSampleSeed } from '../../src/db/seed/loader.js';
 import { openDb } from '../../src/db/client.js';
+import { PALETTE_EXACT_SQL, PALETTE_FTS_SQL } from '../../src/domain/search.js';
 import { NOW } from '../us1-helpers.js';
 import { TestClock } from '../helpers.js';
 import { createTestServer, parseSetCookies, readUntil, type TestServer } from './harness.js';
@@ -660,8 +661,111 @@ describe('GET /api/agents', () => {
 });
 
 describe('GET /api/search', () => {
+  it('uses indexed item lookups for a bare number, with no items or events scan', () => {
+    for (const [statement, value] of [
+      [PALETTE_EXACT_SQL, 'RCP-307'],
+      [PALETTE_FTS_SQL, '"307"*'],
+    ]) {
+      const plan = sql().prepare(`EXPLAIN QUERY PLAN ${statement}`).all(value) as {
+        detail: string;
+      }[];
+      expect(plan.map((row) => row.detail).join('\n')).not.toMatch(
+        /SCAN (?:TABLE )?(?:items|events|i|e)\b/i,
+      );
+      expect(plan.map((row) => row.detail).join('\n')).toMatch(/SEARCH i USING INDEX/i);
+    }
+  });
+
+  it('puts every exact number first across projects and supports case-insensitive compact IDs', async () => {
+    const add = sql().prepare(
+      `INSERT INTO items (id, project_key, type, title, status, created_at, updated_at)
+       VALUES (?, ?, 'Bug', ?, 'inbox', ?, ?)`,
+    );
+    for (const project of ['DOC', 'RCP']) {
+      add.run(`${project}-307`, project, `Exact ${project}`, NOW.toISOString(), NOW.toISOString());
+      for (let n = 1; n <= 4; n++)
+        add.run(
+          `${project}-${400 + n}`,
+          project,
+          `307 related ${n}`,
+          NOW.toISOString(),
+          new Date(NOW.getTime() - n * 1000).toISOString(),
+        );
+    }
+    const scoped = await get('/api/search?q=307&project=RCP', searchResponse);
+    expect(scoped.items.slice(0, 2).map((item) => item.id)).toEqual(['RCP-307', 'DOC-307']);
+    expect(scoped.items.slice(2).map((item) => item.id)).toEqual([
+      'RCP-401',
+      'RCP-402',
+      'RCP-403',
+      'DOC-401',
+      'DOC-402',
+      'DOC-403',
+    ]);
+    expect(scoped.items.filter((item) => item.id.endsWith('-307'))).toHaveLength(2);
+    expect(
+      scoped.items.filter((item) => item.id.startsWith('DOC-') && item.id !== 'DOC-307'),
+    ).toHaveLength(3);
+    expect(
+      scoped.items.filter((item) => item.id.startsWith('RCP-') && item.id !== 'RCP-307'),
+    ).toHaveLength(3);
+    expect(scoped.total).toBeGreaterThan(scoped.items.length);
+    const all = await get('/api/search?q=307', searchResponse);
+    expect(all.items.slice(0, 2).map((item) => item.id)).toEqual(['DOC-307', 'RCP-307']);
+    const expanded = await get('/api/search?q=307&expanded=true&project=RCP', searchResponse);
+    expect(expanded.items).toHaveLength(expanded.total);
+    expect(expanded.items.slice(0, 2).map((item) => item.id)).toEqual(['RCP-307', 'DOC-307']);
+    const compact = await get('/api/search?q=rcp307', searchResponse);
+    expect(compact.items[0]?.id).toBe('RCP-307');
+    const missing = await get('/api/search?q=9998', searchResponse);
+    expect(missing.items).toEqual([]);
+    expect(missing.total).toBe(0);
+  });
+
+  it('keeps live non-exact matches ahead of stronger archived matches and outside the three-place cutoff', async () => {
+    const add = sql().prepare(
+      `INSERT INTO items
+       (id, project_key, type, title, description_md, status, archived_at, created_at, updated_at)
+       VALUES (?, ?, 'Bug', ?, ?, 'inbox', ?, ?, ?)`,
+    );
+    const now = NOW.toISOString();
+    for (let n = 1; n <= 3; n++)
+      add.run(`RCP-${900 + n}`, 'RCP', `Live ${n}`, 'quartzneedle', null, now, now);
+    add.run('RCP-904', 'RCP', 'quartzneedle', '', now, now, now);
+    add.run('DOC-901', 'DOC', 'quartzneedle', '', now, now, now);
+    add.run('DOC-902', 'DOC', 'Live other project', 'quartzneedle', null, now, now);
+
+    const selected = await get('/api/search?q=quartzneedle&project=RCP', searchResponse);
+    expect(selected.items.slice(0, 3).map((item) => item.id)).toEqual([
+      'RCP-901',
+      'RCP-902',
+      'RCP-903',
+    ]);
+    expect(selected.items.map((item) => item.id)).not.toContain('RCP-904');
+    expect(selected.total).toBe(6);
+
+    const all = await get('/api/search?q=quartzneedle&expanded=true', searchResponse);
+    expect(all.items.slice(0, 4).every((item) => item.archived === false)).toBe(true);
+    expect(all.items.slice(4).every((item) => item.archived === true)).toBe(true);
+    const exactArchived = await get('/api/search?q=904', searchResponse);
+    expect(exactArchived.items[0]).toMatchObject({ id: 'RCP-904', archived: true });
+  });
+
+  it('ranks title text above description-only text among live non-exact matches', async () => {
+    const add = sql().prepare(
+      `INSERT INTO items
+       (id, project_key, type, title, description_md, status, created_at, updated_at)
+       VALUES (?, 'RCP', 'Bug', ?, ?, 'inbox', ?, ?)`,
+    );
+    const now = NOW.toISOString();
+    add.run('RCP-911', 'ambercipher task with several unrelated words in its title', '', now, now);
+    add.run('RCP-912', 'Short', 'ambercipher', now, now);
+    const result = await get('/api/search?q=ambercipher', searchResponse);
+    expect(result.items.slice(0, 2).map((item) => item.id)).toEqual(['RCP-911', 'RCP-912']);
+  });
+
   it('finds items, labels and views', async () => {
-    const r: SearchResponse = await get('/api/search?q=pantry', searchResponse);
+    const r: SearchResponse = await get('/api/search?q=pantry&expanded=true', searchResponse);
     expect(r.items.map((i) => i.id)).toEqual(expect.arrayContaining(['RCP-2', 'RCP-15', 'RCP-25']));
     const ui = await get('/api/search?q=ui', searchResponse);
     expect(ui.labels).toEqual([{ project: 'RCP', name: 'ui-refresh' }]);
