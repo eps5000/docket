@@ -223,7 +223,7 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
       first.id,
     );
     expect(history.type).toBe('decision.superseded');
-    expect(history.summary).toMatch(/replaced by your new answer/);
+    expect(history.summary).toMatch(/replaced by the new answer/);
     expect(JSON.parse(history.data)).toMatchObject({ superseded_by: current });
   });
 
@@ -292,14 +292,16 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
     expect(told).toContain('changed');
     expect(told).not.toContain('Per 100 g');
     expect(answerOf(id)).toBeUndefined();
-    // The answer in between never reached an agent; the one it had is replaced.
+    // The answer in between never reached an agent: the owner sees it replaced by the
+    // new answer, agents never see it. The one the agent had is replaced as usual.
     expect(
       Object.fromEntries(decisionsOf(id).map((x) => [x.id, [x.status, x.supersedes_id]])),
     ).toEqual({
       [old]: ['superseded', null],
-      [between]: ['withdrawn', old],
+      [between]: ['superseded', old],
       [made]: ['active', old],
     });
+    expect(ownerDecision(between).superseded_by_id).toBe(made);
     expect(JSON.stringify(agentDecisions(lead, true))).not.toContain(between);
   });
 
@@ -480,6 +482,20 @@ describe('a rule changed between Only this epic and the rule', () => {
       expect(inForceFor(d.agent('codex'), old)).toBe(true);
     });
   }
+
+  it('withdrawing the answer after a widening puts the named decision back in force', () => {
+    const old = publishOld();
+    const id = askRule(old);
+    save(id, { option: 'Per serving', reach: 'epic' });
+    save(id, { option: 'Per serving' });
+    expect(statusOf(old)).toBe('superseded');
+    d.write(lead, (w, s) =>
+      s.runs.release(w, { id: 'RCP-17', run_id: lead.run_id!, reason: 'Done here.' }),
+    );
+    owner((w, s) => s.messages.withdraw(w, { question_id: id, reason: 'Not needed any more.' }));
+    expect(statusOf(old)).toBe('active');
+    expect(decisionsOf(id).map((x) => x.status)).toEqual(['withdrawn', 'withdrawn']);
+  });
 });
 
 describe('what keeps its own way back', () => {

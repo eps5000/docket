@@ -90,7 +90,22 @@ interface DecisionDbRow {
   held_over?: number;
 }
 
-const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS superseded_by_id
+/**
+ * DKT-668: a superseded decision no decision names (`supersedes_id`) was replaced
+ * by the current decision of its own question (an answer changed before an agent
+ * had it, so agents never see it), or of the rule question that names it (a rule
+ * widened from *Only this epic* after an agent had the answer). Null otherwise.
+ * `alias` names `decision_records`.
+ */
+const implicitSuccessor = (alias: string) => `(SELECT iq.decision_id FROM questions iq
+  WHERE ${alias}.status = 'superseded' AND iq.withdrawn_at IS NULL AND iq.decision_id IS NOT NULL
+  AND iq.decision_id <> ${alias}.id
+  AND (iq.id = ${alias}.question_id OR (iq.rule_replaces = ${alias}.id AND iq.answer_reach IS NULL))
+  AND NOT EXISTS (SELECT 1 FROM decision_records ix WHERE ix.supersedes_id = ${alias}.id)
+  ORDER BY iq.answered_at DESC, iq.id DESC LIMIT 1)`;
+
+const SELECT = `SELECT d.*, COALESCE((SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id ORDER BY n.created_at DESC, n.id DESC LIMIT 1),
+  ${implicitSuccessor('d')}) AS superseded_by_id
   FROM decision_records d`;
 
 /**
@@ -126,16 +141,19 @@ const GIVEN = `AND ${seenByAgents('d')}`;
  * replaced at once. `alias` names `decision_records`.
  */
 const supersededBy = (alias: string, seen: boolean) =>
-  `EXISTS (SELECT 1 FROM decision_records n WHERE n.supersedes_id = ${alias}.id
-  AND ${seen ? '' : 'NOT '}${seenByAgents('n')})`;
+  `(EXISTS (SELECT 1 FROM decision_records n WHERE n.supersedes_id = ${alias}.id
+  AND ${seen ? '' : 'NOT '}${seenByAgents('n')})
+  OR EXISTS (SELECT 1 FROM decision_records n WHERE n.id = ${implicitSuccessor(alias)}
+  AND ${seen ? '' : 'NOT '}${seenByAgents('n')}))`;
 export const heldOver = (alias: string) =>
   `(${alias}.status = 'superseded' AND ${supersededBy(alias, false)} AND NOT ${supersededBy(alias, true)})`;
 /** In force for the reader: active, and for an agent also held over. */
 export const inForce = (alias: string, forAgent: boolean) =>
   forAgent ? `(${alias}.status = 'active' OR ${heldOver(alias)})` : `${alias}.status = 'active'`;
 /** What an agent reads: a held-over decision reads as active, and only a successor it may see is named. */
-const AGENT_SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id
-  AND ${seenByAgents('n')} ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS superseded_by_id,
+const AGENT_SELECT = `SELECT d.*, COALESCE((SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id
+  AND ${seenByAgents('n')} ORDER BY n.created_at DESC, n.id DESC LIMIT 1),
+  (SELECT n.id FROM decision_records n WHERE n.id = ${implicitSuccessor('d')} AND ${seenByAgents('n')})) AS superseded_by_id,
   ${heldOver('d')} AS held_over FROM decision_records d`;
 const selectFor = (forAgent: boolean | undefined) => (forAgent ? AGENT_SELECT : SELECT);
 

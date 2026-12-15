@@ -8,9 +8,9 @@
  * they have today and get no second one (FR-021). An answer the owner limited to
  * the epic (DKT-653) goes on the epic and sets no rule; a rule's answer
  * supersedes the active decision its rule replaces. A changed answer's decision
- * replaces the old one (DKT-668): superseded when an agent had the old answer, so
- * agents follow it until the new one is given, else withdrawn, because no agent
- * ever saw it.
+ * replaces the old one (DKT-668), leaving the decisions as that answer would have
+ * if it came first: agents follow the old one until the new one is given, and one
+ * no agent ever saw stays hidden from them (`changed`).
  *
  * Each runs in the transaction of the answer and returns what undoing restores.
  */
@@ -172,14 +172,22 @@ interface DecisionRow {
 }
 
 /**
- * The answer changed (FR-023): its new decision replaces the old one, which
- * stays readable. `before` is the question as it was, `after` with the new
- * answer. When an agent had the old answer, the new decision supersedes it, and
- * agents follow the old one until the new answer is given (DKT-653's
- * `heldOver`). When no agent had it, it is withdrawn in its own event, and what
- * it superseded is in force again first, so the new decision replaces that: the
- * decision of an answer the agent had, or the rule's old decision. An answer
- * from before DKT-570 has none, and gets its first.
+ * The answer changed (FR-023): the decisions become what they would be had the
+ * owner answered this way first (DKT-653's rules), and the old one stays
+ * readable. `before` is the question as it was, `after` with the new answer.
+ *
+ * - The old decision is replaced. When an agent had the old answer, the new
+ *   decision supersedes it, and agents follow the old one until the new answer
+ *   is given (`heldOver`). When none had it, it is marked superseded without
+ *   being named (`implicitSuccessor` in `decisions.ts`), so agents never see it,
+ *   and the new decision takes over what it superseded: an earlier answer's
+ *   decision, or the decision the rule names.
+ * - The decision a rule names follows the answer: widening to the rule
+ *   replaces it when it is still active (held over for agents the same way);
+ *   narrowing to *Only this epic* puts it back in force when this question's
+ *   answer superseded it.
+ *
+ * An answer from before DKT-570 has no decision, and gets its first.
  */
 export function changed(
   w: WriteContext,
@@ -188,33 +196,83 @@ export function changed(
   after: StoredQuestion,
 ): InverseOp[] {
   if (w.actor.kind !== 'owner' || keepsItsRecord(after)) return [];
-  const old = before.decision_id
-    ? (w.get('decision_records', before.decision_id) as DecisionRow | undefined)
-    : undefined;
-  if (old?.status === 'active' && before.read_by_agent_at !== null)
-    return write(w, deps, after, old.id);
-  if (old?.status === 'active') {
-    const inverse = withdraw(w, old);
-    w.event({
-      type: 'decision.withdrawn',
-      summary: `Owner changed the answer before an agent had it, so this decision was replaced: ${clip(old.title, 80)}`,
-      item_id: before.item_id,
-      project_key: old.project_key,
-      data: {
-        decision_id: old.id,
-        reason: 'Its answer was changed before an agent had it.',
-        status: { old: 'active', new: 'withdrawn' },
-      },
-      objects: [{ kind: 'decision', id: old.id }],
-      inverse,
-    });
-    const earlier = old.supersedes_id
-      ? (w.get('decision_records', old.supersedes_id) as DecisionRow | undefined)
-      : undefined;
-    if (earlier?.question_id === after.id && earlier.status === 'active')
-      return write(w, deps, after, earlier.id);
+  const get = (id: string) => w.get('decision_records', id) as DecisionRow | undefined;
+  const old = before.decision_id ? get(before.decision_id) : undefined;
+  if (old?.status !== 'active') return write(w, deps, after, replacedDecision(w, after));
+  const given = before.read_by_agent_at !== null;
+  const named = namedDecision(w, after);
+  const sets = setsTheRule(after);
+
+  // What the new decision supersedes, as if the owner had answered this way first.
+  let supersedes: DecisionRow | undefined = given ? old : undefined;
+  if (!given) {
+    const earlier = old.supersedes_id ? get(old.supersedes_id) : undefined;
+    if (earlier?.status === 'superseded' && earlier.question_id === after.id) supersedes = earlier;
+    else if (sets && named && (named.status === 'active' || named.id === earlier?.id))
+      supersedes = named;
   }
-  return write(w, deps, after, replacedDecision(w, after));
+  const inverse: InverseOp[] = [];
+  // `publish` supersedes an active decision only: one the old answer replaced is put back first.
+  if (supersedes && supersedes.id !== old.id && supersedes.status === 'superseded')
+    inverse.push(w.update('decision_records', supersedes.id, { status: 'active' }));
+  inverse.push(...write(w, deps, after, supersedes?.id));
+  const now = (w.require('questions', after.id) as StoredQuestion).decision_id!;
+  if (!given) replaced(w, old, now, before.item_id);
+
+  // The decision the rule names follows the answer.
+  if (named && supersedes?.id !== named.id) {
+    const rule = get(named.id)!;
+    if (sets && rule.status === 'active')
+      inverse.push(w.update('decision_records', rule.id, { status: 'superseded' }));
+    else if (!sets && rule.status === 'superseded' && replacedBy(w, rule.id) === after.id)
+      inverse.push(w.update('decision_records', rule.id, { status: 'active' }));
+  }
+  return inverse;
+}
+
+/** The answer sets its rule: a rule not limited to the epic. */
+const setsTheRule = (question: StoredQuestion) =>
+  kindOf(question) === 'rule' && question.answer_reach === null;
+
+/** The decision a rule question names, except a pause (decision 53), whatever its status. */
+function namedDecision(w: WriteContext, question: StoredQuestion): DecisionRow | undefined {
+  if (kindOf(question) !== 'rule' || !question.rule_replaces) return undefined;
+  const row = w.get('decision_records', question.rule_replaces) as
+    (DecisionRow & { pauses_project: number }) | undefined;
+  return row?.pauses_project === 1 ? undefined : row;
+}
+
+/** The question whose answer last superseded `decisionId` by name, if any. */
+function replacedBy(w: WriteContext, decisionId: string): string | null {
+  const row = w.db.sqlite
+    .prepare(
+      `SELECT question_id FROM decision_records WHERE supersedes_id = ?
+        ORDER BY created_at DESC, id DESC LIMIT 1`,
+    )
+    .get(decisionId) as { question_id: string | null } | undefined;
+  return row?.question_id ?? null;
+}
+
+/**
+ * The answer changed before an agent had it: its old decision is replaced by the
+ * new answer's, for the owner, in an event of its own. Agents never see it.
+ */
+function replaced(w: WriteContext, old: DecisionRow, by: string, itemId: string): void {
+  const inverse = [w.update('decision_records', old.id, { status: 'superseded' })];
+  w.event({
+    type: 'decision.superseded',
+    summary: `Owner changed the answer before an agent had it, so this decision was replaced by the new answer: ${clip(old.title, 80)}`,
+    item_id: itemId,
+    project_key: old.project_key,
+    data: {
+      decision_id: old.id,
+      superseded_by: by,
+      reason: 'Its answer was changed before an agent had it.',
+      status: { old: 'active', new: 'superseded' },
+    },
+    objects: [{ kind: 'decision', id: old.id }],
+    inverse,
+  });
 }
 
 /**
@@ -258,5 +316,24 @@ export function withdrawn(w: WriteContext, question: StoredQuestion): InverseOp[
   const decision = w.get('decision_records', question.decision_id) as
     { id: string; status: string; supersedes_id: string | null } | undefined;
   if (decision?.status !== 'active') return [];
-  return withdraw(w, decision);
+  const inverse = withdraw(w, decision);
+  // DKT-668: what a change replaced without naming it. The rule's decision is in force
+  // again; this question's earlier decisions never reached an agent and go with it.
+  const unnamed = w.db.sqlite
+    .prepare(
+      `SELECT id, question_id FROM decision_records d WHERE d.status = 'superseded'
+        AND (d.id = ? OR (d.question_id = ? AND d.id <> ?))
+        AND NOT EXISTS (SELECT 1 FROM decision_records n WHERE n.supersedes_id = d.id)`,
+    )
+    .all(question.rule_replaces ?? '', question.id, decision.id) as {
+    id: string;
+    question_id: string | null;
+  }[];
+  for (const row of unnamed)
+    inverse.push(
+      w.update('decision_records', row.id, {
+        status: row.question_id === question.id ? 'withdrawn' : 'active',
+      }),
+    );
+  return inverse;
 }
