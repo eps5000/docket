@@ -33,7 +33,9 @@ function before(dir: string): string {
   const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
     entries: { tag: string }[];
   };
-  journal.entries = journal.entries.filter(({ tag }) => !tag.endsWith('_dkt753_register_kinds'));
+  // Only those before it: a later one applied first would make the migrator skip this one.
+  const own = journal.entries.findIndex(({ tag }) => tag.endsWith('_dkt753_register_kinds'));
+  journal.entries = journal.entries.slice(0, own);
   for (const { tag } of journal.entries)
     copyFileSync(join(source, `${tag}.sql`), join(target, `${tag}.sql`));
   writeFileSync(join(target, 'meta', '_journal.json'), JSON.stringify(journal));
