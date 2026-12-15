@@ -1987,6 +1987,7 @@ The owner answers once; the answer is kept as a decision where it applies, so ag
 | An agent publishes the same answer (`relayed_from` names the question, or the same text on an answer's decision) | The answer's decision is returned, nothing is written |
 
 - **Undo.** The owner's Undo of the answer withdraws its decision (`records.undone`, "Its answer was undone."). An undo of that undo is refused and changes nothing. Answering again writes exactly one new decision.
+- **The feed.** Its `decision.published` reads "Owner kept an answer as a decision: <title>". `docket-relay` doesn't count it as an owner update of its own: the answer has its own relay, and a new lead sees the decision only once the answer is given.
 - **Withdrawal.** The owner withdrawing an answered question withdraws its decision in the same event (`records.withdrawn`), and its Undo restores both. An agent's or coordinator's withdrawal leaves it.
 - **Who reads it.** The owner, at once. An agent, only once the answer was given (`read_by_agent_at`): the answer is given once to its own agent (DKT-649), and others see only that it exists. The same filter runs in `list_decisions`, `get_item`, `get_context` and the settled-question check.
 - **Where it shows.** A ticket's answer decision also shows from its epic (`inScopeOf`; context §5.15 section 8; UI_SPEC §6.3.5, "On its tickets"). Every project shows on every project's Decisions page as a section of its own (UI_SPEC §6.3.7) and in every project's `get_context` and `list_decisions`.

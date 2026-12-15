@@ -388,13 +388,19 @@ describe('DKT-626 ordinary questions after planning', () => {
       undefined,
       true,
     );
-  async function ordinaryQuestion(id: string, run_id: string) {
+  // DKT-570: an answered question is kept as a decision, so the same words asked
+  // again are already decided; a later question here asks something else.
+  async function ordinaryQuestion(
+    id: string,
+    run_id: string,
+    question = 'Which wording should this use?',
+  ) {
     expectOk(await h.call('get_item', { id, run_id }));
     return expectOk(
       await h.call('ask_owner', {
         id,
         run_id,
-        question: 'Which wording should this use?',
+        question,
         context: 'The checked plan leaves wording open.',
         why_it_matters: 'The owner chooses the wording.',
         options: options('Use plain wording'),
@@ -447,7 +453,7 @@ describe('DKT-626 ordinary questions after planning', () => {
     ).toBe(200);
     reconcile();
     expect([id, ...tickets].map(status)).toEqual(afterClaim);
-    const withdrawn = await ordinaryQuestion(id, runId);
+    const withdrawn = await ordinaryQuestion(id, runId, 'Which tone should the help text use?');
     expectOk(
       await h.call('withdraw_decision', {
         question_id: withdrawn,
@@ -485,7 +491,11 @@ describe('DKT-626 ordinary questions after planning', () => {
     ).toBe(200);
     reconcile();
     expect(status(planning.id)).toBe('ready');
-    const laterQuestion = await ordinaryQuestion(planning.id, planning.runId);
+    const laterQuestion = await ordinaryQuestion(
+      planning.id,
+      planning.runId,
+      'Which tone should the help text use?',
+    );
     expect(status(planning.id)).toBe('ready');
     expectOk(
       await h.call('put_document', {

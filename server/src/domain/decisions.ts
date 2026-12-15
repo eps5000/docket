@@ -97,6 +97,9 @@ const GIVEN = `AND (d.question_id IS NULL OR EXISTS (SELECT 1 FROM questions g
   WHERE g.id = d.question_id AND g.read_by_agent_at IS NOT NULL))`;
 
 /** Owner records first, then newest. */
+/** DKT-570: how an answer's decision is named in the feed; `docket-relay` matches it. */
+const ANSWER_DECISION_SUMMARY = 'Owner kept an answer as a decision: ';
+
 const ORDER = `ORDER BY CASE d.authority WHEN 'owner' THEN 0 ELSE 1 END, d.created_at DESC, d.id DESC`;
 
 export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
@@ -614,6 +617,8 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
       const id = newId('dec', new Date(w.now).getTime());
       const title = input.title.trim();
       const all = input.scope.kind === 'all';
+      // DKT-570: only the owner's answer links a decision to its question.
+      const answerOf = owner ? (opts?.questionId ?? null) : null;
       inverse.push(
         w.insert('decision_records', {
           id,
@@ -641,7 +646,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           acknowledged_at: null,
           review_grouped: 0,
           pauses_project: opts?.pausesProject || old?.pauses_project === 1 ? 1 : 0,
-          question_id: owner ? (opts?.questionId ?? null) : null,
+          question_id: answerOf,
           all_projects: all ? 1 : 0,
           version: 1,
         }),
@@ -670,7 +675,10 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
       }
       w.event({
         type: 'decision.published',
-        summary: `${who} recorded a decision: ${short(title)}`,
+        // DKT-570: an answer's decision says so; the relay counts it as part of the answer.
+        summary: answerOf
+          ? `${ANSWER_DECISION_SUMMARY}${short(title)}`
+          : `${who} recorded a decision: ${short(title)}`,
         ...where(record),
         data: {
           decision_id: id,
