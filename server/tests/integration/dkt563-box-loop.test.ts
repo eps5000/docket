@@ -1933,6 +1933,7 @@ describe('the sweep (DKT-527)', () => {
   it.each([
     ['has not ended', "UPDATE dispatches SET state='queued', ended_at=NULL WHERE id=?"],
     ['another runner claimed', "UPDATE dispatches SET runner_id='rnr_other' WHERE id=?"],
+    ['no runner claims now', 'UPDATE dispatches SET runner_id=NULL WHERE id=?'],
   ])('never touches a box of a dispatch that %s, its record gone', async (_, change) => {
     const w = await begun(swept);
     await over(w);
