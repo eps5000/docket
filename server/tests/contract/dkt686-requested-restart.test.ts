@@ -4,8 +4,19 @@ import { runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { restartSweep, sweepOnce } from '../../src/jobs/sweeper.js';
 import { insertItem, insertProject } from '../helpers.js';
-import { expectOk } from './harness.js';
-import { beat, bind, claim, h, HEAD, host, open, runRow, setup } from './requested-worker.js';
+import { expectOk, expectToolError } from './harness.js';
+import {
+  beat,
+  bind,
+  claim,
+  h,
+  HEAD,
+  host,
+  open,
+  runRow,
+  setup,
+  workerSession,
+} from './requested-worker.js';
 
 type Sql = Awaited<ReturnType<typeof setup>>['sql'];
 type Row = Record<string, string | number | null>;
@@ -38,6 +49,32 @@ const ended = (sql: Sql, run: string) =>
     )
     .pluck()
     .all(run) as string[];
+const evidence = (sql: Sql, run: string) =>
+  sql
+    .prepare(
+      "SELECT json_extract(data,'$.evidence') FROM events WHERE type='run.ended' AND json_extract(data,'$.run_id')=?",
+    )
+    .pluck()
+    .get(run);
+/** Activity says that a request goes on after a Docket restart. */
+const goesOn = (sql: Sql) =>
+  sql
+    .prepare(
+      "SELECT count(*) FROM events WHERE type='worker.updated' AND summary LIKE '%after the Docket restart%'",
+    )
+    .pluck()
+    .get();
+/** The owner closes the ticket through the real service. */
+function closeTicket(sql: Sql) {
+  const expected_version = sql.prepare("SELECT version FROM items WHERE id='RCP-2'").pluck().get();
+  return runtime().write.run({ actor: OWNER_ACTOR, operation: 'cancel', args: {} }, (w) =>
+    runtime().services.archive.cancel(w, {
+      id: 'RCP-2',
+      expected_version: expected_version as number,
+      reason: 'No longer needed.',
+    }),
+  );
+}
 
 /** The runner says that the agent is gone, and Docket waits its two minutes. */
 async function lose(id: string, lease: string, how = 'exited') {
@@ -54,6 +91,9 @@ function pause(project: string, status = 'active') {
     )
     .run(`dec_${project}`, project, status, at, at);
 }
+
+const end = (outcome: string) => (id: string, lease: string) =>
+  host(`/agent/dispatches/${id}/end`, { outcome, reason: 'Over' }, { lease });
 
 describe('DKT-686 a lost requested worker', () => {
   it.each([
@@ -124,8 +164,6 @@ describe('DKT-686 a lost requested worker', () => {
     expect(runRow(sql, parent)).toEqual(parentBefore);
   });
 
-  const end = (outcome: string) => (id: string, lease: string) =>
-    host(`/agent/dispatches/${id}/end`, { outcome, reason: 'Over' }, { lease });
   const cancel = (status: string) => async () => {
     const sql = runtime().db.sqlite;
     sql.prepare('UPDATE items SET status=? WHERE id=?').run(status, 'RCP-2');
@@ -236,6 +274,81 @@ describe('DKT-686 a lost requested worker', () => {
     pass();
     expect(dispatches(sql)[1]).toMatchObject({ state: 'queued', machine_id: row.goes });
   });
+
+  it('after a failed box start elsewhere, still passes over the machine that was gone', async () => {
+    const { sql, id, lease } = await open(true);
+    sql
+      .prepare(
+        "INSERT INTO worker_machines (id,name,kind,sort,slots,state) VALUES ('wm_first','First','ssh',0,4,'ready'),('wm_third','Third','ssh',2,4,'ready')",
+      )
+      .run();
+    sql.prepare("UPDATE worker_machines SET state='ready',sort=1 WHERE id='wm_test'").run();
+    await lose(id, lease, 'unreachable');
+    pass();
+    const next = dispatches(sql)[1]!;
+    expect(next).toMatchObject({ machine_id: 'wm_first' });
+    sql
+      .prepare("UPDATE dispatches SET box_failures=1, failed_machine_id='wm_first' WHERE id=?")
+      .run(next.id);
+    pass();
+    expect(dispatches(sql)[1]).toMatchObject({ machine_id: 'wm_third' });
+  });
+
+  it('hands a message that waited for the lost worker to the new one', async () => {
+    const { sql, parent, id, lease } = await open(true);
+    const note = { id: 'RCP-2', text: 'Look at the tests', to: 'worker', run_id: parent };
+    expectOk(await h!.call('add_note', note));
+    await lose(id, lease);
+    const next = dispatches(sql)[1]!;
+    expect(sql.prepare('SELECT dispatch_id,state FROM worker_messages').all()).toEqual([
+      { dispatch_id: next.id, state: 'queued' },
+    ]);
+  });
+
+  it('keeps the first end that its runner reported', async () => {
+    const { sql, id, lease } = await open(true);
+    expect((await end('ended')(id, lease)).status).toBe(200);
+    await end('failed')(id, lease);
+    expect(dispatches(sql)).toMatchObject([{ id, end_outcome: 'ended' }]);
+  });
+
+  it('ends a reason that has its own period with one period', async () => {
+    const { sql, run, id, lease } = await open(false);
+    const reason = 'The box did not start; retry.';
+    await host(`/agent/dispatches/${id}/end`, { outcome: 'failed', reason }, { lease });
+    expect(ended(sql, run)).toEqual([expect.stringContaining('retry. Nothing starts again')]);
+  });
+
+  it('ends a request whose ticket closed when its runner puts it back in the queue', async () => {
+    const { sql, run, id, lease } = await open(false);
+    closeTicket(sql);
+    expect(dispatches(sql)).toMatchObject([{ id, state: 'starting' }]);
+    const back = await host(`/agent/dispatches/${id}/requeue`, { reason: 'x' }, { lease });
+    expect(back.status).toBe(200);
+    expect(dispatches(sql)).toMatchObject([{ id, state: 'ended' }]);
+    expect(runRow(sql, run).state).toBe('interrupted');
+    expect(await wait()).toBeNull();
+    expect(ended(sql, run)).toEqual([
+      expect.stringContaining('Requested verifier on RCP-2 interrupted: RCP-2 closed.'),
+    ]);
+  });
+
+  it('lets nobody report for a request before its worker opened its session', async () => {
+    const { sql, request } = await setup();
+    const { run, id } = await request('RCP-2', 'reviewer');
+    const other = await workerSession();
+    const patch = { run_id: run, workspace: { head_sha: 'e'.repeat(40) } };
+    for (const client of [undefined, other.client])
+      expectToolError(await h!.call('heartbeat', patch, client), 'conflict');
+    // What the run says isn't what was asked for.
+    sql
+      .prepare("UPDATE runs SET workspace=json_set(workspace,'$.head_sha',?) WHERE id=?")
+      .run('e'.repeat(40), run);
+    const claimed = await host(`/agent/dispatches/${id}/claim`, { runner_id: 'runner' });
+    expect(claimed.body.workspace.commit).toBe(HEAD);
+    await bind(id, run, claimed.body.lease_token);
+    expect(JSON.parse(runRow(sql, run).workspace!)).toMatchObject({ head_sha: HEAD });
+  });
 });
 
 describe('DKT-686 a start on a box', () => {
@@ -323,6 +436,12 @@ describe('DKT-686 a Docket restart', () => {
     expect(runRow(sql, run)).toMatchObject({ state: 'interrupted', end_reason: 'service_restart' });
     expect(dispatches(sql)).toMatchObject([{ id, state: 'ended' }]);
     expect(told(sql)).toEqual(['run.ended']);
+    expect(ended(sql, run)).toEqual([
+      expect.stringContaining(
+        'Requested verifier on RCP-2 interrupted: no signal after the Docket restart. Nothing starts again',
+      ),
+    ]);
+    expect(evidence(sql, run)).toBe('no signal after the Docket restart');
     expect((await beat(id, lease, 'alive')).body.workers[0].accepted).toBe(false);
     later(5);
     pass();
@@ -350,6 +469,30 @@ describe('DKT-686 a Docket restart', () => {
     expect(deadline(sql, run)).toBeNull();
     later(20);
     expect(runRow(sql, run).state).toBe('open');
+  });
+
+  it('says nothing goes on for a run that ended before a late box report', async () => {
+    const { sql, parent, id, lease } = await open(false, { kind: 'box' });
+    const report = (event: string) =>
+      host('/agent/boxes/events', {
+        dispatch_id: id,
+        lease_token: lease,
+        event,
+        box_name: `docket-${id.replaceAll('_', '--').replaceAll(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`,
+        provider: 'cloud',
+      });
+    expect((await report('created')).status).toBe(200);
+    restartSweep(runtime());
+    expectOk(await h!.call('finish_run', { run_id: parent, result: 'finished', summary: 'Over' }));
+    expect((await report('deleted')).status).toBe(200);
+    expect(goesOn(sql)).toBe(0);
+  });
+
+  it('says nothing goes on for a request that its runner ends', async () => {
+    const { sql, id, lease } = await open(false);
+    restartSweep(runtime());
+    expect((await end('failed')(id, lease)).status).toBe(200);
+    expect(goesOn(sql)).toBe(0);
   });
 
   it('keeps the end of every other child run until its own signal', async () => {
@@ -382,6 +525,10 @@ describe('DKT-686 undo', () => {
     expect(sql.prepare("SELECT status FROM items WHERE id='RCP-2'").pluck().get()).toBe('planning');
     expect(dispatches(sql)).toMatchObject([{ id, state: 'ended' }]);
     expect(runRow(sql, run).state).toBe('interrupted');
+    expect(ended(sql, run)).toEqual([
+      expect.stringContaining('Requested verifier on RCP-2 interrupted: RCP-2 closed.'),
+    ]);
+    expect(evidence(sql, run)).toBe('RCP-2 closed');
     const undone = sql.prepare("SELECT type FROM events WHERE summary LIKE 'Undid:%'").pluck();
     expect(undone.all()).toEqual(['item.status_changed']);
   });
