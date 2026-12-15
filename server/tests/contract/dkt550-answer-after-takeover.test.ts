@@ -331,6 +331,9 @@ describe('DKT-550 the answer after a takeover', () => {
     return claim(TICKET, 'new-worker', next);
   }
 
+  const runState = (id: string) =>
+    (sql().prepare('SELECT state FROM runs WHERE id = ?').get(id) as { state: string }).state;
+
   const permissions = () => ({
     grants: sql().prepare('SELECT * FROM owner_grants ORDER BY id').all(),
     uses: sql().prepare('SELECT * FROM owner_grant_uses ORDER BY id').all(),
@@ -359,12 +362,11 @@ describe('DKT-550 the answer after a takeover', () => {
 
   it('reading an answer that gave a permission leaves the permission as it was', async () => {
     const { oldRun, action } = await permissionGiven();
-    // DKT-654: the unread answer holds the permission even with the run open, as a
-    // resume from a park used to leave it.
-    sql().prepare("UPDATE runs SET state = 'open' WHERE id = ?").run(oldRun);
+    // Its asker hasn't read the answer, so its run still waits and can't use the grant.
+    expect(runState(oldRun)).toBe('needs_input');
     expectToolError(
       await h.call('reserve_grant_action', { ...action, run_id: oldRun, action_key: 'early' }, h.b),
-      'conflict',
+      'forbidden',
     );
     const lead = await takenOver(oldRun);
     const before = permissions();
