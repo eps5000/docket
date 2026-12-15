@@ -322,6 +322,25 @@ describe('DKT-687 a claimed worker', () => {
     expect(dispatch(id)!.state).toBe('working');
   });
 
+  it("the stopped agent's finish_run is refused and the run stays parked with its claim", async () => {
+    const { id, run_id } = at('working');
+    await stop(id);
+    expect(() =>
+      as(worker, (w) =>
+        s.runtime.services.runs.finish(w, {
+          run_id,
+          result: 'finished',
+          summary: 'Done anyway',
+          exit: { outcome: 'complete' },
+        } as never),
+      ),
+    ).toThrow(
+      "Stopped by the owner: the run stays parked until the owner's Start or a message wakes it.",
+    );
+    expect(lead()).toMatchObject({ id: run_id, state: 'parked', parked_reason: STOPPED });
+    expect(status()).toBe('progress');
+  });
+
   it('a call of the stopped agent records its work but leaves the run parked', async () => {
     const { id } = at('working');
     await stop(id);
