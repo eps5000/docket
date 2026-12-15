@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-687 adds the owner route POST /api/dispatches/:id/stop, an optional stopped_by_owner_at on Workers rows, and a stop instruction in the runner heartbeat answer. Older tabs ignore the field and show the server-written reason. An older runner already knows the stop instruction: it stops a running agent inside its heartbeat and reports parked, and ends a start in progress, which Docket records as interrupted with a claimed run kept parked; a stop it heard during a start is not saved, so after a restart that start goes on until the next heartbeat's stop takes it down. Existing requests and fields keep their meaning.",
+  "sources": ["api/workers.ts"]
+}

@@ -128,6 +128,8 @@ describe('the service stubs', () => {
       'messages',
       'acknowledge',
       'boxEvent',
+      // DKT-687: the owner stops a worker.
+      'ownerStop',
     ],
     workerMachines: [
       'machines',

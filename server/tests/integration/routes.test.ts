@@ -63,6 +63,7 @@ const B2_ROUTES: readonly RouteId[] = [
   'advisorMemory.save',
   'workers.list',
   'workers.message',
+  'workers.stop',
   'workers.machines',
   'workers.createMachine',
   'workers.updateMachine',
@@ -324,6 +325,10 @@ const VALID: Record<RouteId, Req> = {
   'workers.message': {
     params: { id: 'dp_01M9M5AYQSCZJQQGFS34W6SFNP' },
     body: { text: 'Please check the edge case.', idempotency_key: 'route-matrix-worker-message' },
+  },
+  'workers.stop': {
+    params: { id: 'dp_01M9M5AYQSCZJQQGFS34W6SFNP' },
+    body: { idempotency_key: 'route-matrix-worker-stop' },
   },
   'workers.machines': { query: { project: 'RCP' } },
   'workers.createMachine': {

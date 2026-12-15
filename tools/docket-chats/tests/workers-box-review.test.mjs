@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { decideBox, newBoxRecord } from '../lib/workers/box-state.mjs';
+import { queueRefused } from '../lib/workers/box-loop.mjs';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
 const MIN = 60_000;
@@ -635,4 +636,17 @@ test('v7.1: restart clears only state-report pauses', () => {
   assert.equal(restarted.record.pause['4b'].list, NOW + 5 * MIN);
   assert.equal(restarted.action?.kind, 'heartbeat');
   assert.equal(answer(restarted.record).action?.kind, 'report_parked');
+});
+
+test('DKT-687: a box put aside queues the same want once in a row, and keeps the order of different ones', () => {
+  const queue = [];
+  const park = { type: 'want', want: 'park', by: 'owner', reason: 'Stopped by the owner' };
+  // Docket repeats the owner's stop at each heartbeat while the box is put aside.
+  for (let beat = 0; beat < 5; beat++) queueRefused(queue, { ...park });
+  queueRefused(queue, { type: 'tick' });
+  assert.deepEqual(queue, [park]);
+  const run = { type: 'want', want: 'run', by: 'docket', reason: 'Woken' };
+  queueRefused(queue, run);
+  queueRefused(queue, { ...park });
+  assert.deepEqual(queue, [park, run, park]);
 });
