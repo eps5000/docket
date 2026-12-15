@@ -144,22 +144,25 @@ function ChatMessageRow() {
   const summary = records?.summaries.get(id);
   if (stored?.kind === 'line') {
     if (isFoldableLine(stored) && !summary) return null;
+    const interruptedRetry =
+      !!records &&
+      /^Interrupted\b/.test(stored.body) &&
+      stored.turn_id === records.retryTurnId &&
+      !records.readOnly;
     return (
       <MessagePrimitive.Root
         id={`chat-message-${id}`}
-        className="chat-message chat-message-line"
+        className={`chat-message chat-message-line${interruptedRetry ? ' chat-message-interrupted-retry' : ''}`}
         data-message-id={id}
       >
         {visibleLineParts(stored).map((line, index) => (
           <span key={index}>{line}</span>
         ))}
-        {/^Interrupted\b/.test(stored.body) &&
-          stored.turn_id === records?.retryTurnId &&
-          !records.readOnly && (
-            <Button size="sm" disabled={records.pending} onClick={records.onRetry}>
-              Retry
-            </Button>
-          )}
+        {interruptedRetry && (
+          <Button size="sm" disabled={records.pending} onClick={records.onRetry}>
+            Retry
+          </Button>
+        )}
         {summary && <TurnWork summary={summary} target={records?.target ?? null} anchorId={id} />}
         {records && (
           <ChatCards

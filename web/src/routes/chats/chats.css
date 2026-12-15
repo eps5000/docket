@@ -257,6 +257,12 @@
 .tl .chat-message-line:has(.chat-turn-work) {
   display: block;
 }
+.tl .chat-message-interrupted-retry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .tl .chat-message-highlight {
   outline: 3px solid var(--brand);
   outline-offset: 2px;

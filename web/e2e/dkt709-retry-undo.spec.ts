@@ -53,7 +53,14 @@ test('Retry and Undo stay readable and keyboard accessible in epic chat', async 
     body,
     turn_id: turn,
     ref_json: null,
-    created_at: id === 'cm_owner' ? '2026-12-15T02:00:00Z' : '2026-12-15T02:01:00Z',
+    created_at:
+      id === 'cm_owner'
+        ? '2026-12-15T02:00:00Z'
+        : id === 'cm_interrupted'
+          ? '2026-12-15T02:02:00Z'
+          : id === 'cm_waiting'
+            ? '2026-12-15T02:03:00Z'
+            : '2026-12-15T02:01:00Z',
     turn_state: turnState,
   });
   const messages = () =>
@@ -67,9 +74,26 @@ test('Retry and Undo stay readable and keyboard accessible in epic chat', async 
             'ct_waiting',
             'queued',
           ),
+          message(
+            'cm_old_reply',
+            'agent',
+            'text',
+            'I saved the first option for review.',
+            'ct_old',
+            'done',
+          ),
         ]
       : state === 'afterUndo'
-        ? []
+        ? [
+            message(
+              'cm_old_reply',
+              'agent',
+              'text',
+              'I saved the first option for review.',
+              'ct_old',
+              'done',
+            ),
+          ]
         : [
             message(
               'cm_interrupted',
@@ -96,6 +120,20 @@ test('Retry and Undo stay readable and keyboard accessible in epic chat', async 
               'interrupted',
             ),
           ];
+  await page.route('**/api/items/RCP-2', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.headline = {
+      state: 'planning',
+      verdict: 'agents_on_it',
+      verdict_word: 'Agents on it',
+      text: 'The planner is reviewing this epic.',
+      detail: 'The conversation is below.',
+      owner_rows: [],
+      counts: { later: 0, problems: 0, waiting_epics: 0 },
+    };
+    await route.fulfill({ response, json: body });
+  });
   await page.route('**/api/items/RCP-2/chat', (route) =>
     route.fulfill({
       json: {
@@ -156,12 +194,23 @@ test('Retry and Undo stay readable and keyboard accessible in epic chat', async 
 
   await page.goto('/items/RCP-2?tab=chat');
   const epic = page.locator('.chat-view-epic');
+  await expect(page.getByText('The planner is reviewing this epic.')).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expect(epic.getByRole('button', { name: 'Retry' })).toBeVisible();
     await expect(
       epic.getByText('Interrupted. The agent process ended during the turn.'),
     ).toHaveCount(1);
+    const reply = await epic
+      .getByText('I checked the plan and found two constraints.')
+      .boundingBox();
+    const interruption = await epic
+      .getByText('Interrupted. The agent process ended during the turn.')
+      .boundingBox();
+    const retryBox = await epic.getByRole('button', { name: 'Retry' }).boundingBox();
+    expect(reply && interruption && retryBox).toBeTruthy();
+    expect(reply!.y).toBeLessThan(interruption!.y);
+    expect(Math.abs(retryBox!.y - interruption!.y)).toBeLessThan(16);
     await expectAxeClean(page, `interrupted epic chat ${theme}`);
     await capture(`interrupted-retry-${theme}.png`, theme);
   }
@@ -239,9 +288,32 @@ test('Advisor offers the same Retry and Undo actions in both themes', async ({
             ref_json: null,
             created_at: '2026-12-15T02:00:00Z',
           },
+          {
+            id: 'cm_advisor_old',
+            chat_id: chatId,
+            author: 'agent',
+            kind: 'text',
+            body: 'I listed the current project choices.',
+            turn_id: 'ct_old',
+            turn_state: 'done',
+            ref_json: null,
+            created_at: '2026-12-15T01:00:00Z',
+          },
         ]
       : state === 'afterUndo'
-        ? []
+        ? [
+            {
+              id: 'cm_advisor_old',
+              chat_id: chatId,
+              author: 'agent',
+              kind: 'text',
+              body: 'I listed the current project choices.',
+              turn_id: 'ct_old',
+              turn_state: 'done',
+              ref_json: null,
+              created_at: '2026-12-15T01:00:00Z',
+            },
+          ]
         : [
             {
               id: 'cm_advisor_reply',
