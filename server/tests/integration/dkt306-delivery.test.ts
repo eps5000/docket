@@ -79,6 +79,8 @@ describe('a single question', () => {
     expect(runState(lead)).toBe('needs_input');
     save(q);
     expect(answered()).toEqual([{ question_id: q }]);
+    // FR-019: no longer waiting for the owner once the last needed question is answered.
+    expect(runState(lead)).toBe('open');
     expect(reads(lead)).toEqual([q]);
     // A single answer is its own message: nothing more is written for it.
     expect(sent()).toEqual([]);
@@ -94,7 +96,10 @@ describe('a single question', () => {
     expect(d.row('SELECT answer_ready_at FROM questions WHERE id = ?', first)).toEqual({
       answer_ready_at: d.clock.now().toISOString(),
     });
+    // As today: the run waits until its agent reads the answer.
+    expect(runState(lead)).toBe('needs_input');
     expect(reads(lead)).toEqual([first]);
+    expect(runState(lead)).toBe('open');
     expect(sent()).toEqual([]);
     expect(answersOnce(d.server.runtime)).toBe(0);
   });
@@ -104,15 +109,17 @@ describe('several questions', () => {
   it('hold each answer until 2 minutes after the last one, then send them in one message', () => {
     start();
     const ids = [1, 2, 3, 4, 5, 6].map((n) => ask(lead, 'RCP-17', `Which plan rule ${n} holds?`));
-    for (const id of ids) {
+    for (const [n, id] of ids.entries()) {
       save(id);
+      // The run waits for the owner until the last needed question is answered (FR-019).
+      expect(runState(lead)).toBe(n < ids.length - 1 ? 'needs_input' : 'open');
       later10s();
     }
     // Every answer waits for the others: none is told and the agent sees none.
     expect(answered().every((e) => e.held)).toBe(true);
     expect(d.services.questions.anythingDue(d.read())).toBe(false);
     expect(reads(lead)).toEqual([]);
-    expect(runState(lead)).toBe('needs_input');
+    expect(runState(lead)).toBe('open');
 
     // 2 minutes after the last answer, not after the first.
     d.clock.advance(minutes(2) - 60_000);
@@ -241,10 +248,47 @@ describe('the run', () => {
     d.sql.prepare("UPDATE questions SET waits_for = 'RCP-22' WHERE id = ?").run(canWait);
     expect(runState(lead)).toBe('needs_input');
     save(needed);
+    // Only the question that can wait is open: the run goes on, before its agent reads.
+    expect(runState(lead)).toBe('open');
     d.clock.advance(minutes(2));
     expect(reads(lead)).toEqual([needed]);
-    // Only the question that can wait is open: the run goes on.
     expect(runState(lead)).toBe('open');
+    expect(reads(lead)).toEqual([]);
+  });
+
+  it('waits again for a new needed question, also with an answer unread, and not after it', () => {
+    start();
+    const first = ask(lead, 'RCP-17', 'Where does the week go after a reload?');
+    save(first);
+    expect(runState(lead)).toBe('open');
+    // The agent asks again before it read the first answer.
+    const second = ask(lead, 'RCP-17', 'Which day starts the week?');
+    expect(runState(lead)).toBe('needs_input');
+    // Reading the first answer leaves it waiting for the second.
+    expect(reads(lead)).toEqual([first]);
+    expect(runState(lead)).toBe('needs_input');
+    save(second);
+    expect(runState(lead)).toBe('open');
+    expect(reads(lead)).toEqual([second]);
+    expect(reads(lead)).toEqual([]);
+  });
+
+  it('waits for the owner again when the last answer is undone', () => {
+    start();
+    const q = ask(lead, 'RCP-17', 'Where does the week go after a reload?');
+    save(q);
+    expect(runState(lead)).toBe('open');
+    const { mutation_id } = d.row<{ mutation_id: string }>(
+      "SELECT mutation_id FROM events WHERE type = 'question.answered'",
+    );
+    d.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'undo', args: { mutation_id } },
+      (w) => d.services.undo.undo(w, { mutation_id }),
+    );
+    expect(d.row('SELECT answered_at FROM questions WHERE id = ?', q)).toEqual({
+      answered_at: null,
+    });
+    expect(runState(lead)).toBe('needs_input');
   });
 });
 
