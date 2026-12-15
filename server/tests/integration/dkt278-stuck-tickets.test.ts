@@ -501,7 +501,9 @@ describe('DKT-711 a requested worker lost for good', () => {
     ['in a paused project tells nobody, so it is a Problem, also after the pause', true],
     ['whose end woke its producer’s chat is no Problem', false],
   ])('after its two restarts, %s', async (_name, paused) => {
-    let { sql, parent, run, id, lease } = await open(true);
+    const world = await open(true);
+    const { sql, parent } = world;
+    let { run, id, lease } = world;
     // The producer's chat runs in Docket, so a run's end wakes it unless the project is paused.
     const at = h!.server.clock.now().toISOString();
     sql
