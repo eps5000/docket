@@ -176,7 +176,10 @@ describe('DKT-549 Must pass before release', () => {
         s.humanReview.ownerUpdate(w, {
           id: first.id,
           hrId: copy!.id,
-          expected_version: copy!.version,
+          expected_version: d.row<{ version: number }>(
+            'SELECT version FROM hr_items WHERE id=?',
+            copy!.id,
+          )!.version,
           must_pass_before_release: true,
           must_pass_reason: 'Owner judgment stays required',
         }),
