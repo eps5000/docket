@@ -1,0 +1,50 @@
+/* How far an answer reaches, and a rule's own step (DKT-653; UI_SPEC §6.3.8). Tokens only. */
+.tl .chip.qw-rule-chip {
+  border-color: var(--violet);
+  background: var(--violet-soft);
+  color: var(--violet);
+}
+/* The meta line says "Sets a rule" until the owner limits the answer to this epic. */
+.tl .qw-reach-narrowed,
+.tl .qw-rule-step.narrowed .qw-reach-rule {
+  display: none;
+}
+.tl .qw-rule-step.narrowed .qw-reach-narrowed {
+  display: inline-flex;
+}
+/* A question from before reaches were recorded: why, on a line of its own after the chips. */
+.tl .qw-reach-note {
+  flex-basis: 100%;
+  order: 1;
+  color: var(--ink-2);
+}
+.tl .qw-notice.qw-rule {
+  border: 1px solid var(--violet);
+  background: var(--violet-soft);
+  color: var(--ink);
+}
+.tl .qw-notice.qw-limited {
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: var(--ink);
+}
+.tl .qw-notice ul {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+.tl .qw-notice li {
+  overflow-wrap: anywhere;
+}
+.tl .qw-page .qw-reach {
+  margin-top: 4px;
+}
+.tl .qw-reach-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.tl .qw-reach-choices .q-option {
+  flex: 1 1 200px;
+  padding: 7px 11px;
+}
