@@ -377,10 +377,13 @@ const storedOptions = (options: Ask['options']) =>
 function changedContent(
   w: WriteContext,
   item: ItemRow,
+  open: StoredQuestion,
   form: StoredForm | null,
   ask: Ask,
 ): string | null {
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  // A permission is matched by its action, so its words can differ here.
+  if (open.text !== ask.question) return 'question';
   if (!same(form?.context, ask.context)) return 'context';
   if (!same(form?.why_it_matters, ask.why_it_matters)) return 'why_it_matters';
   if (!same(form?.options, storedOptions(ask.options))) return 'options';
@@ -420,7 +423,7 @@ function changedField(
       if (!on || fields.waits_for === WAITS_FOR_LATER) return 'can_wait';
       tie = fields.waits_for;
     }
-    return on ? changedContent(w, item, form, ask) : null;
+    return on ? changedContent(w, item, open, form, ask) : null;
   })();
   return { changed, tie: changed ? null : tie };
 }
