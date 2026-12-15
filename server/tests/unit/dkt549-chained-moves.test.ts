@@ -323,6 +323,55 @@ describe('DKT-720 one live home for a review move chain', () => {
     expect(remove.message).not.toContain(firstHr!.id);
   });
 
+  it('Undo restores a superseded transfer before another rehome and cancel', () => {
+    const source = newTicket(d);
+    const first = newTicket(d);
+    const second = newTicket(d);
+    const third = newTicket(d);
+    const fourth = newTicket(d);
+    const [sourceHr] = declare(d, source, ['Try the whole journey.']);
+    submit(d, source);
+    owner(d, (w, s) =>
+      s.reviewDecisions.decide(w, {
+        id: source.id,
+        round: 1,
+        verdicts: [
+          {
+            hr_item_id: sourceHr!.id,
+            kind: 'defer',
+            move: { reason: 'Later work', destination: { item_id: first.id } },
+          },
+        ],
+      }),
+    );
+    const [firstHr] = hrOf(d, first.id);
+    submit(d, first);
+    d.sql.prepare("UPDATE packets SET state='withdrawn' WHERE item_id=?").run(first.id);
+    d.sql.prepare("UPDATE hr_items SET state='declared' WHERE id=?").run(firstHr!.id);
+    rehome(sourceHr!.id, second.id);
+    const thirdMove = rehome(sourceHr!.id, third.id);
+    undo(d, thirdMove.mutation_id);
+    expect(
+      d.row<{ destination_item_id: string }>(
+        'SELECT destination_item_id FROM review_item_transfers WHERE source_hr_item_id = ?',
+        firstHr!.id,
+      ),
+    ).toEqual({ destination_item_id: second.id });
+    rehome(sourceHr!.id, fourth.id);
+    expect(liveRows([first.id, second.id, third.id, fourth.id])).toHaveLength(1);
+    const version = d.row<{ version: number }>(
+      'SELECT version FROM items WHERE id = ?',
+      second.id,
+    )!.version;
+    owner(d, (w, s) =>
+      s.archive.cancel(w, {
+        id: second.id,
+        expected_version: version,
+        reason: 'The review moved on',
+      }),
+    );
+  });
+
   it('names an open re-review round before saying its approved copy needs no home', () => {
     const { sourceHr, later, replacement } = chain();
     submit(d, later);
