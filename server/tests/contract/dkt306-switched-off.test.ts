@@ -197,7 +197,23 @@ describe('with the switch off', () => {
       // dkt570-answer-decision.test.ts covers what they change.
     ];
     for (const { changes } of filled) expect(changes).toBeGreaterThan(0);
-    expect(await replies()).toEqual(before);
+    // DKT-668 made changing an answer live without the switch: an item's answers show
+    // their version and reach, and a decision whether its answer can still be changed
+    // (its question's decision_id). dkt306-change-answer.test.ts covers them.
+    const withoutAnswers = (all: Record<string, string>) =>
+      Object.fromEntries(
+        Object.entries(all).map(([read, text]) => {
+          const body = JSON.parse(text) as {
+            questions?: { answers?: unknown };
+            decisions?: { question?: { can_change?: boolean } }[];
+          } | null;
+          if (body?.questions) delete body.questions.answers;
+          for (const d of Array.isArray(body?.decisions) ? body.decisions : [])
+            delete d.question?.can_change;
+          return [read, JSON.stringify(body)];
+        }),
+      );
+    expect(withoutAnswers(await replies())).toEqual(withoutAnswers(before));
     for (const [read, text] of Object.entries(before))
       expect(
         text.match(

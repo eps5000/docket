@@ -31,6 +31,7 @@ import type { AnswerPick } from './epic-headline-facts.js';
 import { epicHeadlines, epicWaitReasons, listHeadline } from './epic-headline-read.js';
 import { epicHeadlineRows } from './epic-headline-rows.js';
 import { latestAnswer } from './latest-answer.js';
+import { itemAnswers } from './questions/set.js';
 import { planningDocumentLinks } from './planning-document-links.js';
 import {
   auditFreshAt,
@@ -4009,6 +4010,9 @@ export function createViewsService(
         from_review,
         answer_unread: unreadAnswer,
         latest_question_status: latestQuestionStatus,
+        // DKT-668: its answers, each with *Change*, with or without the switch.
+        // The group the item belongs to is DKT-659's.
+        questions: { group: null, answers: itemAnswers(r, row.id) },
         question_form: question && !question.answered_at ? parseQuestionForm(question.form) : null,
         notes_unread: notes.n,
         label_briefs,

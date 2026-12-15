@@ -8,6 +8,7 @@
 import {
   WAITS_FOR_LATER,
   isRuleReach,
+  type ItemAnswer,
   type QuestionEntryItem,
   type QuestionSet,
   type SavedAnswer,
@@ -52,6 +53,31 @@ function savedAnswer(q: StoredQuestion): SavedAnswer | null {
     answered_at: q.answered_at,
     given: q.read_by_agent_at !== null,
   };
+}
+
+/** How many answers the item page lists; older ones stay in Decisions. */
+const ITEM_ANSWERS = 20;
+
+/**
+ * The owner's answers on this ticket or epic, newest first, each with whether
+ * it can still be changed (DKT-668). Withdrawn answers aren't listed.
+ */
+export function itemAnswers(r: ReadContext, itemId: string): ItemAnswer[] {
+  const rows = r.db.sqlite
+    .prepare(
+      `SELECT * FROM questions
+        WHERE item_id = ? AND answered_at IS NOT NULL AND withdrawn_at IS NULL
+        ORDER BY answered_at DESC, id DESC LIMIT ${ITEM_ANSWERS}`,
+    )
+    .all(itemId) as StoredQuestion[];
+  return rows.map((q) => ({
+    question_id: q.id,
+    item_id: q.item_id,
+    question: q.text,
+    version: q.revision,
+    answer: savedAnswer(q)!,
+    can_change: answerRefusal(r, q) === null,
+  }));
 }
 
 function entry(

@@ -342,16 +342,24 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
         .find((x) => x.id === question(id).decision_id)!;
     };
     expect(decision().question).toEqual({ id, item_id: 'RCP-17', can_change: true });
-    // The item page's Decisions read it the same way.
-    const onPage = d.services.views
-      .itemDetail(d.read(OWNER_ACTOR), { id: 'RCP-17' })
-      .decisions.find((x) => x.id === question(id).decision_id);
+    // The item page's Decisions read it the same way, and its answers offer it too.
+    const page = () => d.services.views.itemDetail(d.read(OWNER_ACTOR), { id: 'RCP-17' });
+    const onPage = page().decisions.find((x) => x.id === question(id).decision_id);
     expect(onPage?.question).toEqual({ id, item_id: 'RCP-17', can_change: true });
+    const listed = () => page().questions?.answers.find((a) => a.question_id === id);
+    expect(listed()).toMatchObject({
+      item_id: 'RCP-17',
+      question: 'Which amount does the card show?',
+      version: question(id).revision,
+      answer: { none: true, note: 'Let me choose in settings.' },
+      can_change: true,
+    });
 
     d.sql.prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-17'").run();
     expect(entry(id).can.answer).toBe(false);
     expect(entry(id).can.answer_refusal).toContain('closed');
     expect(decision().question?.can_change).toBe(false);
+    expect(listed()?.can_change).toBe(false);
     const before = written();
     const err = refused(() => save(id, { option: 'Per 100 g' }));
     expect(err.message).toContain('closed');
