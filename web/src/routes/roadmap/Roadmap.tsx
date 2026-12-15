@@ -435,9 +435,19 @@ export function Roadmap() {
     focusTick,
   ]);
 
+  /**
+   * Re-read after a refused move. An open picker starts over from its first page, inside
+   * the busy window: a reset after it would wipe the order the owner retries from (DKT-755).
+   */
   const refresh = useCallback(async () => {
     forgetCursors();
-    await queryClient.invalidateQueries({ queryKey: roadmapKey });
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: roadmapKey,
+        predicate: (q) => q.queryKey[pickerKey.length - 1] !== 'picker',
+      }),
+      queryClient.resetQueries({ queryKey: pickerKey }),
+    ]);
   }, [queryClient]);
 
   const undo = useCallback(
@@ -861,12 +871,8 @@ export function Roadmap() {
                 ? { seen: { revision: orderRevision, rows: order } }
                 : {}),
             });
-            if (outcome === 'done') {
-              setPicker(null);
-            } else {
-              setPickerNotice(ROADMAP_COPY.conflict);
-              await queryClient.resetQueries({ queryKey: pickerKey });
-            }
+            // A refused move already re-read the picker's order (refresh, DKT-755).
+            if (outcome === 'done') setPicker(null);
           }}
         />
       )}
