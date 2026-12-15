@@ -407,10 +407,10 @@ export function DecisionsPanel({
           )
         : rows(active)}
       {byTicket.length > 0 && (
-        <div className="stack1" role="group" aria-label="Decisions on its tickets">
+        <div className="stack1 dectickets" role="group" aria-label="Decisions on its tickets">
           <h4>On its tickets</h4>
           {byTicket.map(([ticket, list]) => (
-            <div key={ticket} className="stack1" role="group" aria-label={ticket}>
+            <div key={ticket} className="stack1 dectk" role="group" aria-label={ticket}>
               <h5>
                 <Link to={paths.item(ticket, 'details')}>{ticket}</Link>
               </h5>

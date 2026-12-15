@@ -50,10 +50,11 @@ function placeOf(item: ItemRow, question: StoredQuestion): { kind: DecisionPlace
 
 /** The question, the rule it sets and the answer as stored, which says the choice and the note. */
 function textOf(question: StoredQuestion): string {
-  const parts = [`**Question:** ${question.text}`];
-  if (question.rule) parts.push(`**Rule:** ${question.rule}`);
-  parts.push(`**Answer:** ${question.answer ?? ''}`);
-  return clip(parts.join('\n\n'), LIMITS.decision_md);
+  // Plain labels: the decision pages show this text as it is, not as Markdown.
+  const parts = [`Question: ${question.text}`];
+  if (question.rule) parts.push(`Rule: ${question.rule}`);
+  parts.push(`Answer: ${question.answer ?? ''}`);
+  return clip(parts.join('\n'), LIMITS.decision_md);
 }
 
 /** The first answer was saved: write its decision. */

@@ -447,7 +447,7 @@ O03.
 - Settings shows each location with its last successful backup time and how long backups are kept.
 
 ### 5.14 Decision records
-Shared knowledge that agents must respect: "Nutrition is per serving", "Use the v2 design tokens". A record is short (title ≤ 120 characters, decision ≤ 4,000) and has a scope: project, epic, label or item. Agents see everything in scope for an item: its project, its epic, its labels, and the item itself.
+Shared knowledge that agents must respect: "Nutrition is per serving", "Use the v2 design tokens". A record is short (title ≤ 120 characters, decision ≤ 4,000) and has a scope: project, epic, label or item, or every project (DKT-570, §5.80). Agents see everything in scope for an item: its project, every project, its epic, its labels, and the item itself.
 
 **Temporary product decisions (DKT-231).** A decision may name one `building_ticket_id` in its project and `build_kind` (`code` by default, or `agent_file`). A missing building ticket means the decision is lasting. `set_decision_build` and the owner Decisions UI can link existing records without rewriting their text; agents cannot change an owner record's link. The effective state is computed on every read: before the ticket is Done, `waiting_for_ticket`; after Done, `waiting_for_deploy` for code or `waiting_for_approval` for agent files. Code retires only when a primary linked PR is synced as merged, its resulting main commit is known, and Docket can locate the running image's exact commit among synced merged PRs in the same repo. The GitHub collector records the PR target and repository default branch; for Mergify merges it resolves each work PR's draft merge commit through the bot's merged batch PR, which names one or more work PRs and carries their resulting main commit. The batch PR is evidence, never a work item, and an upgraded helper backfills older PRs in bounded pages. Both work PRs must target the repository default branch, with the building PR merged earlier than the running build PR or sharing its exact main commit. Equal timestamps on distinct commits leave the order unknown. This uses the project's linear main merge path; absent or ambiguous main position keeps the decision active and waiting. Agent-file decisions retire only when a proposal tied to the building ticket's run is approved and that ticket is Done. A retired decision has effective `status=retired`, leaves default agent reads and owner attention, and remains available with `include_inactive`; its building ticket and retirement evidence remain visible. This is a derived read state, not a mutation, so a corrected link or a rollback can restore the active view.
 
@@ -480,7 +480,8 @@ Migration 0044 adds the decision link/kind and synced PR merge SHA and target/de
    - 4d. **shared changes** (decision 36; §5.21 Context);
 5. the project's **Workflow** notes (decision 29), current version, truncated last among sections 1–5;
 6. for Markdown planning documents on the item and its epic, the newest version of each. Text is included until the budget runs out; after that, only names and versions;
-7. the latest review round's decisions and notes, if any.
+7. the latest review round's decisions and notes, if any;
+8. on an epic, the decisions the owner's answers wrote on its tickets (DKT-570, §5.80), whole while there is room, then a marker: "N decisions from answers on its tickets…; read them with list_decisions in_scope_of GF-1". Last, so they never push out a section above.
 
 **Budgets** (approximate tokens, counted as characters ÷ 4): `small` 1,000, `medium` 3,000 (the default), `large` 8,000. Sections are filled in the order above. Truncation is marked inline ("…truncated; read pantry-prd.md v3 with get_item"), never silently.
 
@@ -1938,7 +1939,7 @@ Groundwork, switched off: an item can't have a second open question yet, and no 
 | An agent asks for a permission that exists | `rules.holdsPermission`: an open question or an unread answer holds it; with the switch on, a question that can wait doesn't, unless it asks for a permission itself |
 | The owner answers | `answers.save`, which calls `discuss.end`, `records.answered` and `delivery.answerIn` (the coordinator's relay) |
 | The owner presses *Undo* on an answer | `records.undone` and `delivery.answerIn`, after the stored change is taken back |
-| A question is withdrawn or dismissed | `rights.mayWithdraw`, then `withdraw.withdrawQuestion`, which calls `discuss.end` and `delivery.withdrawn`: the run goes back to `open` when no other question it asked is open and no answer to it is unread |
+| A question is withdrawn or dismissed | `rights.mayWithdraw`, then `withdraw.withdrawQuestion`, which calls `discuss.end`, `records.withdrawn` (the owner's withdrawal takes the answer's decision with it, DKT-570) and `delivery.withdrawn`: the run goes back to `open` when no other question it asked is open and no answer to it is unread |
 | Docket withdraws it: the item closed, or a scope question is out of date | `withdraw.withdrawQuestion`, with the same calls and the same condition. A run that has ended or is parked stays as it is |
 | An agent reads an item (`get_item`, `get_context`, `recovery_report`) | `shown.questionsFor`, which lists the questions and the answers this agent may have (`delivery.readyAnswers`, `rights.mayRead`); after the reply is cut to size, `shown.answersIn` names the answers still in it (DKT-649) |
 | An answer is given to an agent | `rights.mayRead`, then `delivery.give`, which marks it read and sets the run back to `open` |
@@ -1967,6 +1968,31 @@ A question is stored with its `reach`: this ticket, this epic, this project or e
 - **Permission is never an ordinary answer.** It comes only from a proposed grant with an exact action gap, approved through its option with the reviewed limits (§5.7, Proposed action grant). A question without an action gap can't carry a grant, so a "yes" to it leaves the action refused. `dkt306-plain-yes-no-permission.test.ts` asks for one protected action in each way.
 - **A permission question always holds the permissions of its item,** also when it can wait.
 - **Every question is stored by `storeQuestion`** (`questions/store.ts`), which needs a reach. Docket's own questions, the scope choice and the known gaps, get the reach of the item they are on. `rights.ts` says which kinds Docket asks, and a question of the wrong side isn't stored.
+
+<a id="dkt570"></a>
+
+### 5.80 An answer becomes a decision (DKT-570, epic DKT-306)
+
+The owner answers once; the answer is kept as a decision where it applies, so agents follow it later without asking again. `records.answered` in `questions/records.ts` writes it in the owner's answer transaction, through the decisions service, with the switch on or off. The agent contract is in [MCP_SPEC §5.7](MCP_SPEC.md#dkt570).
+
+| The answer | What is written |
+|---|---|
+| An ordinary answer by the owner | One owner decision: `question_id` set, title the question (≤ 120), text `Question:`, `Rule:` (if any) and `Answer:` lines, ≤ 4,000. `questions.decision_id` names it |
+| Reach `ticket`, `epic`, `project` | The ticket, its epic (the item itself when it is the epic), the project. The owner's narrowed reach (`answer_reach`) wins |
+| Reach `all` | A project record with `all_projects = 1`: the place "every project". No table rebuild |
+| No reach recorded | The item that asked: the ticket, or the epic |
+| "None of these" | The readable answer: "None of the offered options was chosen. Note: …" |
+| A planning form, scope choice, known gaps or permission | Nothing more: they keep the record they had (`kindOf`) |
+| A question that already has a decision | Nothing more |
+| An agent publishes the same answer (`relayed_from` names the question, or the same text on an answer's decision) | The answer's decision is returned, nothing is written |
+
+- **Undo.** The owner's Undo of the answer withdraws its decision (`records.undone`, "Its answer was undone."). An undo of that undo is refused and changes nothing. Answering again writes exactly one new decision.
+- **Withdrawal.** The owner withdrawing an answered question withdraws its decision in the same event (`records.withdrawn`), and its Undo restores both. An agent's or coordinator's withdrawal leaves it.
+- **Who reads it.** The owner, at once. An agent, only once the answer was given (`read_by_agent_at`): the answer is given once to its own agent (DKT-649), and others see only that it exists. The same filter runs in `list_decisions`, `get_item`, `get_context` and the settled-question check.
+- **Where it shows.** A ticket's answer decision also shows from its epic (`inScopeOf`; context §5.15 section 8; UI_SPEC §6.3.5, "On its tickets"). Every project shows on every project's Decisions page as a section of its own (UI_SPEC §6.3.7) and in every project's `get_context` and `list_decisions`.
+- **Only the owner decides for every project.** An agent's `publish_decision` with scope `all` is `forbidden`; it asks with `ask_owner` reach `all`.
+- **Not a request.** No Needs you card, count or digest row. The settled-question check matches an answer's decision only to the same question (normalized text), so a similar question is still asked; other decisions match as before.
+- **Changing an answer** is DKT-668: `records.changed` stays unbuilt, and the owner's read gives `question: { id, item_id, can_change: false }`.
 
 ## 6. MCP tool contract
 
