@@ -413,10 +413,12 @@ async function world(
       }
       if (wait) await settle();
     },
-    async pass(minutes: number) {
+    /** With docket, Docket's own pass runs after every minute too, as its timer does in use. */
+    async pass(minutes: number, { docket = false } = {}) {
       for (let i = 0; i < minutes; i++) {
         server.clock.advance(MIN);
         await w.beat();
+        if (docket) docketPass();
       }
     },
     async finishRun() {
@@ -1522,6 +1524,9 @@ describe('a parked worker on a box that is woken', () => {
   });
 });
 
+// Docket's pass after every minute, as in use: these cases meet its supervision (DKT-725).
+const LIVE = { docket: true };
+
 describe('a worker on a box after a runner restart or a lost link', () => {
   it.each(['restart', 'link'])(
     'after a %s goes on on the same box and run, with its unpushed work, once the old agent is proven stopped',
@@ -1531,7 +1536,7 @@ describe('a worker on a box after a runner restart or a lost link', () => {
       w.plan.finish = [dirty(w)];
       if (how === 'restart') await w.restart();
       else w.link('link_lost');
-      await w.pass(8);
+      await w.pass(8, LIVE);
       expect(w.row()).toMatchObject({ state: 'working', run_id: run });
       expect(w.runState()).toBe('open');
       expect([w.count('create'), w.count('delete'), w.agents.length, w.twice()]).toEqual([
@@ -1551,12 +1556,25 @@ describe('a worker on a box after a runner restart or a lost link', () => {
     const w = await begun();
     w.plan.finish = unclear;
     w.link('link_lost');
-    await w.pass(4);
+    await w.pass(4, LIVE);
     expect([w.agents.length, w.count('delete')]).toEqual([1, 0]);
-    await w.pass(10);
+    await w.pass(10, LIVE);
     expect([w.agents.length, w.count('delete'), w.boxes()]).toEqual([1, 0, [w.box]]);
-    expect(w.row().end_reason).toMatch(/Box cannot be safely continued/);
   });
+
+  const silent = async (live: object) => {
+    const w = await begun();
+    w.plan.finish = unclear;
+    w.link('link_lost');
+    await w.pass(14, live);
+    expect(w.row().end_reason).toMatch(/Box cannot be safely continued/);
+  };
+  it('ends a silent box that is not proven stopped with its own reason', () => silent({}));
+  // DKT-730: while the runner still tries to stop the silent agent, supervision ends the worker
+  // as lost after 2 minutes, before the runner's own end. Turns green with DKT-730.
+  it.fails('ends it with its own reason also with Docket’s pass every minute (DKT-730)', () =>
+    silent(LIVE),
+  );
 
   it('repeats its own first heartbeat with the same key and body, then sends a fresh one (G8)', async () => {
     const w = await begun();
@@ -1564,7 +1582,7 @@ describe('a worker on a box after a runner restart or a lost link', () => {
     w.fault('heartbeat', 'lost');
     await w.restart();
     await w.settle();
-    await w.pass(2);
+    await w.pass(2, LIVE);
     const [first, second, third] = w.sent
       .slice(from)
       .filter((one) => one.name === 'heartbeat' && JSON.stringify(one.body).includes(w.dispatch));
@@ -1583,7 +1601,7 @@ describe('a worker on a box after a runner restart or a lost link', () => {
     // Nothing of the box is done while its records are held.
     expect([w.agents.length, w.did().filter((one) => one === 'finish')]).toEqual([1, []]);
     await other!.close();
-    await w.pass(8);
+    await w.pass(8, LIVE);
     expect(w.row().state).toBe('working');
     expect([w.agents.length, w.twice()]).toEqual([2, 0]);
   });
@@ -1595,13 +1613,13 @@ describe('the owner and Docket, for a worker on a box', () => {
     // The run was claimed, its session never recorded, and no credential came back.
     w.fault('session', 'unsent', 3);
     w.plan.savedRun = null;
-    await w.pass(20);
+    await w.pass(20, LIVE);
     const bind = w.of('session').at(-1)!.body;
     expect(bind.acp_session_id).toBe(w.record().launch);
     expect(w.names().slice(-3)).toEqual(['session', 'end', 'box:deleted']);
     // Docket's supervision releases the bound run once its end's grace is over.
     w.placing = true;
-    await w.pass(3);
+    await w.pass(3, LIVE);
     expect(w.row().outcome).toBe('failed');
     expect(['open', 'parked']).not.toContain(w.runState());
   });
@@ -1609,13 +1627,13 @@ describe('the owner and Docket, for a worker on a box', () => {
   it('a stop by the owner parks a working worker: nothing is lost and nothing starts again', async () => {
     const w = await begun();
     w.ownerStops();
-    await w.pass(8);
+    await w.pass(8, LIVE);
     expect(w.runState()).toBe('parked');
     expect(w.row()).toMatchObject({ state: 'parked', reason: 'Stopped by the owner' });
     expect(w.row().box_state).toBe('deleted');
     // While its agent runs, the credential is the box's: the run is parked over its bridge.
     expect([w.toolCalls.includes('park_run'), w.did().includes('savedRun')]).toEqual([true, false]);
-    await w.pass(5);
+    await w.pass(5, LIVE);
     expect(w.get('SELECT count(*) AS n FROM dispatches')!.n).toBe(1);
     expect(w.names().filter((one) => /^(end|requeue)$/.test(one))).toEqual([]);
   });
@@ -1624,7 +1642,7 @@ describe('the owner and Docket, for a worker on a box', () => {
     const w = await begun();
     await w.parkRun();
     w.ownerStops();
-    await w.pass(8);
+    await w.pass(8, LIVE);
     expect(w.runState()).toBe('parked');
     expect(w.row().state).toBe('parked');
     expect(w.toolCalls).not.toContain('park_run');
@@ -1636,10 +1654,10 @@ describe('the owner and Docket, for a worker on a box', () => {
     await parked(w);
     const before = w.names().length;
     w.run("UPDATE dispatches SET state='lost' WHERE id=?", w.dispatch);
-    await w.pass(3);
+    await w.pass(3, LIVE);
     w.removeBox();
     // A kept box is listed every 10 minutes; two listings prove it gone.
-    await w.pass(25);
+    await w.pass(25, LIVE);
     const later = w.names().slice(before);
     expect(later.filter((one) => /^(end|requeue|box:deleted)$/.test(one))).toEqual(['box:deleted']);
     expect(w.record().closed).toBe(true);
@@ -1655,7 +1673,7 @@ describe('the owner and Docket, for a worker on a box', () => {
     await w.settle();
     insertItem(w.db, { id: 'RCP-3', status: 'ready' });
     w.run("UPDATE items SET epic_id='RCP-1' WHERE id='RCP-3'");
-    await w.pass(4);
+    await w.pass(4, LIVE);
     expect(w.row().state).toBe('queued');
     expect(w.get("SELECT state FROM dispatches WHERE item_id='RCP-3'")!.state).toBe('working');
     const skipped = w.sent.filter((one) => one.name === 'wait').at(-1)!.headers;
