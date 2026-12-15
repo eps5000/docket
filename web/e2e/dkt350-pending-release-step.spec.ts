@@ -42,7 +42,8 @@ test('pending production step fits Work and passes axe on item and Work in both 
     }));
     await route.fulfill({ response, json: body });
   });
-  await page.route('**/api/work**', async (route) => {
+  // /api/work only: the ticket page's Worker panel also reads /api/workers (DKT-453).
+  await page.route(/\/api\/work(\?|$)/, async (route) => {
     const response = await route.fetch();
     if (await passNonSuccess(route, response)) return;
     const body = await response.json();

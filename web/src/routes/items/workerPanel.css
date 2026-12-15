@@ -1,0 +1,66 @@
+/* DKT-453: the ticket's Worker panel and the epic's Workers line (kit tokens only). */
+.tl .wp,
+.tl .ew {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--brand);
+}
+.tl .wp:focus {
+  outline: none;
+}
+.tl .wp-h {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.tl .ew h4 {
+  margin: 0;
+}
+.tl .wp-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.tl .wp-facts {
+  color: var(--ink-2);
+  min-width: 0;
+}
+.tl .wp-acts {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 8px;
+}
+.tl .wp-signs {
+  flex-basis: 100%;
+}
+.tl .wp-msgs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tl .wp-msgs li {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.tl .wp-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+}
+.tl .wp-box textarea {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+}
+.tl .wp-box .field-err {
+  flex-basis: 100%;
+}
