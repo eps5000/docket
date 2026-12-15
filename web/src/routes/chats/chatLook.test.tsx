@@ -51,6 +51,7 @@ it('shows plain replies, one folded turn, and a persistent width switch', async 
         turn_model: 'gpt-5',
         turn_started_at: '2026-12-14T03:21:37Z',
         turn_ended_at: '2026-12-14T03:23:00Z',
+        turn_state: 'done',
         turn_trigger_json: '[{"type":"owner_message"}]',
         turn_usage_json: '{"input_tokens":120,"output_tokens":30}',
         turn_cost_usd: 0.02,
@@ -114,6 +115,7 @@ it('folds known tools and preceding agent progress while leaving switches and un
       kind: 'text',
       body: 'The answer is ready.',
       turn_ended_at: '2026-12-14T03:23:00Z',
+      turn_state: 'done',
     },
   ];
   const work = buildTurnWork(messages, 'producer');
@@ -171,15 +173,27 @@ it('reads live time and tool only from output in the unfinished turn', () => {
       true,
     ),
   ).toEqual({ startedAt: '2026-12-14T03:10:00Z', latestTool: 'Docket: get_context' });
+  expect(
+    liveTurnDetails(
+      [
+        previous,
+        current,
+        { ...current, id: 'current-tool', kind: 'line', body: 'used tool Docket: get_context' },
+        { ...current, id: 'current-later-text', body: 'The context is ready.' },
+      ],
+      true,
+    ),
+  ).toEqual({ startedAt: '2026-12-14T03:10:00Z', latestTool: null });
 });
 
-it.each(['interrupted', 'failed', 'waiting'])(
+it.each(['interrupted', 'failed', 'waiting', undefined])(
   'keeps every reply fragment visible in a %s turn while folding only tools',
-  (status) => {
+  (turnState) => {
     const base = {
       author: 'agent',
       turn_id: 'ct_1',
       turn_ended_at: '2026-12-14T03:13:00Z',
+      turn_state: turnState,
       created_at: '2026-12-14T03:12:00Z',
     };
     const messages = [
@@ -187,10 +201,10 @@ it.each(['interrupted', 'failed', 'waiting'])(
       { ...base, id: 'tool', kind: 'line', body: 'used tool Docket: get_item' },
       { ...base, id: 'last', kind: 'text', body: 'Second reply part.' },
     ];
-    const work = buildTurnWork(messages, 'producer', status);
+    const work = buildTurnWork(messages, 'producer', 'idle');
     expect([...work.folded]).toEqual(['tool']);
     expect(work.summaries.get('last')?.lines.map((line) => line.id)).toEqual(['tool']);
-    const toolLast = buildTurnWork(messages.slice(0, 2), 'producer', status);
+    const toolLast = buildTurnWork(messages.slice(0, 2), 'producer', 'idle');
     expect([...toolLast.folded]).toEqual([]);
     expect(toolLast.summaries.get('tool')?.lines.map((line) => line.id)).toEqual(['tool']);
   },
@@ -205,6 +219,7 @@ it('keeps a previous completed turn folded when a newer abnormal turn has no out
       body: 'Checking the plan.',
       turn_id: 'ct_previous',
       turn_ended_at: '2026-12-14T03:13:00Z',
+      turn_state: 'done',
       created_at: '2026-12-14T03:12:00Z',
     },
     {
@@ -214,6 +229,7 @@ it('keeps a previous completed turn folded when a newer abnormal turn has no out
       body: 'The plan is ready.',
       turn_id: 'ct_previous',
       turn_ended_at: '2026-12-14T03:13:00Z',
+      turn_state: 'done',
       created_at: '2026-12-14T03:13:00Z',
     },
     {
@@ -228,25 +244,19 @@ it('keeps a previous completed turn folded when a newer abnormal turn has no out
   expect([...buildTurnWork(messages, 'producer', 'interrupted').folded]).toEqual(['progress']);
 });
 
-it('keeps historical interrupted reply fragments visible when a stored line records the stop', () => {
+it('keeps stopped reply fragments visible after a later turn changes the chat status', () => {
   const base = {
     author: 'agent',
     turn_id: 'ct_interrupted',
     turn_ended_at: '2026-12-14T03:13:00Z',
+    turn_state: 'interrupted',
     created_at: '2026-12-14T03:12:00Z',
   };
   const messages = [
     { ...base, id: 'first', kind: 'text', body: 'First reply part.' },
     { ...base, id: 'tool', kind: 'line', body: 'used tool Docket: get_item' },
     { ...base, id: 'last', kind: 'text', body: 'Second reply part.' },
-    {
-      id: 'interrupted',
-      author: 'docket',
-      kind: 'line',
-      body: 'Interrupted. The process stopped.',
-      turn_id: null,
-      created_at: '2026-12-14T03:14:00Z',
-    },
+    { ...base, id: 'later', turn_id: 'ct_later', turn_state: 'running', body: 'Starting again.' },
   ];
   expect([...buildTurnWork(messages, 'producer', 'idle').folded]).toEqual(['tool']);
 });

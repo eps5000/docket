@@ -150,6 +150,48 @@ describe('DKT-424 chat store and owner API', () => {
     });
   });
 
+  it('reads the state of done, stopped and interrupted turns with each agent message', async () => {
+    await start();
+    const id = await advisorId();
+    const sent = await request('POST', `/api/chats/${id}/messages`, { body: 'Stop this reply' });
+    expect(sent.status).toBe(200);
+    const db = h!.server.runtime.db.sqlite;
+    const insertTurn = db.prepare(
+      'INSERT INTO chat_turns (id,chat_id,trigger_json,agent,state) VALUES (?,?,?,?,?)',
+    );
+    const insertMessage = db.prepare(
+      "INSERT INTO chat_messages (id,chat_id,author,turn_id,kind,body,created_at) VALUES (?,?,'agent',?,'text',?,?)",
+    );
+    insertTurn.run('ct_dkt693_done', id, '[]', 'codex', 'done');
+    insertMessage.run('cm_dkt693done', id, 'ct_dkt693_done', 'Finished.', '2026-12-12T01:00:00Z');
+    insertTurn.run('ct_dkt693_interrupted', id, '[]', 'codex', 'interrupted');
+    insertMessage.run(
+      'cm_dkt693interrupted',
+      id,
+      'ct_dkt693_interrupted',
+      'Interrupted reply.',
+      '2026-12-12T01:01:00Z',
+    );
+    insertMessage.run(
+      'cm_dkt693stopped',
+      id,
+      sent.data.turn.id,
+      'Stopped reply.',
+      '2026-12-12T01:02:00Z',
+    );
+    expect((await request('POST', `/api/chats/${id}/stop`, {})).status).toBe(200);
+    for (const path of [`/api/projects/RCP/chats/advisor`, `/api/chats/${id}/messages`]) {
+      const read = await request('GET', path);
+      expect(read.status).toBe(200);
+      const states = new Map(
+        read.data.messages.map((message) => [message.id, (message as typeof message & { turn_state?: string | null }).turn_state]),
+      );
+      expect(states.get('cm_dkt693done')).toBe('done');
+      expect(states.get('cm_dkt693interrupted')).toBe('interrupted');
+      expect(states.get('cm_dkt693stopped')).toBe('interrupted');
+    }
+  });
+
   it('marks the actual first agent reply when the latest page begins mid-turn', async () => {
     await start();
     const id = await advisorId();

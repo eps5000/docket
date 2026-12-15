@@ -118,6 +118,12 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
     ...(turn
       ? {
           turn_role: variant === 'planner' ? 'planner' : 'producer',
+          turn_state:
+            turn === 'ct_2' && variant === 'interrupted'
+              ? 'interrupted'
+              : turn === 'ct_2' && variant === 'failed'
+                ? 'failed'
+                : 'done',
           turn_agent: 'Codex',
           turn_model: 'gpt-6',
           turn_first_agent_message_id: turn === 'ct_1' ? 'cm_agent1' : 'cm_agent2',
@@ -403,7 +409,10 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
           const folded = log.locator('.chat-turn-work').last();
           await expect(folded.locator('summary > b')).toHaveText('Producer');
           await expect(folded.locator('summary > span')).toHaveText('worked for 1 min 23 s');
-          await expect(folded.locator('summary > time')).toHaveText(/9:23 PM/);
+          await expect(folded.locator('summary > time')).toHaveAttribute(
+            'datetime',
+            '2026-12-14T03:23:00.000Z',
+          );
           const foldedStyle = await folded.locator('summary').evaluate((summary) => ({
             gap: getComputedStyle(summary).gap,
             roleWeight: getComputedStyle(summary.querySelector('b')!).fontWeight,

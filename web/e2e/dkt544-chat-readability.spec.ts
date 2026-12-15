@@ -167,7 +167,7 @@ test('planning chat and Advisor read clearly at 1440x900 in both themes', async 
   const log = page.getByRole('region', { name: 'Chat messages' });
   await expect(log.getByText('answer', { exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Runs on' })).toHaveValue('fake-agent');
-  await expect(log.getByText(/Planner worked/)).toBeVisible();
+  await expect(log.locator('.chat-turn-work summary > b')).toHaveText('Planner');
   await expect(log.locator('.chat-turn-work .chat-work-line')).toHaveCount(2);
   await expect(log.getByText(/You answered:/)).toBeVisible();
   const answer = log.locator('.chat-record-answer');

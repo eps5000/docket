@@ -277,7 +277,7 @@ it('shows usage after a finished turn containing only runner lines', async () =>
       turn_cost_usd: 0.5,
     } as never,
   ]);
-  await screen.findByText(/Planner worked/i);
+  await screen.findByText('Planner', { exact: true });
   expect(document.body.textContent).toContain('$0.50');
   expect(document.body.textContent).toContain('Codex');
 });
