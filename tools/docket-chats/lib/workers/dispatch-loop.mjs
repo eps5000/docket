@@ -998,13 +998,19 @@ export function createDispatchLoop(options) {
         if ([400, 413].includes(error.status)) state.clearPendingHeartbeat();
         throw error;
       }
+      // DKT-700: a box's stop comes before what the answer says of it, so that a pause that ends
+      // in the same answer starts nothing.
+      const stopped = new Set();
+      for (const instruction of report.instructions || [])
+        if (instruction.action === 'stop' && (await boxes?.instructed(instruction)))
+          stopped.add(instruction);
       if (boxes)
         for (const worker of body.workers) {
           const heard = report.workers?.find((one) => one.dispatch_id === worker.dispatch_id);
           if (heard) boxes.heard(worker, heard);
         }
       for (const instruction of report.instructions || []) {
-        if (await boxes?.instructed(instruction)) continue;
+        if (stopped.has(instruction) || (await boxes?.instructed(instruction))) continue;
         const entry = active.get(instruction.dispatch_id);
         if (instruction.action === 'stop' && entry) {
           if (entry.starting) {

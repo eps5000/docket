@@ -540,9 +540,11 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         throw error;
       }
       const worker = answer.workers?.find((one) => one.dispatch_id === entry.id);
+      const own = (answer.instructions || []).filter((one) => one.dispatch_id === entry.id);
+      // A stop comes before what the answer says of the worker, as in the shared heartbeat.
+      for (const one of own) if (one.action === 'stop') await instructed(one);
       hear(entry, worker);
-      for (const one of answer.instructions || [])
-        if (one.dispatch_id === entry.id) await instructed(one);
+      for (const one of own) if (one.action !== 'stop') await instructed(one);
       // Only now: a restart before this repeats the heartbeat, and its answer brings them again.
       forget(entry);
       return { result: worker?.accepted ? 'done' : 'refused' };
