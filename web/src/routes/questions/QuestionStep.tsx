@@ -5,6 +5,7 @@ import { formatClock, isoTitle } from '../../lib/format';
 import { PlanningDocumentLinks } from '../shared/PlanningDocumentLinks';
 import { QuestionFields } from '../shared/QuestionFields';
 import { ChangedNotice, type QuestionChange } from './ChangedNotice';
+import { Agreed } from './Discuss';
 import { ReachLine } from './ReachLine';
 import { RuleStep } from './RuleStep';
 import { NONE, formDraft, hasOwnStep, type StepDraft } from './stepDraft';
@@ -195,6 +196,7 @@ export function QuestionStep({
   return (
     <>
       <ChangedNotice change={change} onNext={onNext} />
+      <Agreed question={question} />
       {error && (
         <Callout tone="bad" role="alert" className="qw-notice">
           <b>{error.title}</b>
