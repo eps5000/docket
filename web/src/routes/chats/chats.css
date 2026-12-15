@@ -158,6 +158,23 @@
   color: var(--ink-3);
   font-size: 12px;
 }
+.tl .chat-message-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tl .chat-message-meta > .btn.chat-message-undo {
+  height: auto;
+  min-height: 0;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--brand);
+  font-size: 12px;
+  line-height: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .tl .chat-message p {
   margin: 0;
   white-space: pre-wrap;
