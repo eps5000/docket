@@ -9,7 +9,13 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { askForm } from '../helpers.js';
 import { ORIGIN } from '../integration/harness.js';
-import { expectConflict, expectOk, startHarness, type ContractHarness } from './harness.js';
+import {
+  expectConflict,
+  expectOk,
+  expectToolError,
+  startHarness,
+  type ContractHarness,
+} from './harness.js';
 import {
   EPIC,
   MIN,
@@ -308,9 +314,18 @@ describe('DKT-550 the answer after a takeover', () => {
       role: grant.role,
     };
     sql().prepare("UPDATE runs SET state = 'open' WHERE id = ?").run(oldRun);
+    // DKT-654: an unread answer holds every permission on its item, also with the run open.
+    expectToolError(
+      await h.call('reserve_grant_action', { ...action, run_id: oldRun, action_key: 'early' }, h.b),
+      'conflict',
+    );
+    // The old agent uses it as if it had read the answer, which is then left for its successor.
+    const readFlag = sql().prepare('UPDATE questions SET read_by_agent_at = ? WHERE id = ?');
+    readFlag.run(now().toISOString(), questionId);
     expectOk(
       await h.call('reserve_grant_action', { ...action, run_id: oldRun, action_key: 'once' }, h.b),
     );
+    readFlag.run(null, questionId);
     await goSilent(h, TICKET, oldRun);
     expectOk(
       await h.call('release_lead', {
