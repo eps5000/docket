@@ -365,6 +365,195 @@ describe('a rule answer that replaces a decision', () => {
   });
 });
 
+/**
+ * The decisions part follows the decisions agents see on the ticket (its own, its
+ * epic's, its project's and its labels'), not the events that change them: several
+ * change with no event on the ticket, or with none at all. Each case reads with
+ * the token, then reads again with the one it got: that is one line.
+ */
+describe('the decisions part follows the decisions agents see', () => {
+  const decisionIds = (reply: Reply, tool: string) => {
+    const where = tool === 'get_item' ? itemOf(reply) : contextOf(reply);
+    const list = (where ?? {}).decisions as { id: string }[] | undefined;
+    return list?.map((d) => d.id);
+  };
+  const TOOLS = [['get_item'], ['get_context']] as const;
+  const large = (tool: string) => (tool === 'get_context' ? { budget: 'large' } : {});
+  const labelOf = () =>
+    (
+      sql()
+        .prepare(
+          `SELECT l.name FROM item_labels il JOIN labels l ON l.id = il.label_id
+           WHERE il.item_id = ? ORDER BY l.name LIMIT 1`,
+        )
+        .get(TICKET) as { name: string } | undefined
+    )?.name;
+  const decisionOf = (q: string) =>
+    (
+      sql().prepare('SELECT decision_id FROM questions WHERE id = ?').get(q) as {
+        decision_id: string;
+      }
+    ).decision_id;
+
+  /** The reply with the token has the decisions as a full read shows them, then one line. */
+  async function expectDecisions(tool: string, run_id: string | undefined, before: Reply) {
+    const args = { ...(run_id ? { run_id } : {}), ...large(tool) };
+    const reply = await read(tool, { ...args, known: tokenOf(before) });
+    expect(reply.structured.known_rejected).toBeUndefined();
+    expect(reply.text).toMatch(/^changed since \S+: (\w+, )*decisions\b/);
+    const again = await read(tool, { ...args, known: tokenOf(reply) });
+    expect(again.text).toBe(`unchanged since ${tokenOf(reply)}`);
+    const full = await read(tool, args);
+    expect(decisionIds(reply, tool)).toEqual(decisionIds(full, tool));
+    return reply;
+  }
+
+  it.each(
+    TOOLS.flatMap(([tool]) => (['epic', 'project', 'label'] as const).map((kind) => [tool, kind])),
+  )('%s: a new %s decision moves the ticket token', async (tool, kind) => {
+    await start();
+    const run_id = await claim();
+    const epic = String(
+      (sql().prepare('SELECT epic_id FROM items WHERE id = ?').get(TICKET) as { epic_id: string })
+        .epic_id,
+    );
+    if (kind === 'label' && !labelOf()) {
+      const label = sql()
+        .prepare("SELECT id FROM labels WHERE project_key = 'RCP' LIMIT 1")
+        .get() as { id: string };
+      sql()
+        .prepare('INSERT INTO item_labels (item_id, label_id) VALUES (?, ?)')
+        .run(TICKET, label.id);
+    }
+    const scope =
+      kind === 'epic'
+        ? { kind, id: epic }
+        : kind === 'label'
+          ? { kind, id: labelOf()! }
+          : { kind: 'project' };
+    const before = await read(tool, { run_id, ...large(tool) });
+    const published = expectOk(
+      await h.call('publish_decision', {
+        project: 'RCP',
+        scope,
+        title: `Units follow the ${kind}`,
+        decision: `Every recipe in this ${kind} stores grams.`,
+        run_id,
+      }),
+    );
+    const id = String((published.structured.decision as Json).id);
+    const reply = await expectDecisions(tool, run_id, before);
+    expect(decisionIds(reply, tool)).toContain(id);
+  });
+
+  it.each(TOOLS)(
+    '%s: a changed answer, once given, replaces the decision of the one before',
+    async (tool) => {
+      await start();
+      const run_id = await claim();
+      const q = await ask('Which unit should a recipe show?', run_id);
+      await answer(q, 'Grams.');
+      await read(tool, { run_id });
+      const before = await read(tool, { run_id, ...large(tool) });
+      const first = decisionOf(q);
+      expect(decisionIds(before, tool)).toContain(first);
+      await change(q, 'Ounces.');
+      const reply = await expectDecisions(tool, run_id, before);
+      expect(reply.text).toContain('Ounces.');
+      expect(decisionIds(reply, tool)).not.toContain(first);
+    },
+  );
+
+  it.each(TOOLS)('%s: a given answer withdrawn takes its decision with it', async (tool) => {
+    await start();
+    const run_id = await claim();
+    const q = await ask('Which unit should a recipe show?', run_id);
+    await answer(q, 'Grams.');
+    await read(tool, { run_id });
+    const before = await read(tool, { run_id, ...large(tool) });
+    const kept = decisionOf(q);
+    expect(decisionIds(before, tool)).toContain(kept);
+    // Changed, so not given in its new words, then withdrawn: the given one goes too.
+    // Released first: an answer its lead can still receive is closed as moot.
+    await change(q, 'Ounces.');
+    expectOk(await h.call('release_lead', { id: TICKET, run_id, reason: 'Done here.' }));
+    await owner(`/api/questions/${q}/dismiss`, { reason: 'Not needed any more.' });
+    const reply = await expectDecisions(tool, undefined, before);
+    expect(decisionIds(reply, tool)).not.toContain(kept);
+  });
+
+  it.each(TOOLS)("%s: a build link on an answer's decision is a decisions change", async (tool) => {
+    await start();
+    const run_id = await claim();
+    const q = await ask('Which unit should a recipe show?', run_id);
+    await answer(q, 'Grams.');
+    await read(tool, { run_id });
+    const before = await read(tool, { run_id, ...large(tool) });
+    await owner(`/api/decisions/${decisionOf(q)}/build`, { building_ticket_id: 'RCP-19' });
+    const reply = await expectDecisions(tool, run_id, before);
+    expect(decisionIds(reply, tool)).toContain(decisionOf(q));
+  });
+
+  it.each(TOOLS)("%s: an answer's decision superseded leaves the decisions", async (tool) => {
+    await start();
+    const run_id = await claim();
+    const q = await ask('Which unit should a recipe show?', run_id);
+    await answer(q, 'Grams.');
+    await read(tool, { run_id });
+    const before = await read(tool, { run_id, ...large(tool) });
+    const kept = decisionOf(q);
+    await owner('/api/decisions', {
+      project: 'RCP',
+      scope: { kind: 'item', id: TICKET },
+      title: 'Recipes show ounces',
+      decision: 'Show ounces; store grams.',
+      supersedes: kept,
+    });
+    const reply = await expectDecisions(tool, run_id, before);
+    expect(decisionIds(reply, tool)).not.toContain(kept);
+  });
+
+  it.each([
+    ['get_item', 'changes only'],
+    ['get_context', 'changes only'],
+  ])(
+    '%s, %s: an "Only this epic" rule answer replaces nothing and sends no decisions',
+    async (tool) => {
+      await start();
+      const run_id = await claim();
+      const published = expectOk(
+        await h.call('publish_decision', {
+          project: 'RCP',
+          scope: { kind: 'project' },
+          title: 'Recipes show amounts per 100 g',
+          decision: 'Every recipe shows amounts per 100 g.',
+          run_id,
+        }),
+      );
+      const named = String((published.structured.decision as Json).id);
+      const q = await ask('Which amount do recipes show?', run_id, h.a, {
+        reach: 'project',
+        rule: { text: 'Recipes show amounts per serving.', replaces: named },
+      });
+      const before = await read(tool, { run_id, ...large(tool) });
+      await owner(`/api/questions/${q}/answer`, {
+        expected_version: revision(q),
+        option: 'Per serving',
+        reach: 'epic',
+      });
+      const reply = await read(tool, { run_id, ...large(tool), known: tokenOf(before) });
+      expect(reply.text).toContain('Chose: Per serving');
+      expect(given(q)).toBe(true);
+      // The answer comes as the answer; the decision it named still holds.
+      expect(decisionIds(reply, tool)).toBeUndefined();
+      expect(reply.text).toMatch(/^changed since \S+: answers\n/);
+      const again = await read(tool, { run_id, ...large(tool), known: tokenOf(reply) });
+      expect(again.text).toBe(`unchanged since ${tokenOf(reply)}`);
+      expect(decisionIds(await read(tool, { run_id, ...large(tool) }), tool)).toContain(named);
+    },
+  );
+});
+
 describe('one line, or the full read and why', () => {
   it.each(['get_item', 'get_context'])('%s: nothing changed is one line', async (tool) => {
     await start();
