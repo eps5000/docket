@@ -1,0 +1,257 @@
+/**
+ * DKT-711: when Docket stops starting a Ready ticket by itself, somebody hears of it, also
+ * without a producer. The tickets are made stuck through the runner's and the agents' own
+ * services and the dispatcher's pass; the answer is read from GET /api/needs-you.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { dispatchesService } from '../../src/domain/dispatches.js';
+import { readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
+import {
+  OWNER_ACTOR,
+  SYSTEM_ACTOR,
+  type Actor,
+  type WriteContext,
+} from '../../src/domain/write.js';
+import { insertItem, insertProject } from '../helpers.js';
+import { createTestServer, ownerReady, type TestServer } from './harness.js';
+
+const KEY = 'host_test_capability_1234567890123456';
+const BRANCH = 'eps5000/rcp-2-stuck';
+const MINUTE = 60_000;
+let s: TestServer;
+let n = 0;
+
+const sql = () => s.runtime.db.sqlite;
+const now = () => s.clock.now().toISOString();
+const as = <T>(actor: Actor, fn: (w: WriteContext) => T): T =>
+  s.runtime.write.run({ actor, operation: `test.${++n}`, args: {} }, fn).result;
+const system = <T>(fn: (w: WriteContext) => T): T => as(SYSTEM_ACTOR, fn);
+const pass = () => runDispatcherPass(s.runtime.write, s.runtime.config);
+const worker = (label = 'rcp-2-implementer'): Actor => ({
+  kind: 'agent',
+  client: 'codex',
+  label,
+  session_id: `session-${label}`,
+});
+
+type Setup = 'a producer' | 'no producer' | 'no epic';
+
+function project(setup: Setup) {
+  insertProject(s.runtime.db, 'RCP');
+  sql()
+    .prepare(
+      `UPDATE worker_settings SET started_by = 'docket', role_agents_json = '{"implementer":"codex"}' WHERE project_key = 'RCP'`,
+    )
+    .run();
+  sql()
+    .prepare(
+      "INSERT INTO worker_machines (id,name,kind,state,slots,sort) VALUES ('wm_local','This PC','local','ready',2,0)",
+    )
+    .run();
+  insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready', title: 'Print a shopping list' });
+  if (setup === 'no epic') return;
+  insertItem(s.runtime.db, { id: 'RCP-1', status: 'progress', title: 'Shopping' });
+  sql().prepare("UPDATE items SET type = 'Epic' WHERE id = 'RCP-1'").run();
+  sql().prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+  if (setup !== 'a producer') return;
+  sql().prepare("UPDATE items SET producer = 'rcp-producer' WHERE id = 'RCP-1'").run();
+  sql()
+    .prepare(
+      `INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at)
+       VALUES ('run_producer','RCP-1','codex','rcp-producer',1,'open',?,'report',?,?)`,
+    )
+    .run(now(), now(), now());
+}
+
+/** The producer writes to Docket, so it is present (DKT-136). */
+const producerWrites = () =>
+  sql()
+    .prepare("UPDATE runs SET last_signal_at = ? WHERE id = 'run_producer'")
+    .run(now());
+
+/** The dispatcher queues RCP-2 and the runner claims that worker. */
+function start(): { id: string; token: string } {
+  pass();
+  const queued = sql()
+    .prepare(
+      "SELECT id FROM dispatches WHERE item_id = 'RCP-2' AND state = 'queued' ORDER BY rowid DESC LIMIT 1",
+    )
+    .get() as { id: string } | undefined;
+  expect(queued, 'the dispatcher queued a worker for RCP-2').toBeDefined();
+  const claimed = system((w) =>
+    dispatchesService.claim(w, queued!.id, 'runner', `claim-${queued!.id}`, KEY),
+  ) as { lease_token: string };
+  return { id: queued!.id, token: claimed.lease_token };
+}
+
+/** Its agent can't even start. */
+function failedStart() {
+  const { id, token } = start();
+  system((w) =>
+    dispatchesService.end(w, id, token, {
+      outcome: 'failed',
+      reason: 'agent command was not found',
+      observed_at: now(),
+    }),
+  );
+}
+
+/** Its agent claims the ticket, then its process goes and nothing is heard for 2 minutes. */
+function lostWorker(branch: string | null) {
+  const { id, token } = start();
+  const label = `rcp-2-implementer-${id.slice(-4).toLowerCase()}`;
+  const { run_id } = as(worker(label), (w) =>
+    s.runtime.services.runs.claim(w, {
+      id: 'RCP-2',
+      agent_label: label,
+      ...(branch
+        ? { workspace: { path: `C:/work/${label}`, branch, base_ref: 'origin/main' } }
+        : {}),
+    } as never),
+  ) as { run_id: string };
+  system((w) =>
+    dispatchesService.session(w, id, token, {
+      agent: 'codex',
+      acp_session_id: `acp-${id}`,
+      run_id,
+    }),
+  );
+  system((w) => dispatchesService.state(w, id, token, 'working', 'Agent started'));
+  s.clock.advance(1_000);
+  system((w) =>
+    dispatchesService.heartbeat(w, {
+      runner_id: 'runner',
+      machines: [],
+      workers: [{ dispatch_id: id, lease_token: token, process_state: 'exited', turn_state: 'idle' }],
+    }),
+  );
+  s.clock.advance(2 * MINUTE + 1_000);
+}
+
+const REASONS = {
+  'three failed starts': {
+    words: 'Three starts failed',
+    make: () => {
+      failedStart();
+      failedStart();
+      failedStart();
+    },
+  },
+  'two restarts': {
+    words: 'Restarted twice',
+    make: () => {
+      lostWorker(BRANCH);
+      lostWorker(BRANCH);
+      lostWorker(BRANCH);
+    },
+  },
+  'an unverified branch': {
+    words: 'The lost worker left no known branch',
+    make: () => lostWorker(null),
+  },
+} as const;
+type Reason = keyof typeof REASONS;
+
+type ProblemRow = { id: string; kind: string; item_id: string | null; reached_you: string | null };
+async function problems() {
+  const body = (await (await s.request('/api/needs-you?scope=RCP')).json()) as {
+    problems: ProblemRow[];
+    agent_problems?: ProblemRow[];
+  };
+  const about = (rows: ProblemRow[] = []) => rows.filter((p) => p.item_id === 'RCP-2');
+  return { owner: about(body.problems), agents: about(body.agent_problems) };
+}
+
+/** What the planner says now: the line in Agents > Workers > Waiting to start. */
+const waiting = () =>
+  readWorkers(s.runtime.db, s.runtime.config, now(), 'RCP').waiting.filter(
+    (w) => w.item_id === 'RCP-2',
+  );
+
+const ACTS = {
+  claims: () =>
+    as(worker('rcp-2-person'), (w) =>
+      s.runtime.services.runs.claim(w, { id: 'RCP-2', agent_label: 'rcp-2-person' } as never),
+    ),
+  'takes it over': () =>
+    as(worker('rcp-2-takeover'), (w) =>
+      s.runtime.services.runs.claim(w, {
+        id: 'RCP-2',
+        agent_label: 'rcp-2-takeover',
+        workspace: { path: 'C:/work/rcp-2-takeover', branch: BRANCH, base_ref: 'origin/main' },
+      } as never),
+    ),
+  'moves it to Planning and back to Ready': () => {
+    as(OWNER_ACTOR, (w) =>
+      s.runtime.services.items.setStatus(w, { id: 'RCP-2', status: 'planning' } as never),
+    );
+    ownerReady(s.runtime, 'RCP-2');
+  },
+} as const;
+
+const CASES: [Setup, Reason, keyof typeof ACTS][] = [
+  ['a producer', 'three failed starts', 'claims'],
+  ['a producer', 'two restarts', 'takes it over'],
+  ['a producer', 'an unverified branch', 'moves it to Planning and back to Ready'],
+  ['no producer', 'three failed starts', 'takes it over'],
+  ['no producer', 'two restarts', 'moves it to Planning and back to Ready'],
+  ['no producer', 'an unverified branch', 'claims'],
+  ['no epic', 'three failed starts', 'moves it to Planning and back to Ready'],
+  ['no epic', 'two restarts', 'claims'],
+  ['no epic', 'an unverified branch', 'takes it over'],
+];
+
+beforeEach(() => {
+  s = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: KEY } });
+});
+afterEach(async () => s.cleanup());
+
+describe('DKT-711 a Ready ticket that Docket won’t start any more', () => {
+  it.each(CASES)(
+    'with %s, after %s, is one Problem that follows the time limits and clears when somebody %s',
+    async (setup, reason, act) => {
+      project(setup);
+      REASONS[reason].make();
+      pass();
+      // The planner's own state: Docket won't start it again.
+      expect(waiting().map((w) => w.reason)).toEqual([
+        `${REASONS[reason].words}: Docket won't start it again until somebody claims it, or moves it to Planning and back to Ready`,
+      ]);
+      expect(sql().prepare("SELECT status FROM items WHERE id = 'RCP-2'").get()).toEqual({
+        status: 'ready',
+      });
+
+      producerWrites();
+      let found = await problems();
+      expect([...found.owner, ...found.agents].map((p) => p.kind)).toEqual(['start_stopped']);
+      if (setup === 'a producer') {
+        // The producer has it first, for the normal time: not yet the owner's.
+        expect(found.agents).toHaveLength(1);
+        s.clock.advance(29 * MINUTE);
+        producerWrites();
+        expect((await problems()).agents).toHaveLength(1);
+        s.clock.advance(2 * MINUTE);
+        producerWrites();
+        found = await problems();
+      }
+      // Nobody else is on it, or the producer let the time pass: the owner's Needs you.
+      expect(found.agents).toEqual([]);
+      expect(found.owner).toHaveLength(1);
+      expect(found.owner[0]!.reached_you).toBeTruthy();
+
+      // It stays while nothing changes.
+      s.clock.advance(24 * 60 * MINUTE);
+      pass();
+      producerWrites();
+      found = await problems();
+      expect([...found.owner, ...found.agents].map((p) => p.kind)).toEqual(['start_stopped']);
+
+      ACTS[act]();
+      pass();
+      found = await problems();
+      expect([...found.owner, ...found.agents].filter((p) => p.kind === 'start_stopped')).toEqual(
+        [],
+      );
+    },
+  );
+});
