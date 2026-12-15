@@ -307,3 +307,25 @@ it('explains the missing code folder while keeping Tickets and Documents availab
   expect(screen.queryByRole('group', { name: 'Files' })).toBeNull();
   expect(await screen.findByText(/code folder/i)).toBeTruthy();
 });
+
+it('hides sensitive file names even when a stale suggestion response contains them', async () => {
+  api.suggestions.mockResolvedValue({
+    code_folder: true,
+    files: [
+      { kind: 'file', id: 'README.md', label: 'README.md', description: 'project folder' },
+      { kind: 'file', id: 'config/passwords.txt', label: 'passwords.txt', description: 'config' },
+      { kind: 'file', id: 'src/key.ts', label: 'key.ts', description: 'src' },
+      { kind: 'file', id: 'docs/.env.local', label: '.env.local', description: 'docs' },
+    ],
+    tickets: [],
+    documents: [],
+  });
+  show();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message the planner' }), {
+    target: { value: '@' },
+  });
+  const list = await screen.findByRole('listbox', { name: 'Files, tickets and documents' });
+  await waitFor(() => expect(within(list).getByRole('option', { name: /README.md/ })).toBeTruthy());
+  for (const name of ['passwords.txt', 'key.ts', '.env.local'])
+    expect(within(list).queryByRole('option', { name: new RegExp(name.replace('.', '\\.')) })).toBeNull();
+});

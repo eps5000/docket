@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ownerPrompt, safeOwnerMessages } from '../lib/runner.mjs';
-import { publishMentionFiles, trackedMentionFiles } from '../lib/mention-files.mjs';
+import { publishMentionFiles, safeMentionFile, trackedMentionFiles } from '../lib/mention-files.mjs';
 
 const hash = 'a'.repeat(40);
 const gitOutput =
@@ -14,6 +14,13 @@ const gitOutput =
     `120000 ${hash} 0\tlink-to-outside`,
     `160000 ${hash} 0\tother-repo`,
   ].join('\0') + '\0';
+
+test('installed host uses the same sensitive-name refusals as chat attachments', () => {
+  for (const path of ['src/key.ts', 'config/passwords.txt', 'docs/tokens.json', '.env.local'])
+    assert.equal(safeMentionFile(path), false, path);
+  for (const path of ['README.md', 'docs/.environment.md', 'src/keyboard.ts'])
+    assert.equal(safeMentionFile(path), true, path);
+});
 
 test('only Git index regular files enter the mention catalog', async () => {
   const fixture = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), 'mention-fixture-'));

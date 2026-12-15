@@ -32,9 +32,12 @@ it('never suggests tracked names that can hold credentials', () => {
     '.git-credentials',
     'service-account.json',
     'my_private_key.txt',
+    'src/key.ts',
+    'config/passwords.txt',
+    'docs/tokens.json',
   ])
     expect(safeMentionFile(path), path).toBe(false);
-  for (const path of ['README.md', 'docs/.environment.md', 'src/key.ts'])
+  for (const path of ['README.md', 'docs/.environment.md', 'src/keyboard.ts'])
     expect(safeMentionFile(path), path).toBe(true);
 });
 
