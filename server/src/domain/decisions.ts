@@ -97,8 +97,14 @@ const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.superse
  * so its decision never shows.
  */
 const GIVEN_ANSWER = `g.read_by_agent_at IS NOT NULL AND g.withdrawn_at IS NULL`;
-const GIVEN = `AND (d.question_id IS NULL OR EXISTS (SELECT 1 FROM questions g
-  WHERE g.id = d.question_id AND ${GIVEN_ANSWER}))`;
+/**
+ * The same rule as SQL, for any query an agent's input reaches: `alias` names
+ * `decision_records`. Other places that take a decision ID from an agent use it.
+ */
+export const seenByAgents = (alias: string) =>
+  `(${alias}.question_id IS NULL OR EXISTS (SELECT 1 FROM questions g
+  WHERE g.id = ${alias}.question_id AND ${GIVEN_ANSWER}))`;
+const GIVEN = `AND ${seenByAgents('d')}`;
 
 const missing = (id: string) =>
   new ToolError('not_found', `No decision ${id}. Check it with list_decisions include_inactive.`);
