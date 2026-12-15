@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-549 PR 2 adds optional Must pass mark and reason fields to owner review inputs and reads, and permits an optional marked-object variant beside existing string declarations. Existing clients can keep sending string declarations and reading unmarked items; old Move requests for newly marked items receive a validation refusal instead of losing the owner's required review.",
+  "sources": [
+    "api/review.ts",
+    "api/steer.ts",
+    "mcp/checklist.ts",
+    "mcp/types.ts"
+  ]
+}
