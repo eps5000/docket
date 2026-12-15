@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-760 adds optional chat attachment metadata to existing responses and an optional attachment_ids field to owner sends. Existing text-only chat clients continue to send and read messages unchanged. New upload and content routes are additive; host claims gain optional attachment metadata and hosts without file handling can continue reading text.",
+  "sources": ["api/chats.ts"]
+}
