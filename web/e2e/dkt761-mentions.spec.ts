@@ -249,6 +249,7 @@ test('epic and Advisor mentions group, filter, and send references in both theme
   await list.getByRole('option', { name: /README.md project folder/ }).click();
   await expect(input).toHaveValue('Please check @README.md ');
   await page.getByRole('button', { name: 'Send' }).click();
+  await page.reload();
   await expect(
     page.getByRole('region', { name: 'Chat messages' }).getByText('Please check @README.md'),
   ).toBeVisible();
