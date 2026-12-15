@@ -726,9 +726,8 @@ export const resource_register = sqliteTable(
     state: text('state', { enum: REGISTER_STATES }).notNull(),
     custody: text('custody', { enum: REGISTER_CUSTODY }).notNull(),
     item_id: itemRef('item_id'),
-    run_id: text('run_id')
-      .notNull()
-      .references(() => runs.id, { onDelete: 'restrict' }),
+    // DKT-753: only a box or a remote worktree may wait for its dispatch's run.
+    run_id: text('run_id').references(() => runs.id, { onDelete: 'restrict' }),
     pending_transfer_key: text('pending_transfer_key'),
     dispatch_id: text('dispatch_id'),
     host_id: text('host_id').notNull(),
@@ -751,7 +750,12 @@ export const resource_register = sqliteTable(
     uniqueIndex('resource_register_identity').on(t.identity_key),
     index('resource_register_item').on(t.item_id),
     index('resource_register_run').on(t.run_id),
+    index('resource_register_dispatch').on(t.dispatch_id),
     check('resource_register_kind', oneOf('kind', REGISTER_KINDS)),
+    check(
+      'resource_register_run_kind',
+      sql`run_id IS NOT NULL OR kind IN ('box', 'remote_worktree')`,
+    ),
     check('resource_register_state', oneOf('state', REGISTER_STATES)),
     check('resource_register_custody', oneOf('custody', REGISTER_CUSTODY)),
     check('resource_register_request_len', lenBetween('request_key', 8, 100)),

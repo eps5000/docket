@@ -1,6 +1,7 @@
 /** Durable managed resource custody. Host verified entry points are deliberately not HTTP routes yet. */
 import { createHash } from 'node:crypto';
 import {
+  BOX_REGISTER_KINDS,
   ToolError,
   findSecret,
   registerReceiptBody,
@@ -24,7 +25,7 @@ type Raw = {
   request_key: string;
   request_hash: string;
   item_id: string;
-  run_id: string;
+  run_id: string | null;
   pending_transfer_key: string | null;
   dispatch_id: string | null;
   kind: RegisterRow['kind'];
@@ -60,7 +61,8 @@ type TransferRequest = {
   state: 'pending' | 'unknown' | 'failed' | 'completed';
 };
 
-function row(db: Db, id: string): Raw {
+/** A managed row: every kind but a box's, so it always has its run. */
+function row(db: Db, id: string): Raw & { run_id: string } {
   const found = db.sqlite.prepare('SELECT * FROM resource_register WHERE id = ?').get(id) as
     Raw | undefined;
   if (!found)
@@ -68,8 +70,15 @@ function row(db: Db, id: string): Raw {
       'not_found',
       `No registered resource ${id}. Read the register and use its id.`,
     );
-  return found;
+  if (boxKind(found.kind))
+    throw new ToolError(
+      'conflict',
+      `${id} is a ${found.kind} that Docket keeps from the runner's box reports; it can't be changed here.`,
+    );
+  return found as Raw & { run_id: string };
 }
+/** DKT-753: Docket writes and releases these from the runner's box reports, never the host helper. */
+const boxKind = (kind: string) => (BOX_REGISTER_KINDS as readonly string[]).includes(kind);
 function run(db: Db, id: string, now: string) {
   const found = db.sqlite
     .prepare('SELECT id, item_id, state, lease_expires_at FROM runs WHERE id = ?')
@@ -99,7 +108,8 @@ const identityKey = (identity: RegisterIdentity) =>
   createHash('sha256').update(canonical(identity)).digest('hex');
 const requestHash = (input: object) => createHash('sha256').update(canonical(input)).digest('hex');
 function view(raw: Raw, now: string): RegisterRow {
-  const due = raw.lease_expires_at <= now && raw.state !== 'released' && raw.state !== 'failed';
+  const settled = raw.state === 'released' || raw.state === 'failed';
+  const due = raw.lease_expires_at <= now && !settled && !boxKind(raw.kind);
   return {
     id: raw.id,
     request_key: raw.request_key,
@@ -125,9 +135,10 @@ function view(raw: Raw, now: string): RegisterRow {
     created_at: raw.created_at,
     updated_at: raw.updated_at,
     version: raw.version,
-    next_action:
-      raw.state === 'released' || raw.state === 'failed'
-        ? 'none'
+    next_action: settled
+      ? 'none'
+      : boxKind(raw.kind)
+        ? 'await_runner_report'
         : due
           ? 'fresh_host_recheck'
           : raw.state === 'pending'
@@ -154,7 +165,7 @@ function event(
     item_id: r.item_id,
     project_key: project,
     data: { resource_id: r.id, action, state: r.state, custody: r.custody, ...detail },
-    objects: [{ kind: 'run', id: r.run_id }],
+    objects: r.run_id ? [{ kind: 'run', id: r.run_id }] : [],
   });
 }
 function same(a: RegisterIdentity | null, b: RegisterIdentity): boolean {

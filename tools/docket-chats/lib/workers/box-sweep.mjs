@@ -2,7 +2,7 @@ import { boxName, createBoxCommands } from './boxes.mjs';
 
 // DKT-527: the safety net for boxes that the decision core no longer owns. What it does for each
 // box situation is the table in docs/decisions/DKT-527.md. The rules that hold in every row:
-// nothing that Docket didn't start is deleted; an SSH call wakes a stopped box and costs money, so
+// nothing that Docket didn't start or register (DKT-753) is deleted; an SSH call wakes a stopped box and costs money, so
 // a box's work is checked once and the answer saved; only a complete listing proves a box gone.
 
 const MINUTE = 60_000;
@@ -106,7 +106,7 @@ export function createBoxSweep({
   }
 
   async function consider(provider, machine, commands, answer) {
-    const { name, known, ended, mine, claimed_by_other: other, project_key } = answer;
+    const { name, known, ended, mine, claimed_by_other: other, project_key, registered } = answer;
     const id = dispatchOfBox(name);
     if (!id) return;
     const key = `${provider}/${name}`;
@@ -144,6 +144,17 @@ export function createBoxSweep({
     if (!record && !mine) return;
     if (record?.provider === provider && record.givenUpCreates.includes(name))
       return remove(one, update, machine, commands, { ended });
+    // DKT-753: past the proofs that no agent ran there, only a box in Docket's register is deleted.
+    // An older Docket says nothing of the register: then nothing is checked or deleted here.
+    if (!registered?.includes(provider)) {
+      if (!one.unregistered) {
+        update({ unregistered: true });
+        log(
+          `Box ${name} at ${provider}: Docket has no register entry for it; the runner never deletes it`,
+        );
+      }
+      return;
+    }
     // The work is checked once after the end; the answer is saved before anything else.
     if (!one.checked) {
       let checked;
