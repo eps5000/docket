@@ -460,6 +460,38 @@ describe('database client', () => {
     });
   }
 
+  it('leaves a review item stored before 0083 unmarked after upgrade', () => {
+    const tmp = tempDir('docket-dkt549-must-pass-upgrade-');
+    try {
+      const prior = priorMigrations(tmp.dir, '0083_dkt549_must_pass');
+      const db = openDb(join(tmp.dir, 'docket.db'));
+      try {
+        migrate(drizzle(db.sqlite), { migrationsFolder: prior });
+        insertProject(db, 'RCP');
+        insertItem(db, { id: 'RCP-549', status: 'review' });
+        db.sqlite
+          .prepare(
+            `INSERT INTO hr_items
+            (id,item_id,position,text,state,added_by,created_at,updated_at)
+            VALUES ('hr_before_0083','RCP-549',0,'Old owner check','declared','owner',?,?)`,
+          )
+          .run(ts, ts);
+        migrateDb(db);
+        expect(
+          db.sqlite
+            .prepare(
+              "SELECT must_pass_before_release, must_pass_reason FROM hr_items WHERE id='hr_before_0083'",
+            )
+            .get(),
+        ).toEqual({ must_pass_before_release: 0, must_pass_reason: null });
+      } finally {
+        db.sqlite.close();
+      }
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
   it('marks an existing DKT API compatibility ledger append-only on upgrade', () => {
     const tmp = tempDir('docket-append-only-upgrade-');
     try {
