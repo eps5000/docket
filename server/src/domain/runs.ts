@@ -14,6 +14,7 @@
  * (BUILD_SPEC §5.1, §5.3). Ending a lead on the owner's behalf is
  * `endLeadForOwner`, which US7's owner cancel reuses with `canceled`.
  */
+import { OWNER_STOP_NOTE, ownerStopped } from './owner-stop.js';
 import { createHash } from 'node:crypto';
 import type { Config } from '../config.js';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -1532,6 +1533,9 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         );
       }
       assertOwnRun(w, run);
+      // DKT-687: the owner stopped it; the claim stays until a message wakes it or the owner acts.
+      if (w.actor.kind !== 'owner' && ownerStopped(w.db, run.id))
+        throw new ToolError('conflict', `${OWNER_STOP_NOTE} The ticket stays claimed.`);
       if (!run.is_lead) {
         throw new ToolError(
           'validation',
@@ -2243,6 +2247,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     pausedParkNote(r, runId) {
       const run = getRun(r.db, runId);
       if (run?.state !== 'parked') return null;
+      if (ownerStopped(r.db, run.id)) return OWNER_STOP_NOTE;
       const project = requireItem(r.db, run.item_id).project_key;
       return projectPause(r.db, project) ? pausedParkNote(project) : null;
     },

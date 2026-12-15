@@ -44,11 +44,6 @@ const lead = () =>
     .prepare("SELECT * FROM runs WHERE item_id = 'RCP-2' AND is_lead = 1 ORDER BY rowid DESC")
     .get() as Record<string, string | null> | undefined;
 const status = () => sql().prepare("SELECT status FROM items WHERE id = 'RCP-2'").pluck().get();
-const count = (type: string) =>
-  sql()
-    .prepare("SELECT count(*) FROM events WHERE type = ? AND item_id = 'RCP-2'")
-    .pluck()
-    .get(type);
 const waiting = () =>
   readWorkers(s.runtime.db, s.runtime.config, now(), 'RCP').waiting.filter(
     (w) => w.item_id === 'RCP-2',
@@ -59,11 +54,11 @@ const queuedAgain = () =>
     .pluck()
     .get();
 
-async function owner(path: string, server = s) {
+async function owner(path: string, server = s, body: object = { idempotency_key: `owner-${++n}` }) {
   const response = await server.request(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(await csrf(server)) },
-    body: JSON.stringify({ idempotency_key: `owner-${++n}` }),
+    body: JSON.stringify(body),
   });
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
@@ -325,7 +320,7 @@ describe('DKT-687 a claimed worker', () => {
   it('after the owner releases its claim, the ticket waits for the owner instead of starting again', async () => {
     const { id, token } = at('working');
     await stop(id);
-    expect((await owner('/api/items/RCP-2/release')).status).toBe(200);
+    expect((await owner('/api/items/RCP-2/release', s, {})).status).toBe(200);
     expect(status()).toBe('ready');
     // The runner finds the run over and ends its dispatch.
     system((w) =>
@@ -375,8 +370,9 @@ describe('DKT-687 a worker that has not claimed its ticket', () => {
     'stopped while %s on %s, when the runner %s: no failed start, no restart, no Problem',
     async (stage, kind, how) => {
       // Two failed starts before: a third would stop the ticket with start_stopped (DKT-711).
+      // On This PC: a failed box start keeps its box until the runner deletes it.
       for (let i = 0; i < 2; i++) {
-        const { id, token } = at('starting', kind);
+        const { id, token } = at('starting');
         system((w) =>
           dispatchesService.end(w, id, token, { outcome: 'failed', reason: 'agent not found' }),
         );

@@ -25,6 +25,7 @@ import { composeWorkerBrief } from './worker-briefs.js';
 import { superviseWorkers, verifiedWorkerWorkspace } from './worker-supervision.js';
 import { workerLossSql } from './dispatches.js';
 import { claimedRunSql } from './requested-workers.js';
+import { OWNER_STOP_WAITS, OWNER_STOPPED } from './owner-stop.js';
 import {
   BOXES_OFF,
   boxProviders,
@@ -508,12 +509,15 @@ type LostDispatch = {
   was_loss: number;
   box_failures: number;
   failed_machine_id: string | null;
+  stopped_by_owner_at: string | null;
   dispatch_end_reason: string | null;
 };
 type RetryHistory = {
   box: BoxRetry | null;
   lineage: LostDispatch | null;
   failed_starts: number;
+  /** DKT-687: its newest worker was stopped by the owner. */
+  stopped: boolean;
   latest_id: string;
   latest_reason: string;
 };
@@ -593,6 +597,7 @@ export function lostDispatches(db: Db): Map<string, RetryHistory> {
        SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label,
               d.state,d.end_outcome,r.end_reason,d.reason,
               d.box_failures,d.failed_machine_id,d.end_reason AS dispatch_end_reason,
+              d.stopped_by_owner_at,
               CASE WHEN d.run_id IS NOT NULL AND ${workerLossSql('d', 'r')} THEN 1 ELSE 0 END AS was_loss
        FROM ready_items i JOIN dispatches d ON d.item_id=i.id
        LEFT JOIN runs r ON r.id = d.run_id
@@ -640,10 +645,12 @@ export function lostDispatches(db: Db): Map<string, RetryHistory> {
           reason: first.end_outcome === 'failed' ? first.dispatch_end_reason : null,
         }
       : null;
-    if (lineage || failed_starts || box)
+    const stopped = !!first.stopped_by_owner_at;
+    if (lineage || failed_starts || box || stopped)
       latest.set(key, {
         lineage,
         failed_starts,
+        stopped,
         latest_id: (newestRelevant ?? first).id,
         latest_reason: (newestRelevant ?? first).reason,
         box,
@@ -836,6 +843,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       blocked_reason: (() => {
         const history = lost.get(lostKey(r.id, 'implementer'));
         if (!history) return undefined;
+        if (history.stopped) return OWNER_STOPPED;
         if (history.failed_starts >= 3) return FAILED_START_WAIT;
         const prior = history.lineage;
         if (!prior) return undefined;
@@ -1150,6 +1158,7 @@ const ROUTINE = new Set([
   'No output or Docket write for 30 minutes',
   'Wake retry pending',
   'Stopped by owner',
+  OWNER_STOPPED,
 ]);
 /** A ticket's workers that may hold an undelivered message: two restarts and their failed starts. */
 const RECENT_WORKERS = 6;
@@ -1260,7 +1269,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   );
   const dispatches = sql
     .prepare(
-      `SELECT d.id, d.item_id, i.title, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, ${claimedRunSql('d')} AS run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by, d.end_reason, d.end_outcome,
+      `SELECT d.id, d.item_id, i.title, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, ${claimedRunSql('d')} AS run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by, d.end_reason, d.end_outcome, d.stopped_by_owner_at,
         CASE WHEN d.state = 'parked' AND json_valid(r.waiting_on) AND NOT EXISTS (SELECT 1 FROM events e
           WHERE e.item_id = d.item_id AND e.type = 'run.resume_ready' AND e.at >= coalesce(r.parked_at, r.updated_at)
             AND json_extract(e.data, '$.run_id') = r.id)
@@ -1301,6 +1310,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     requested_by: string;
     end_reason: string | null;
     end_outcome: string | null;
+    stopped_by_owner_at: string | null;
     parked_on: string | null;
     producer_told_at: string | null;
     owner_at: string;
@@ -1399,6 +1409,8 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   };
   const reasonOf = (d: Dispatch): Partial<Reason> => {
     if (d.state === 'queued') return queueReason(d);
+    // DKT-687: a stop is said in Docket's words, never as a failure behind Details.
+    if (d.stopped_by_owner_at) return { reason: OWNER_STOPPED };
     if (d.state === 'parked')
       return { ...(d.parked_on && { reason: `On ${d.parked_on}` }), failure: storedFailure(d) };
     const reason = d.end_reason ?? d.reason;
@@ -1468,6 +1480,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
           : null,
       ended_at: d.ended_at,
       end_outcome: d.end_outcome,
+      ...(d.stopped_by_owner_at ? { stopped_by_owner_at: d.stopped_by_owner_at } : {}),
       reason: null,
       ...reasonOf(d),
       last_message: d.message_from && {
@@ -1502,11 +1515,13 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       ...queueReason(d),
     }));
   const waitReason = (w: DispatchPlan['waits'][number]): Reason =>
-    STUCK[w.reason]
-      ? {
-          reason: `${STUCK[w.reason]}: Docket won't start it again until somebody claims it, or moves it to Planning and back to Ready`,
-        }
-      : (boxWaits.get(w.reason) ?? { reason: w.reason });
+    w.reason === OWNER_STOPPED
+      ? { reason: OWNER_STOP_WAITS }
+      : STUCK[w.reason]
+        ? {
+            reason: `${STUCK[w.reason]}: Docket won't start it again until somebody claims it, or moves it to Planning and back to Ready`,
+          }
+        : (boxWaits.get(w.reason) ?? { reason: w.reason });
   const providerCosts = state.cloud?.providers ?? [];
   const github = state.facts.find(
     (f) => f.kind === 'github' && validLimit(f, now) && (f.remaining ?? 500) < 500,
