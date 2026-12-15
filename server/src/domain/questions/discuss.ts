@@ -17,7 +17,7 @@ import type { ReadContext, ServiceDeps } from '../contracts.js';
 import type { InverseOp, WriteContext } from '../write.js';
 import { getRun } from '../model.js';
 import { waitsForOwner } from './delivery.js';
-import { askedBy, mayRead, type QuestionCaller } from './rights.js';
+import { askedBy, leadsAskingItem, mayRead, type QuestionCaller } from './rights.js';
 import { DISCUSSION_QUIET_MS, kindOf, type StoredQuestion } from './state.js';
 import { severalOn } from './switch.js';
 
@@ -125,11 +125,26 @@ const clip = (text: string, max: number) =>
 export function discussionNotice(
   q: Pick<StoredQuestion, 'text' | 'item_id' | 'discussion_text'>,
 ): string {
-  const words = q.discussion_text ? ` They wrote: “${clip(q.discussion_text, 500)}”.` : '';
+  // All the owner wrote: it is what the agent has to talk about.
+  const words = q.discussion_text ? ` They wrote: “${q.discussion_text}”.` : '';
   return (
     `The owner wants to talk about your question “${clip(q.text, 200)}” on ${q.item_id}.${words}` +
     " Talk in the epic's chat if you have one, then ask again with replaces and agreed, or withdraw it with a reason."
   );
+}
+
+/**
+ * Only the run that leads the asking item now (following takeovers) is told,
+ * and only when it may read the question. Any other run, a former lead
+ * included, sees the discussion in its reads but leaves the mark alone.
+ */
+function mayTell(
+  r: ReadContext,
+  deps: ServiceDeps,
+  caller: QuestionCaller,
+  q: StoredQuestion,
+): boolean {
+  return leadsAskingItem(r.db, r.actor, q, r.now) && mayRead(r, deps, caller, q);
 }
 
 /** The discussions this caller may read and wasn't told of yet: the items of its run and their tickets. */
@@ -145,7 +160,7 @@ function untold(r: ReadContext, deps: ServiceDeps, caller: QuestionCaller): Stor
        ORDER BY q.discussion_at, q.id`,
     )
     .all(run.id, run.item_id, run.item_id) as StoredQuestion[];
-  return rows.filter((q) => mayRead(r, deps, caller, q));
+  return rows.filter((q) => mayTell(r, deps, caller, q));
 }
 
 /**
@@ -166,7 +181,7 @@ export function markTold(
   const mark = sql.prepare('UPDATE questions SET discussion_told_at = ? WHERE id = ?');
   for (const id of ids) {
     const q = get.get(id) as StoredQuestion | undefined;
-    if (q && mayRead(r, deps, caller, q)) mark.run(r.now, q.id);
+    if (q && mayTell(r, deps, caller, q)) mark.run(r.now, q.id);
   }
 }
 

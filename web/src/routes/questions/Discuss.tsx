@@ -70,7 +70,7 @@ export function Discuss({
       showToast(
         discussed?.discussion?.chat
           ? 'In discussion. The talk is in the epic’s chat.'
-          : 'In discussion. The agent is told on its next Docket call.',
+          : 'In discussion. The agent is told when it next updates Docket or opens this ticket.',
       );
       const itemId = discussed?.item_id;
       void Promise.all(
