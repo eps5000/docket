@@ -13,6 +13,7 @@ import {
   type WriteContext,
 } from '../../src/domain/write.js';
 import { insertItem, insertProject } from '../helpers.js';
+import { beat, bind, claim, h, open, runRow } from '../contract/requested-worker.js';
 import { createTestServer, ownerReady, type TestServer } from './harness.js';
 
 const KEY = 'host_test_capability_1234567890123456';
@@ -383,4 +384,144 @@ describe('DKT-711 unsaved work of an ended or lost worker', () => {
       );
     },
   );
+});
+
+const LOST_CASES: [Setup, 'progress' | 'review', 'claims' | 'moves it to Ready'][] = [
+  ['a producer', 'review', 'claims'],
+  ['no producer', 'progress', 'moves it to Ready'],
+  ['no epic', 'review', 'moves it to Ready'],
+  ['no epic', 'progress', 'claims'],
+];
+
+describe('DKT-711 a lost worker on a ticket that isn’t Ready', () => {
+  it.each(LOST_CASES)(
+    'with %s, on a ticket in %s, is a failed run at once, also after the week ends, until somebody %s',
+    async (setup, status, act) => {
+      project(setup);
+      lostWorker(BRANCH);
+      const { run_id } = sql()
+        .prepare("SELECT run_id FROM dispatches WHERE item_id = 'RCP-2' AND run_id IS NOT NULL")
+        .get() as { run_id: string };
+      // In Review the loss keeps the ticket where it is; In progress stands for a status the
+      // workflow keeps (an open PR), after the loss moved it to Ready.
+      if (status === 'review')
+        sql().prepare("UPDATE items SET status = 'review' WHERE id = 'RCP-2'").run();
+      pass();
+      if (status === 'progress')
+        sql().prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'").run();
+      pass();
+      expect(sql().prepare('SELECT state FROM dispatches WHERE run_id = ?').get(run_id)).toEqual({
+        state: 'lost',
+      });
+
+      producerWrites();
+      let found = await problems();
+      expect([...found.owner, ...found.agents].map((p) => p.id)).toEqual([`failed_run:${run_id}`]);
+      if (setup === 'a producer') {
+        expect(found.agents).toHaveLength(1);
+        s.clock.advance(31 * MINUTE);
+        producerWrites();
+        found = await problems();
+      }
+      expect(found.owner).toHaveLength(1);
+      expect(found.owner[0]!.reached_you).toBeTruthy();
+
+      // The week ends, and with it the worker's row on Agents > Workers: the Problem stays.
+      s.clock.advance(Date.parse('2026-11-16T01:00:00.000Z') - s.clock.now().getTime());
+      pass();
+      producerWrites();
+      found = await problems();
+      expect([...found.owner, ...found.agents].map((p) => p.id)).toContain(`failed_run:${run_id}`);
+
+      if (act === 'claims') ACTS.claims();
+      else sql().prepare("UPDATE items SET status = 'ready' WHERE id = 'RCP-2'").run();
+      pass();
+      found = await problems();
+      expect([...found.owner, ...found.agents].filter((p) => p.kind === 'failed_run')).toEqual([]);
+    },
+  );
+});
+
+/** DKT-686's requested worker: the runner says its agent is gone, and Docket waits its minutes. */
+async function loseRequested(id: string, lease: string) {
+  h!.server.clock.advance(1_000);
+  expect((await beat(id, lease, 'exited')).body.workers[0].accepted).toBe(true);
+  h!.server.clock.advance(3 * MINUTE);
+  runDispatcherPass(h!.server.runtime.write, h!.server.runtime.config);
+}
+async function requestedProblems() {
+  const body = (await (await h!.server.request('/api/needs-you?scope=RCP')).json()) as {
+    problems: ProblemRow[];
+    agent_problems?: ProblemRow[];
+  };
+  return [...body.problems, ...(body.agent_problems ?? [])].filter(
+    (p) => p.kind === 'requested_worker_lost',
+  );
+}
+
+describe('DKT-711 a requested worker lost for good', () => {
+  it('whose producer’s run is gone is a Problem, also after a week, until the ticket closes', async () => {
+    const { sql, parent, run, id, lease } = await open(true);
+    // DKT-686: an older Docket ended the producer without its worker, so nothing asks again.
+    sql.prepare("UPDATE runs SET state='finished',end_reason='finished' WHERE id=?").run(parent);
+    await loseRequested(id, lease);
+    expect(sql.prepare('SELECT state FROM dispatches WHERE id=?').pluck().get(id)).toBe('lost');
+    const found = await requestedProblems();
+    expect(found.map((p) => [p.id, p.item_id])).toEqual([
+      [`requested_worker_lost:${run}`, 'RCP-2'],
+    ]);
+    // Its producer wrote to Docket minutes ago: it has it first, then it reaches the owner.
+    expect(found[0]!.reached_you).toBeNull();
+    h!.server.clock.advance(31 * MINUTE);
+    expect((await requestedProblems())[0]!.reached_you).toBeTruthy();
+    h!.server.clock.advance(7 * 24 * 60 * MINUTE);
+    expect(await requestedProblems()).toHaveLength(1);
+    sql.prepare("UPDATE items SET status='canceled' WHERE id='RCP-2'").run();
+    expect(await requestedProblems()).toEqual([]);
+  });
+
+  it.each([
+    ['in a paused project tells nobody, so it is a Problem, also after the pause', true],
+    ['whose end woke its producer’s chat is no Problem', false],
+  ])('after its two restarts, %s', async (_name, paused) => {
+    let { sql, parent, run, id, lease } = await open(true);
+    // The producer's chat runs in Docket, so a run's end wakes it unless the project is paused.
+    const at = h!.server.clock.now().toISOString();
+    sql
+      .prepare(
+        "INSERT INTO chats (id,project_key,scope,item_id,role,status,created_at,updated_at) VALUES ('ch_e_RCP-1','RCP','epic','RCP-1','producer','idle',?,?)",
+      )
+      .run(at, at);
+    sql
+      .prepare(
+        "INSERT INTO chat_turns (id,chat_id,trigger_json,agent,state,mcp_session_id) SELECT 'ct','ch_e_RCP-1','[]','codex','done',session_id FROM runs WHERE id=?",
+      )
+      .run(parent);
+    for (const restarts of [1, 2]) {
+      await loseRequested(id, lease);
+      const next = sql
+        .prepare('SELECT id,run_id FROM dispatches WHERE restarts=?')
+        .get(restarts) as { id: string; run_id: string };
+      ({ id, run_id: run } = next);
+      lease = await claim(id);
+      await bind(id, run, lease);
+    }
+    const pause = (status: string) =>
+      sql
+        .prepare(
+          "INSERT OR REPLACE INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,status,pauses_project,created_at,updated_at) VALUES ('dec_RCP','RCP','project','Pause','Wait','owner','owner',?,1,?,?)",
+        )
+        .run(status, at, at);
+    if (paused) pause('active');
+    await loseRequested(id, lease);
+    expect(runRow(sql, run).state).toBe('interrupted');
+    expect(sql.prepare('SELECT count(*) FROM chat_wakes').pluck().get()).toBe(paused ? 0 : 1);
+    const want = paused ? [`requested_worker_lost:${run}`] : [];
+    expect((await requestedProblems()).map((p) => p.id)).toEqual(want);
+    if (!paused) return;
+    pause('superseded');
+    h!.server.clock.advance(60 * MINUTE);
+    runDispatcherPass(h!.server.runtime.write, h!.server.runtime.config);
+    expect((await requestedProblems()).map((p) => p.id)).toEqual(want);
+  });
 });
