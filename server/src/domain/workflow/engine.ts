@@ -400,6 +400,23 @@ export function evaluate(
       placementAction = `Owner: move the ${count} deferred review ${count === 1 ? 'item' : 'items'} on ${itemId} to named later work with a reason; nothing was verified here.`;
   }
   if (
+    item.type !== 'Epic' &&
+    item.status !== 'done' &&
+    state.substatus === 'checkpoint' &&
+    !facts.open_current_packet &&
+    state.next_action !== placementAction
+  ) {
+    const work = reviewWorkOf(db, itemId, null, {
+      requiresBuild: false,
+      packetOpen: false,
+      packetOutdated: false,
+    });
+    if (work.eligible.length > 0) {
+      state.next_owner = 'producer';
+      state.next_action = `Producer: send a fresh review packet for declared item "${work.eligible[0]!.text}" (${work.eligible[0]!.id}) on ${itemId}; the owner then decides it.`;
+    }
+  }
+  if (
     item.type === 'Epic' &&
     !closed &&
     facts.review_bug_closed_since_packet &&

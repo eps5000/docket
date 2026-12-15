@@ -552,7 +552,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           ? !['release_checks', 'fixing_findings', 'building'].includes(
               evaluate(w.db, item.id, w.now, { config: deps.config }).substatus,
             )
-          : item.status !== 'progress'
+          : item.status !== 'progress' && item.status !== 'review'
       ) {
         throw new ToolError(
           'validation',
