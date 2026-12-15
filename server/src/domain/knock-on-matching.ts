@@ -53,7 +53,6 @@ export function targetsOverlap(a: RegisteredTarget, b: RegisteredTarget): boolea
   if (a.kind !== 'file' && b.kind !== 'file') return false;
   const broad = a.kind === 'file' ? a : b;
   const narrow = a.kind === 'file' ? b : a;
-  if (narrow.kind === 'file') return false; // Preserve legacy file-only policy.
   if (
     broad.project !== narrow.project &&
     !(isGlobalTarget(narrow.key) && ['agent_file', 'budget'].includes(narrow.kind))

@@ -85,7 +85,11 @@ describe('1. Can they safely run at the same time?', () => {
     expect(
       classify(
         [change('file:docket-deliver', 'change', { paths: ['tools/docket-deliver.mjs'] })],
-        [change('file:tools/docket-deliver.mjs', 'change', { paths: ['tools/docket-deliver.mjs'] })],
+        [
+          change('file:tools/docket-deliver.mjs', 'change', {
+            paths: ['tools/docket-deliver.mjs'],
+          }),
+        ],
       ),
     ).toMatchObject({
       outcome: 'parallel',

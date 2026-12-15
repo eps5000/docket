@@ -186,8 +186,12 @@ describe('DKT-309 review path evidence', () => {
 });
 
 describe('DKT-752 file path overlaps', () => {
-  const file = (key: string, paths: string[], project = 'DKT') =>
-    ({ key, kind: 'file' as const, paths, project });
+  const file = (key: string, paths: string[], project = 'DKT') => ({
+    key,
+    kind: 'file' as const,
+    paths,
+    project,
+  });
 
   it('matches different keys for the same literal file', () => {
     expect(
@@ -213,9 +217,7 @@ describe('DKT-752 file path overlaps', () => {
         exact,
       ),
     ).toBe(true);
-    expect(targetsOverlap(file('file:server/src/domain', ['server/src/domain']), exact)).toBe(
-      true,
-    );
+    expect(targetsOverlap(file('file:server/src/domain', ['server/src/domain']), exact)).toBe(true);
   });
 
   it('keeps disjoint paths and another project separate', () => {
