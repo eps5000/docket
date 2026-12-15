@@ -4,6 +4,7 @@ import type { SharedPartKind } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { targetPaths } from './knock-on-matching.js';
 import type { ItemRow } from './model.js';
+import { openByUrgency, waitingFor } from './questions/state.js';
 
 export const HOST_INSTALLED_ROOTS = [
   'tools/docket-sync',
@@ -82,13 +83,12 @@ export function ownerStepsOf(db: Db, item: ItemRow): OwnerStep[] {
     .all(item.id, item.type) as { id: string; text: string }[];
   for (const row of review)
     steps.push({ kind: 'release_review', target: row.id, text: row.text, source: 'human_review' });
-  const questions = db.sqlite
-    .prepare(
-      `SELECT id, text FROM questions
-       WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL
-       ORDER BY created_at, id`,
-    )
-    .all(item.id) as { id: string; text: string }[];
+  // DKT-654: its own open questions, needed first, and those that wait for it as their ticket.
+  const r = { db, now: new Date().toISOString() };
+  const questions = [
+    ...openByUrgency(r, item.id).map(({ question }) => question),
+    ...waitingFor(r, item.id).filter((question) => question.item_id !== item.id),
+  ];
   for (const row of questions)
     steps.push({ kind: 'owner_decision', target: row.id, text: row.text, source: 'question' });
   if (item.type === 'Epic' && item.status === 'planning') {

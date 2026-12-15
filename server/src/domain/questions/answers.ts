@@ -246,7 +246,7 @@ export function save(
   // Decision 58: "Approve with these gaps" on Docket's question approves them.
   onGapsAnswer(w, deps, item.id, parseQuestionForm(q.form), choice);
   if (item.type === 'Epic' && deps.config.engineWrites.includes('build'))
-    openPendingScopeQuestion(w, item.id);
+    openPendingScopeQuestion(w, item.id, deps.config);
   return {
     kind: 'first',
     question: w.require('questions', q.id) as StoredQuestion,
