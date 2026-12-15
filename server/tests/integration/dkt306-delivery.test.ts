@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { In, Services } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
+import { onItemClosed } from '../../src/domain/shared-changes.js';
 import { answersOnce } from '../../src/jobs/sweeper.js';
 import { askForm } from '../helpers.js';
 import { minutes, startDomain, type Domain } from '../us1-helpers.js';
@@ -271,6 +272,51 @@ describe('the run', () => {
     expect(runState(lead)).toBe('open');
     expect(reads(lead)).toEqual([second]);
     expect(reads(lead)).toEqual([]);
+  });
+
+  /** The agent answered once, asked again before reading, and the second question is withdrawn. */
+  const askedAgainThenWithdrawn = (withdraw: (second: string) => void) => {
+    const first = ask(lead, 'RCP-17', 'Where does the week go after a reload?');
+    save(first);
+    const second = ask(lead, 'RCP-17', 'Which day starts the week?');
+    expect(runState(lead)).toBe('needs_input');
+    withdraw(second);
+    return first;
+  };
+  const byItsAgent = (question_id: string) =>
+    d.write(lead, (w, s) =>
+      s.messages.withdraw(w, {
+        question_id,
+        reason: 'Found it in the code.',
+        run_id: lead.run_id!,
+      }),
+    );
+
+  it('goes on when its last needed question is withdrawn, also with an answer unread', () => {
+    start();
+    const first = askedAgainThenWithdrawn(byItsAgent);
+    expect(runState(lead)).toBe('open');
+    expect(reads(lead)).toEqual([first]);
+    expect(runState(lead)).toBe('open');
+  });
+
+  it('goes on when Docket withdraws its last needed question as the item closes', () => {
+    start();
+    askedAgainThenWithdrawn(() =>
+      d.write(lead, (w) => {
+        w.db.sqlite.prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-17'").run();
+        onItemClosed(w, d.server.runtime.config, 'RCP-17', 'done');
+      }),
+    );
+    expect(runState(lead)).toBe('open');
+  });
+
+  it('waits until its agent reads, with the switch off, when the question is withdrawn', () => {
+    start('off');
+    const first = askedAgainThenWithdrawn(byItsAgent);
+    expect(runState(lead)).toBe('needs_input');
+    expect(reads(lead)).toEqual([first]);
+    expect(runState(lead)).toBe('open');
   });
 
   it('waits for the owner again when the last answer is undone', () => {
