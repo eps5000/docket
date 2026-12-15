@@ -66,6 +66,7 @@ async function host(
       'x-docket-host-capability': String(capability),
       ...(lease ? { 'x-docket-dispatch-lease': String(lease) } : {}),
       ...(can ? { 'x-docket-runner-can': 'requested-workers' } : {}),
+      'x-docket-runner-boxes': 'yes',
     },
     ...(body ? { body: JSON.stringify({ idempotency_key: `key-${++keys}`, ...body }) } : {}),
   });
@@ -256,6 +257,7 @@ describe('DKT-531 offering requested workers', () => {
 
   it.each(['local', 'ssh', 'box'])('counts and claims it on a %s machine', async (kind) => {
     const { sql, parent, request } = await setup(kind);
+    await host('/agent/workers/heartbeat', { runner_id: 'runner', machines: [], workers: [] });
     const { id } = await request('RCP-2', 'reviewer');
     const { config } = h!.server.runtime;
     const now = h!.server.clock.now().toISOString();

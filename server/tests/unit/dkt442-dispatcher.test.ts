@@ -73,6 +73,31 @@ describe('DKT-442 pure dispatcher', () => {
     expect(result.starts.map((x) => x.item_id)).toEqual([]);
   });
 
+  it('a dispatch queued on a box that is off holds no limit and no files (DKT-563)', () => {
+    const [project, pc] = [state().projects[0]!, state().machines[0]!];
+    const provider = { provider: 'p', slots: null, used: 0, trial: false, off: true };
+    const health = { state: 'working', message: null, until: null } as const;
+    const box = { id: 'wm_box', kind: 'box', project: 'DKT', provider: { ...provider, ...health } };
+    const parts = ['a.ts'];
+    const result = planDispatch(
+      state({
+        host_limit: 1,
+        projects: [project, { ...project, key: 'GF' }],
+        machines: [
+          { ...pc, ...box },
+          { ...pc, project: 'GF' },
+        ] as DispatchState['machines'],
+        active: [{ ...ticket('DKT-2', { parts }), item_id: 'DKT-2', state: 'queued' }].map(
+          (row) => ({ ...row, machine_id: 'wm_box', dispatch_id: 'dp_1' }),
+        ) as DispatchState['active'],
+        tickets: [ticket('DKT-3', { parts }), ticket('GF-1', { project: 'GF', epic: null })],
+      }),
+    );
+    expect(result.starts.map((x) => x.item_id)).toEqual(['GF-1']);
+    const waits = result.waits.find((x) => x.item_id === 'DKT-3')!;
+    expect(waits.reason).toBe('Cloud boxes are not switched on yet');
+  });
+
   it('lets an implementer start beside a requested reviewer on its own declared files', () => {
     const requestedReviewer = {
       item_id: 'DKT-2',

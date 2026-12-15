@@ -55,7 +55,8 @@ function runner(page: Page) {
     const response = await page.request.post(path, {
       maxRetries,
       data: { idempotency_key: randomUUID(), ...data },
-      headers: { 'x-docket-host-capability': HOST_KEY, ...header },
+      // DKT-563: this runner runs the Namespace box, so Docket places tickets on it.
+      headers: { 'x-docket-host-capability': HOST_KEY, 'x-docket-runner-boxes': 'yes', ...header },
     });
     expect(response.status(), `${path}: ${await response.text()}`).toBe(200);
     return response.json();

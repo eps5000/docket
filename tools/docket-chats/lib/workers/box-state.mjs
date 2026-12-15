@@ -302,7 +302,8 @@ function settlement(r, now) {
       };
       return { kind: 'requeue_dispatch', body };
     }
-    const outcome = r.finished ? 'ended' : 'failed';
+    const stoppedBy = ['owner', 'ticket'].includes(r.by);
+    const outcome = r.finished ? 'ended' : stoppedBy ? 'interrupted' : 'failed';
     const releaseFailure =
       r.releaseRefusals >= 3 &&
       (r.run === 'parked' || r.run === 'parking' || (r.run === 'held' && !r.runBound));
