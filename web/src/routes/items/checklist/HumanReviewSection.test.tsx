@@ -47,14 +47,20 @@ describe('old review follow-ups', () => {
     );
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Choose a new home' }));
-    await user.type(screen.getByLabelText(/Why move this/), 'The old ticket is no longer the right home.');
+    await user.type(
+      screen.getByLabelText(/Why move this/),
+      'The old ticket is no longer the right home.',
+    );
     await user.click(screen.getByRole('button', { name: 'Confirm move' }));
     await waitFor(() =>
       expect(followUp).toHaveBeenCalledWith({
         params: { hrId: 'hr_old' },
         body: {
           replace_existing: true,
-          move: { reason: 'The old ticket is no longer the right home.', destination: { create_ticket: true } },
+          move: {
+            reason: 'The old ticket is no longer the right home.',
+            destination: { create_ticket: true },
+          },
         },
       }),
     );

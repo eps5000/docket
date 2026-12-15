@@ -247,9 +247,9 @@ function HumanReviewRow({
             · {source.reason}
           </div>
         ))}
-        {hr.state === 'deferred' && (hr.moved_to || !hr.follow_up_item_id) && (
+        {hr.state === 'deferred' && (
           <>
-            {!hr.moved_to && (
+            {!hr.moved_to && !hr.follow_up_item_id && (
               <div className="src">Needs a home · deferred earlier without later work</div>
             )}
             {hr.move_proposal && !hr.moved_to && (
@@ -275,7 +275,7 @@ function HumanReviewRow({
                   setMoving(true);
                 }}
               >
-                {hr.moved_to ? 'Choose a new home' : 'Move to later work'}
+                {hr.moved_to || hr.follow_up_item_id ? 'Choose a new home' : 'Move to later work'}
               </Button>
             ) : (
               <>
@@ -297,7 +297,9 @@ function HumanReviewRow({
                           apiClient['deferred.followUp']({
                             params: { hrId: hr.id },
                             body: {
-                              ...(hr.moved_to ? { replace_existing: true } : {}),
+                              ...(hr.moved_to || hr.follow_up_item_id
+                                ? { replace_existing: true }
+                                : {}),
                               move: {
                                 reason: moveDraft.moveReason.trim(),
                                 destination:
@@ -312,7 +314,9 @@ function HumanReviewRow({
                               },
                             },
                           }),
-                        hr.moved_to ? 'Review work rehomed.' : 'Moved to named later work.',
+                        hr.moved_to || hr.follow_up_item_id
+                          ? 'Review work rehomed.'
+                          : 'Moved to named later work.',
                       )
                     }
                   >

@@ -409,7 +409,10 @@ describe('DKT-549 a move needs named later work', () => {
     expect(() =>
       d.write(OWNER_ACTOR, (w, s) => s.archive.archive(w, { id: next.id })),
     ).not.toThrow();
-    expect(d.row<{ archived_at: string | null }>('SELECT archived_at FROM items WHERE id=?', next.id)?.archived_at).not.toBeNull();
+    expect(
+      d.row<{ archived_at: string | null }>('SELECT archived_at FROM items WHERE id=?', next.id)
+        ?.archived_at,
+    ).not.toBeNull();
   });
 
   it('lets a completed legacy follow-up close and lets the owner rehome an open one', () => {

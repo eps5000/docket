@@ -1084,6 +1084,19 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
                   follow_up_item_id: destination.itemId,
                 }),
               );
+              j.add(
+                w.insert('review_item_transfers', {
+                  id: newId('rtr', ms(w.now)),
+                  source_hr_item_id: old.id,
+                  source_item_id: oldHomeId,
+                  source_decision_id: null,
+                  destination_item_id: destination.itemId,
+                  destination_hr_item_id: destination.hrId,
+                  reason: input.move.reason.trim(),
+                  moved_by: 'owner',
+                  moved_at: w.now,
+                }),
+              );
               j.event({
                 type: 'human_review.updated',
                 summary: `You superseded the unverified copy ${old.id} on ${oldHomeId}; its work is now at ${destination.itemId}`,
