@@ -68,7 +68,14 @@ function editKinds(summary) {
   return kinds.every(Boolean) ? kinds : [];
 }
 
+/**
+ * DKT-570: the decision an owner's answer wrote. Its answer has its own relay,
+ * and a new lead sees the decision only once that answer is given.
+ */
+const ANSWER_DECISION = /^Owner kept an answer as a decision: /;
+
 function kindsFor(type, summary) {
+  if (type === 'decision.published' && ANSWER_DECISION.test(summary)) return [];
   if (BY_TYPE[type]) return [BY_TYPE[type]];
   switch (type) {
     case 'item.updated':

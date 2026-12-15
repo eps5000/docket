@@ -4867,7 +4867,8 @@
                 "project",
                 "epic",
                 "label",
-                "item"
+                "item",
+                "all"
               ]
             },
             "id": {
@@ -5060,7 +5061,8 @@
                 "project",
                 "epic",
                 "label",
-                "item"
+                "item",
+                "all"
               ]
             },
             "id": {

@@ -5,7 +5,7 @@
  * `authority=owner`. Shared contract file (tasks.md, Slice rules).
  */
 import { z } from 'zod';
-import { DECISION_SCOPE_KINDS } from '../enums.js';
+import { DECISION_PLACES } from '../enums.js';
 import { cursor, itemId, objectId, projectKey, text } from '../mcp/common.js';
 import { LIMITS } from '../mcp/limits.js';
 import { decisionScopeInputSchema } from '../mcp/review.js';
@@ -26,7 +26,8 @@ import { json, route } from './route.js';
 
 export const decisionsQuery = input({
   project: projectKey,
-  scope_kind: z.enum(DECISION_SCOPE_KINDS).optional(),
+  /** DKT-570: `all` lists the decisions for every project, from any project. */
+  scope_kind: z.enum(DECISION_PLACES).optional(),
   /** Required with `scope_kind` other than `project`. */
   scope_id: objectId.optional(),
   include_inactive: queryBool.default(false),
@@ -35,7 +36,12 @@ export const decisionsQuery = input({
   if (v.scope_id !== undefined && v.scope_kind === undefined) {
     ctx.addIssue({ code: 'custom', path: ['scope_kind'], message: 'Required with scope_id.' });
   }
-  if (v.scope_kind !== undefined && v.scope_kind !== 'project' && v.scope_id === undefined) {
+  if (
+    v.scope_kind !== undefined &&
+    v.scope_kind !== 'project' &&
+    v.scope_kind !== 'all' &&
+    v.scope_id === undefined
+  ) {
     ctx.addIssue({
       code: 'custom',
       path: ['scope_id'],

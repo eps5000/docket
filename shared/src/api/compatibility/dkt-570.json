@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-570 adds the place 'all' (every project) to decision scope kinds and list filters, makes the scope id optional for it, and fills the optional question and all_projects fields DKT-646 declared on owner decision reads. Existing requests keep their shapes and meaning; a scope of 'all' appears only on decisions written from owner answers that reach every project or recorded by the owner for every project.",
+  "sources": ["api/decisions.ts", "enums.ts", "mcp/review.ts", "mcp/types.ts"]
+}
