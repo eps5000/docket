@@ -132,6 +132,13 @@ export function applyUndo(ctx: WriteContext, mutationId: string): { undone: stri
       (e.type === 'lease.ended' && data.end_reason === 'done')
     );
   };
+  // DKT-686: a move can end a child run and its worker's dispatch. Undo never brings those back,
+  // so their inverse changes nothing and Activity must not say that they were undone.
+  const staysEnded = (e: StoredEvent) =>
+    ['run.ended', 'worker.updated'].includes(e.type) &&
+    (JSON.parse(e.inverse ?? '[]') as InverseOp[]).every(
+      (op) => op.op === 'update' && Object.keys(op.set).length === 0,
+    );
   if (events.some((e) => e.inverse === null && !auditOnly(e))) {
     throw new ToolError('validation', "This change can't be undone.");
   }
@@ -201,7 +208,7 @@ export function applyUndo(ctx: WriteContext, mutationId: string): { undone: stri
     }
   }
   for (const event of events) {
-    if (auditOnly(event)) continue;
+    if (auditOnly(event) || staysEnded(event)) continue;
     ctx.event({
       type: event.type,
       summary: `Undid: ${event.summary}`,

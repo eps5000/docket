@@ -80,6 +80,8 @@ export interface DispatchState {
     dispatch_id?: string;
     box_failures?: number;
     failed_machine_id?: string | null;
+    /** DKT-686: where the worker was lost that this requested one replaces. */
+    lost_on?: { machine_id: string; unreachable: boolean } | null;
   }[];
   machines: {
     id: string;
@@ -177,7 +179,10 @@ export function planDispatch(state: DispatchState): DispatchPlan {
   /** Each provider whose trial is taken in this plan, with the dispatch or ticket that took it. */
   const trials = new Map<string, object>();
   const mayTry = (row: DispatchState['active'][number], box: BoxProvider) =>
-    box.trial && !projects.get(row.project)?.held && !epics.get(row.epic ?? '')?.held;
+    box.trial &&
+    !projects.get(row.project)?.held &&
+    !projects.get(row.project)?.paused &&
+    !epics.get(row.epic ?? '')?.held;
   const queued: DispatchState['active'] = [];
   const occupy = (machineId: string | null, by: 1 | -1) => {
     const box = providerOf.get(machineId ?? '');
@@ -237,7 +242,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
   const choose = (
     p: DispatchState['projects'][number],
     allowed: string[] | undefined,
-    skip: string | null,
+    skip: string | null | (string | null)[],
     /** Wait for this resting provider instead: choose among its machines. */
     waitsFor: string | null = null,
   ) => {
@@ -249,7 +254,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       if (
         (m.project && m.project !== p.key) ||
         (allowed && !allowed.includes(m.id)) ||
-        m.id === skip ||
+        [skip].flat().includes(m.id) ||
         m.state === 'not_working'
       )
         continue;
@@ -327,11 +332,19 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       if (own && holding.delete(row)) take(own, -1);
       if (own?.provider && trials.get(own.provider.provider) === row)
         trials.delete(own.provider.provider);
+      const gone = row.lost_on?.unreachable ? row.lost_on.machine_id : null;
       // The second try prefers another machine; after that the normal order, the failed one included.
       const place = (waitsFor: string | null) =>
         (row.box_failures === 1 && row.failed_machine_id
-          ? choose(p, undefined, row.failed_machine_id, waitsFor).machine
-          : null) ?? choose(p, undefined, null, waitsFor).machine;
+          ? choose(p, undefined, [row.failed_machine_id, gone], waitsFor).machine
+          : null) ??
+        // DKT-686: a requested worker starts again where it was, unless that machine was gone.
+        (row.lost_on
+          ? row.lost_on.unreachable
+            ? choose(p, undefined, gone, waitsFor).machine
+            : choose(p, [row.lost_on.machine_id], null, waitsFor).machine
+          : null) ??
+        choose(p, undefined, null, waitsFor).machine;
       // It moves within its provider while that rests: the runner asks before the next pass.
       const machine =
         place(null) ?? (rests(own?.provider) ? place(own!.provider!.provider) : null) ?? own;
@@ -466,6 +479,8 @@ type DbActive = {
   requested_by?: string;
   box_failures?: number;
   failed_machine_id?: string | null;
+  lost_machine_id?: string | null;
+  lost_unreachable?: number | null;
 };
 type DbMachine = {
   id: string;
@@ -726,7 +741,13 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
   const lost = lostDispatches(db);
   const active = sql
     .prepare(
-      `SELECT d.id,d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id, d.requested_by, d.box_failures, d.failed_machine_id FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost') ORDER BY d.created_at, d.id`,
+      `SELECT d.id,d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id, d.requested_by, d.box_failures, d.failed_machine_id, lost.machine_id AS lost_machine_id, lost.process_state = 'unreachable' AS lost_unreachable
+       FROM dispatches d JOIN items i ON i.id = d.item_id
+       LEFT JOIN dispatches lost ON d.state = 'queued' AND d.requested_by = 'producer' AND d.restarts > 0
+         AND lost.id = (SELECT p.id FROM dispatches p WHERE p.project_key = d.project_key AND p.state = 'lost'
+           AND p.item_id = d.item_id AND p.role = d.role AND p.restarts = d.restarts - 1
+           ORDER BY p.ended_at DESC, p.id DESC LIMIT 1)
+       WHERE d.state NOT IN ('ended','lost') ORDER BY d.created_at, d.id`,
     )
     .all() as DbActive[];
   const openRuns = sql
@@ -834,6 +855,9 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       dispatch_id: r.id,
       box_failures: r.box_failures,
       failed_machine_id: r.failed_machine_id,
+      lost_on: r.lost_machine_id
+        ? { machine_id: r.lost_machine_id, unreachable: !!r.lost_unreachable }
+        : null,
       cap_wait:
         r.state === 'queued' && r.machine_id !== null
           ? !!cloudCapReason(db, now, r.machine_id, r.id, cloud)

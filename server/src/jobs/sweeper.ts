@@ -53,6 +53,7 @@ import { clearIdleConflicts, idleTickets } from '../domain/idle.js';
 import { ms } from '../domain/model.js';
 import type { RunRow } from '../domain/model.js';
 import { orphans, parkInfo } from '../domain/recovery-model.js';
+import { clearWaitingDeadlines } from '../domain/requested-workers.js';
 import {
   RADAR_DEBOUNCE_MS,
   RADAR_FIRST_MS,
@@ -152,6 +153,8 @@ export function restartSweep(runtime: Runtime): {
 } {
   const ended: string[] = [];
   const unparked: string[] = [];
+  // An older version gave a waiting request a deadline too; nobody could have kept it (DKT-686).
+  clearWaitingDeadlines(runtime.db);
   // Boot handles every overdue record before the service opens; the recurring
   // pass uses its per-phase limit to protect request latency.
   for (const id of dueIds(
