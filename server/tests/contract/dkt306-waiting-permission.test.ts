@@ -153,4 +153,17 @@ describe('with several questions off', () => {
     expect(runState()).toBe('open');
     expectOk(await act());
   });
+
+  it('every open question holds a run that resumes, also one stored as waiting for a ticket', async () => {
+    await start(false);
+    const asked = await plain('Should the share link expire?');
+    // Stored while several questions were on: it waits for a later ticket.
+    h.server.runtime.db.sqlite
+      .prepare('UPDATE questions SET waits_for = ? WHERE id = ?')
+      .run(LATER_TICKET, asked);
+    expectOk(await h.call('park_run', { run_id, reason: 'Waiting for the owner' }));
+    expectOk(await h.call('heartbeat', { run_id, note: 'Back' }));
+    expect(runState()).toBe('needs_input');
+    expectToolError(await act(), 'forbidden');
+  });
 });

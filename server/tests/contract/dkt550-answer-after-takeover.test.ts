@@ -262,7 +262,8 @@ describe('DKT-550 the answer after a takeover', () => {
     expect(await read(TICKET, oldRun, h.b)).toBeNull();
   });
 
-  it('reading an answer that gave a permission leaves the permission as it was', async () => {
+  /** The old worker asked for a permission once and the owner gave it; nobody has read it yet. */
+  async function permissionGiven() {
     const grant = {
       project: 'RCP',
       scope: { kind: 'item', id: TICKET },
@@ -305,7 +306,6 @@ describe('DKT-550 the answer after a takeover', () => {
       grant,
     });
     expect(approved.status, await approved.clone().text()).toBe(200);
-    // Its one use goes to the agent that asked, before it disappears.
     const action = {
       item_id: TICKET,
       operation: grant.operation,
@@ -313,19 +313,11 @@ describe('DKT-550 the answer after a takeover', () => {
       environment: grant.environment,
       role: grant.role,
     };
-    sql().prepare("UPDATE runs SET state = 'open' WHERE id = ?").run(oldRun);
-    // DKT-654: an unread answer holds every permission on its item, also with the run open.
-    expectToolError(
-      await h.call('reserve_grant_action', { ...action, run_id: oldRun, action_key: 'early' }, h.b),
-      'conflict',
-    );
-    // The old agent uses it as if it had read the answer, which is then left for its successor.
-    const readFlag = sql().prepare('UPDATE questions SET read_by_agent_at = ? WHERE id = ?');
-    readFlag.run(now().toISOString(), questionId);
-    expectOk(
-      await h.call('reserve_grant_action', { ...action, run_id: oldRun, action_key: 'once' }, h.b),
-    );
-    readFlag.run(null, questionId);
+    return { oldRun, action };
+  }
+
+  /** The old worker goes silent and a new one leads the ticket after a takeover. */
+  async function takenOver(oldRun: string) {
     await goSilent(h, TICKET, oldRun);
     expectOk(
       await h.call('release_lead', {
@@ -336,18 +328,26 @@ describe('DKT-550 the answer after a takeover', () => {
       }),
     );
     h.server.clock.advance(61 * MIN);
-    const lead = await claim(TICKET, 'new-worker', next);
-    const permissions = () => ({
-      grants: sql().prepare('SELECT * FROM owner_grants ORDER BY id').all(),
-      uses: sql().prepare('SELECT * FROM owner_grant_uses ORDER BY id').all(),
-    });
+    return claim(TICKET, 'new-worker', next);
+  }
+
+  const permissions = () => ({
+    grants: sql().prepare('SELECT * FROM owner_grants ORDER BY id').all(),
+    uses: sql().prepare('SELECT * FROM owner_grant_uses ORDER BY id').all(),
+  });
+
+  it('a permission its asker read and spent stays spent after a takeover', async () => {
+    const { oldRun, action } = await permissionGiven();
+    expect(await read(TICKET, oldRun, h.b)).toContain(`Chose: ${APPROVE}`);
+    expectOk(
+      await h.call('reserve_grant_action', { ...action, run_id: oldRun, action_key: 'once' }, h.b),
+    );
+    const lead = await takenOver(oldRun);
     const before = permissions();
     expect(before.grants).toHaveLength(1);
     expect(before.uses).toEqual([expect.objectContaining({ run_id: oldRun })]);
 
-    expect(await read(TICKET, lead, next)).toContain(`Chose: ${APPROVE}`);
-
-    expect(permissions()).toEqual(before);
+    expect(await read(TICKET, lead, next)).toBeNull();
     const again = await h.call(
       'reserve_grant_action',
       { ...action, run_id: lead, action_key: 'again' },
@@ -355,5 +355,32 @@ describe('DKT-550 the answer after a takeover', () => {
     );
     expect(again.isError).toBe(true);
     expect(permissions()).toEqual(before);
+  });
+
+  it('reading an answer that gave a permission leaves the permission as it was', async () => {
+    const { oldRun, action } = await permissionGiven();
+    // DKT-654: the unread answer holds the permission even with the run open, as a
+    // resume from a park used to leave it.
+    sql().prepare("UPDATE runs SET state = 'open' WHERE id = ?").run(oldRun);
+    expectToolError(
+      await h.call('reserve_grant_action', { ...action, run_id: oldRun, action_key: 'early' }, h.b),
+      'conflict',
+    );
+    const lead = await takenOver(oldRun);
+    const before = permissions();
+    expect(before.grants).toHaveLength(1);
+    expect(before.uses).toEqual([]);
+    expectToolError(
+      await h.call('reserve_grant_action', { ...action, run_id: lead, action_key: 'unread' }, next),
+      'conflict',
+    );
+
+    expect(await read(TICKET, lead, next)).toContain(`Chose: ${APPROVE}`);
+
+    expect(permissions()).toEqual(before);
+    expectOk(
+      await h.call('reserve_grant_action', { ...action, run_id: lead, action_key: 'once' }, next),
+    );
+    expect(permissions().uses).toEqual([expect.objectContaining({ run_id: lead })]);
   });
 });
