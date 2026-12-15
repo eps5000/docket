@@ -92,7 +92,13 @@ afterEach(() => {
 
 const ask = (text: string, more: Partial<In<'ask_owner'>> = {}) =>
   d.write(lead, (w, s) =>
-    s.messages.askOwner(w, { id: 'RCP-17', ...askForm(text), run_id: lead.run_id!, ...more }),
+    s.messages.askOwner(w, {
+      id: 'RCP-17',
+      ...askForm(text),
+      reach: 'ticket',
+      run_id: lead.run_id!,
+      ...more,
+    }),
   );
 const asked = (text: string) => (ask(text) as { question_id: string }).question_id;
 const owner = <T>(fn: (w: WriteContext, s: Services) => T) =>
@@ -660,6 +666,7 @@ describe('with several questions on', () => {
       s.messages.askOwner(w, {
         id: 'RCP-1',
         ...askForm('Are these the outcomes?'),
+        reach: 'epic',
         options: [
           { label: 'Confirm outcomes', description: 'a', consequences: 'b', recommended: true },
           { label: 'Request changes', description: 'a', consequences: 'b' },
@@ -672,7 +679,7 @@ describe('with several questions on', () => {
     // An ordinary question can be open beside it.
     expect(
       d.write(producer, (w, s) =>
-        s.messages.askOwner(w, { id: 'RCP-1', ...askForm('Which colour?') }),
+        s.messages.askOwner(w, { id: 'RCP-1', ...askForm('Which colour?'), reach: 'epic' }),
       ),
     ).toHaveProperty('question_id');
   });

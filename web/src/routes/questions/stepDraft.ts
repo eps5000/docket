@@ -57,7 +57,8 @@ export function initialDraft(q: QuestionEntryItem): StepDraft {
 export const draftAfterChange = (q: QuestionEntryItem, draft: StepDraft): StepDraft => ({
   ...initialDraft(q),
   ...(q.form ? { picked: null } : {}),
-  note: draft.note,
+  // Own words are out of sight while nothing is picked; the note isn't.
+  note: draft.note || draft.other,
   other: draft.other,
 });
 
