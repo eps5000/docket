@@ -38,6 +38,8 @@ export const PROBLEM_HEADLINE_TITLES = {
   check_in_overdue: 'An agent missed its promised check-in.',
   missed_pickup: 'Nobody picked up the next assignment.',
   discussion_quiet: 'A discussion with you has been quiet for a day.',
+  start_stopped: 'Docket stopped starting a ticket by itself.',
+  requested_worker_lost: 'A worker your producer asked for was lost for good.',
 } as const satisfies Record<Problem['kind'], string>;
 
 export const PROBLEM_HANDLER_WORDS = {
