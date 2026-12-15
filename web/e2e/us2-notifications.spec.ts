@@ -170,22 +170,23 @@ test.describe('notifications', () => {
       await clickNotification(page, 0);
       await expect(page).toHaveURL(/\/items\/RCP-16$/);
 
-      // The banner shows the newest. Answered there, the first is still for you; after that, none is.
-      const banner = page.locator('[data-banner="question"]');
-      await expect(banner).toContainText('And for drinks?');
-      await banner.getByRole('button', { name: /^Answer/ }).click();
-      // Both are open, so the questions window opens on this one and goes on to the first (DKT-651).
+      // Both are needed now, so the banner is the epic's one entry (DKT-659). Its window opens
+      // on the first and goes on to the second (DKT-651). Answered there, the second is still
+      // for you; after that, none is.
+      const banner = page.locator('[data-banner="question-entry"]');
+      await expect(banner).toContainText('2 questions for you');
+      await banner.getByRole('button', { name: 'Answer the questions on RCP-1' }).click();
       const dialog = page.getByRole('dialog');
-      await expect(dialog.getByRole('heading', { name: 'And for drinks?' })).toBeFocused();
-      await dialog.getByRole('button', { name: 'Save and next' }).click();
       await expect(
         dialog.getByRole('heading', { name: 'Should the card round to whole grams?' }),
       ).toBeFocused();
+      await dialog.getByRole('button', { name: 'Save and next' }).click();
+      await expect(dialog.getByRole('heading', { name: 'And for drinks?' })).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
-      await expect(page.locator('.callout.answered')).toBeVisible();
+      await expect(banner).toContainText('1 question left, 1 answered');
       expect(await needsYouTitle(page)).not.toBe(before);
-      await ownerAnswer('RCP-16', asked.structured.question_id as string, 'In the URL');
+      await ownerAnswer('RCP-16', second.structured.question_id as string, 'In the URL');
       await expect(page).toHaveTitle(before);
     } finally {
       await agent.close();

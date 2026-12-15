@@ -30,6 +30,7 @@ import { paths } from '../../lib/paths';
 import { useWorkspaces } from '../agents/WorkspacesCard';
 import { DeferredCard } from '../needs-you/DeferredCard';
 import { ForYouNow } from '../needs-you/ForYouNow';
+import { QuestionsApart } from '../needs-you/QuestionEntry';
 import { NotificationsCallout } from '../needs-you/NotificationsCallout';
 import { OnboardingReviews } from '../needs-you/OnboardingReviews';
 import { PlanningQueueCard } from '../needs-you/PlanningQueueCard';
@@ -272,6 +273,10 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
     a.target.match(/^\/projects\/([^/]+)/)?.[1] ??
     null;
   const otherCount = scope === 'all' ? 0 : actions.filter((a) => projectOf(a) !== scope).length;
+  // DKT-659: an entry of several questions counts each one, as the sidebar does.
+  const counted = (items: readonly OwnerAction[]) =>
+    items.reduce((sum, action) => sum + (action.count ?? 1), 0);
+  const total = ownerNeedsYouCount(data);
   const actionList = (items: readonly OwnerAction[]) =>
     items.length > 0 && (
       <ul>
@@ -294,7 +299,7 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
   return (
     <section id="needs-you" className="needs-you" tabIndex={-1} aria-labelledby="needs-you-title">
       <h2 id="needs-you-title" className="ov-h2" tabIndex={-1}>
-        Needs you{actions.length ? ` · ${actions.length}` : ''}
+        Needs you{total ? ` · ${total}` : ''}
       </h2>
       {otherCount > 0 && (
         <p className="src">
@@ -322,14 +327,14 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
                 className="card pad stack ny-epic-group"
                 data-needs-epic-group=""
                 data-epic-key={epicKey(group.epic)}
-                data-count={group.actions.length}
-                aria-label={`${epicLabel(group.epic)} · ${group.actions.length} asks`}
+                data-count={counted(group.actions)}
+                aria-label={`${epicLabel(group.epic)} · ${counted(group.actions)} asks`}
               >
                 <h3>
                   <Link to={epicHref(group.epic)}>{epicLabel(group.epic)}</Link> ·{' '}
-                  {group.actions.length}
+                  {counted(group.actions)}
                 </h3>
-                {rows.length > 0 && <ForYouNow rows={rows} />}
+                {rows.length > 0 && <ForYouNow rows={rows} entries={data.question_groups} />}
                 {actionList(group.actions)}
               </section>
             );
@@ -349,8 +354,10 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
                 action.sources.includes(row.kind === 'packet' ? row.packet_id : row.question_id),
               ),
           )}
+          entries={data.question_groups}
         />
       )}
+      <QuestionsApart groups={data.question_groups ?? []} />
       <OnboardingReviews
         sessions={(data.onboarding_reviews ?? []).filter((r) => sources.has(r.id))}
       />

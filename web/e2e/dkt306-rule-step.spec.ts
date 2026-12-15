@@ -206,8 +206,10 @@ test('a question from before reaches were recorded says so', async ({ ownerPage:
     await route.fulfill({ response, json: body });
   });
   await page.goto('/');
+  // Each question has its own row (DKT-659): open the first one's.
   await page
     .locator('[data-row="question"][data-item="RCP-1"]')
+    .filter({ hasText: EPIC })
     .getByRole('button', { name: /^Answer/ })
     .click();
   const dialog = page.getByRole('dialog', { name: /^Questions on RCP-1 / });
@@ -233,6 +235,7 @@ test('the rule step with the keyboard alone: a choice, then Only this epic, then
   await page.goto('/');
   const opener = page
     .locator('[data-row="question"][data-item="RCP-1"]')
+    .filter({ hasText: EPIC })
     .getByRole('button', { name: /^Answer/ });
   await opener.focus();
   await page.keyboard.press('Enter');

@@ -677,3 +677,137 @@ describe('the question changes while its dialog is open', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 });
+
+/** DKT-659: the epic's questions are one entry, and every place opens the same window. */
+describe('one entry for the questions of the epic', () => {
+  const entryHeadline = (label: string): EpicHeadline => ({
+    state: 'many',
+    verdict: 'needs_you',
+    verdict_word: 'Needs you',
+    text: '5 things need you.',
+    detail: '',
+    action: { label: 'Open task', href: '/items/LAB-71', primary: true },
+    owner_rows: [
+      {
+        target: 'LAB-71',
+        text: 'Check the pier export: 2 things to check',
+        action: { label: 'Open review', href: '/review/LAB-71' },
+        tickets: 1,
+      },
+      {
+        target: 'LAB-72',
+        text: 'Accept the open point.',
+        action: { label: 'Review', href: '/items/LAB-72?tab=details' },
+        tickets: 1,
+      },
+      {
+        target: 'LAB-73',
+        text: 'Approve the go-ahead.',
+        action: { label: 'View ticket', href: '/items/LAB-73' },
+        tickets: 1,
+      },
+      {
+        target: 'LAB-61',
+        text: '3 questions left, 1 answered',
+        action: { label: label, href: '/items/LAB-61' },
+        tickets: 1,
+      },
+    ],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  const withEntry = (headline: EpicHeadline) => {
+    const data = detail(records[0], headline);
+    data.questions = {
+      group: {
+        item_id: 'LAB-61',
+        title: 'Harbor export',
+        project: 'LAB',
+        needed: [
+          {
+            id: 'q-61',
+            item_id: 'LAB-61',
+            text: 'Which harbor file goes first?',
+            asked_by: 'codex',
+            asked_at: '2026-12-01T10:00:00.000Z',
+            kind: 'plain',
+            reach: 'epic',
+            needed_reason: null,
+          },
+        ],
+        waiting: [],
+        discussion: [],
+        unsent: 1,
+      },
+      answers: [],
+    };
+    return data;
+  };
+  const mount = (data: ItemDetailResponse) =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <EpicHeader id="LAB-61" data={data} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+  it('its row opens the questions window on the first question needed now, even when it is not among the first three', async () => {
+    const set = { can: { several: true }, questions: [{ id: 'q-61' }, { id: 'q-62' }] };
+    mocks.set.mockResolvedValue({ set });
+    mount(withEntry(entryHeadline('Continue')));
+    await userEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, 'q-61'));
+    expect(mocks.set).toHaveBeenCalledWith(
+      { params: { id: 'LAB-61' }, query: { open: 'q-61' } },
+      expect.anything(),
+    );
+  });
+
+  it('*Answer* for a ticket question opens the same window', async () => {
+    const set = { can: { several: true }, questions: [{ id: 'q-71' }, { id: 'q-72' }] };
+    mocks.set.mockResolvedValue({ set });
+    const headline: EpicHeadline = {
+      ...entryHeadline('Answer'),
+      state: 'tq',
+      text: '2 tickets need your answer.',
+      action: { label: 'Answer', href: '/items/LAB-72', primary: true },
+      owner_rows: [],
+    };
+    mount(withEntry(headline));
+    await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
+    await waitFor(() => expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, 'q-61'));
+  });
+
+  it('*Answer* opens the window on the first question needed now, not on the epic’s newest one that can wait', async () => {
+    const set = { can: { several: true }, questions: [{ id: 'q-61' }, { id: 'q-63' }] };
+    mocks.set.mockResolvedValue({ set });
+    const data = withEntry({
+      ...entryHeadline('Answer'),
+      state: 'tq',
+      text: 'It needs your answer.',
+      action: { label: 'Answer', href: '/items/LAB-61', primary: true },
+      owner_rows: [],
+    });
+    data.questions!.group!.unsent = 0;
+    data.item.open_question = {
+      id: 'q-63',
+      text: 'Which paper sizes must the export fit?',
+      asked_at: '2026-12-01T10:05:00.000Z',
+      answer: null,
+    } as ItemDetailResponse['item']['open_question'];
+    mount(data);
+    await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
+    await waitFor(() => expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, 'q-61'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('with several questions off, the rows stay links', async () => {
+    mount(detail(records[0], entryHeadline('Continue')));
+    await userEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Continue' }).getAttribute('href')).toBe(
+      '/items/LAB-61',
+    );
+  });
+});

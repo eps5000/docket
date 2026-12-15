@@ -28,7 +28,7 @@ import { openPartialExit, storedExit } from './exit-reports.js';
 import { epicRollups, groupOf, rollupFor, stalledEpics } from './epic-rollup.js';
 import { epicEdges } from './epic-edges.js';
 import type { AnswerPick } from './epic-headline-facts.js';
-import { epicHeadlines, epicWaitReasons, listHeadline } from './epic-headline-read.js';
+import { entryRollup, epicHeadlines, epicWaitReasons, listHeadline } from './epic-headline-read.js';
 import { epicHeadlineRows } from './epic-headline-rows.js';
 import { latestAnswer } from './latest-answer.js';
 import { planningDocumentLinks } from './planning-document-links.js';
@@ -93,6 +93,7 @@ import {
   type WorkflowState,
   finishedPartlyText,
   type WorkResponse,
+  type QuestionGroup,
 } from '@docket/shared';
 import { migrationStatus, type Db } from '../db/client.js';
 import { APP_VERSION, readWebBundleId } from '../version.js';
@@ -198,6 +199,8 @@ import { hostGitFactsFor, hostGitState } from './host-git.js';
 import { checkInRoute, checkInScan, checkInText, type OverdueCheckIn } from './check-ins.js';
 import { quietLeadsOf } from './quiet-lead.js';
 import { producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
+import { questionEntries, questionEntryOf } from './questions/entries.js';
+import { severalOn } from './questions/switch.js';
 import { typeFields } from './ticket-types.js';
 import type { LiveQuestionSession } from './contracts.js';
 
@@ -599,22 +602,26 @@ interface OpenQuestion {
   created_at: string;
 }
 
-/** Unanswered questions (at most one per item). */
+/** Unanswered questions, one per item: the last one asked, as before several questions. */
 function openQuestions(db: Db, itemIds: string[]): Map<string, OpenQuestion> {
   const out = new Map<string, OpenQuestion>();
-  if (itemIds.length === 0) return out;
-  for (const q of db.sqlite
+  for (const q of openQuestionRows(db, itemIds)) out.set(q.item_id, q);
+  return out;
+}
+
+/** Every unanswered question of these items, in the order asked. */
+function openQuestionRows(db: Db, itemIds: string[]): OpenQuestion[] {
+  if (itemIds.length === 0) return [];
+  return db.sqlite
     .prepare(
       `SELECT q.id, q.item_id, q.run_id,
               CASE WHEN q.run_id IS NOT NULL AND (r.id IS NULL OR r.state NOT IN ('open', 'needs_input', 'parked')) THEN 1 ELSE 0 END AS older,
               q.text, q.asked_by, q.form, q.created_at FROM questions q
        LEFT JOIN runs r ON r.id = q.run_id
-       WHERE q.answered_at IS NULL AND q.withdrawn_at IS NULL AND q.item_id IN ${placeholders(itemIds.length)}`,
+       WHERE q.answered_at IS NULL AND q.withdrawn_at IS NULL AND q.item_id IN ${placeholders(itemIds.length)}
+       ORDER BY q.created_at, q.id`,
     )
-    .all(...itemIds) as OpenQuestion[]) {
-    out.set(q.item_id, q);
-  }
-  return out;
+    .all(...itemIds) as OpenQuestion[];
 }
 
 // ---- Runs ----
@@ -2113,14 +2120,37 @@ export function createViewsService(
     }
   }
 
-  function attention(s: Pick<Scoped, 'db' | 'items'>) {
+  /**
+   * Open packets and questions of these items. With `groups` (DKT-659: several
+   * questions on) only questions needed now ask the owner, each its own row, and
+   * a review the owner is discussing doesn't; without, one question per item, as before.
+   */
+  function attention(s: Pick<Scoped, 'db' | 'items'>, groups?: readonly QuestionGroup[] | null) {
     const ids = [...s.items.keys()];
     const openIds = ids.filter((id) => {
       const item = s.items.get(id)!;
       return item.status !== 'done' && item.status !== 'canceled' && item.archived_at === null;
     });
-    return { packets: openPackets(s.db, ids), questions: openQuestions(s.db, openIds) };
+    const packets = openPackets(s.db, ids);
+    if (!groups) {
+      const questions = openQuestions(s.db, openIds);
+      return { packets, questions, asked: [...questions.values()] };
+    }
+    const needed = new Set(groups.flatMap((g) => g.needed.map((q) => q.id)));
+    for (const g of groups)
+      for (const x of g.discussion) if (x.kind === 'packet') packets.delete(x.item_id);
+    const asked = openQuestionRows(s.db, openIds).filter((q) => needed.has(q.id));
+    const questions = new Map<string, OpenQuestion>();
+    for (const q of asked) questions.set(q.item_id, q);
+    return { packets, questions, asked };
   }
+
+  /** DKT-659: the entries when several questions are on; null keeps what is shown today. */
+  const questionGroups = (r: ReadContext): QuestionGroup[] | null =>
+    severalOn(r.db) ? questionEntries(r, deps, null) : null;
+  /** Each needed question's entry, for the router: all of them are one owner action. */
+  const groupByQuestion = (groups: readonly QuestionGroup[] | null) =>
+    groups ? new Map(groups.flatMap((g) => g.needed.map((q) => [q.id, g] as const))) : undefined;
 
   function forYouRows(
     r: ReadContext,
@@ -2135,7 +2165,7 @@ export function createViewsService(
     );
     const documentLinks = planningDocumentLinks(
       r.db,
-      [...att.questions.values()].map((q) => ({ itemId: q.item_id, questionId: q.id })),
+      att.asked.map((q) => ({ itemId: q.item_id, questionId: q.id })),
     );
     const packets: ForYouRow[] = [...att.packets.values()]
       .filter(
@@ -2159,7 +2189,7 @@ export function createViewsService(
         judgments: p.judgments,
         packet_version: p.packet_version,
       }));
-    const questions: ForYouRow[] = [...att.questions.values()]
+    const questions: ForYouRow[] = [...att.asked]
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .map((q) => {
         const item = s.items.get(q.item_id)!;
@@ -2527,15 +2557,16 @@ export function createViewsService(
               .all(scope, scope) as ItemRow[];
             return { items: new Map(rows.map((row) => [row.id, row])), rows };
           })();
+    const groups = questionGroups(r);
     const outsideForYou = outside.rows.length
       ? forYouRows(
           r,
           { db: r.db, items: outside.items },
-          attention({ db: r.db, items: outside.items }),
+          attention({ db: r.db, items: outside.items }, groups),
         )
       : [];
     const outsideIds = outside.rows.map((row) => row.id);
-    const att = attention(s);
+    const att = attention(s, groups);
     const planning = [...s.items.values()]
       .filter((i) => i.status === 'planning' && i.archived_at === null)
       .sort(byPriorityThenId);
@@ -2560,6 +2591,16 @@ export function createViewsService(
     const proposalCounts = pendingProposalCounts(r.db, scope);
     const view: NeedsYouResponse = {
       for_you_now: forYou,
+      ...(groups
+        ? {
+            question_groups: groups.filter(
+              (g) =>
+                scope === 'all' ||
+                g.project === scope ||
+                g.needed.some((q) => outside.items.has(q.item_id)),
+            ),
+          }
+        : {}),
       problems,
       agent_problems: all.filter(
         (p) => !p.acknowledged && handledByAgents(p) && p.kind !== 'github_sync',
@@ -2627,6 +2668,7 @@ export function createViewsService(
       planningStates,
       deps.config.liveWindowMs,
       deps.config,
+      groupByQuestion(groups),
     );
     const visibleHandled =
       scope === 'all'
@@ -2733,8 +2775,9 @@ export function createViewsService(
       )
       .all(JSON.stringify(ids)) as ItemRow[];
     const focused = { db: r.db, items: new Map(rows.map((row) => [row.id, row])) };
+    const groups = questionGroups(r);
     const view: NeedsYouResponse = {
-      for_you_now: forYouRows(r, focused, attention(focused)),
+      for_you_now: forYouRows(r, focused, attention(focused, groups)),
       problems: [],
       deferred: [],
       planning_queue: [],
@@ -2770,6 +2813,7 @@ export function createViewsService(
         planningStates,
         deps.config.liveWindowMs,
         deps.config,
+        groupByQuestion(groups),
       ).owner_actions ?? []
     );
   }
@@ -3766,8 +3810,18 @@ export function createViewsService(
 
       const packet = item.packets.find((p) => p.state === 'open');
       const packetRow = packet
-        ? (sql.prepare('SELECT estimate, how FROM packets WHERE id = ?').get(packet.packet_id) as
-            { estimate: string | null; how: string | null } | undefined)
+        ? (sql
+            .prepare(
+              'SELECT estimate, how, discussion_at, discussion_text FROM packets WHERE id = ?',
+            )
+            .get(packet.packet_id) as
+            | {
+                estimate: string | null;
+                how: string | null;
+                discussion_at: string | null;
+                discussion_text: string | null;
+              }
+            | undefined)
         : undefined;
       const firstPacketStep = packetRow?.how
         ? (JSON.parse(packetRow.how) as string[])[0]
@@ -3782,6 +3836,15 @@ export function createViewsService(
             estimate: packetRow?.estimate ?? null,
             verify_target:
               firstPacketStep?.match(/^(?:1\.\s*)?Verify target:\s*(.+)$/i)?.[1]?.trim() ?? null,
+            // DKT-659: the owner is discussing this review (several questions on).
+            ...(severalOn(r.db) && packetRow?.discussion_at
+              ? {
+                  discussion: {
+                    started_at: packetRow.discussion_at,
+                    text: packetRow.discussion_text,
+                  },
+                }
+              : {}),
           }
         : null;
       // Only the owner PATCH Bug path can use this control. Keep the read-side
@@ -3949,9 +4012,21 @@ export function createViewsService(
             row.id,
           )
         : undefined;
+      // DKT-659: with several questions on, the rows show the epic's one entry.
+      const shownRollup =
+        rollup && row.type === 'Epic' && severalOn(r.db)
+          ? entryRollup(rollup, questionEntryOf(r, deps, row.id), row).rollup
+          : rollup;
       const headlineRows =
-        row.type === 'Epic' && rollupScope && rollup
-          ? epicHeadlineRows(r, row.id, rollup, rollupScope.all, rollupScope.s.index, childPackets)
+        row.type === 'Epic' && rollupScope && shownRollup
+          ? epicHeadlineRows(
+              r,
+              row.id,
+              shownRollup,
+              rollupScope.all,
+              rollupScope.s.index,
+              childPackets,
+            )
           : undefined;
       const pickByEpic = new Map<string, AnswerPick>();
       const headline =
@@ -4008,6 +4083,11 @@ export function createViewsService(
         from_review,
         answer_unread: unreadAnswer,
         latest_question_status: latestQuestionStatus,
+        // DKT-659: the one entry of its epic, as Needs you shows it. Its answers, each
+        // with *Change*, come with changing an answer (DKT-668).
+        ...(severalOn(r.db)
+          ? { questions: { group: questionEntryOf(r, deps, row.id), answers: [] } }
+          : {}),
         question_form: question && !question.answered_at ? parseQuestionForm(question.form) : null,
         notes_unread: notes.n,
         label_briefs,

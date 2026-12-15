@@ -1,4 +1,4 @@
-import type { NeedsYouResponse, Problem, WorkflowState } from '@docket/shared';
+import type { NeedsYouResponse, Problem, QuestionGroup, WorkflowState } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { Config } from '../config.js';
 import { currentTarget } from './agent-files.js';
@@ -409,6 +409,9 @@ function* governanceProposals(
   }
 }
 
+/** The owner action that stands for an entry's questions (DKT-659). */
+export const entryActionId = (itemId: string) => `questions:${itemId}`;
+
 /** Stable entity keys keep several cards about one ticket, resource or install
  * from asking the owner twice. Owner entries win over handled entries. */
 export function routeNeedsYou(
@@ -425,6 +428,11 @@ export function routeNeedsYou(
   workflowStates: ReadonlyMap<string, WorkflowState> = new Map(),
   sessionGraceMs = 120_000,
   config?: Config,
+  /**
+   * DKT-659 (several questions on): each needed question's entry. All questions
+   * of one entry are one owner action, `questions:<epic>`, counting each.
+   */
+  questionGroups?: ReadonlyMap<string, Pick<QuestionGroup, 'item_id' | 'title'>>,
 ): Pick<NeedsYouResponse, 'owner_actions' | 'handled_by_others'> {
   const owner = new Map<string, OwnerAction>();
   const handled = new Map<string, HandledRow>();
@@ -470,7 +478,10 @@ export function routeNeedsYou(
   };
 
   for (const row of view.for_you_now) {
-    const id = `ticket:${row.item_id}`;
+    const group = row.kind === 'question' ? questionGroups?.get(row.question_id) : undefined;
+    const id = group ? entryActionId(group.item_id) : `ticket:${row.item_id}`;
+    /** The item an entry's action is on: the epic, or the ticket without one. */
+    const on = group?.item_id ?? row.item_id;
     if (row.kind === 'packet') {
       if (!row.stale && row.to_verify > 0) {
         addOwner({
@@ -702,10 +713,10 @@ export function routeNeedsYou(
               : `Decide ${row.item_id}: ${row.text} Choose ${options} so ${row.form.why_it_matters} can continue.`,
         sources: [row.question_id],
         target:
-          row.form.form?.kind === 'approve_planning_set'
+          row.form.form?.kind === 'approve_planning_set' && !group
             ? `${target(row.item_id)}?tab=planning`
-            : target(row.item_id),
-        item_id: triageReady ? triageProblem!.item_id : recoveryReady ? null : row.item_id,
+            : target(on),
+        item_id: triageReady ? triageProblem!.item_id : recoveryReady ? null : on,
       });
     } else if (row.older && !row.settled_by) {
       // Legacy questions can outlive their asking run and may have no form.
@@ -716,8 +727,8 @@ export function routeNeedsYou(
         reason: `Open older owner question ${row.question_id}`,
         action_text: `Answer or dismiss the open question on ${row.item_id}: ${row.text}`,
         sources: [row.question_id],
-        target: target(row.item_id),
-        item_id: row.item_id,
+        target: target(on),
+        item_id: on,
       });
     } else {
       addHandled(
@@ -737,6 +748,28 @@ export function routeNeedsYou(
         },
         row.asked_at,
       );
+    }
+  }
+
+  // DKT-659: one action per entry, counting each question it stands for, in
+  // words that fit the row however many there are.
+  if (questionGroups) {
+    const groups = new Map([...questionGroups.values()].map((g) => [entryActionId(g.item_id), g]));
+    for (const [id, action] of owner) {
+      const group = groups.get(id);
+      if (!group) continue;
+      const count = action.sources.length;
+      const title = group.title.length > 120 ? `${group.title.slice(0, 119)}…` : group.title;
+      owner.set(id, {
+        ...action,
+        kind: count > 1 ? 'question' : action.kind,
+        reason: count > 1 ? `${count} unanswered questions` : action.reason,
+        action_text:
+          count > 1
+            ? `Answer ${count} questions on ${group.item_id} ${title}.`
+            : action.action_text,
+        count,
+      });
     }
   }
 

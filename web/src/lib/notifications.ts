@@ -131,7 +131,7 @@ export function onboardingNotificationFor(s: OnboardingSession): NotificationTex
 
 /** Seqs kept in `docket.notified` (the newest; older ones can't come back on the stream). */
 const NOTIFIED_KEEP = 200;
-/** A burst on one item notifies once (UI_SPEC §6.7a). */
+/** A burst on one item, or on one entry of questions, notifies once (UI_SPEC §6.7a). */
 export const BURST_MS = 30_000;
 
 export function alreadyNotified(seq: number): boolean {
@@ -223,10 +223,21 @@ export class Notifier {
     } else {
       const kind = change.type === 'packet.submitted' ? 'packet' : 'question';
       const itemIds = change.objects.filter((o) => o.kind === 'item').map((o) => o.id);
-      const rows: ForYouRow[] = view.for_you_now;
-      const row = rows.find((r) => r.kind === kind && itemIds.includes(r.item_id));
+      const questionIds = change.objects.filter((o) => o.kind === 'question').map((o) => o.id);
+      const rows: ForYouRow[] = view.for_you_now.filter(
+        (r) => r.kind === kind && itemIds.includes(r.item_id),
+      );
+      // The question this event asked, when it says so; else the item's first.
+      const row =
+        rows.find((r) => r.kind === 'question' && questionIds.includes(r.question_id)) ?? rows[0];
       if (!row) return null; // Already handled (answered, decided) by the time we looked.
-      key = `${row.kind}:${row.item_id}`;
+      // DKT-659: all questions of an epic are one entry, so a burst on the
+      // entry (the epic and its tickets) notifies once, not once per ticket.
+      const entry =
+        row.kind === 'question'
+          ? view.question_groups?.find((g) => g.needed.some((q) => q.id === row.question_id))
+          : undefined;
+      key = entry ? `questions:${entry.item_id}` : `${row.kind}:${row.item_id}`;
       text = notificationFor(row);
     }
     const last = this.recent.get(key);

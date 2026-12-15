@@ -66,6 +66,42 @@ export function judgeSpeed(
   };
 }
 
+/** A read, and the read it is compared with, timed in the same round on the same machine. */
+export interface RatioSample {
+  base: number;
+  ms: number;
+}
+
+/**
+ * A limit stated as a multiple of another read timed in the same rounds, such
+ * as a switch on against the same read with it off (DKT-659). The other read
+ * stands in for the calibration pass. Unlike `judgeSpeed`, the middle ratio
+ * decides: a round with the base and the read side by side has no lucky pass to
+ * guard against, and one fast round must not hide a lasting slowdown. The
+ * fastest ratio is printed for the log only.
+ */
+export function judgeRatio(
+  name: string,
+  samples: readonly RatioSample[],
+  limit: number,
+): SpeedVerdict {
+  const reads = samples.map((sample) => sample.ms);
+  const bases = samples.map((sample) => sample.base);
+  const fastest = Math.min(...reads) / Math.min(...bases);
+  const middle = median(reads) / median(bases);
+  const adjusted = middle;
+  const ok = adjusted <= limit;
+  const list = (values: number[]) => values.map((value) => value.toFixed(2)).join(' ');
+  return {
+    ok,
+    adjusted,
+    line:
+      `${ok ? 'ok  ' : 'SLOW'} ${name}: ${adjusted.toFixed(3)} of ${limit} times the base` +
+      ` (by middle; by fastest ${fastest.toFixed(3)};` +
+      ` samples ${list(reads)} ms; base ${list(bases)} ms)`,
+  };
+}
+
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = sorted.length >> 1;
