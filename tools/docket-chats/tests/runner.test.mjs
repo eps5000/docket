@@ -459,6 +459,34 @@ test('runner bounds file reads and names an oversized attachment', async (t) => 
   assert.match(prompt[0].text, /large\.txt was not passed.*10 MB chat limit/);
 });
 
+test('runner never assembles more than ten file blocks in one ACP prompt', async (t) => {
+  const files = Object.fromEntries(
+    Array.from({ length: 11 }, (_, index) => [`ca_${index}`, Buffer.from('note')]),
+  );
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    files,
+    promptCapabilities: { embeddedContext: true },
+  });
+  h.turns[0].owner_messages = [
+    {
+      id: 'cm_owner',
+      body: 'Review the notes',
+      attachments: Array.from({ length: 11 }, (_, index) => ({
+        id: `ca_${index}`,
+        name: `note-${index}.txt`,
+        mime: 'text/plain',
+        kind: 'text',
+        available: true,
+      })),
+    },
+  ];
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const prompt = events.find((event) => event.event === 'prompt').prompt;
+  assert.equal(prompt.filter((part) => part.type === 'resource').length, 10);
+  assert.match(prompt[0].text, /note-10\.txt was not passed/);
+});
+
 test('epic turns tell the ACP agent the epic, phase role and bridge run claim', async (t) => {
   const h = await harness(t);
   h.turns[0].scope = 'epic';
