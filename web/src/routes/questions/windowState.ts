@@ -1,5 +1,6 @@
 /** What the questions window shows and where the owner is in it. */
 import type { QuestionEntryItem, QuestionSet } from '@docket/shared';
+import { keptStepDraft } from './drafts';
 import { draftAfterChange, initialDraft, type StepDraft } from './stepDraft';
 
 export interface WindowEntry {
@@ -17,7 +18,7 @@ export interface WindowState {
   /** Counts every step, so that each one moves the focus. */
   visit: number;
   skipped: ReadonlySet<string>;
-  /** What the owner picked and wrote and didn't save, for each question. */
+  /** What the owner picked and wrote and didn't save, for each question (kept by `drafts.ts`). */
   drafts: Readonly<Record<string, StepDraft>>;
 }
 
@@ -74,6 +75,7 @@ function merge(state: WindowState, set: QuestionSet, about: string): WindowState
       // After *Undo* the owner goes on from the answer they took back.
       if (isOpen(next) && before.answer) drafts[before.id] = initialDraft(before);
       else if (isOpen(next) && draft) drafts[before.id] = draftAfterChange(next, draft);
+      else if (!isOpen(next)) delete drafts[before.id];
     }
     return { ...entry, question: next };
   });
@@ -104,7 +106,9 @@ export function windowReducer(state: WindowState, action: WindowAction): WindowS
       return merge(state, action.set, action.about);
     case 'done': {
       const drafts = { ...state.drafts };
-      delete drafts[action.about];
+      // Put off or being discussed, it is still open and keeps what was written.
+      if (!action.set.questions.some((q) => q.id === action.about && isOpen(q)))
+        delete drafts[action.about];
       const skipped = new Set(state.skipped);
       skipped.delete(action.about);
       const next = merge({ ...state, drafts, skipped }, action.set, action.about);
@@ -113,12 +117,20 @@ export function windowReducer(state: WindowState, action: WindowAction): WindowS
   }
 }
 
-/** Opens on `openOn`, else on the first question that needs an answer. */
+/**
+ * Opens on `openOn`, else on the first question that needs an answer, with what
+ * the owner picked and wrote before and didn't save.
+ */
 export function openWindow({ set, openOn }: { set: QuestionSet; openOn?: string }): WindowState {
   const entries = set.questions.map((question) => ({
     question,
     wait: question.state === 'waiting',
   }));
+  const drafts: Record<string, StepDraft> = {};
+  for (const question of set.questions) {
+    const kept = keptStepDraft(question);
+    if (kept) drafts[question.id] = kept;
+  }
   const first =
     entries.find((e) => e.question.id === openOn) ??
     entries.find((e) => e.question.state === 'needed') ??
@@ -130,7 +142,7 @@ export function openWindow({ set, openOn }: { set: QuestionSet; openOn?: string 
     current: first?.question.id ?? null,
     visit: 0,
     skipped: new Set(),
-    drafts: {},
+    drafts,
   };
 }
 

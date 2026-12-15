@@ -40,13 +40,14 @@ export function MoveForm({
     : [];
   const search = useQuery({
     queryKey: ['review-move-search', project, term],
-    queryFn: () => apiClient['search.get']({ query: { q: term, project } }),
+    queryFn: () => apiClient['search.get']({ query: { q: term, project, expanded: 'true' } }),
     enabled: pickerOpen && term.length > 0,
     retry: false,
   });
   const results = (search.data?.items ?? []).filter(
     (item) =>
       item.id !== sourceId &&
+      item.project === project &&
       item.type !== 'Release' &&
       !item.archived &&
       item.status !== 'canceled' &&

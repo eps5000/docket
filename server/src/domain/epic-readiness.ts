@@ -51,6 +51,7 @@ import { readySnapshot } from './ready-acceptance.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { canDeliverAnswer } from './questions/rights.js';
 import type { StoredQuestion } from './questions/state.js';
+import { ownReach, storeQuestion } from './questions/store.js';
 
 // ---- Known gaps: storage ----
 
@@ -331,7 +332,7 @@ export class GapsRefusal extends ToolError {
   constructor(
     w: WriteContext,
     deps: ServiceDeps,
-    item: Pick<ItemRow, 'id' | 'title' | 'project_key'>,
+    item: Pick<ItemRow, 'id' | 'type' | 'title' | 'project_key'>,
     gaps: StoredGaps,
   ) {
     const open = openGaps(gaps).map((g) => g.gap);
@@ -369,7 +370,7 @@ export class GapsRefusal extends ToolError {
 function askAboutGaps(
   w: WriteContext,
   deps: ServiceDeps,
-  item: Pick<ItemRow, 'id' | 'title' | 'project_key'>,
+  item: Pick<ItemRow, 'id' | 'type' | 'title' | 'project_key'>,
   gaps: readonly string[],
 ): void {
   const state = questionState(w, deps, item.id);
@@ -386,9 +387,10 @@ function askAboutGaps(
       ? lead.id
       : null;
   const id = newId('q', ms(w.now));
-  w.insert('questions', {
+  storeQuestion(w, 'docket', {
     id,
     item_id: item.id,
+    reach: ownReach(item),
     run_id: runId,
     asking_session_id: runId ? null : (w.actor.session_id ?? null),
     asking_client: runId ? null : w.actor.client,

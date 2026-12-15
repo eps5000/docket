@@ -88,9 +88,9 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Publish checks; after_review marks release work for after owner review. Patches like set_plan; owner checks stay.',
   update_check: "Update one check's state and evidence.",
   declare_human_review:
-    'Declare each manual owner check early. For one PR across an epic, declare on the epic. Details: docket-review-packet.',
+    'Declare what the owner must verify by hand before the item can close, one plain instruction each, early. For one PR across an epic, declare on the epic. Details: docket-review-packet.',
   update_human_review:
-    'Edit your review item, propose an agent check, or suggest a home for an old deferral. Open packets and protected items are locked.',
+    "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check.",
   add_note:
     'Note an item. to: producer wakes epic chat; worker queues message. readiness: pass/gaps (epic tickets). scope: pass/fail with scope_reasons on mid-build ticket.',
   put_document:
@@ -103,7 +103,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Send finished, checked work with its branch, changed_files and commit to the owner. No code: built_from_documents. Details: docket-review-packet.',
   get_review:
     "Read owner decisions by round. 'changes' became steps or Bugs (result_ref); moved items are not verified.",
-  ask_owner: 'Ask owner; read get_item; grant role=agent.',
+  ask_owner:
+    'Ask owner; read get_item. reach project/all needs rule; can_wait: ticket or later; gap: permission, role=agent.',
   ack_question_relay: 'Acknowledge a recorded coordinator relay without reading its answer.',
   record_question_relay_attempt:
     'Relay client: record an idempotent attempt before sending an answer pointer.',

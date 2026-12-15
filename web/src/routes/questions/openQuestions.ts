@@ -7,6 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import type { QuestionSet } from '@docket/shared';
 import { apiClient } from '../../app/queryClient';
+import { forgetClosed, textSoFar } from './drafts';
 
 /** Waiting longer than this for the questions is worse than opening today's dialog. */
 const READ_LIMIT_MS = 5000;
@@ -14,12 +15,13 @@ const READ_LIMIT_MS = 5000;
 /**
  * The questions of the item's epic, also `openOn` when it is answered already.
  * Null when they can't be read: several questions are switched off, or Docket
- * can't be reached.
+ * can't be reached. What was typed for a question that is no longer open is cleared.
  */
 export async function readQuestionSet(
   itemId: string,
   openOn?: string,
 ): Promise<QuestionSet | null> {
+  const asOf = textSoFar();
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(), READ_LIMIT_MS);
   try {
@@ -27,12 +29,36 @@ export async function readQuestionSet(
       { params: { id: itemId }, query: openOn ? { open: openOn } : {} },
       { signal: limit.signal },
     );
-    return set ?? null;
+    if (!set) return null;
+    forgetClosed(set, asOf);
+    return set;
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+let saving: Promise<unknown> | null = null;
+/** The window says that a save runs; it goes on when the window closes. */
+export function saveRuns(save: Promise<unknown>): void {
+  saving = save;
+  void save.finally(() => {
+    if (saving === save) saving = null;
+  });
+}
+/**
+ * For *Answer* after the window was closed during a save: what opens next shows
+ * how that ended, so nothing is typed for a question that is being answered.
+ * Null when no save runs. It doesn't wait longer than for the questions.
+ */
+export function afterSave(): Promise<unknown> | null {
+  if (!saving) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise((resolve) => {
+    timer = setTimeout(resolve, READ_LIMIT_MS);
+  });
+  return Promise.race([saving, limit]).finally(() => clearTimeout(timer));
 }
 
 /**

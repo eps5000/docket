@@ -30,7 +30,11 @@ export const exactActionField = z
   .min(1)
   .max(300)
   .refine((s) => !s.includes('*'));
-/** The stored question boundary uses the same validation as ask_owner. */
+/**
+ * The stored question boundary uses the same validation as ask_owner. Only a
+ * permission question has a gap (`action`). The plain half, which every other
+ * question needed before DKT-647, is still accepted as it was, and then ignored.
+ */
 export const ownerGapSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('action'),
@@ -47,6 +51,8 @@ export const ownerGapSchema = z.discriminatedUnion('kind', [
     boundary: z.string().trim().min(1).max(500),
   }),
 ]);
+
+export type ActionGap = Extract<z.infer<typeof ownerGapSchema>, { kind: 'action' }>;
 
 export const planningFormInputSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -157,7 +163,7 @@ export function findInternalRef(value: string): string | null {
 
 /** The new shape, taught by the error an old single-text call gets. */
 export const ASK_OWNER_SHAPE =
-  'ask_owner now takes a question the owner can read without knowing this work: { id, question (one plain sentence ending in "?"), context, why_it_matters, options: 2 to 4 of { label, description, consequences, recommended: true on exactly one }, recommendation_reason, details? (IDs, hashes, paths and links go here) }.';
+  'ask_owner now takes a question the owner can read without knowing this work: { id, question (one plain sentence ending in "?"), context, why_it_matters, options: 2 to 4 of { label, description, consequences, recommended: true on exactly one }, recommendation_reason, reach (how far the answer applies: ticket, epic, project or all; project and all also need rule: { text }), details? (IDs, hashes, paths and links go here) }.';
 
 const NEW_FIELDS = ['context', 'why_it_matters', 'options', 'recommendation_reason'];
 
@@ -178,7 +184,22 @@ interface FormInput {
   why_it_matters: string;
   options: { label: string; description: string; consequences: string; recommended?: boolean }[];
   recommendation_reason: string;
+  rule?: { text: string } | undefined;
 }
+
+/** Short forms whose full stop ends no sentence. */
+const SHORT_FORM =
+  /(?<![\p{L}\p{N}])(e\.g|i\.e|a\.m|p\.m|etc|vs|cf|approx|max|min|avg|no|incl|excl|st|dr|mr|mrs|ms|prof)\./giu;
+
+/**
+ * A sentence ends and another one starts, also with a small letter. After a closing quote or
+ * bracket, or after dots, a small letter goes on with the same sentence.
+ */
+const SECOND_SENTENCE = /[.!?]["'”’)]*\s+\p{Lu}|(?<!\.)[.!?]\s+\p{L}/u;
+
+/** A help for the agent, not a guarantee: the owner reads the rule itself. */
+const isOneSentence = (text: string) =>
+  !/[\r\n]/.test(text) && !SECOND_SENTENCE.test(text.replace(SHORT_FORM, '$1'));
 
 /** The rules a schema can't state: one sentence, one recommendation, no internals. */
 export function checkQuestionForm(value: FormInput, ctx: z.core.$RefinementCtx<FormInput>): void {
@@ -203,6 +224,12 @@ export function checkQuestionForm(value: FormInput, ctx: z.core.$RefinementCtx<F
   plain(['context'], value.context);
   plain(['why_it_matters'], value.why_it_matters);
   plain(['recommendation_reason'], value.recommendation_reason);
+  if (value.rule) {
+    const rule = value.rule.text;
+    if (!isOneSentence(rule))
+      issue(['rule', 'text'], 'must be one sentence: the rule itself. Put the rest in context');
+    plain(['rule', 'text'], rule);
+  }
 
   const recommended = value.options.filter((o) => o.recommended === true).length;
   if (recommended !== 1) {

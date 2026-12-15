@@ -1,3 +1,4 @@
+import { useId, useRef } from 'react';
 import type { WindowEntry } from './windowState';
 
 /** What the list says about a question, and its mark. */
@@ -8,19 +9,71 @@ function progress({ question }: WindowEntry, skipped: boolean): { mark?: string;
   return skipped ? { word: 'Skipped' } : {};
 }
 
+interface Questions {
+  entries: readonly WindowEntry[];
+  /** Null on the last page. */
+  current: string | null;
+  skipped: ReadonlySet<string>;
+}
+
+/** Longer than this the menu is wider than the page; the question itself stands below it. */
+const MENU_TEXT = 80;
+const short = (text: string) =>
+  text.length > MENU_TEXT ? `${text.slice(0, MENU_TEXT - 1).trimEnd()}…` : text;
+
+/**
+ * The list as a menu, for a page below 820 pixels (`questions.css` shows one of
+ * the two). On a closed menu each arrow key is a choice, so `stay` then keeps
+ * the focus here; any other choice goes to the question.
+ */
+export function QuestionMenu({
+  entries,
+  current,
+  skipped,
+  onGo,
+}: Questions & { onGo: (to: string | null, stay: boolean) => void }) {
+  const id = useId();
+  const byKey = useRef(false);
+  return (
+    <div className="qw-menu">
+      <label className="f" htmlFor={id}>
+        Go to
+      </label>
+      <select
+        id={id}
+        value={current ?? ''}
+        onKeyDown={() => {
+          byKey.current = true;
+        }}
+        onPointerDown={() => {
+          byKey.current = false;
+        }}
+        onBlur={() => {
+          byKey.current = false;
+        }}
+        onChange={(event) => onGo(event.target.value || null, byKey.current)}
+      >
+        {entries.map((entry, index) => {
+          const { word } = progress(entry, skipped.has(entry.question.id));
+          return (
+            <option key={entry.question.id} value={entry.question.id}>
+              {`${index + 1}. ${short(entry.question.text)}${word ? ` (${word})` : ''}`}
+            </option>
+          );
+        })}
+        <option value="">Your answers</option>
+      </select>
+    </div>
+  );
+}
+
 /** Every question of the window: where the owner is, what is answered and what is left. */
 export function QuestionList({
   entries,
   current,
   skipped,
   onGo,
-}: {
-  entries: readonly WindowEntry[];
-  /** Null on the last page. */
-  current: string | null;
-  skipped: ReadonlySet<string>;
-  onGo: (to: string | null) => void;
-}) {
+}: Questions & { onGo: (to: string | null) => void }) {
   const group = (title: string, wait: boolean) => {
     const shown = entries.flatMap((entry, index) =>
       entry.wait === wait ? [{ entry, index }] : [],

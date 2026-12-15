@@ -864,8 +864,17 @@ export type RunCustodyResponse = z.infer<typeof runCustodyResponse>;
 
 // ---- GET /api/search ----
 
-export const searchQuery = input({ q: longText(200), project: z.string().max(32).optional() });
+export const searchQuery = input({
+  q: longText(200),
+  /** A ranking hint from the shell; results still cover every project. */
+  project: z
+    .string()
+    .regex(/^[A-Z]{2,5}$/)
+    .optional(),
+  expanded: z.literal('true').optional(),
+});
 export const searchResponse = jsonResponse({
+  total: z.number().int().nonnegative(),
   items: z.array(
     z.object({
       id: z.string(),
@@ -875,7 +884,7 @@ export const searchResponse = jsonResponse({
       project: z.string(),
       jira_key: z.string().nullable(),
       archived: z.boolean(),
-      /** Present for project-scoped destination search. */
+      /** Included for Done candidates in the review Move picker. */
       review_item_count: z.number().optional(),
       /**
        * B35: why it matched, when not by ID, Jira key or text: `step_source` is a work step

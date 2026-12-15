@@ -53,8 +53,14 @@ describe('ask_owner contract', () => {
     ).toBe(true);
   });
 
-  it('requires a typed gap and accepts an exact action gap', () => {
-    expect(fieldsOf({ ...valid, gap: undefined }).gap).toBeDefined();
+  it('needs no gap, takes the old plain one as before, and checks every field of both', () => {
+    expect(askOwnerInput.safeParse({ ...valid, gap: undefined }).success).toBe(true);
+    expect(
+      fieldsOf({ ...valid, gap: { ...valid.gap, category: 'protected_operation' } })[
+        'gap.category'
+      ],
+    ).toContain('must be one of');
+    expect(fieldsOf({ ...valid, gap: { operation: 'test.inspect' } })['gap.kind']).toBeDefined();
     const actionGap = {
       kind: 'action',
       operation: 'test.inspect',
@@ -75,6 +81,9 @@ describe('ask_owner contract', () => {
         gap: { ...actionGap, operation: '*' },
       }).success,
     ).toBe(false);
+    expect(fieldsOf({ ...valid, gap: { ...actionGap, role: undefined } })['gap.role']).toBe(
+      'is required',
+    );
   });
 
   it.each([
@@ -156,6 +165,50 @@ describe('ask_owner contract', () => {
     expect(errorFor({ ...valid, question: 'No question mark' }).message).not.toContain(
       'ask_owner now takes',
     );
+  });
+});
+
+describe('the rule an answer sets', () => {
+  const withRule = (text: string) => ({ ...valid, reach: 'project', rule: { text } });
+
+  it.each([
+    'Cards show amounts per serving.',
+    'Cards use metric units, e.g. Grams or ml.',
+    'The app runs on Node.js v22.12, i.e. The pinned version',
+    'Cards say “Per serving.”',
+    'Cards show approx. amounts with max. two decimals and min. one unit',
+    'Lists show weights incl. packaging, excl. tax, under the heading no. one',
+    'Amounts follow Dr. Oetker and the St. Gallen tables',
+    'Max. five cards show at once',
+    'The app asks “Delete this recipe?” before it deletes one',
+    'Long names end in... then show in full on hover',
+  ])('takes one sentence: %s', (text) => {
+    expect(askOwnerInput.safeParse(withRule(text)).success).toBe(true);
+  });
+
+  it.each([
+    'Cards show amounts. Lists do too.',
+    'Cards use grams. lists use ounces.',
+    'Cards use grams! lists use ounces',
+    'Cards show approx. amounts. lists show exact ones.',
+    'Is it “per serving.” Yes.',
+    'Cards show amounts!  Ünits are metric.',
+    'Cards show amounts\nper serving',
+  ])('refuses more than one: %j', (text) => {
+    expect(fieldsOf(withRule(text))['rule.text']).toContain('must be one sentence');
+  });
+
+  it('refuses tool internals and text that is too long', () => {
+    expect(fieldsOf(withRule('Follow dec_01M9TFD362629NA7ARXS12H1V6'))['rule.text']).toContain(
+      'move IDs',
+    );
+    expect(fieldsOf(withRule('a'.repeat(QUESTION_FORM.rule + 1)))['rule.text']).toMatch(/at most/);
+  });
+
+  it('says what can_wait takes', () => {
+    for (const can_wait of ['RCP-16', 'later'])
+      expect(askOwnerInput.safeParse({ ...valid, can_wait }).success).toBe(true);
+    expect(fieldsOf({ ...valid, can_wait: 'next week' }).can_wait).toContain('"later"');
   });
 });
 
@@ -261,9 +314,8 @@ describe('schema cost', () => {
     console.log(
       `ask_owner definition: ${base} base + ${tokens - base} typed gap = ${tokens} tokens`,
     );
-    // The required action/non-action union accounts for the growth; retain
-    // the exact field bounds and privacy guards within the spec's 450 cap.
-    expect(tokens - base).toBeLessThanOrEqual(200);
+    // DKT-647: only the permission half of the gap is advertised, without its lengths.
+    expect(tokens - base).toBeLessThanOrEqual(90);
     expect(tokens).toBeLessThanOrEqual(450);
   });
 });
