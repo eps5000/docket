@@ -93,9 +93,9 @@ describe('DKT-720 one live home for a review move chain', () => {
       (moved as unknown as { moved_live_copy?: { from_item_id: string; to_item_id: string } })
         .moved_live_copy,
     ).toMatchObject({ from_item_id: later.id, to_item_id: replacement.id });
-    expect(
-      followUpResponse.parse({ ...moved, item: moved }),
-    ).toMatchObject({ moved_live_copy: { from_item_id: later.id, to_item_id: replacement.id } });
+    expect(followUpResponse.parse({ ...moved, item: moved })).toMatchObject({
+      moved_live_copy: { from_item_id: later.id, to_item_id: replacement.id },
+    });
     expect(
       d
         .rows<{ summary: string }>(
@@ -114,19 +114,21 @@ describe('DKT-720 one live home for a review move chain', () => {
     const { sourceHr, first, later, replacement } = chain();
     submit(d, later);
     const before = d.row<{ count: number }>('SELECT count(*) AS count FROM events')!.count;
+    const itemCount = d.row<{ count: number }>('SELECT count(*) AS count FROM items')!.count;
     const refusal = d.fails(
       OWNER_ACTOR,
       (w, s) =>
         s.reviewDecisions.createFollowUp(w, {
           hr_item_id: sourceHr.id,
           replace_existing: true,
-          move: { reason: 'Different home', destination: { item_id: replacement.id } },
+          move: { reason: 'Different home', destination: { create_ticket: true } },
         }),
       'conflict',
     );
     expect(refusal.message).toMatch(/round|packet/i);
     expect(liveRows([first.id, later.id, replacement.id])).toHaveLength(1);
     expect(hrOf(d, replacement.id)).toHaveLength(0);
+    expect(d.row<{ count: number }>('SELECT count(*) AS count FROM items')!.count).toBe(itemCount);
     expect(d.row<{ count: number }>('SELECT count(*) AS count FROM events')!.count).toBe(before);
   });
 
