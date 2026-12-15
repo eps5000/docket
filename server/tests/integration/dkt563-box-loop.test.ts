@@ -290,6 +290,7 @@ async function world(
           return { result: 'done', launch_id: args.launchId, stopped: true, clean: true };
         }),
       savedRun() {
+        if (kind === 'box') steps.push({ step: 'savedRun', args: {} as Args });
         // null: finish brought no credential back.
         if (plan.savedRun === null) return Promise.resolve(null);
         const run_id = get("SELECT id FROM runs WHERE item_id='RCP-2'")?.id;
@@ -445,9 +446,9 @@ async function world(
       };
     },
     /** The worker parks its own run, until the given minutes have passed. */
-    async parkRun(reason = 'Waiting for the review', minutes = 30) {
+    async parkRun(reason = 'Waiting for the review', minutes = 30, id = dispatch) {
       const until = new Date(server.clock.now().getTime() + minutes * MIN).toISOString();
-      const run_id = w.row().run_id;
+      const run_id = w.row(id).run_id;
       const parked = await worker!.call('park_run', { run_id, reason, waiting_on: { until } });
       expect(parked.isError, JSON.stringify(parked)).toBeFalsy();
       agents.at(-1)?.idle();
@@ -460,10 +461,10 @@ async function world(
             ? server.runtime.services.projects.pause(write, { key: 'RCP', reason: 'Not now' })
             : server.runtime.services.projects.resume(write, { key: 'RCP' }),
       ),
-    message: (body: string) =>
+    message: (body: string, id = dispatch) =>
       run(
         "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES ('msg_one',?,'producer',?,'queued',?)",
-        dispatch,
+        id,
         body,
         server.clock.now().toISOString(),
       ),
@@ -571,6 +572,24 @@ describe('a worker on a cloud box', () => {
     expect(w.toolCalls).toContain('create_run_credential');
     expect(w.get('SELECT count(*) AS n FROM worker_sessions WHERE dispatch_id=?', id)!.n).toBe(1);
     expect(w.twice()).toBe(0);
+  });
+
+  it('a parked requested worker that ends needs no credential of its run: its end closes the child run (f)', async () => {
+    const w = await world();
+    w.placing = true;
+    const { id, child } = await requested(w);
+    await w.pass(3);
+    await w.parkRun('Waiting for the review', 30, id);
+    await w.pass(8);
+    expect(w.row(id).state).toBe('parked');
+    // Woken, its new box can't be made: it ends while its run is parked.
+    w.message('Look again', id);
+    w.setCloud({ create: { made: false, exit: 1, err: 'no\n' } });
+    await w.pass(4);
+    expect(w.names(id)).toContain('end');
+    expect(w.did()).not.toContain('savedRun');
+    await w.pass(4);
+    expect(w.get('SELECT state FROM runs WHERE id=?', child)!.state).not.toBe('open');
   });
 
   it('a requested worker whose box was not made goes back to the queue with its own run (G30)', async () => {
@@ -1270,6 +1289,7 @@ describe('a box never holds anybody else', () => {
     rmSync(w.recordFile);
     await w.pass(2);
     expect(w.logs.join('\n')).toMatch(new RegExp(`${w.box}.*removed`));
+    expect(w.saved()).toEqual([]);
     // It is not counted as put aside any more: no heartbeat, no calls.
     const calls = w.cloud().length;
     await w.pass(3);
@@ -1454,6 +1474,21 @@ describe('a parked worker on a box that is woken', () => {
     expect(w.prompts.filter((one) => one.includes('Rebase first'))).toHaveLength(1);
   });
 
+  it('whose box is still being made when a heartbeat says paused, starts no agent on it', async () => {
+    const w = await begun();
+    await parked(w);
+    w.setCloud({ create: { wait: true } });
+    w.message('Rebase first');
+    await w.beat(false);
+    await until(() => w.count('create') === 2);
+    w.pause();
+    await w.heartbeat();
+    w.go();
+    await w.pass(10);
+    expect(w.agents).toHaveLength(1);
+    expect(w.row().state).toBe('parked');
+  });
+
   it('woken while its run is still parked uses up no launch, keeps the wake over a restart, and starts once it can (G41)', async () => {
     const w = await begun();
     // An older Docket says nothing of a pause, so only the launch learns it.
@@ -1465,6 +1500,8 @@ describe('a parked worker on a box that is woken', () => {
     w.message('Rebase first');
     w.plan.start = [() => void w.pause()];
     await w.pass(40);
+    // G41's pauses (1, 2, 4, 8, then 15 minutes): a handful of tries in 40 minutes, not one a minute.
+    expect(w.count('create')).toBeLessThanOrEqual(8);
     expect(w.row().state).toBe('parked');
     expect(w.record().want).toBe('park');
     await w.restart();
@@ -1493,6 +1530,10 @@ describe('a worker on a box after a runner restart or a lost link', () => {
       ]);
       expect(w.did().indexOf('finish')).toBeLessThan(w.did().lastIndexOf('start'));
       expect(w.prompts.at(-1)).toMatch(new RegExp(`^Continue run ${String(run)}`));
+      // The same folder on the box, also when this runner started anew.
+      expect(
+        (w.steps.filter((one) => one.step === 'start').at(-1)!.args as { cwd?: string }).cwd,
+      ).toBe('/work/box');
       expect(w.names().filter((one) => /^(end|requeue)$/.test(one))).toEqual([]);
     },
   );
@@ -1530,10 +1571,12 @@ describe('a worker on a box after a runner restart or a lost link', () => {
     });
     await w.settle();
     expect(w.logs.join('\n')).toMatch(new RegExp(`${w.box}`));
+    // Nothing of the box is done while its records are held.
+    expect([w.agents.length, w.did().filter((one) => one === 'finish')]).toEqual([1, []]);
     await other!.close();
     await w.pass(8);
     expect(w.row().state).toBe('working');
-    expect(w.twice()).toBe(0);
+    expect([w.agents.length, w.twice()]).toEqual([2, 0]);
   });
 });
 
@@ -1561,9 +1604,21 @@ describe('the owner and Docket, for a worker on a box', () => {
     expect(w.runState()).toBe('parked');
     expect(w.row()).toMatchObject({ state: 'parked', reason: 'Stopped by the owner' });
     expect(w.row().box_state).toBe('deleted');
+    // While its agent runs, the credential is the box's: the run is parked over its bridge.
+    expect([w.toolCalls.includes('park_run'), w.did().includes('savedRun')]).toEqual([true, false]);
     await w.pass(5);
     expect(w.get('SELECT count(*) AS n FROM dispatches')!.n).toBe(1);
     expect(w.names().filter((one) => /^(end|requeue)$/.test(one))).toEqual([]);
+  });
+
+  it('a stop by the owner of a worker that parked itself meanwhile parks nothing twice (g)', async () => {
+    const w = await begun();
+    await w.parkRun();
+    w.ownerStops();
+    await w.pass(8);
+    expect(w.runState()).toBe('parked');
+    expect(w.row().state).toBe('parked');
+    expect(w.toolCalls).not.toContain('park_run');
   });
 
   it('a lease that Docket took away while the box was kept ends nothing, and only "deleted" is said', async () => {
