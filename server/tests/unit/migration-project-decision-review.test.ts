@@ -8,18 +8,10 @@
  * every other column comes through unchanged, and the original file is
  * untouched.
  */
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  migrateDb,
-  migrationsFolder,
-  migrationStatus,
-  openDb,
-  type Db,
-} from '../../src/db/client.js';
+import { migrateDb, migrationStatus, openDb, type Db } from '../../src/db/client.js';
 import {
   expectedMigrationCount,
   insertItem,
@@ -27,23 +19,9 @@ import {
   tempDir,
   type TempDir,
 } from '../helpers.js';
+import { migrateBefore, migrateThrough } from '../migration-baseline.js';
 
 const ts = '2026-11-20T00:00:00.000Z';
-
-/** A migrations folder holding only 0000–0013 (`main` before B44). */
-function beforeB44(dir: string): string {
-  const src = migrationsFolder();
-  const out = join(dir, 'migrations-b43');
-  mkdirSync(join(out, 'meta'), { recursive: true });
-  const journal = JSON.parse(readFileSync(join(src, 'meta', '_journal.json'), 'utf8')) as {
-    entries: { tag: string; idx: number }[];
-  };
-  journal.entries = journal.entries.filter((e) => e.idx <= 13);
-  for (const e of journal.entries)
-    copyFileSync(join(src, `${e.tag}.sql`), join(out, `${e.tag}.sql`));
-  writeFileSync(join(out, 'meta', '_journal.json'), JSON.stringify(journal));
-  return out;
-}
 
 const run = (db: Db, sql: string, ...params: unknown[]) => db.sqlite.prepare(sql).run(...params);
 
@@ -91,7 +69,7 @@ describe('0014_project_decision_review', () => {
     const db = openDb(original);
     let before: Record<string, unknown>[];
     try {
-      migrate(drizzle(db.sqlite), { migrationsFolder: beforeB44(tmp.dir) });
+      migrateBefore(db, tmp.dir, '0014_project_decision_review');
       insertProject(db, 'RCP');
       insertItem(db, { id: 'RCP-1' });
       decision(db, 'dec_a', 'project', 'agent'); // grouped
@@ -108,6 +86,7 @@ describe('0014_project_decision_review', () => {
     copyFileSync(original, copy);
     const migrated = openDb(copy);
     try {
+      migrateThrough(migrated, tmp.dir, '0014_project_decision_review');
       migrateDb(migrated);
       expect(migrationStatus(migrated)).toEqual({
         current: true,

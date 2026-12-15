@@ -53,7 +53,7 @@ export function migrateBefore(db: Db, dir: string, tag: string, source = migrati
   const at = lastApplied(db);
   if (at !== null && at >= named.folderMillis)
     throw new Error(`${tag}: a migration at or after it is already applied`);
-  migrate(drizzle(db.sqlite), { migrationsFolder: migrationsUpTo(dir, tag, false, source) });
+  apply(db, migrationsUpTo(dir, tag, false, source));
 }
 
 /** Apply `tag` on the schema before it, and fail unless it ran. */
@@ -70,11 +70,22 @@ export function migrateThrough(
     throw new Error(
       `${tag} would be skipped: a migration from ${at} is already applied, and drizzle applies only migrations newer than the last one`,
     );
-  migrate(drizzle(db.sqlite), { migrationsFolder: folder });
+  apply(db, folder);
   const ran = db.sqlite
     .prepare('SELECT 1 FROM __drizzle_migrations WHERE hash = ? AND created_at = ?')
     .get(named.hash, named.folderMillis);
   if (!ran) throw new Error(`${tag} was not applied`);
+}
+
+/** Migrate with foreign keys off, as `migrateDb` does, then restore them. */
+function apply(db: Db, folder: string): void {
+  const wasOn = db.sqlite.pragma('foreign_keys', { simple: true }) === 1;
+  db.sqlite.pragma('foreign_keys = OFF');
+  try {
+    migrate(drizzle(db.sqlite), { migrationsFolder: folder });
+  } finally {
+    if (wasOn) db.sqlite.pragma('foreign_keys = ON');
+  }
 }
 
 /** The last migration in `folder`: the named one, in a folder cut through it. */
