@@ -126,6 +126,16 @@ describe('DKT-453 who started a worker', () => {
       { dispatch_id: 'dp_asked', started_by: 'producer', started_at: now() },
     ]);
   });
+
+  it("Docket's restart of a producer's worker: started_by docket", () => {
+    sql()
+      .prepare(
+        `INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,restarts,created_at)
+         VALUES ('dp_again','RCP','RCP-4','verifier','wm_local','codex','working','Agent started','producer',1,?)`,
+      )
+      .run(now());
+    expect(rowsOf('RCP-4')).toMatchObject([{ dispatch_id: 'dp_again', started_by: 'docket' }]);
+  });
 });
 
 describe('DKT-453 messages on the ticket', () => {

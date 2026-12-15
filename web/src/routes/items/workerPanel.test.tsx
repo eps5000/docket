@@ -275,6 +275,17 @@ describe('DKT-453 messages on the panel', () => {
       actor: 'codex · rcp-2-reviewer',
       to: 'producer',
     }),
+    // Docket's own notes to the producer or the worker aren't messages between them.
+    note('producer_note.added', 'Clean up the resources of RCP-2.', ago(980), {
+      actor: 'system',
+      actor_kind: 'system',
+      to: 'producer',
+    }),
+    note('note.added', 'The task budget stopped this worker.', ago(990), {
+      actor: 'system',
+      actor_kind: 'system',
+      to: 'worker',
+    }),
   ];
   const lines = (region: HTMLElement) =>
     within(within(region).getByRole('list', { name: 'Messages' }))
@@ -398,6 +409,19 @@ describe("DKT-453 the epic's Workers line", () => {
     expect(within(box).getByRole('link', { name: 'Open Workers' }).getAttribute('href')).toBe(
       '/agents#workers',
     );
+  });
+
+  it('a worker starting again and a ticket waiting are one count of waiting to start', async () => {
+    const box = await line(
+      data({
+        groups: [
+          group([row(), row({ item_id: 'RCP-3', state: 'queued', run_id: null, restarts: 1 })]),
+        ],
+        waiting: [wait('RCP-4', 'Waiting for a free slot')],
+      }),
+    );
+    expect(text(box)).toMatch('2 workers: 1 working · 2 waiting to start');
+    expect(text(box)).not.toMatch(/waiting to start.*waiting to start/);
   });
 
   it('Hold new starts for this epic writes the epic hold with its version', async () => {
