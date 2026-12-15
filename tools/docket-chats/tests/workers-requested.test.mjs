@@ -88,7 +88,7 @@ test('a commit that origin does not have is named, also when this PC has it', as
   const { at, commit, local, turn } = fixture(t);
   const names = (sha, id) =>
     assert.rejects(local.prepare(turn(id, sha)), (error) => {
-      const said = `Commit ${sha.slice(0, 12)} isn't in origin.git. Push it, then ask for this worker again.`;
+      const said = `Commit ${sha.slice(0, 12)} isn't on a branch of origin.git. Push it, then ask for this worker again.`;
       assert.equal(error.message, said);
       return true;
     });
@@ -104,6 +104,21 @@ test('a commit that origin does not have is named, also when this PC has it', as
   git(at('author'), 'push', 'origin', 'HEAD:refs/pull/1/head');
   for (const id of ['dp_fork', 'dp_fork_again'])
     assert.equal(git(await local.prepare(turn(id, elsewhere)), 'rev-parse', 'HEAD'), elsewhere);
+});
+
+test('a commit that could not be fetched is named as such, not as missing (DKT-700)', async (t) => {
+  const { at, commit, local, turn } = fixture(t);
+  const elsewhere = commit(at('author'), 'not here');
+  git(at('author'), 'push', 'origin', 'HEAD:refs/heads/elsewhere');
+  await local.prepare(turn('dp_first'));
+  git(at('clone'), 'remote', 'set-url', 'origin', at('nowhere.git'));
+  await assert.rejects(local.prepare(turn('dp_offline', elsewhere)), (error) => {
+    assert.match(
+      error.message,
+      new RegExp(`^Commit ${elsewhere.slice(0, 12)} could not be fetched from`),
+    );
+    return true;
+  });
 });
 
 test('a clean folder of a requested worker is removed at its end; one with work is kept', async (t) => {
