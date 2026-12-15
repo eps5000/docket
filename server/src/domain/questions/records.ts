@@ -1,24 +1,86 @@
 /**
- * The decision an answer writes (DKT-306): in the owner's name, where the
+ * The decision an answer writes (DKT-306, DKT-570): in the owner's name, where the
  * answer applies (`answer_reach`, else `reach`, else the item that asked),
  * linked both ways: `questions.decision_id` and `decision_records.question_id`.
  * "Every project" is `decision_records.all_projects`, on a project record.
- * DKT-570 writes and removes it, until then nothing happens here; DKT-653 and
- * DKT-668 replace it.
+ *
+ * Planning approvals, scope choices, known gaps and permissions keep the record
+ * they have today and get no second one (FR-021). DKT-653 narrows the reach and
+ * DKT-668 replaces the decision of a changed answer.
  *
  * Each runs in the transaction of the answer and returns what undoing restores.
  */
+import { LIMITS, type DecisionPlace, type QuestionKind } from '@docket/shared';
 import { notImplemented, type ServiceDeps } from '../contracts.js';
+import { requireItem, type ItemRow } from '../model.js';
 import type { InverseOp, WriteContext } from '../write.js';
-import type { StoredQuestion } from './state.js';
+import { kindOf, type StoredQuestion } from './state.js';
+
+/** These keep the record they have today (FR-021). */
+const KEEP_THEIR_RECORD: readonly QuestionKind[] = [
+  'outcomes',
+  'approval',
+  'scope',
+  'known_gaps',
+  'permission',
+];
+
+const clip = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+
+/** Where the answer applies; without a recorded reach, the item that asked. */
+function placeOf(item: ItemRow, question: StoredQuestion): { kind: DecisionPlace; id?: string } {
+  const own =
+    item.type === 'Epic'
+      ? { kind: 'epic' as const, id: item.id }
+      : { kind: 'item' as const, id: item.id };
+  switch (question.answer_reach ?? question.reach) {
+    case 'all':
+      return { kind: 'all' };
+    case 'project':
+      return { kind: 'project' };
+    case 'epic': {
+      const epic = item.type === 'Epic' ? item.id : item.epic_id;
+      return epic ? { kind: 'epic', id: epic } : own;
+    }
+    default:
+      return own;
+  }
+}
+
+/** The question, the rule it sets and the answer as stored, which says the choice and the note. */
+function textOf(question: StoredQuestion): string {
+  const parts = [`**Question:** ${question.text}`];
+  if (question.rule) parts.push(`**Rule:** ${question.rule}`);
+  parts.push(`**Answer:** ${question.answer ?? ''}`);
+  return clip(parts.join('\n\n'), LIMITS.decision_md);
+}
 
 /** The first answer was saved: write its decision. */
 export function answered(
-  _w: WriteContext,
-  _deps: ServiceDeps,
-  _question: StoredQuestion,
+  w: WriteContext,
+  deps: ServiceDeps,
+  question: StoredQuestion,
 ): InverseOp[] {
-  return [];
+  if (
+    w.actor.kind !== 'owner' ||
+    question.answered_at === null ||
+    question.decision_id !== null ||
+    KEEP_THEIR_RECORD.includes(kindOf(question))
+  )
+    return [];
+  const item = requireItem(w.db, question.item_id);
+  const decision = deps.services().decisions.publish(
+    w,
+    {
+      project: item.project_key,
+      scope: placeOf(item, question),
+      title: clip(question.text.trim(), LIMITS.decision_title),
+      decision: textOf(question),
+    },
+    { questionId: question.id },
+  );
+  return [w.update('questions', question.id, { decision_id: decision.id })];
 }
 
 /** The answer changed: its new decision replaces the old one, which stays readable. */
@@ -30,11 +92,28 @@ export function changed(
   return notImplemented('questions.changed')();
 }
 
-/** The answer was undone: remove its decision. */
-export function undone(
-  _w: WriteContext,
-  _deps: ServiceDeps,
-  _question: StoredQuestion,
-): InverseOp[] {
+/**
+ * The answer was undone. Undo takes its decision back with the answer's own
+ * change, so this only withdraws one that is still active.
+ */
+export function undone(w: WriteContext, deps: ServiceDeps, question: StoredQuestion): InverseOp[] {
+  const left = w.db.sqlite
+    .prepare(`SELECT id FROM decision_records WHERE question_id = ? AND status = 'active'`)
+    .all(question.id) as { id: string }[];
+  for (const { id } of left)
+    deps.services().decisions.withdraw(w, { decision_id: id, reason: 'Its answer was undone.' });
   return [];
+}
+
+/**
+ * The owner withdrew the answer before an agent read it: its decision is
+ * withdrawn in the same event. Returns that event's inverse. An agent that
+ * closes a moot answer leaves the owner's decision as it is.
+ */
+export function withdrawn(w: WriteContext, question: StoredQuestion): InverseOp[] {
+  if (w.actor.kind !== 'owner' || !question.decision_id) return [];
+  const decision = w.get('decision_records', question.decision_id) as
+    { status: string } | undefined;
+  if (decision?.status !== 'active') return [];
+  return [w.update('decision_records', question.decision_id, { status: 'withdrawn' })];
 }

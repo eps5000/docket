@@ -7,6 +7,7 @@
 import type { ObjectRef, WriteContext } from '../write.js';
 import { withdrawn } from './delivery.js';
 import { end } from './discuss.js';
+import * as records from './records.js';
 import type { StoredQuestion } from './state.js';
 
 export interface Withdrawal {
@@ -20,7 +21,10 @@ export interface Withdrawal {
   data?: Record<string, unknown>;
 }
 
-/** Store it, end its discussion and let its run go on, in one event that Undo takes back whole. */
+/**
+ * Store it, end its discussion, withdraw its answer's decision and let its run go on, in one
+ * event that Undo takes back whole.
+ */
 export function withdrawQuestion(w: WriteContext, q: StoredQuestion, how: Withdrawal): void {
   const { by, reason, form, summary, data } = how;
   const inverse = [
@@ -32,6 +36,8 @@ export function withdrawQuestion(w: WriteContext, q: StoredQuestion, how: Withdr
     }),
     ...end(w, { kind: 'question', id: q.id }, { kind: 'withdrawn', reason }),
     ...withdrawn(w, q),
+    // DKT-570: the owner's withdrawn answer takes its decision with it.
+    ...records.withdrawn(w, q),
   ];
   // The event is about the run too when its data names it or the run goes on.
   const run = !!data?.run_id || inverse.some((op) => op.table === 'runs');

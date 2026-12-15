@@ -4,17 +4,18 @@
  * every case runs with several questions off and on. All content is synthetic.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DecisionRecord } from '@docket/shared';
+import { renderContext, type ContextBundle, type DecisionRecord } from '@docket/shared';
 import type { In, ServiceDeps, Services } from '../../src/domain/contracts.js';
 import * as records from '../../src/domain/questions/records.js';
 import { kindOf, type StoredQuestion } from '../../src/domain/questions/state.js';
+import type * as StateModule from '../../src/domain/questions/state.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { ORIGIN, parseSetCookies } from './harness.js';
 
 vi.mock('../../src/domain/questions/state.js', async (original) => {
-  const real = await original<typeof import('../../src/domain/questions/state.js')>();
+  const real = await original<typeof StateModule>();
   return { ...real, kindOf: vi.fn(real.kindOf) };
 });
 
@@ -74,6 +75,9 @@ const pick = (id: string, note?: string, item = 'RCP-17') =>
       ...(note ? { note } : {}),
     }),
   ).mutation_id;
+/** The asking agent reads its item, which gives it the answers (DKT-649). */
+const receive = (item = 'RCP-17', by = lead) =>
+  d.services.context.getContext(d.read(by), { id: item, budget: 'large' });
 const question = (id: string) => d.row<StoredQuestion>('SELECT * FROM questions WHERE id = ?', id);
 const decisionsOf = (questionId: string) =>
   d.rows<DecisionRow>('SELECT * FROM decision_records WHERE question_id = ?', questionId);
@@ -158,11 +162,11 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
 
     const producer = d.agent('codex');
     const { run_id } = d.write(producer, (w, s) =>
-      s.runs.claim(w, { id: 'RCP-1', agent_label: 'dkt570-p1' } as In<'claim_lead'>),
+      s.runs.claim(w, { id: 'RCP-2', agent_label: 'dkt570-p1' } as In<'claim_lead'>),
     );
-    const onEpic = ask('Which amount on the epic?', {}, 'RCP-1', { ...producer, run_id });
-    pick(onEpic, undefined, 'RCP-1');
-    expect(only(onEpic)).toMatchObject({ scope_kind: 'epic', scope_id: 'RCP-1' });
+    const onEpic = ask('Which amount on the epic?', {}, 'RCP-2', { ...producer, run_id });
+    pick(onEpic, undefined, 'RCP-2');
+    expect(only(onEpic)).toMatchObject({ scope_kind: 'epic', scope_id: 'RCP-2' });
   });
 
   it('records "None of these" as the owner\'s own words, never as a picked option', () => {
@@ -184,6 +188,7 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
   it('agents see it wherever it applies', () => {
     const ticket = ask('Which amount for the ticket?', { reach: 'ticket' });
     pick(ticket);
+    receive();
     const all = ask('Which amount everywhere?', { reach: 'all', rule: RULE });
     pick(all);
     const ticketDecision = only(ticket).id;
@@ -191,6 +196,26 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
 
     const ids = (list: readonly DecisionRecord[]) => list.map((x) => x.id);
     const reader = d.agent('codex');
+    const docIds = () =>
+      ids(
+        (
+          d.services.context.getContext(d.read(reader), {
+            id: 'DOC-10',
+            budget: 'large',
+          }) as unknown as { decisions: DecisionRecord[] }
+        ).decisions,
+      );
+    // Until the asking agent has its answers, they are its own to read first; the owner sees them.
+    expect(docIds()).not.toContain(allDecision);
+    const ownerList = d.services.decisions.list(d.read(OWNER_ACTOR), {
+      project: 'DOC',
+      scope: { kind: 'all' },
+      include_inactive: false,
+      limit: 50,
+    });
+    expect(ids(ownerList.items)).toEqual([allDecision]);
+    receive();
+    expect(docIds()).toContain(allDecision);
     // A ticket decision from its epic.
     const epicContext = d.services.context.getContext(d.read(reader), {
       id: 'RCP-1',
@@ -201,6 +226,7 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
       project: 'RCP',
       in_scope_of: 'RCP-1',
       include_inactive: false,
+      limit: 50,
     });
     expect(ids(epicList.items)).toContain(ticketDecision);
     // An every-project decision in another project, as a place of its own.
@@ -214,12 +240,14 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
     const docList = d.services.decisions.list(d.read(reader), {
       project: 'DOC',
       include_inactive: false,
+      limit: 50,
     });
     expect(ids(docList.items)).toContain(allDecision);
     const everywhere = d.services.decisions.list(d.read(reader), {
       project: 'DOC',
       scope: { kind: 'all' },
       include_inactive: false,
+      limit: 50,
     });
     expect(ids(everywhere.items)).toEqual([allDecision]);
     // Not a project decision of DOC.
@@ -227,6 +255,7 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
       project: 'DOC',
       scope: { kind: 'project' },
       include_inactive: false,
+      limit: 50,
     });
     expect(ids(docProject.items)).not.toContain(allDecision);
   });
@@ -298,6 +327,22 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
     expect(d.rows('SELECT id FROM decision_records')).toEqual(before);
   });
 
+  it('settles the same question asked again, and no other question that shares its words', () => {
+    const id = ask('Should salt show in grams?', { reach: 'ticket' });
+    pick(id);
+    receive();
+    const again = d.write(lead, (w, s) =>
+      s.messages.askOwner(w, {
+        id: 'RCP-17',
+        ...askForm('Should  salt show in grams?'),
+        reach: 'ticket',
+        run_id: lead.run_id!,
+      } as In<'ask_owner'>),
+    ) as { settled?: { matches: { id: string }[] } };
+    expect(again.settled?.matches.map((m) => m.id)).toEqual([only(id).id]);
+    expect(ask('Should sugar show in grams?', { reach: 'ticket' })).toMatch(/^q_/);
+  });
+
   it('never appears in Needs you', () => {
     const id = ask('Which amount for Needs you?', { reach: 'project', rule: RULE });
     pick(id);
@@ -359,5 +404,74 @@ describe('approvals, scope choices, known gaps and permissions keep their own re
     const before = d.rows('SELECT id FROM decision_records');
     owner((w) => records.answered(w, deps(), q));
     expect(d.rows('SELECT id FROM decision_records')).toEqual(before);
+  });
+});
+
+describe("an epic's context with its tickets' answers", () => {
+  beforeEach(() => start({}));
+
+  it('lists them last: ten of them push out no other section, at any budget', () => {
+    const reader = d.agent('codex');
+    const context = (budget: 'small' | 'medium' | 'large') =>
+      d.services.context.getContext(d.read(reader), {
+        id: 'RCP-1',
+        budget,
+      }) as unknown as ContextBundle;
+    const rest = (b: ContextBundle) => ({
+      ...b,
+      // The token names the newest change, and the answers on its ticket are newer.
+      workflow_state: { ...b.workflow_state, token: undefined },
+      decisions: undefined,
+      truncated_sections: b.truncated_sections.filter((t) => !t.includes('from answers')),
+    });
+    const budgets = ['small', 'medium', 'large'] as const;
+    const before = budgets.map(context);
+    const answers: string[] = [];
+    const topics = [
+      'salt',
+      'sugar',
+      'flour',
+      'butter',
+      'rice',
+      'pepper',
+      'honey',
+      'milk',
+      'oats',
+      'eggs',
+    ];
+    for (const [i, topic] of topics.entries()) {
+      if (i > 0) receive();
+      // Different words each time, or Docket says the question is already decided.
+      const id = ask(`Should ${topic} show in grams?`, { reach: 'ticket' });
+      // Long notes, so the small budget can't hold them all.
+      pick(
+        id,
+        `Synthetic note ${i}. ${'Weigh it on the kitchen scale before cooking. '.repeat(5)}`,
+      );
+      answers.push(only(id).id);
+    }
+    receive();
+    for (const [i, budget] of budgets.entries()) {
+      const after = context(budget);
+      expect(rest(after), budget).toEqual(rest(before[i]!));
+      // The epic's own decisions first, as before; the tickets' answers after them.
+      const own = before[i]!.decisions.map((x) => x.id);
+      expect(after.decisions.slice(0, own.length).map((x) => x.id)).toEqual(own);
+      const shown = after.decisions.slice(own.length).map((x) => x.id);
+      expect(answers).toEqual(expect.arrayContaining(shown));
+      if (shown.length < answers.length)
+        expect(after.truncated_sections.join('\n')).toContain(
+          'decisions from answers on its tickets',
+        );
+      const tokens = (b: ContextBundle) =>
+        Math.ceil(renderContext(b, { now: new Date(d.clock.now()) }).length / 4);
+      if (process.env.DOCKET_TOKEN_MEASURE === '1')
+        console.info(
+          `RCP-1 ${budget}: ${tokens(before[i]!)} tokens before, ${tokens(after)} after, ${shown.length} of 10 ticket answers shown`,
+        );
+      if (budget === 'small') expect(shown.length).toBeLessThan(10);
+    }
+    // With room, all ten are there.
+    expect(context('large').decisions.map((x) => x.id)).toEqual(expect.arrayContaining(answers));
   });
 });

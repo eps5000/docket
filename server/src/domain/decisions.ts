@@ -25,6 +25,7 @@ import {
   LIMITS,
   ToolError,
   isToolError,
+  type DecisionPlace,
   type DecisionRecord,
   type DecisionScopeKind,
 } from '@docket/shared';
@@ -77,12 +78,23 @@ interface DecisionDbRow {
   review_grouped: number;
   /** Decision 53: 1 on the record that pauses its project. */
   pauses_project: number;
+  /** DKT-306: the question whose answer wrote it, and "every project". */
+  question_id: string | null;
+  all_projects: number;
   version: number;
   created_at: string;
 }
 
 const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS superseded_by_id
   FROM decision_records d`;
+
+/**
+ * DKT-570: what an agent reads. The decision of an answer reaches agents once an
+ * agent was given that answer: until then the answer is the asking agent's to
+ * read first (DKT-649), and the owner can still undo it.
+ */
+const GIVEN = `AND (d.question_id IS NULL OR EXISTS (SELECT 1 FROM questions g
+  WHERE g.id = d.question_id AND g.read_by_agent_at IS NOT NULL))`;
 
 /** Owner records first, then newest. */
 const ORDER = `ORDER BY CASE d.authority WHEN 'owner' THEN 0 ELSE 1 END, d.created_at DESC, d.id DESC`;
@@ -105,7 +117,8 @@ export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
   return {
     id: d.id,
     project: d.project_key,
-    scope: { kind: d.scope_kind, id: d.scope_id },
+    // DKT-570: "every project" is a place of its own, stored on a project record.
+    scope: d.all_projects ? { kind: 'all', id: null } : { kind: d.scope_kind, id: d.scope_id },
     title: d.title,
     decision_md: d.decision_md,
     rationale_md: d.rationale_md,
@@ -203,6 +216,29 @@ export function decisionChatSources(db: Db, records: DecisionRecord[]) {
   return sources;
 }
 
+/**
+ * DKT-570, for the owner's pages: the question each record's answer came from.
+ * An answer can't be changed yet (DKT-668), so `can_change` is false.
+ */
+function answerSources(db: Db, records: DecisionRecord[]) {
+  const rows = records.length
+    ? (db.sqlite
+        .prepare(
+          `SELECT d.id, q.id AS question_id, q.item_id FROM decision_records d
+           JOIN questions q ON q.id = d.question_id
+           WHERE d.id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(JSON.stringify(records.map((d) => d.id))) as {
+        id: string;
+        question_id: string;
+        item_id: string;
+      }[])
+    : [];
+  return new Map(
+    rows.map((row) => [row.id, { id: row.question_id, item_id: row.item_id, can_change: false }]),
+  );
+}
+
 // ---- Scope (the one rule) ----
 
 /** What an item inherits from: the item row and its label names. */
@@ -227,57 +263,75 @@ export function labelsOf(db: Db, itemId: string): string[] {
 }
 
 /**
- * Every record that applies to an item: its project, its epic (and, for an
- * epic, itself), its labels and the item. Active only unless asked.
+ * A decision the owner's answer wrote on one of `epic`'s tickets: an epic shows
+ * them too (DKT-570), although they apply only to their ticket.
+ */
+export const ticketAnswerOf = (epicId: string, d: DecisionRecord) =>
+  d.scope.kind === 'item' && d.scope.id !== epicId;
+
+/**
+ * Every record that applies to an item: its project, every project (DKT-570),
+ * its epic (and, for an epic, itself), its labels and the item. An epic also
+ * lists the decisions its owner's answers wrote on its tickets, unless
+ * `ticketAnswers` is false (`ticketAnswerOf` tells them apart). Active only
+ * unless asked. `forAgent`: an answer's decision only once its answer was given.
  */
 export function inScopeOf(
   db: Db,
   subject: ScopeSubject,
-  opts: { includeInactive?: boolean } = {},
+  opts: { includeInactive?: boolean; ticketAnswers?: boolean; forAgent?: boolean } = {},
 ): DecisionRecord[] {
   const epics = [subject.epic_id, subject.type === 'Epic' ? subject.id : null].filter(
     (x): x is string => x !== null,
   );
+  const ticketAnswers = subject.type === 'Epic' && opts.ticketAnswers !== false;
   return (
     db.sqlite
       .prepare(
-        `${SELECT} WHERE d.project_key = ? ${opts.includeInactive ? '' : "AND d.status = 'active'"} AND (
+        `${SELECT} WHERE ${opts.includeInactive ? '' : "d.status = 'active' AND"} (
+           d.all_projects = 1 OR (d.project_key = ? AND (
            d.scope_kind = 'project'
            OR (d.scope_kind = 'epic' AND d.scope_id IN (SELECT value FROM json_each(?)))
            OR (d.scope_kind = 'item' AND d.scope_id = ?)
-           OR (d.scope_kind = 'label' AND d.scope_id IN (SELECT value FROM json_each(?))))
-         ${ORDER}`,
+           OR (d.scope_kind = 'label' AND d.scope_id IN (SELECT value FROM json_each(?)))
+           OR (? AND d.scope_kind = 'item' AND d.question_id IS NOT NULL
+             AND d.scope_id IN (SELECT id FROM items WHERE epic_id = ?)))))
+         ${opts.forAgent ? GIVEN : ''} ${ORDER}`,
       )
       .all(
         subject.project_key,
         JSON.stringify(epics),
         subject.id,
         JSON.stringify(subject.labels),
+        ticketAnswers ? 1 : 0,
+        subject.id,
       ) as DecisionDbRow[]
   )
     .map((row) => recordView(db, row))
     .filter((row) => opts.includeInactive || row.status === 'active');
 }
 
-/** The records of exactly one scope (an epic's own, a label's, the project-wide ones). */
+/**
+ * The records of exactly one place (an epic's own, a label's, the project-wide
+ * ones, or those for every project, from whichever project recorded them).
+ */
 export function ofScope(
   db: Db,
   project: string,
-  scope: { kind: DecisionScopeKind; id?: string | null },
-  opts: { includeInactive?: boolean } = {},
+  scope: { kind: DecisionPlace; id?: string | null },
+  opts: { includeInactive?: boolean; forAgent?: boolean } = {},
 ): DecisionRecord[] {
-  return (
-    db.sqlite
-      .prepare(
-        `${SELECT} WHERE d.project_key = ? AND d.scope_kind = ? AND d.scope_id IS ?
-         ${opts.includeInactive ? '' : "AND d.status = 'active'"} ${ORDER}`,
-      )
-      .all(
-        project,
-        scope.kind,
-        scope.kind === 'project' ? null : (scope.id ?? null),
-      ) as DecisionDbRow[]
-  )
+  const status = `${opts.includeInactive ? '' : "AND d.status = 'active'"} ${opts.forAgent ? GIVEN : ''}`;
+  const rows =
+    scope.kind === 'all'
+      ? db.sqlite.prepare(`${SELECT} WHERE d.all_projects = 1 ${status} ${ORDER}`).all()
+      : db.sqlite
+          .prepare(
+            `${SELECT} WHERE d.project_key = ? AND d.scope_kind = ? AND d.scope_id IS ?
+             AND d.all_projects = 0 ${status} ${ORDER}`,
+          )
+          .all(project, scope.kind, scope.kind === 'project' ? null : (scope.id ?? null));
+  return (rows as DecisionDbRow[])
     .map((row) => recordView(db, row))
     .filter((row) => opts.includeInactive || row.status === 'active');
 }
@@ -317,9 +371,9 @@ function itemCore(db: Db, id: string): ItemCore | undefined {
 function checkScope(
   db: Db,
   project: string,
-  scope: { kind: DecisionScopeKind; id?: string | undefined },
+  scope: { kind: DecisionPlace; id?: string | undefined },
 ): string | null {
-  if (scope.kind === 'project') return null;
+  if (scope.kind === 'project' || scope.kind === 'all') return null;
   const id = scope.id ?? '';
   if (!id) {
     throw validation(`A ${scope.kind} scope needs its id.`, { 'scope.id': 'required' });
@@ -384,6 +438,38 @@ function where(d: { project_key: string; scope_kind: string; scope_id: string | 
   return { item_id: onItem, project_key: d.project_key };
 }
 
+/**
+ * DKT-570: the decision an owner's answer already wrote, when an agent records
+ * the same answer again: its question named in `relayed_from`, or the same
+ * text. The agent gets that one back and nothing is written.
+ */
+function answerRecorded(
+  db: Db,
+  input: { project: string; decision: string; relayed_from?: string | undefined },
+): DecisionRecord | undefined {
+  const where = `d.status = 'active' AND (d.project_key = ? OR d.all_projects = 1)`;
+  const asked = /\bq_[A-Za-z0-9]+/.exec(input.relayed_from ?? '')?.[0];
+  const row = (
+    asked
+      ? db.sqlite
+          .prepare(
+            `SELECT d.id FROM questions q JOIN decision_records d ON d.id = q.decision_id
+             WHERE q.id = ? AND ${where}`,
+          )
+          .get(asked, input.project)
+      : undefined
+  ) as { id: string } | undefined;
+  const same =
+    row ??
+    (db.sqlite
+      .prepare(
+        `SELECT d.id FROM decision_records d WHERE d.question_id IS NOT NULL AND ${where}
+         AND d.decision_md = ? ORDER BY d.created_at DESC LIMIT 1`,
+      )
+      .get(input.project, input.decision.trim()) as { id: string } | undefined);
+  return same ? decisionById(db, same.id) : undefined;
+}
+
 const ownerOnly = (what: string) =>
   new ToolError(
     'forbidden',
@@ -421,7 +507,13 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
   return {
     ownerRead(r, records) {
       const sources = decisionChatSources(r.db, records);
-      return records.map((record) => ({ ...record, ...sources.get(record.id) }));
+      const asked = answerSources(r.db, records);
+      return records.map((record) => ({
+        ...record,
+        ...sources.get(record.id),
+        ...(asked.has(record.id) ? { question: asked.get(record.id)! } : {}),
+        ...(record.scope.kind === 'all' ? { all_projects: true } : {}),
+      }));
     },
     listGrants: applicableGrants,
     grantHistory,
@@ -438,6 +530,16 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         throw new ToolError('forbidden', 'Only the owner or an agent can record a decision.');
       }
       requireProject(w.db, input.project);
+      if (agent && input.scope.kind === 'all') {
+        throw new ToolError(
+          'forbidden',
+          'Only the owner decides for every project. To propose it, use ask_owner with reach all.',
+        );
+      }
+      if (agent) {
+        const recorded = answerRecorded(w.db, input);
+        if (recorded) return recorded;
+      }
       const provenance = input.provenance ?? 'agent';
       const relayedFrom = input.relayed_from?.trim();
       if (provenance === 'relayed' && (!agent || !relayedFrom || relayedFrom.length > 200)) {
@@ -511,11 +613,13 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
 
       const id = newId('dec', new Date(w.now).getTime());
       const title = input.title.trim();
+      const all = input.scope.kind === 'all';
       inverse.push(
         w.insert('decision_records', {
           id,
           project_key: input.project,
-          scope_kind: input.scope.kind,
+          // DKT-570: every project is a project record that applies everywhere.
+          scope_kind: all ? 'project' : input.scope.kind,
           scope_id: scopeId,
           title,
           decision_md: input.decision.trim(),
@@ -537,12 +641,14 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           acknowledged_at: null,
           review_grouped: 0,
           pauses_project: opts?.pausesProject || old?.pauses_project === 1 ? 1 : 0,
+          question_id: owner ? (opts?.questionId ?? null) : null,
+          all_projects: all ? 1 : 0,
           version: 1,
         }),
       );
       const record = {
         project_key: input.project,
-        scope_kind: input.scope.kind,
+        scope_kind: all ? 'project' : input.scope.kind,
         scope_id: scopeId,
       };
       const who = owner ? 'Owner' : ownerWordsViaChat ? 'Owner words via chat' : author;
@@ -589,6 +695,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
     list(r: ReadContext, input) {
       requireProject(r.db, input.project);
       const includeInactive = input.include_inactive ?? false;
+      const forAgent = r.actor.kind !== 'owner';
       let all: DecisionRecord[];
       if (input.in_scope_of) {
         const item = itemCore(r.db, input.in_scope_of);
@@ -604,20 +711,27 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
             { in_scope_of: 'in another project' },
           );
         }
-        all = inScopeOf(r.db, { ...item, labels: labelsOf(r.db, item.id) }, { includeInactive });
+        all = inScopeOf(
+          r.db,
+          { ...item, labels: labelsOf(r.db, item.id) },
+          { includeInactive, forAgent },
+        );
         if (input.scope) {
           const s = input.scope;
           all = all.filter(
-            (d) => d.scope.kind === s.kind && (s.kind === 'project' || d.scope.id === s.id),
+            (d) =>
+              d.scope.kind === s.kind &&
+              (s.kind === 'project' || s.kind === 'all' || d.scope.id === s.id),
           );
         }
       } else if (input.scope) {
-        all = ofScope(r.db, input.project, input.scope, { includeInactive });
+        all = ofScope(r.db, input.project, input.scope, { includeInactive, forAgent });
       } else {
+        // DKT-570: with the records for every project, wherever they were recorded.
         all = (
           r.db.sqlite
             .prepare(
-              `${SELECT} WHERE d.project_key = ? ${includeInactive ? '' : "AND d.status = 'active'"} ${ORDER}`,
+              `${SELECT} WHERE (d.project_key = ? OR d.all_projects = 1) ${includeInactive ? '' : "AND d.status = 'active'"} ${forAgent ? GIVEN : ''} ${ORDER}`,
             )
             .all(input.project) as DecisionDbRow[]
         )

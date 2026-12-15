@@ -24,6 +24,12 @@ const TICKET = 'RCP-17';
 const MIN = 60_000;
 
 type Json = Record<string, unknown>;
+
+/**
+ * The reply without its decisions. Since DKT-570 an answer that was given lives on as the
+ * owner's decision, which every agent reads; given once means it is not given as an answer again.
+ */
+const answers = (text: string) => text.replace(/^decisions:\n(?:[ \t].*(?:\n|$))*/m, '');
 interface Question {
   id: string;
   text: string;
@@ -184,7 +190,7 @@ describe('one read returns everything', () => {
     // Nothing is left to give: the next read has the open ones only.
     const next = await read(PLANNED);
     expect(next.questions!.map((x) => x.id)).toEqual([q.rule, q.order, q.later]);
-    expect(next.text).not.toContain('Round to one gram');
+    expect(answers(next.text)).not.toContain('Round to one gram');
   });
 
   it('an agent that gets no structured results reads every answer in the text', async () => {
@@ -341,7 +347,7 @@ describe('each answer is given once', () => {
       const lead = await claim(TICKET, h.a, 'new-worker');
       const seen = await read(TICKET, { run_id: lead });
       expect(seen.open_question).toMatchObject({ id: second, answer: 'Newest first.' });
-      expect(seen.text).not.toContain('Grams.');
+      expect(answers(seen.text)).not.toContain('Grams.');
       expect((await read(TICKET, { run_id: lead })).open_question).toBeNull();
       expect((await read(TICKET, { run_id: old }, h.b)).open_question).toBeNull();
     },
@@ -364,7 +370,7 @@ describe('each answer is given once', () => {
       const lead = await silent.claimBranch(h, silent.TICKET, 'new-worker', next);
       for (const [, again] of READS) {
         const seen = await again(silent.TICKET, { run_id: lead }, next);
-        expect(seen.text).not.toContain('Grams.');
+        expect(answers(seen.text)).not.toContain('Grams.');
         expect(seen.questions!.every((x) => x.answer === null)).toBe(true);
       }
     },
@@ -375,7 +381,7 @@ describe('each answer is given once', () => {
     const id = await ask(PLANNED, 'Which unit should a recipe show?');
     await answer(PLANNED, id, { text: 'Grams.' });
     const both = await Promise.all([getContext(PLANNED), getItem(PLANNED), getContext(PLANNED)]);
-    expect(both.filter((x) => x.text.includes('Grams.'))).toHaveLength(1);
+    expect(both.filter((x) => answers(x.text).includes('Grams.'))).toHaveLength(1);
   });
 
   it('the run waits until it has read every answer, then goes on', async () => {

@@ -187,7 +187,8 @@ describe('with the switch off', () => {
           `UPDATE packets SET discussion_at = ?, discussion_text = 'Discussed', agreed = '["Agreed"]'`,
         )
         .run(now),
-      sql().prepare('UPDATE decision_records SET question_id = ?, all_projects = 1').run(question),
+      // DKT-570 made a decision's question and "every project" live, so they're not filled here:
+      // dkt570-answer-decision.test.ts covers what they change.
     ];
     for (const { changes } of filled) expect(changes).toBeGreaterThan(0);
     expect(await replies()).toEqual(before);

@@ -23,7 +23,7 @@ import {
   CLOSED_BY,
   DECISION_AUTHORITIES,
   DECISION_PROVENANCES,
-  DECISION_SCOPE_KINDS,
+  DECISION_PLACES,
   DECISION_STATUSES,
   DOC_KINDS,
   END_REASONS,
@@ -808,8 +808,9 @@ export type ItemSummaryView = z.infer<typeof itemSummaryViewSchema>;
 
 // ---- Decisions and context ----
 
+/** DKT-570: `all`, every project, is a place of its own (`id` null). */
 export const decisionScopeSchema = z.object({
-  kind: z.enum(DECISION_SCOPE_KINDS),
+  kind: z.enum(DECISION_PLACES),
   id: z.string().nullable(),
 });
 

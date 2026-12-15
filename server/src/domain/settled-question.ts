@@ -60,6 +60,20 @@ function readyAt(db: Db, id: string): string | null {
   return row?.at ?? null;
 }
 
+const same = (a: string, b: string) =>
+  a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** The question each decision that an owner's answer wrote came from (DKT-570). */
+function answeredQuestions(db: Db, decisions: readonly { id: string }[]): Map<string, string> {
+  const rows = db.sqlite
+    .prepare(
+      `SELECT d.id, q.text FROM decision_records d JOIN questions q ON q.id = d.question_id
+       WHERE d.id IN (SELECT value FROM json_each(?))`,
+    )
+    .all(JSON.stringify(decisions.map((d) => d.id))) as { id: string; text: string }[];
+  return new Map(rows.map((row) => [row.id, row.text]));
+}
+
 export function settledQuestion(
   db: Db,
   deps: ServiceDeps,
@@ -69,11 +83,26 @@ export function settledQuestion(
   const matches: Match[] = [];
   // This preflight deliberately excludes label decisions: the producer settled
   // its source scope to project, epic and ticket records.
-  for (const decision of inScopeOf(db, { ...item, labels: [] })) {
+  // An epic's tickets' answers apply to those tickets only (DKT-570).
+  const decisions = inScopeOf(
+    db,
+    { ...item, labels: [] },
+    { ticketAnswers: false, forAgent: true },
+  );
+  const asked = answeredQuestions(db, decisions);
+  for (const decision of decisions) {
     // DKT-90: a relayed owner instruction is unconfirmed for every agent until
     // the owner confirms it, even though its record is active.
     if (decision.provenance === 'relayed' && decision.authority !== 'owner') continue;
-    const passage = matchingPassage(question, decision.decision_md);
+    // DKT-570: an answer settles the same question only. Its record repeats the question, so
+    // the loose match below would refuse every question that shares a few of its words.
+    const answered = asked.get(decision.id);
+    const passage =
+      answered === undefined
+        ? matchingPassage(question, decision.decision_md)
+        : same(answered, question)
+          ? answered
+          : null;
     if (!passage) continue;
     matches.push({
       kind: 'decision',
