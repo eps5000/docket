@@ -95,6 +95,8 @@ async function world(
     };
     /** DKT-527: a second box machine at another provider, with its own boxes. */
     older?: boolean;
+    /** Docket's answers changed from the start, by the name of their request. */
+    edit?: Record<string, (answer: object, body: Record<string, unknown>) => object>;
   } = {},
 ) {
   const h = await startHarness({
@@ -188,7 +190,9 @@ async function world(
 
   const sent: Sent[] = [];
   /** Changes an answer of Docket, by the name of its request. */
-  const edit: Record<string, (answer: object, body: Record<string, unknown>) => object> = {};
+  const edit: Record<string, (answer: object, body: Record<string, unknown>) => object> = {
+    ...options.edit,
+  };
   const faults: { name: string; fault: Fault; times: number }[] = [];
   const fetchImpl = async (url: string, init: RequestInit) => {
     const { pathname, search } = new URL(url);
@@ -1212,6 +1216,11 @@ describe('the offer', () => {
   it.each([
     ['are switched off', { loop: { boxes: undefined } }],
     ['are in use by another runner', { locked: true }],
+    // DKT-750: without its Docket's instance, the runner could only make names of no instance.
+    [
+      'wait for a Docket that names its instance (an older Docket)',
+      { edit: { machines: (answer: object) => ({ ...answer, instance: undefined }) } },
+    ],
   ])('is never one of a box while boxes %s, and This PC works as before', async (_, options) => {
     const w = await begun({ pc: true, ...options });
     await w.pass(2);
