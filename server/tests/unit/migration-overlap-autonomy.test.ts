@@ -4,12 +4,10 @@
  * declarations read as bare parts, decided overlaps stay decided, projects
  * follow the default, and every existing column comes through unchanged.
  */
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { migrateDb, migrationsFolder, migrationStatus, openDb } from '../../src/db/client.js';
+import { migrateDb, migrationStatus, openDb } from '../../src/db/client.js';
 import { overlapHandling } from '../../src/domain/overlap-policy.js';
 import {
   expectedMigrationCount,
@@ -18,23 +16,9 @@ import {
   tempDir,
   type TempDir,
 } from '../helpers.js';
+import { migrateBefore, migrateThrough } from '../migration-baseline.js';
 
 const ts = '2026-11-20T00:00:00.000Z';
-
-/** A migrations folder holding only 0000–0014 (`main` before B46). */
-function beforeB46(dir: string): string {
-  const src = migrationsFolder();
-  const out = join(dir, 'migrations-b45');
-  mkdirSync(join(out, 'meta'), { recursive: true });
-  const journal = JSON.parse(readFileSync(join(src, 'meta', '_journal.json'), 'utf8')) as {
-    entries: { tag: string; idx: number }[];
-  };
-  journal.entries = journal.entries.filter((e) => e.idx <= 14);
-  for (const e of journal.entries)
-    copyFileSync(join(src, `${e.tag}.sql`), join(out, `${e.tag}.sql`));
-  writeFileSync(join(out, 'meta', '_journal.json'), JSON.stringify(journal));
-  return out;
-}
 
 describe('0015_overlap_autonomy', () => {
   let tmp: TempDir;
@@ -51,7 +35,7 @@ describe('0015_overlap_autonomy', () => {
     let overlapsBefore: Record<string, unknown>[];
     let changesBefore: Record<string, unknown>[];
     try {
-      migrate(drizzle(db.sqlite), { migrationsFolder: beforeB46(tmp.dir) });
+      migrateBefore(db, tmp.dir, '0015_overlap_autonomy');
       insertProject(db, 'RCP');
       for (const id of ['RCP-1', 'RCP-2', 'RCP-3', 'RCP-4']) insertItem(db, { id });
       db.sqlite
@@ -78,6 +62,7 @@ describe('0015_overlap_autonomy', () => {
     copyFileSync(original, copy);
     const migrated = openDb(copy);
     try {
+      migrateThrough(migrated, tmp.dir, '0015_overlap_autonomy');
       migrateDb(migrated);
       expect(migrationStatus(migrated)).toEqual({
         current: true,

@@ -1,24 +1,8 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, describe, expect, it } from 'vitest';
-import { migrateDb, migrationsFolder, openDb } from '../../src/db/client.js';
+import { migrateDb, openDb } from '../../src/db/client.js';
 import { insertItem, insertProject, tempDir, type TempDir } from '../helpers.js';
-
-function beforeEstimates(dir: string): string {
-  const source = migrationsFolder();
-  const target = join(dir, 'before-estimates');
-  mkdirSync(join(target, 'meta'), { recursive: true });
-  const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
-    entries: { tag: string; idx: number }[];
-  };
-  journal.entries = journal.entries.filter(({ idx }) => idx <= 61);
-  for (const { tag } of journal.entries)
-    copyFileSync(join(source, `${tag}.sql`), join(target, `${tag}.sql`));
-  writeFileSync(join(target, 'meta', '_journal.json'), JSON.stringify(journal));
-  return target;
-}
+import { migrateBefore, migrateThrough } from '../migration-baseline.js';
 
 describe('DKT-365 estimate migration (0062)', () => {
   let tmp: TempDir | undefined;
@@ -28,7 +12,7 @@ describe('DKT-365 estimate migration (0062)', () => {
     tmp = tempDir('docket-estimates-migration-');
     const db = openDb(join(tmp.dir, 'docket.db'));
     try {
-      migrate(drizzle(db.sqlite), { migrationsFolder: beforeEstimates(tmp.dir) });
+      migrateBefore(db, tmp.dir, '0062_dkt365_estimates');
       insertProject(db, 'DKT');
       const rows: [string, string, string][] = [
         ['DKT-1', 'Implementation', 'inbox'],
@@ -49,6 +33,7 @@ describe('DKT-365 estimate migration (0062)', () => {
            VALUES ('o/r#1', 'o/r', 1, 'PR', 'b', 'merged', 'passed', 't', 't', 't', 't')`,
         )
         .run();
+      migrateThrough(db, tmp.dir, '0062_dkt365_estimates');
       migrateDb(db);
       const gates = db.sqlite
         .prepare('SELECT id, estimate_gate, estimate, estimate_baseline FROM items ORDER BY id')

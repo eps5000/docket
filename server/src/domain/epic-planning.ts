@@ -49,7 +49,13 @@ import { latestScopeChange, scopeChangeLabel } from './workflow/scope-currency.j
 import type { InverseOp, WriteContext } from './write.js';
 import { queueTurn } from './chat-turns.js';
 import { cancelQueuedPlanningTurn } from './chat-leads.js';
-import { holding, kindOf, untied, type StoredQuestion } from './questions/state.js';
+import {
+  holding,
+  kindOf,
+  untied,
+  type QuestionRead,
+  type StoredQuestion,
+} from './questions/state.js';
 
 const PLANNABLE = new Set(['inbox', 'planning']);
 const AT_LEAST_READY = ['ready', 'progress', 'review', 'done'];
@@ -214,6 +220,8 @@ export function planningStepsOf(
   approval: PlanningApprovalFacts = planningApprovalFacts(db, epic.id),
   legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, epic.id),
   enginePlanning = false,
+  /** A read that keeps its question facts (DKT-756), with its database and time. */
+  questionRead?: QuestionRead,
 ): EpicPlanningStep[] {
   const docs = db.sqlite
     .prepare(
@@ -228,7 +236,7 @@ export function planningStepsOf(
   // DKT-654 (FR-025): only a question that holds the epic counts, so one that
   // can wait lets planning go on. An ordinary question holds planning only while
   // this epic is in Inbox or Planning; planning forms hold the steps at every status.
-  const held = holding({ db, now: new Date().toISOString() }, epic.id);
+  const held = holding(questionRead ?? { db, now: new Date().toISOString() }, epic.id);
   const status =
     epic.status ??
     (db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(epic.id) as { status: string })

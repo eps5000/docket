@@ -1,9 +1,6 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, describe, expect, it } from 'vitest';
-import { migrateDb, migrationsFolder, migrationStatus, openDb } from '../../src/db/client.js';
+import { migrateDb, migrationStatus, openDb } from '../../src/db/client.js';
 import {
   expectedMigrationCount,
   insertItem,
@@ -11,6 +8,7 @@ import {
   tempDir,
   type TempDir,
 } from '../helpers.js';
+import { migrateBefore, migrateThrough } from '../migration-baseline.js';
 
 const stamp = '2026-12-08T00:00:00.000Z';
 const oldKeys = [
@@ -26,20 +24,6 @@ const oldKeys = [
   ['spt_other', 'other:workflow-notes-dkt', 'other', '[]'],
 ] as const;
 
-function beforeKnockOn(dir: string): string {
-  const source = migrationsFolder();
-  const target = join(dir, 'before-knock-on');
-  mkdirSync(join(target, 'meta'), { recursive: true });
-  const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
-    entries: { tag: string; idx: number }[];
-  };
-  journal.entries = journal.entries.filter(({ idx }) => idx <= 54);
-  for (const { tag } of journal.entries)
-    copyFileSync(join(source, `${tag}.sql`), join(target, `${tag}.sql`));
-  writeFileSync(join(target, 'meta', '_journal.json'), JSON.stringify(journal));
-  return target;
-}
-
 const rows = (db: ReturnType<typeof openDb>, table: string) =>
   db.sqlite.prepare(`SELECT * FROM ${table} ORDER BY id`).all();
 
@@ -51,7 +35,7 @@ describe('0056_knock_on_parts migration', () => {
     tmp = tempDir('docket-knock-on-migration-');
     const db = openDb(join(tmp.dir, 'docket.db'));
     try {
-      migrate(drizzle(db.sqlite), { migrationsFolder: beforeKnockOn(tmp.dir) });
+      migrateBefore(db, tmp.dir, '0056_knock_on_parts');
       insertProject(db, 'DKT');
       insertItem(db, { id: 'DKT-1', status: 'progress' });
       const part = db.sqlite.prepare(`INSERT INTO shared_parts
@@ -100,6 +84,7 @@ describe('0056_knock_on_parts migration', () => {
           .sort((a, b) => a[0]!.localeCompare(b[0]!)),
       );
 
+      migrateThrough(db, tmp.dir, '0056_knock_on_parts');
       migrateDb(db);
       expect(migrationStatus(db)).toEqual({
         current: true,
