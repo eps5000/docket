@@ -112,6 +112,9 @@ test('a grouped question clears after refetch; Needs you and Coming up fit in bo
     if (countBefore === 1) await expect(groupAfter).toHaveCount(0);
     else await expect(groupAfter).toHaveAttribute('data-count', String(countBefore - 1));
   } finally {
+    // The answer also writes its decision (DKT-570), so a live refetch of the
+    // overview can still be in this route when the test ends.
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
     await agent.close();
   }
 });

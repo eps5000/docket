@@ -37,6 +37,8 @@ export interface RuntimeOptions {
   services?: ServiceOverrides;
   /** Running image commit; overridden only by conditional-wait tests. */
   appCommit?: string | null;
+  /** False: no dispatcher pass on Docket's own timer (tests that run every pass themselves). */
+  dispatcher?: boolean;
 }
 
 export interface Runtime {
@@ -171,8 +173,9 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
     },
     () => log('Chat wake reconcile failed; pending wakes remain durable.'),
   );
-  stopDispatcher = startDispatcher(write, config, bus, () =>
-    log('Worker dispatch pass failed; the next scheduled pass will retry.'),
-  );
+  if (opts.dispatcher !== false)
+    stopDispatcher = startDispatcher(write, config, bus, () =>
+      log('Worker dispatch pass failed; the next scheduled pass will retry.'),
+    );
   return runtime;
 }

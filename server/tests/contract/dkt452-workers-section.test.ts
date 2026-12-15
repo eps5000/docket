@@ -763,20 +763,20 @@ it.each(tables)('DKT-452 table: $id', async ({ id, first, second, elsewhere }) =
   }
 });
 
-// The page doesn't say who must act on a lost worker, so this shows where the owner does hear of it.
-it('DKT-452 a lost worker whose ticket is In progress becomes a Problem after 3 days', async () => {
+// The page doesn't say who must act on a lost worker, so this shows where the owner does hear of it:
+// a failed run at once (DKT-711), not an idle ticket 3 days later.
+it('DKT-452 a lost worker whose ticket is In progress is a failed run, not later an idle ticket', async () => {
   ticket('RCP-2', 'Print a shopping list');
   sql().prepare("UPDATE items SET updated_at=? WHERE id='RCP-2'").run(now());
   worker(gone(10), closed);
   const problems = async () => {
     const body = await (await s.request('/api/needs-you?scope=RCP')).json();
-    const { problems } = body as { problems: { id: string }[] };
-    return problems.map(({ id }) => id).filter((id) => id.includes('RCP-2'));
+    const { problems } = body as { problems: { kind: string; item_id: string | null }[] };
+    return problems.filter((p) => p.item_id === 'RCP-2').map(({ kind }) => kind);
   };
-  s.clock.advance(IDLE_AFTER_MS - 60_000);
-  expect(await problems()).toEqual([]);
-  s.clock.advance(120_000);
-  expect(await problems()).toEqual(['idle_ticket:RCP-2']);
+  expect(await problems()).toEqual(['failed_run']);
+  s.clock.advance(IDLE_AFTER_MS + 60_000);
+  expect(await problems()).toEqual(['failed_run']);
 });
 
 /** Every text in a file, or in one function of it, that could become a reason, with its blanks filled. */

@@ -20,6 +20,9 @@ const URL_BASE = 'http://127.0.0.1:9';
 const CAPABILITY = 'test_host_capability_1234567890123456';
 const MIN = 60_000;
 const tools = (path: string) => pathToFileURL(resolve('..', 'tools/docket-chats', path)).href;
+// DKT-725: each virtual minute is real work (a heartbeat over HTTP, Docket's pass), and some
+// tests drive 85 of them; under full-suite load they outgrow vitest's 5 s default.
+vi.setConfig({ testTimeout: 30_000 });
 
 type Client = {
   call(
@@ -78,6 +81,8 @@ async function world(
   const h = await startHarness({
     seed: false,
     log: () => {},
+    // DKT-725: every pass is the test's own, so none falls between two of its minutes by chance.
+    dispatcher: false,
     env: {
       DOCKET_ALLOWED_HOSTS: '127.0.0.1:7420,127.0.0.1:9',
       DOCKET_HOST_RECEIPT_KEY: CAPABILITY,
@@ -657,7 +662,11 @@ it.each<[string, object, number]>([
   const w = await begun();
   w.plan.finish = () => ({ ...answer, launch_id: w.agents[0]!.args.launchId });
   await w.finishRun();
-  await w.pass(12);
+  // Docket's own pass runs every minute too, as its timer does in use (DKT-725).
+  for (let i = 0; i < 12; i++) {
+    await w.pass(1);
+    runDispatcherPass(w.server.runtime.write, w.server.runtime.config);
+  }
   expect(w.did().filter((one) => one === 'finish')).toHaveLength(tries);
   expect([w.boxes(), w.count('delete'), w.count('stop')]).toEqual([[w.box], 0, 1]);
   const told = w.sent.filter((one) => String(one.body.reason).startsWith('Box kept'));

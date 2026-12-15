@@ -42,6 +42,7 @@ import {
   type SelfReadiedRow,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { seenByAgents } from './decisions.js';
 import { storedGaps } from './epic-readiness.js';
 import { activeLead, callerName, requireItem, type ItemRow } from './model.js';
 import type { WriteContext } from './write.js';
@@ -319,7 +320,7 @@ const KEY_RE = /\b[A-Z][A-Z0-9]*-\d+\b/g;
 const DECISION_RE = /\bdec_[A-Za-z0-9]+\b/g;
 
 /** A `known_gap` note's citation: another ticket's key, a decision ID, or a known gap's text. */
-function citesRecord(db: Db, item: ItemRow, note: string): boolean {
+function citesRecord(db: Db, item: ItemRow, note: string, owner: boolean): boolean {
   const keys = [...note.matchAll(KEY_RE)].map((x) => x[0]).filter((k) => k !== item.id);
   if (keys.length > 0) {
     const hit = db.sqlite
@@ -331,9 +332,10 @@ function citesRecord(db: Db, item: ItemRow, note: string): boolean {
   if (decisions.length > 0) {
     const hit = db.sqlite
       .prepare(
-        'SELECT 1 FROM decision_records WHERE id IN (SELECT value FROM json_each(?)) AND project_key = ? LIMIT 1',
+        `SELECT 1 FROM decision_records d WHERE d.id IN (SELECT value FROM json_each(?))
+         AND d.project_key = ? AND (? OR ${seenByAgents('d')}) LIMIT 1`,
       )
-      .get(JSON.stringify(decisions), item.project_key);
+      .get(JSON.stringify(decisions), item.project_key, owner ? 1 : 0);
     if (hit) return true;
   }
   const text = norm(note);
@@ -364,8 +366,10 @@ function ownerOnRecord(db: Db, item: ItemRow, note: string): boolean {
     decisions.length > 0 &&
     db.sqlite
       .prepare(
-        `SELECT 1 FROM decision_records WHERE id IN (SELECT value FROM json_each(?))
-         AND project_key = ? AND authority = 'owner' AND status = 'active' LIMIT 1`,
+        // DKT-570: only by an agent (the owner skips this check), so the agent's rule applies.
+        `SELECT 1 FROM decision_records d WHERE d.id IN (SELECT value FROM json_each(?))
+         AND d.project_key = ? AND d.authority = 'owner' AND d.status = 'active'
+         AND ${seenByAgents('d')} LIMIT 1`,
       )
       .get(JSON.stringify(decisions), item.project_key)
   )
@@ -424,7 +428,7 @@ export function setMidflightReason(
       `midflight_note is required: one sentence naming the plan item, gap or decision that ${midflightReasonWords(reason!)} rests on.`,
     );
   }
-  if (reason === 'known_gap' && !citesRecord(w.db, item, note!)) {
+  if (reason === 'known_gap' && !citesRecord(w.db, item, note!, owner)) {
     invalid(
       'midflight_note',
       'cites no earlier record',

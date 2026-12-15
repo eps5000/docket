@@ -1965,11 +1965,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
 
     const labels = base.labels;
     // Active records in scope (decisions.ts, the one scope rule), owner first.
-    const decisions = inScopeOf(db, { ...row, labels }).map((d) => ({
-      id: d.id,
-      title: d.title,
-      authority: d.authority,
-    }));
+    // DKT-570: an answer's decision once its answer was given.
+    const decisions = inScopeOf(db, { ...row, labels }, { forAgent: r.actor.kind !== 'owner' }).map(
+      (d) => ({ id: d.id, title: d.title, authority: d.authority }),
+    );
 
     const documents = (
       sql

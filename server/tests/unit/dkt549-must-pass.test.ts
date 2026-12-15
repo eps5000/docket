@@ -207,6 +207,90 @@ describe('DKT-549 Must pass before release', () => {
     },
   );
 
+  it.each(['open', 'approved'] as const)(
+    'names the possible next action when rehoming a Must pass copy in %s review',
+    (packetState) => {
+      const source = newTicket(d);
+      const oldHome = newTicket(d);
+      const newHome = newTicket(d);
+      const [original] = declare(d, source, ['Try the later journey.']);
+      submit(d, source);
+      owner(d, (w, s) =>
+        s.reviewDecisions.decide(w, {
+          id: source.id,
+          round: 1,
+          verdicts: [
+            {
+              hr_item_id: original!.id,
+              kind: 'defer',
+              move: { reason: 'Later work', destination: { item_id: oldHome.id } },
+            },
+          ],
+        }),
+      );
+      const [copy] = hrOf(d, oldHome.id);
+      owner(d, (w, s) =>
+        s.humanReview.ownerUpdate(w, {
+          id: oldHome.id,
+          hrId: copy!.id,
+          expected_version: copy!.version,
+          must_pass_before_release: true,
+          must_pass_reason: 'Owner judgment stays required',
+        }),
+      );
+      submit(d, oldHome);
+      if (packetState === 'approved')
+        owner(d, (w, s) =>
+          s.reviewDecisions.decide(w, {
+            id: oldHome.id,
+            round: 1,
+            verdicts: [{ hr_item_id: copy!.id, kind: 'approve' }],
+          }),
+        );
+      const packetBefore = d.row<{ state: string }>(
+        'SELECT state FROM packets WHERE item_id = ? AND round = 1',
+        oldHome.id,
+      );
+      const originalBefore = d.row<{ follow_up_item_id: string | null }>(
+        'SELECT follow_up_item_id FROM hr_items WHERE id = ?',
+        original!.id,
+      );
+
+      const refusal = d.fails(
+        OWNER_ACTOR,
+        (w, s) =>
+          s.reviewDecisions.createFollowUp(w, {
+            hr_item_id: original!.id,
+            replace_existing: true,
+            move: { reason: 'Another home', destination: { item_id: newHome.id } },
+          }),
+        'conflict',
+      );
+      expect(refusal.message).toContain(copy!.id);
+      expect(refusal.message).toContain(oldHome.id);
+      if (packetState === 'open') {
+        expect(refusal.message).toContain('round 1');
+        expect(refusal.message).toMatch(/Decide or withdraw.*packet/);
+      } else {
+        expect(refusal.message).toMatch(/verified.*old home|verified.*on /);
+        expect(refusal.message).toMatch(/needs no new home/);
+      }
+      expect(refusal.message).not.toMatch(/Remove the Must pass mark/);
+      expect(hrOf(d, oldHome.id)[0]).toMatchObject({
+        id: copy!.id,
+        state: packetState === 'open' ? 'ready' : 'approved',
+        must_pass_before_release: 1,
+      });
+      expect(hrOf(d, newHome.id)).toHaveLength(0);
+      expect(
+        d.row('SELECT state FROM packets WHERE item_id = ? AND round = 1', oldHome.id),
+      ).toEqual(packetBefore);
+      expect(d.row('SELECT follow_up_item_id FROM hr_items WHERE id = ?', original!.id)).toEqual(
+        originalBefore,
+      );
+    },
+  );
+
   it('settles pending move cards when the owner marks an item, so approve-all can continue', () => {
     const first = newTicket(d);
     const second = newTicket(d);

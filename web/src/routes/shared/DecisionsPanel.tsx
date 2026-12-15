@@ -4,8 +4,8 @@ import { Link } from 'react-router';
 import {
   GRANT_ROLE,
   LIMITS,
+  type DecisionPlace,
   type DecisionRecord,
-  type DecisionScopeKind,
   type GrantHistoryRow,
   type OwnerGrant,
 } from '@docket/shared';
@@ -21,14 +21,21 @@ export type DecisionsPlace =
   | { kind: 'ticket'; project: string; id: string; epic: { id: string; title: string } | null }
   | { kind: 'epic'; project: string; id: string; title: string }
   | { kind: 'label'; project: string; name: string }
-  | { kind: 'project'; project: string; name: string };
+  | { kind: 'project'; project: string; name: string }
+  /** DKT-570: the decisions for every project, on a project's Decisions page. */
+  | { kind: 'all'; project: string };
 
 interface Scope {
-  kind: DecisionScopeKind;
+  kind: DecisionPlace;
   id?: string;
 }
 
-const scopeKey = (s: Scope) => (s.kind === 'project' ? 'project' : `${s.kind}:${s.id ?? ''}`);
+const scopeKey = (s: Scope) =>
+  s.kind === 'project' || s.kind === 'all' ? s.kind : `${s.kind}:${s.id ?? ''}`;
+
+/** Every project, and a project, apply to an item without being its own: one line each. */
+const appliesFromAbove = (d: DecisionRecord) =>
+  d.scope.kind === 'project' || d.scope.kind === 'all';
 
 /** The scopes a new record can take here: on a ticket, this item, its epic or the project. */
 function scopeOptions(place: DecisionsPlace): { scope: Scope; label: string }[] {
@@ -52,12 +59,15 @@ function scopeOptions(place: DecisionsPlace): { scope: Scope; label: string }[] 
       return [{ scope: { kind: 'label', id: place.name }, label: `#${place.name}` }];
     case 'project':
       return [{ scope: { kind: 'project' }, label: 'Project' }];
+    case 'all':
+      return [{ scope: { kind: 'all' }, label: 'Every project' }];
   }
 }
 
 /** The scope chip on ticket and epic Details, where records are inherited. */
 function scopeChip(d: DecisionRecord, place: DecisionsPlace): string | undefined {
   if (place.kind === 'epic') {
+    if (d.scope.kind === 'item') return d.scope.id ?? 'A ticket';
     return d.scope.kind === 'label' ? `#${d.scope.id}` : 'This epic';
   }
   if (place.kind !== 'ticket') return undefined;
@@ -79,6 +89,15 @@ export const WITHDRAWN_DEFAULT = 'Withdrawn by the owner.';
 export const alsoApplyText = (n: number) =>
   n === 1 ? '1 project decision also applies' : `${n} project decisions also apply`;
 
+/** "2 decisions for every project also apply" (DKT-570). */
+export const everyProjectText = (n: number) =>
+  n === 1
+    ? '1 decision for every project also applies'
+    : `${n} decisions for every project also apply`;
+
+/** The id of the *Every project* section on a project's Decisions page. */
+export const EVERY_PROJECT_SECTION = 'every-project';
+
 /**
  * A Decisions section (UI_SPEC §6.3.5): header "Decisions" with "n in scope ·
  * n by agents" and *+ Record a decision*; the inline record form; one
@@ -99,6 +118,9 @@ export function DecisionsPanel({
   alwaysOpen = false,
   revealInactive = false,
   more,
+  title = 'Decisions',
+  sectionKey = 'decisions',
+  anchor,
 }: {
   place: DecisionsPlace;
   /** Active and inactive records, owner first then newest. */
@@ -112,6 +134,11 @@ export function DecisionsPanel({
   revealInactive?: boolean;
   /** Label-page cursor paging; the loaded rows are not the full count while more is available. */
   more?: { hasNext: boolean; loading: boolean; failed: boolean; onLoad: () => void };
+  /** The section's heading and key, when a page has two (the project page's *Every project*). */
+  title?: string;
+  sectionKey?: string;
+  /** The section's id, for a link to it (`#every-project`). */
+  anchor?: string;
 }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<FormState | null>(null);
@@ -139,18 +166,31 @@ export function DecisionsPanel({
     setForm(null);
     requestAnimationFrame(focusRecordButton);
   };
-  // Decision 38: a ticket or epic lists its own scopes; project records are one line.
+  // Decision 38: a ticket or epic lists its own scopes; project records are one line, and so
+  // are the decisions for every project (DKT-570).
   const inherits = place.kind === 'ticket' || place.kind === 'epic';
-  const records = inherits ? all.filter((d) => d.scope.kind !== 'project') : all;
+  const inScope = inherits ? all.filter((d) => !appliesFromAbove(d)) : all;
   const alsoApply = inherits
     ? all.filter((d) => d.scope.kind === 'project' && d.status === 'active').length
     : 0;
+  const everyProject = inherits
+    ? all.filter((d) => d.scope.kind === 'all' && d.status === 'active').length
+    : 0;
+  // DKT-570: an epic also shows the decisions its owner's answers wrote on its tickets, by ticket.
+  const onTicket = (d: DecisionRecord) =>
+    place.kind === 'epic' && d.scope.kind === 'item' && d.scope.id !== place.id;
+  const records = inScope.filter((d) => !onTicket(d));
+  const ticketAnswers = inScope.filter((d) => onTicket(d) && d.status === 'active');
+  const byTicket = [...new Set(ticketAnswers.map((d) => d.scope.id ?? ''))].map(
+    (ticket) => [ticket, ticketAnswers.filter((d) => d.scope.id === ticket)] as const,
+  );
   const active = records.filter((d) => d.status === 'active');
   const inactive = records.filter((d) => d.status !== 'active');
   if (
     hideWhenEmpty &&
     active.length === 0 &&
     alsoApply === 0 &&
+    everyProject === 0 &&
     !form &&
     !grantSource &&
     !grants.data?.grants.length &&
@@ -234,16 +274,19 @@ export function DecisionsPanel({
             build_kind: d.build_kind ?? 'code',
           })
         }
-        onGrant={d.scope.kind === 'label' ? undefined : () => setGrantSource(d)}
+        onGrant={
+          d.scope.kind === 'label' || d.scope.kind === 'all' ? undefined : () => setGrantSource(d)
+        }
         onSetBuild={(ticketId, kind) => void setBuild(d, ticketId, kind)}
       />
     ));
 
   return (
     <Section
-      sectionKey="decisions"
+      sectionKey={sectionKey}
+      id={anchor}
       alwaysOpen={alwaysOpen}
-      title="Decisions"
+      title={title}
       summary={`${active.length} ${more?.hasNext ? 'shown' : 'in scope'} · ${byAgents} by agents`}
       extraHead={
         <>
@@ -279,8 +322,12 @@ export function DecisionsPanel({
               () =>
                 apiClient['decisions.create']({
                   body: {
-                    project: place.project,
-                    scope: value.scope.kind === 'project' ? { kind: 'project' } : value.scope,
+                    // A decision for every project is superseded from the project that has it.
+                    project: form.supersedes?.project ?? place.project,
+                    scope:
+                      value.scope.kind === 'project' || value.scope.kind === 'all'
+                        ? { kind: value.scope.kind }
+                        : value.scope,
                     title: value.title,
                     decision: value.decision,
                     ...(value.rationale ? { rationale: value.rationale } : {}),
@@ -353,16 +400,42 @@ export function DecisionsPanel({
         </div>
       )}
       {active.length === 0 && !form
-        ? alsoApply === 0 && (
+        ? alsoApply === 0 &&
+          everyProject === 0 &&
+          byTicket.length === 0 && (
             <EmptyState text={more?.hasNext ? 'No active decisions shown yet.' : emptyText} />
           )
         : rows(active)}
+      {byTicket.length > 0 && (
+        <div className="stack1 dectickets" role="group" aria-label="Decisions on its tickets">
+          <h4>On its tickets</h4>
+          {byTicket.map(([ticket, list]) => (
+            <div key={ticket} className="stack1 dectk" role="group" aria-label={ticket}>
+              <h5>
+                <Link to={paths.item(ticket, 'details')}>{ticket}</Link>
+              </h5>
+              {rows(list)}
+            </div>
+          ))}
+        </div>
+      )}
       {alsoApply > 0 && (
         <p className="src decalso" data-also-apply={alsoApply}>
           {alsoApplyText(alsoApply)} ·{' '}
           <Link
             to={paths.projectDecisions(place.project)}
             aria-label={`View ${place.project} project decisions`}
+          >
+            View
+          </Link>
+        </p>
+      )}
+      {everyProject > 0 && (
+        <p className="src decalso" data-every-project={everyProject}>
+          {everyProjectText(everyProject)} ·{' '}
+          <Link
+            to={`${paths.projectDecisions(place.project)}#${EVERY_PROJECT_SECTION}`}
+            aria-label="View the decisions for every project"
           >
             View
           </Link>
@@ -445,6 +518,7 @@ function GrantHistoryView({ row }: { row: GrantHistoryRow }) {
 
 function scopeLabelOf(s: Scope): string {
   if (s.kind === 'project') return 'Project';
+  if (s.kind === 'all') return 'Every project';
   if (s.kind === 'label') return `#${s.id ?? ''}`;
   if (s.kind === 'epic') return `◆ ${s.id ?? ''}`;
   return s.id ?? 'This item';

@@ -260,6 +260,19 @@ export const PROBLEM_ROWS: Record<
     tone: 'warn',
     actions: [{ label: 'Open', kind: 'link', to: onBanner('activity'), banner: true }],
   },
+  // DKT-711: Docket won't start a Ready ticket again by itself.
+  start_stopped: {
+    help: 'problems.start_stopped',
+    icon: 'failed',
+    tone: 'bad',
+    actions: [{ label: 'Open', kind: 'link', to: onBanner('activity'), banner: true }],
+  },
+  requested_worker_lost: {
+    help: 'problems.requested_worker_lost',
+    icon: 'failed',
+    tone: 'warn',
+    actions: [{ label: 'Open', kind: 'link', to: onBanner('activity'), banner: true }],
+  },
   // DKT-60 FR-101, FR-105: the project's Workflow notes are missing, or a switch can't be read.
   // Both open the project's Agent files, where the owner saves the notes.
   workflow_missing: {
