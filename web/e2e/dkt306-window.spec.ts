@@ -280,7 +280,14 @@ test('one question looks as it does today', async ({ ownerPage: page }) => {
   const dialog = page.getByRole('dialog', { name: THIRD });
   await expect(dialog.getByRole('radio', { name: /In the URL/ })).toBeFocused();
   await expect(dialog.getByRole('radio', { name: /Something else/ })).toBeVisible();
-  await expect(dialog.getByRole('button')).toHaveText(['', '', 'Cancel', 'Send answer']);
+  // DKT-608 adds Let's discuss to the footer; nothing else changes.
+  await expect(dialog.getByRole('button')).toHaveText([
+    '',
+    '',
+    'Let’s discuss',
+    'Cancel',
+    'Send answer',
+  ]);
   await shoot(page, 'one-question');
   await page.keyboard.press('Escape');
   await expect(opener).toBeFocused();

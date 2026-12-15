@@ -50,7 +50,7 @@ import { hostFactsFor, hostScanView } from './host-worktrees.js';
 import { removeCommand, worktreeVerdict } from './worktree-cleanup.js';
 import { atRiskOwner } from './worktree-owner.js';
 import { callingRun } from './questions/rights.js';
-import { answersIn, questionsFor } from './questions/shown.js';
+import { answersIn, discussionsIn, questionsFor } from './questions/shown.js';
 
 /** `recovery_report` looks back this far by default (MCP_SPEC §5.9). */
 export const REPORT_SINCE_MS = 7 * 24 * 60 * 60_000;
@@ -266,6 +266,7 @@ export function createRecoveryService(deps: ServiceDeps): RecoveryService {
               item_id: e.run.item_id,
               owner_note_ids: [],
               question_ids: answersIn(entry),
+              discussion_ids: discussionsIn(entry),
             });
             if (input.include_briefs && e.run.brief_document_version_id) {
               const text = briefText(r, e.run.brief_document_version_id);

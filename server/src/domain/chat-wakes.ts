@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Problem } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { epicChatHosted } from './epic-chat.js';
 import { projectPause } from './project-pause.js';
 import { queueTurn } from './chat-turns.js';
 import { producerWakeProblem } from './needs-you-routing.js';
@@ -37,6 +38,7 @@ const states = new WeakMap<Db, WakeState>();
 const wakeTypes = new Set([
   'question.answered',
   'question.answers_sent',
+  'question.discussion_started',
   'item.created',
   'item.updated',
   'run.ended',
@@ -57,6 +59,8 @@ function eligibleType(w: WriteContext, input: EventInput): boolean {
   // `question.answers_sent` does when it goes.
   if (input.type === 'question.answered') return w.actor.kind === 'owner' && !input.data?.held;
   if (input.type === 'question.answers_sent') return w.actor.kind === 'owner';
+  // DKT-608: the owner wants to talk; its summary carries none of the owner's words.
+  if (input.type === 'question.discussion_started') return w.actor.kind === 'owner';
   if (input.type === 'item.updated') {
     const changed = input.data?.changed as Record<string, { new?: unknown }> | undefined;
     return typeof changed?.epic_id?.new === 'string';
@@ -79,18 +83,7 @@ function epicFor(w: WriteContext, itemId: string): { id: string; project: string
 function hasHostedLead(w: WriteContext, epicId: string, state: WakeState): boolean {
   const cached = state.hosted.get(epicId);
   if (cached !== undefined) return cached;
-  // DKT-436 claims the epic lead through the chat's registered MCP session.
-  // An Orca lead on an epic chat does not satisfy this join.
-  const hosted = !!w.db.sqlite
-    .prepare(
-      `SELECT 1 FROM chats c
-       JOIN items e ON e.id = c.item_id AND ${ACTIVE_EPIC_SQL}
-       JOIN runs r ON r.item_id = e.id AND r.is_lead = 1
-         AND r.state IN ('open','needs_input','parked') AND r.session_id IS NOT NULL
-       JOIN chat_turns t ON t.chat_id = c.id AND t.mcp_session_id = r.session_id
-       WHERE c.item_id = ? AND c.scope = 'epic' LIMIT 1`,
-    )
-    .get(epicId);
+  const hosted = epicChatHosted(w.db, epicId);
   state.hosted.set(epicId, hosted);
   return hosted;
 }

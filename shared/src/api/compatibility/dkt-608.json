@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-608 adds an optional discussion field (when the owner started a talk, and the words for whoever may read them) to the agent's question read, an optional chat flag to the discussion of the owner's question set (whether the epic's lead works in its Docket chat), an optional epic flag to question groups, and fills the existing discussion_quiet problem kind. Older clients ignore the fields; the page treats a missing chat or epic flag as none. The route that starts a talk and every other schema were already shipped by DKT-646 and stay as they were. The discussion notice an agent gets uses the existing warnings of mutating replies.",
+  "sources": ["api/read.ts", "mcp/types.ts", "questions.ts"]
+}

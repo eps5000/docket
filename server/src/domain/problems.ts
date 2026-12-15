@@ -55,6 +55,7 @@ import { repeatedSweepFailures } from './sweep-failures.js';
 import { currentWorkflow } from './agent-files.js';
 import type { ReadContext, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
+import { quietDiscussions } from './questions/discuss.js';
 import { callerName, leaseExpired, ms, requireItem, type RunRow } from './model.js';
 import { OVERLAP_REASON_TEXT } from './overlap-policy.js';
 import { transitionTicket } from './reconciliation.js';
@@ -287,6 +288,21 @@ export const explain = {
       fix: `Ask for the ${f.role} again on ${f.item}, or carry on without it.`,
       who: f.route.who,
       who_text: f.route.who_text,
+    };
+  },
+
+  /** DKT-608: the owner asked to discuss a question a day ago, and nothing ended the talk. */
+  discussion_quiet(f: {
+    item: string;
+    asker: string;
+    question: string;
+    producer: string | null;
+  }): ProblemExplanation {
+    return {
+      what: `A day ago you asked to discuss ${f.asker}'s question on ${f.item}, and nobody has answered it, asked it again or withdrawn it since: "${f.question}". The work that needs the answer still waits.`,
+      fix: 'Ask the question again with what was agreed, or withdraw it with a reason. Talking alone never answers it.',
+      who: 'agent',
+      who_text: f.producer ? `The epic producer (${f.producer})` : 'The agent leading the epic',
     };
   },
 
@@ -1371,4 +1387,43 @@ function latestNotesVersion(db: Db, project: string): number {
     .prepare('SELECT max(version_no) AS v FROM project_workflows WHERE project_key = ?')
     .get(project) as { v: number | null };
   return row.v ?? 0;
+}
+
+/**
+ * DKT-608 (FR-029): a discussion that nothing ended for a day, one problem per
+ * question, for the producer of its epic. Computed when read; after its
+ * handling limit it goes the way of any problem nobody fixes.
+ */
+export function discussionQuietProblems(
+  r: { db: Db; now: string },
+  items: ReadonlyMap<string, { id: string; title: string; epic_id: string | null; type: string }>,
+): Problem[] {
+  const producerOf = (epicId: string) =>
+    (
+      r.db.sqlite.prepare('SELECT producer FROM items WHERE id = ?').get(epicId) as
+        { producer: string | null } | undefined
+    )?.producer ?? null;
+  return quietDiscussions(r, [...items.keys()]).map(({ question: q, quiet_since }) => {
+    const item = items.get(q.item_id)!;
+    const epic = item.type === 'Epic' ? item.id : item.epic_id;
+    const text = q.text.length > 120 ? `${q.text.slice(0, 119)}…` : q.text;
+    return {
+      kind: 'discussion_quiet',
+      id: `discussion_quiet:${q.id}`,
+      item_id: q.item_id,
+      title: item.title,
+      reason: `A talk about ${q.asked_by}'s question has been quiet for a day: "${text}"`,
+      related: epic && epic !== q.item_id ? [epic] : [],
+      link_id: null,
+      run_id: q.run_id,
+      resource_ids: [],
+      observed_at: quiet_since,
+      explanation: explain.discussion_quiet({
+        item: q.item_id,
+        asker: q.asked_by,
+        question: text,
+        producer: epic ? producerOf(epic) : null,
+      }),
+    };
+  });
 }
