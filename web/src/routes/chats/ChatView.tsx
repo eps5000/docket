@@ -43,6 +43,8 @@ import {
   readChatDraftMentions,
   rememberChatDraft,
   rememberChatDraftMentions,
+  retainedDraftMentions,
+  visibleMentionCount,
 } from './chatDraft';
 import {
   buildTurnWork,
@@ -245,6 +247,7 @@ function ChatComposer({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const text = useAuiState((state) => state.composer.text);
   const [mentionCursor, setMentionCursor] = useState(0);
+  const [forcedMentionCursor, setForcedMentionCursor] = useState<number | null>(null);
   const mentionQuery = /(?:^|\s)@([^\s@]*)$/.exec(text.slice(0, mentionCursor))?.[1] ?? null;
   const latestText = useRef(text);
   const restored = useRef<string | null>(null);
@@ -259,7 +262,12 @@ function ChatComposer({
   useEffect(() => {
     latestText.current = text;
     // The mention adapter edits composer text programmatically, without an input event.
-    if (text && text !== readChatDraft(chatId)) rememberChatDraft(chatId, text);
+    const previous = readChatDraft(chatId);
+    if (text && text !== previous) {
+      const refs = retainedDraftMentions(previous, text, readChatDraftMentions(chatId));
+      rememberChatDraft(chatId, text);
+      rememberChatDraftMentions(chatId, refs);
+    }
   }, [chatId, text]);
   useEffect(() => {
     if (!restore) return;
@@ -290,9 +298,11 @@ function ChatComposer({
     // before onNew, which would lose text when Docket rejects a stale version.
     if (readChatDraft(chatId) !== text) rememberChatDraft(chatId, text);
     latestText.current = text;
-    const chosen = readChatDraftMentions(chatId).filter(
+    const refs = readChatDraftMentions(chatId);
+    const chosen = refs.filter(
       (mention, index, all) =>
-        text.includes(mention.token) &&
+        visibleMentionCount(text, mention.token) >=
+          all.filter((other) => other.token === mention.token).length &&
         all.findIndex((other) => other.kind === mention.kind && other.id === mention.id) === index,
     );
     void send({ content: [{ type: 'text', text }] }, chosen).catch(() => undefined);
@@ -312,7 +322,20 @@ function ChatComposer({
     setTimeout(() => {
       input?.setSelectionRange(before + addition.length, before + addition.length);
       input?.dispatchEvent(new Event('select', { bubbles: true }));
+      setMentionCursor(before + addition.length);
+      setForcedMentionCursor(before + addition.length);
     }, 0);
+  };
+  const recordInput = (input: HTMLTextAreaElement) => {
+    latestText.current = input.value;
+    setMentionCursor(input.selectionStart ?? input.value.length);
+    setForcedMentionCursor(null);
+    const previous = readChatDraft(chatId);
+    if (previous !== input.value) {
+      const refs = retainedDraftMentions(previous, input.value, readChatDraftMentions(chatId));
+      rememberChatDraft(chatId, input.value);
+      rememberChatDraftMentions(chatId, refs);
+    }
   };
   return (
     <ComposerPrimitive.TriggerPopoverRoot>
@@ -330,14 +353,15 @@ function ChatComposer({
           placeholder={`Write a message to the ${role}`}
           rows={1}
           submitMode="none"
-          onChange={(event) =>
-            setMentionCursor(event.currentTarget.selectionStart || event.currentTarget.value.length)
-          }
+          onChange={(event) => recordInput(event.currentTarget)}
+          onSelect={(event) => {
+            const position = event.currentTarget.selectionStart ?? event.currentTarget.value.length;
+            setMentionCursor(position);
+            if (position !== forcedMentionCursor) setForcedMentionCursor(null);
+          }}
           onInput={(event) => {
             const input = event.currentTarget;
-            latestText.current = input.value;
-            setMentionCursor(input.selectionStart || input.value.length);
-            rememberChatDraft(chatId, input.value);
+            recordInput(input);
             input.style.height = 'auto';
             input.style.height = `${Math.min(200, input.scrollHeight)}px`;
           }}
@@ -369,10 +393,14 @@ function ChatComposer({
         <ChatMentions
           chatId={chatId}
           query={mentionQuery}
-          cursor={mentionCursor}
+          forcedCursor={forcedMentionCursor}
           onInserted={(mention) => {
-            const next = [...readChatDraftMentions(chatId), mention];
+            const next = [
+              ...readChatDraftMentions(chatId).filter((ref) => ref.token !== mention.token),
+              mention,
+            ];
             rememberChatDraftMentions(chatId, next);
+            setForcedMentionCursor(null);
             setMentionCursor(
               mentionCursor - (mentionQuery?.length ?? 0) - 1 + mention.token.length + 1,
             );

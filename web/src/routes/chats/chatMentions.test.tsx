@@ -199,6 +199,55 @@ it('uses the caret when editing an earlier mention and using Mention mid-message
   expect(input.value).toContain('Check @ @TST-2 and later text');
 });
 
+it('updates the query when the caret moves without typing and replaces only through the caret', async () => {
+  show();
+  const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the planner' });
+  fireEvent.change(input, {
+    target: { value: '@spec and later', selectionStart: 5, selectionEnd: 5 },
+  });
+  await screen.findByRole('option', { name: /spec.md/ });
+  input.setSelectionRange(0, 0);
+  fireEvent.select(input);
+  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+  input.setSelectionRange(2, 2);
+  fireEvent.select(input);
+  await screen.findByRole('option', { name: /spec.md/ });
+  await waitFor(() =>
+    expect(api.suggestions).toHaveBeenLastCalledWith({
+      params: { id: chat.id },
+      query: { q: 's' },
+    }),
+  );
+  fireEvent.click(screen.getByRole('option', { name: /spec.md/ }));
+  expect(input.value).toBe('@spec.md pec and later');
+});
+
+it('drops a deleted document selection before choosing another document with the same name', async () => {
+  api.suggestions.mockResolvedValue({
+    code_folder: true,
+    files: [],
+    tickets: [],
+    documents: [
+      { kind: 'document', id: 'dv_plan_a', label: 'plan.md', description: 'version A' },
+      { kind: 'document', id: 'dv_plan_b', label: 'plan.md', description: 'version B' },
+    ],
+  });
+  show();
+  const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the planner' });
+  fireEvent.change(input, { target: { value: 'Check @', selectionStart: 7, selectionEnd: 7 } });
+  fireEvent.click(await screen.findByRole('option', { name: /plan.md.*version A/ }));
+  expect(input.value).toContain('@plan.md');
+  fireEvent.change(input, { target: { value: 'Check ', selectionStart: 6, selectionEnd: 6 } });
+  expect(readChatDraftMentions(chat.id)).toEqual([]);
+  fireEvent.change(input, { target: { value: 'Check @', selectionStart: 7, selectionEnd: 7 } });
+  fireEvent.click(await screen.findByRole('option', { name: /plan.md.*version B/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(api.send).toHaveBeenCalled());
+  expect(api.send.mock.calls[0]?.[0]?.body.mentions).toEqual([
+    { kind: 'document', id: 'dv_plan_b', token: '@plan.md' },
+  ]);
+});
+
 it('filters, reports no match, closes with Escape and chooses with Tab', async () => {
   show();
   const input = screen.getByRole('textbox', { name: 'Message the planner' });

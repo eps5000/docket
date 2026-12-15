@@ -65,7 +65,7 @@ test('rejects a tracked path through a junction and rechecks file refs before th
     await symlink(outside, join(cwd, 'swapped'), process.platform === 'win32' ? 'junction' : 'dir');
     const messages = [
       {
-        body: 'Check these references',
+        body: 'Check @safe.md, @swapped/inside.md, @.env and @linked/outside.md with RCP-1',
         mentions: [
           { kind: 'file', id: 'safe.md' },
           { kind: 'file', id: 'swapped/inside.md' },
@@ -82,7 +82,14 @@ test('rejects a tracked path through a junction and rechecks file refs before th
     ]);
     const prompt = ownerPrompt(safe);
     assert.match(prompt, /safe\.md/);
-    assert.doesNotMatch(prompt, /\.env|outside\.md|inside\.md/);
+    for (const path of ['swapped/inside.md', '.env', 'linked/outside.md'])
+      assert.match(
+        prompt,
+        new RegExp(
+          `@${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(not passed: outside the project folder or not a regular file\\)`,
+        ),
+      );
+    assert.doesNotMatch(prompt, /"id":"(?:\.env|linked\/outside\.md|swapped\/inside\.md)"/);
   } finally {
     await rm(fixture, { recursive: true, force: true });
   }

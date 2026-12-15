@@ -23,12 +23,12 @@ const mentionFormatter: DirectiveFormatter = {
 export function ChatMentions({
   chatId,
   query,
-  cursor,
+  forcedCursor,
   onInserted,
 }: {
   chatId: string;
   query: string | null;
-  cursor: number;
+  forcedCursor: number | null;
   onInserted: (mention: MentionRef) => void;
 }) {
   const suggestions = useQuery({
@@ -82,11 +82,12 @@ export function ChatMentions({
   return (
     <ComposerPrimitive.TriggerPopover
       char="@"
-      matcher={(value, _char, _cursor) => {
-        const before = value.slice(0, cursor);
+      matcher={(value, _char, cursor) => {
+        const position = forcedCursor ?? cursor;
+        const before = value.slice(0, position);
         const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
         return match
-          ? { query: match[1]!, offset: cursor - match[1]!.length - 1, endOffset: cursor }
+          ? { query: match[1]!, offset: position - match[1]!.length - 1, endOffset: position }
           : null;
       }}
       adapter={adapter}

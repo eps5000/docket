@@ -84,10 +84,21 @@ export async function safeOwnerMessages(messages, cwd, git) {
   } catch {
     // A checkout or index error must not admit stale file references.
   }
-  return messages.map((message) => ({
-    ...message,
-    mentions: message.mentions?.filter((ref) => ref.kind !== 'file' || files.has(ref.id)),
-  }));
+  return messages.map((message) => {
+    const kept = message.mentions?.filter((ref) => ref.kind !== 'file' || files.has(ref.id));
+    let body = message.body;
+    const dropped = new Set(
+      message.mentions
+        ?.filter((ref) => ref.kind === 'file' && !files.has(ref.id))
+        .map((ref) => ref.id),
+    );
+    for (const path of dropped) {
+      const token = `@${path}`;
+      const note = `${token} (not passed: outside the project folder or not a regular file)`;
+      body = body.includes(token) ? body.replaceAll(token, note) : `${body}\n${note}`;
+    }
+    return { ...message, body, mentions: kept };
+  });
 }
 
 export function createRunner(options) {
