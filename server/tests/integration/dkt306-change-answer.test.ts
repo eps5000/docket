@@ -16,7 +16,13 @@ import type { In, Services } from '../../src/domain/contracts.js';
 import { kindOf, type StoredQuestion } from '../../src/domain/questions/state.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
-import { startDomain, type Domain } from '../us1-helpers.js';
+import {
+  declareNone,
+  forceStatus,
+  readyRelease,
+  startDomain,
+  type Domain,
+} from '../us1-helpers.js';
 import { ORIGIN, parseSetCookies } from './harness.js';
 
 const SWITCHES = [
@@ -533,6 +539,200 @@ describe('the decision a rule names is worked out from the answers', () => {
       }
     });
   }
+});
+
+describe('every agent path reads a changed answer still held as agents see it', () => {
+  beforeEach(() => start({ DOCKET_SEVERAL_QUESTIONS: 'on' }, true));
+
+  const RULE = 'Recipes show amounts per serving.';
+  const WORDS = 'Recipes show amounts per 100 g.';
+  type Held = 'held over' | 'replaced for agents';
+  /**
+   * The named decision, its rule question answered and given, then changed and not
+   * given yet. Held over: the owner reads it replaced, agents in force (a widening).
+   * Replaced for agents: the other way round (a narrowing).
+   */
+  const changedAndHeld = (held: Held, by: 'owner' | 'agent') => {
+    const named =
+      by === 'owner'
+        ? publishOld()
+        : (
+            d.write(d.agent('codex'), (w, s) =>
+              s.decisions.publish(w, {
+                project: 'RCP',
+                scope: { kind: 'project' },
+                title: 'Amounts are shown per 100 g',
+                decision: WORDS,
+              }),
+            ) as { id: string }
+          ).id;
+    const id = ask('Which amount do recipes show?', {
+      reach: 'project',
+      rule: { text: RULE, replaces: named },
+    });
+    const widen = held === 'held over';
+    save(id, { option: 'Per serving', ...(widen ? { reach: 'epic' as const } : {}) });
+    expect(answerOf(id)).toBeDefined();
+    const given = question(id).decision_id!;
+    save(id, { option: 'Per serving', ...(widen ? {} : { reach: 'epic' as const }) });
+    expect(statusOf(named)).toBe(widen ? 'superseded' : 'active');
+    return { id, named, given, inForce: widen };
+  };
+  const reader = () => d.agent('codex');
+  const stored = () => d.rows('SELECT id, status, version FROM decision_records ORDER BY id');
+
+  for (const held of ['held over', 'replaced for agents'] as const) {
+    it(`${held}: list_decisions, get_item and get_context`, () => {
+      const { named, inForce } = changedAndHeld(held, 'owner');
+      expect(agentDecisions(reader(), true).find((x) => x.id === named)?.status).toBe(
+        inForce ? 'active' : 'superseded',
+      );
+      expect(agentDecisions(reader()).some((x) => x.id === named)).toBe(inForce);
+      const item = d.services.items.get(d.read(reader()), {
+        id: 'RCP-17',
+        view: 'standard',
+      } as never).item as unknown as { decisions?: { id: string }[] };
+      expect(
+        (item.decisions ?? []).some((x) => x.id === named),
+        'get_item',
+      ).toBe(inForce);
+      const context = d.services.context.getContext(d.read(reader()), {
+        id: 'RCP-17',
+        budget: 'large',
+      }) as unknown as { decisions: { id: string }[] };
+      expect(
+        context.decisions.some((x) => x.id === named),
+        'get_context',
+      ).toBe(inForce);
+    });
+
+    it(`${held}: the settled-question check`, () => {
+      const { named, inForce } = changedAndHeld(held, 'owner');
+      const other = d.row<{ id: string }>(
+        `SELECT id FROM items WHERE project_key = 'RCP' AND type != 'Epic' AND id != 'RCP-17'
+         AND status NOT IN ('done', 'canceled') ORDER BY id LIMIT 1`,
+      ).id;
+      const got = d.write(reader(), (w, s) =>
+        s.messages.askOwner(w, {
+          id: other,
+          ...askForm(WORDS),
+          reach: 'ticket',
+        } as In<'ask_owner'>),
+      ) as { settled?: { matches: { id: string }[] } };
+      expect((got.settled?.matches ?? []).some((m) => m.id === named)).toBe(inForce);
+    });
+
+    it(`${held}: mid-flight new_scope counts it as the owner on record only while it is in force for agents`, () => {
+      const { named, inForce } = changedAndHeld(held, 'owner');
+      const producer = d.agent('claude', { label: 'rcp-producer' });
+      const create = (type: 'Epic' | 'Task', epic?: string) => {
+        const { id } = d.write(producer, (w, s) =>
+          s.items.create(w, {
+            project: 'RCP',
+            type,
+            title: `Synthetic ${type.toLowerCase()}`,
+            priority: 2,
+            status: 'inbox',
+            ...(epic ? { epic } : {}),
+          }),
+        );
+        declareNone(d, id);
+        if (type === 'Epic') readyRelease(d, id);
+        return id;
+      };
+      const epic = create('Epic');
+      forceStatus(d, epic, 'ready');
+      const first = create('Task', epic);
+      forceStatus(d, first, 'ready');
+      d.write(producer, (w, s) => s.runs.claim(w, { id: epic, agent_label: 'rcp-producer' }));
+      d.clock.advance(60_000);
+      const worker = d.agent('codex', { label: 'rcp-worker' });
+      d.write(worker, (w, s) => s.runs.claim(w, { id: first, agent_label: 'rcp-worker' }));
+      d.clock.advance(60_000);
+      const added = create('Task', epic);
+      const why = () =>
+        d.write(producer, (w, s) =>
+          s.items.update(w, {
+            id: added,
+            expected_version: d.row<{ version: number }>(
+              'SELECT version FROM items WHERE id = ?',
+              added,
+            ).version,
+            midflight_reason: 'new_scope',
+            midflight_note: `The owner decided this in ${named}.`,
+          }),
+        );
+      if (inForce) why();
+      else expect(refused(why).message).toMatch(/new_scope needs the owner's decision/);
+    });
+
+    it(`${held}: rule.replaces names it only while it is in force for agents`, () => {
+      const { named, inForce } = changedAndHeld(held, 'owner');
+      const next = () =>
+        ask('Which amount do drinks show?', {
+          reach: 'project',
+          rule: { text: 'Drinks show amounts per glass.', replaces: named },
+        });
+      if (inForce) expect(next()).toMatch(/^q_/);
+      else {
+        const before = written();
+        refused(next);
+        expect(written()).toBe(before);
+      }
+    });
+
+    it(`${held}: an agent's withdraw, supersede and build link say an answer waits, and write nothing`, () => {
+      const { named, given } = changedAndHeld(held, 'agent');
+      const before = stored();
+      const calls: [string, (w: WriteContext, s: Services) => unknown][] = [
+        ['withdraw', (w, s) => s.decisions.withdraw(w, { decision_id: named, reason: 'Done.' })],
+        [
+          'supersede',
+          (w, s) =>
+            s.decisions.publish(w, {
+              project: 'RCP',
+              scope: { kind: 'project' },
+              title: 'Amounts per portion',
+              decision: 'Recipes show amounts per portion.',
+              supersedes: named,
+            }),
+        ],
+        [
+          'build link',
+          (w, s) =>
+            s.decisions.setBuild(w, { decision_id: named, building_ticket_id: 'RCP-17' } as never),
+        ],
+      ];
+      for (const [what, call] of calls) {
+        const err = d.fails(reader(), call, 'conflict');
+        expect(err.message, what).toMatch(/the owner answered a question/);
+        expect(JSON.stringify(err), what).not.toContain(question(changedId(named)).decision_id!);
+      }
+      expect(stored()).toEqual(before);
+      expect(given).toMatch(/^dec_/);
+    });
+
+    it(`${held}: relaying the answer again gets back the decision agents were given, and writes nothing`, () => {
+      const { id, given } = changedAndHeld(held, 'owner');
+      const before = stored();
+      const got = d.write(reader(), (w, s) =>
+        s.decisions.publish(w, {
+          project: 'RCP',
+          scope: { kind: 'project' },
+          title: 'Amounts per serving',
+          decision: 'The owner chose per serving.',
+          provenance: 'relayed',
+          relayed_from: `owner's answer to ${id}`,
+        }),
+      ) as { id: string; status: string };
+      expect(got).toMatchObject({ id: given, status: 'active' });
+      expect(stored()).toEqual(before);
+    });
+  }
+
+  /** The rule question that names `named`. */
+  const changedId = (named: string) =>
+    d.row<{ id: string }>('SELECT id FROM questions WHERE rule_replaces = ?', named).id;
 });
 
 describe('what keeps its own way back', () => {
