@@ -383,8 +383,8 @@ function protectedError(
     why === 'must_pass'
       ? `${h.id} on ${item.id} is marked Must pass before release, so an agent cannot ${verb}, reword or unmark it. Ask the owner to change the plan's mark.`
       : why === 'release_accept'
-      ? `${h.id} on ${item.id} is the Release's accept-or-defer item, so only the owner can ${verb} it. Leave it for the owner to decide in this ticket's packet.`
-      : `${h.id} on ${item.id} ${why === 'owner_added' ? 'was added by the owner' : 'was set when the ticket was readied'}, so only the owner can ${verb} it. To propose moving it, pass move_to_check with the agent check that replaces it.`;
+        ? `${h.id} on ${item.id} is the Release's accept-or-defer item, so only the owner can ${verb} it. Leave it for the owner to decide in this ticket's packet.`
+        : `${h.id} on ${item.id} ${why === 'owner_added' ? 'was added by the owner' : 'was set when the ticket was readied'}, so only the owner can ${verb} it. To propose moving it, pass move_to_check with the agent check that replaces it.`;
   return new ToolError('review_item_protected', message, {
     details: {
       hr_item_id: h.id,
@@ -732,7 +732,11 @@ export function createHumanReviewService(deps: ServiceDeps): HumanReviewService 
       } = addItems(
         w,
         item,
-        [input.must_pass_reason ? { text: input.text, must_pass_reason: input.must_pass_reason } : input.text],
+        [
+          input.must_pass_reason
+            ? { text: input.text, must_pass_reason: input.must_pass_reason }
+            : input.text,
+        ],
         'owner',
       );
       if (deps.config.engineWrites.includes('build'))
@@ -756,7 +760,11 @@ export function createHumanReviewService(deps: ServiceDeps): HumanReviewService 
           summary: `You ${input.must_pass_before_release ? 'marked' : 'unmarked'} human review ${quote(h.text)} on ${item.id} ${input.must_pass_before_release ? 'Must pass before release' : 'as Must pass before release'}`,
           item_id: item.id,
           project_key: item.project_key,
-          data: { hr_item_id: h.id, must_pass_before_release: input.must_pass_before_release, reason },
+          data: {
+            hr_item_id: h.id,
+            must_pass_before_release: input.must_pass_before_release,
+            reason,
+          },
           inverse: [inverse],
         });
       } else editText(w, item, h, input.text!.trim(), 'You');
