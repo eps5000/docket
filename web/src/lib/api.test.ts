@@ -391,7 +391,7 @@ describe('event → query-key invalidation (contracts/events.md)', () => {
 
   it('every event touching an item invalidates that item', () => {
     for (const type of EVENT_TYPES) {
-      if (type === 'chat.updated') continue;
+      if (type === 'chat.updated' || type === 'chat.mention_catalog') continue;
       if (type === 'project.updated' || type === 'label.upserted') continue;
       if (type.startsWith('decision.')) continue;
       // Agent setup (decision 29) touches no item.

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatThread } from './ChatView';
@@ -75,7 +75,10 @@ it('opens the grouped mention list with @, filters, and chooses by keyboard', as
   const input = screen.getByRole('textbox', { name: 'Message the planner' });
   fireEvent.change(input, { target: { value: '@' } });
   const list = await screen.findByRole('listbox', { name: 'Files, tickets and documents' });
-  await waitFor(() => expect(list.querySelectorAll('[role="group"]')).toHaveLength(3));
+  await waitFor(() => {
+    for (const name of ['Files', 'Tickets', 'Documents'])
+      expect(within(list).getByRole('group', { name })).toBeTruthy();
+  });
   await waitFor(() => expect(input.getAttribute('aria-activedescendant')).toBeTruthy());
   fireEvent.keyDown(input, { key: 'ArrowDown' });
   fireEvent.keyDown(input, { key: 'Enter' });
