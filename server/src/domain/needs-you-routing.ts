@@ -124,12 +124,19 @@ export const PROBLEM_RESOLVERS = {
   readonly ['producer' | 'coordinator' | 'docket', string]
 >;
 
+/** DKT-527: a box that a Docket worker left behind is the producer's, like a failed run (DKT-711). */
+const leftBox = (problem: Pick<Problem, 'kind' | 'id'>) =>
+  problem.kind === 'dispatch_resources' && !!problem.id?.startsWith('dispatch_resources:box:');
+/** Who resolves a Problem, and what next: by its kind, but a left box goes as a failed run. */
+export const problemResolver = (problem: Pick<Problem, 'kind' | 'id'>) =>
+  PROBLEM_RESOLVERS[leftBox(problem) ? 'failed_run' : problem.kind];
+
 /** A read-derived problem that can make a hosted producer chat wake. Evented kinds wake by their event. */
 export const producerWakeProblem = (problem: Problem): boolean =>
   !!problem.item_id &&
   problem.kind !== 'check_in_overdue' &&
   problem.kind !== 'missed_pickup' &&
-  PROBLEM_RESOLVERS[problem.kind][0] === 'producer';
+  problemResolver(problem)[0] === 'producer';
 
 const target = (itemId: string | null, problemId?: string) =>
   itemId
@@ -852,7 +859,7 @@ export function routeNeedsYou(
       : [],
   );
   for (const p of problemRows) {
-    const [resolver, next_step] = PROBLEM_RESOLVERS[p.kind];
+    const [resolver, next_step] = problemResolver(p);
     const id = `problem:${p.id ?? `${p.kind}:${p.item_id ?? p.run_id ?? p.resource_ids[0] ?? 'service'}`}`;
     addHandled(
       {
@@ -869,7 +876,7 @@ export function routeNeedsYou(
         escalated: false,
       },
       p.observed_at,
-      HANDLING_LIMIT_MS[p.kind],
+      HANDLING_LIMIT_MS[leftBox(p) ? 'failed_run' : p.kind],
     );
   }
   // A focused park check concerns a live run; held resources belong to ended
