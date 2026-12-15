@@ -1224,9 +1224,9 @@ export const LOST_REQUESTS_SQL = `SELECT d.item_id, d.role, d.run_id, coalesce(d
     AND NOT EXISTS (SELECT 1 FROM dispatches again WHERE again.item_id = d.item_id
       AND again.role = d.role AND again.requested_by = 'producer' AND again.rowid > d.rowid)
     AND NOT EXISTS (SELECT 1 FROM events e INDEXED BY events_item_type_seq
-      JOIN chat_wakes cw ON cw.event_cursor = e.seq
       WHERE e.item_id = d.item_id AND e.type = 'run.ended'
-        AND json_extract(e.data, '$.run_id') = d.run_id)`;
+        AND json_extract(e.data, '$.run_id') = d.run_id
+        AND EXISTS (SELECT 1 FROM chat_wakes cw WHERE cw.event_cursor = e.seq))`;
 
 function problemsOf({
   s,
