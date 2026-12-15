@@ -20,6 +20,9 @@ const URL_BASE = 'http://127.0.0.1:9';
 const CAPABILITY = 'test_host_capability_1234567890123456';
 const MIN = 60_000;
 const tools = (path: string) => pathToFileURL(resolve('..', 'tools/docket-chats', path)).href;
+// DKT-725: each virtual minute is real work (a heartbeat over HTTP, Docket's pass), and some
+// tests drive 85 of them; under full-suite load they outgrow vitest's 5 s default.
+vi.setConfig({ testTimeout: 30_000 });
 
 type Client = {
   call(
