@@ -84,7 +84,7 @@ test('chat states fit 1440x900 and pass axe in both themes', async ({ agent, own
     await page.goto(`/items/${id}?tab=chat`);
     await expect(page.getByText('A stored reply stays visible.')).toBeVisible();
     if (next.name === 'runner off')
-      await expect(page.getByText('Runner not running')).toBeVisible();
+      await expect(page.getByText("This chat can't run right now")).toBeVisible();
     const fit = await page.evaluate(() => ({
       composerBottom: document.querySelector('.chat-composer')!.getBoundingClientRect().bottom,
       pageWidth: document.documentElement.scrollWidth,

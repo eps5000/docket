@@ -345,9 +345,9 @@ export function AdvisorPanel({
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         ) : read ? (
           <>
-            <p className="advisor-intro">
-              Docket advisor · Ask “What needs me today?” or “File a bug for …”
-            </p>
+            {read.messages.length === 0 && (
+              <p className="advisor-intro">Ask “What needs me today?” or “File a bug for …”</p>
+            )}
             <ChatThread key={chatId} read={read} />
           </>
         ) : (
