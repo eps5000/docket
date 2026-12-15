@@ -1991,6 +1991,28 @@
                         "additionalProperties": false
                       }
                     },
+                    "superseded": {
+                      "type": "object",
+                      "properties": {
+                        "current_home_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "no_live_reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "current_home_id",
+                        "no_live_reason"
+                      ],
+                      "additionalProperties": false
+                    },
                     "kind": {
                       "type": "string",
                       "enum": [
@@ -13822,6 +13844,28 @@
                 "additionalProperties": false
               }
             },
+            "superseded": {
+              "type": "object",
+              "properties": {
+                "current_home_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "no_live_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "current_home_id",
+                "no_live_reason"
+              ],
+              "additionalProperties": false
+            },
             "kind": {
               "type": "string",
               "enum": [
@@ -14023,6 +14067,28 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "superseded": {
+              "type": "object",
+              "properties": {
+                "current_home_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "no_live_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "current_home_id",
+                "no_live_reason"
+              ],
+              "additionalProperties": false
             },
             "kind": {
               "type": "string",
