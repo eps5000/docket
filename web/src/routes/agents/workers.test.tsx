@@ -118,7 +118,8 @@ const MACHINES: [string, Partial<Data>, string][] = [
   ['a provider without a price', { machines: [box({ cap_wait: 'Set an hourly price for Namespace' })] }, 'Namespace cloud boxes · $0.25 an hourWorking · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
   ['a provider at its cap', { machines: [box({ cap_wait: 'Weekly cloud cap reached ($20.00)' })] }, 'Namespace cloud boxes · $0.25 an hourWeekly cap reached · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
   ['a paused provider', { machines: [box({ health: { state: 'paused', message: 'Quota refused', until: ago(-600) } })] }, `Namespace cloud boxes · $0.25 an hourPaused until ${clock(ago(-600))} · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s agoDetails of NamespaceQuota refused`],
-  ['a broken provider', { machines: [box({ health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNot working · 1 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
+  ['a broken provider whose box still works', { machines: [box({ health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNew boxes fail · 1 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
+  ['a broken provider without a box', { machines: [box({ used_slots: 0, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNot working · 0 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
   ['the runner off', { machines: [machine()], runner: { state: 'off', last_seen_at: null } }, 'This PC this computerRunner not running · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
 ];
 it.each(MACHINES)('machine: %s', async (_name, over, text) => {
