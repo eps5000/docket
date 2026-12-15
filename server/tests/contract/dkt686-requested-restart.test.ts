@@ -308,8 +308,8 @@ describe('DKT-686 a lost requested worker', () => {
   it('keeps the first end that its runner reported', async () => {
     const { sql, id, lease } = await open(true);
     expect((await end('ended')(id, lease)).status).toBe(200);
-    await end('failed')(id, lease);
-    expect(dispatches(sql)).toMatchObject([{ id, end_outcome: 'ended' }]);
+    await host(`/agent/dispatches/${id}/end`, { outcome: 'failed', reason: 'Later' }, { lease });
+    expect(dispatches(sql)).toMatchObject([{ id, end_outcome: 'ended', end_reason: 'Over' }]);
   });
 
   it('ends a reason that has its own period with one period', async () => {
@@ -321,6 +321,7 @@ describe('DKT-686 a lost requested worker', () => {
 
   it('ends a request whose ticket closed when its runner puts it back in the queue', async () => {
     const { sql, run, id, lease } = await open(false);
+    restartSweep(runtime());
     closeTicket(sql);
     expect(dispatches(sql)).toMatchObject([{ id, state: 'starting' }]);
     const back = await host(`/agent/dispatches/${id}/requeue`, { reason: 'x' }, { lease });
@@ -331,6 +332,7 @@ describe('DKT-686 a lost requested worker', () => {
     expect(ended(sql, run)).toEqual([
       expect.stringContaining('Requested verifier on RCP-2 interrupted: RCP-2 closed.'),
     ]);
+    expect(goesOn(sql)).toBe(0);
   });
 
   it('lets nobody report for a request before its worker opened its session', async () => {

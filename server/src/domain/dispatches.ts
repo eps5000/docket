@@ -529,7 +529,13 @@ export const dispatchesService = {
     );
   },
   requeue(w: WriteContext, id: string, token: string, reason: string) {
-    const before = active(w, id, token);
+    const before = claimed(read(w), id, token);
+    const item = w.db.sqlite
+      .prepare('SELECT id, project_key, status, archived_at FROM items WHERE id = ?')
+      .get(before.item_id) as ClosedItem;
+    const closed = before.requested_by === 'producer' && closedReason(item);
+    // A request whose ticket closed doesn't go on.
+    if (!closed) runnerCalled(w, before);
     const box = machine(read(w), before.machine_id);
     if (
       before.state !== 'starting' ||
@@ -538,9 +544,6 @@ export const dispatchesService = {
     )
       throw new ToolError('conflict', 'Only an unstarted dispatch can return to the queue.');
     const masked = w.maskAgentText(reason);
-    const item = w.db.sqlite
-      .prepare('SELECT id, project_key, status, archived_at FROM items WHERE id = ?')
-      .get(before.item_id) as ClosedItem;
     w.update('dispatches', id, {
       state: 'queued',
       reason: masked,
@@ -555,7 +558,6 @@ export const dispatchesService = {
     });
     changed(w, before, dispatch(read(w), id), 'Runner returned dispatch to queue');
     // A request whose ticket closed while it started ends here, like one that waited in the queue.
-    const closed = before.requested_by === 'producer' && closedReason(item);
     if (closed) endRequestedChildrenForItem(w, item, closed);
     return { dispatch: view(dispatch(read(w), id)) };
   },
