@@ -342,6 +342,11 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
         .find((x) => x.id === question(id).decision_id)!;
     };
     expect(decision().question).toEqual({ id, item_id: 'RCP-17', can_change: true });
+    // The item page's Decisions read it the same way.
+    const onPage = d.services.views
+      .itemDetail(d.read(OWNER_ACTOR), { id: 'RCP-17' })
+      .decisions.find((x) => x.id === question(id).decision_id);
+    expect(onPage?.question).toEqual({ id, item_id: 'RCP-17', can_change: true });
 
     d.sql.prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-17'").run();
     expect(entry(id).can.answer).toBe(false);

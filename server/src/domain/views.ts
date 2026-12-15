@@ -4001,7 +4001,8 @@ export function createViewsService(
           ...child,
           workflow_state: pageStates.get(child.id),
         })),
-        decisions,
+        // DKT-668: as the Decisions page reads them, so one from an answer offers *Change*.
+        decisions: deps.services().decisions.ownerRead(r, decisions),
         plan_history,
         activity,
         open_packet,
