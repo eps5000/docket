@@ -22,7 +22,7 @@ export const ruleWhere = (reach: 'project' | 'all', project: string | null) =>
 
 /**
  * How far the answer reaches, said before the owner answers (DKT-653; UI_SPEC
- * §6.3.8): this ticket, this epic, the project or every project. A rule says
+ * §6.3, questions window): this ticket, this epic, the project or every project. A rule says
  * that it sets one; inside its step, once the owner picks *Only this epic*,
  * the line says that instead (`rule.css` shows one of the two). A question
  * asked before reaches were recorded says so, and where its answer is kept.

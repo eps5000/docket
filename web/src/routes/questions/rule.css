@@ -1,4 +1,4 @@
-/* How far an answer reaches, and a rule's own step (DKT-653; UI_SPEC §6.3.8). Tokens only. */
+/* How far an answer reaches, and a rule's own step (DKT-653; UI_SPEC §6.3, questions window). Tokens only. */
 .tl .chip.qw-rule-chip {
   border-color: var(--violet);
   background: var(--violet-soft);

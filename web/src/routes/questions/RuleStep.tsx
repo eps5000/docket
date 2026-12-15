@@ -18,7 +18,7 @@ function Replaces({ replaces }: { replaces: Rule['replaces'] }) {
 }
 
 /**
- * A question that sets a rule (DKT-653; UI_SPEC §6.3.8). It wraps the question
+ * A question that sets a rule (DKT-653; UI_SPEC §6.3, questions window). It wraps the question
  * and its choices, so the rule comes first: the rule in one sentence, the open
  * epics it affects (Docket works them out) and what it replaces. After the
  * choices the owner can limit the answer to this epic, where Docket offers it;

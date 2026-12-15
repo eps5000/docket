@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * How far an answer reaches, and a rule's own step (DKT-653, epic DKT-306;
- * UI_SPEC §6.3.8). Keyboard, axe and the size of the window are in
+ * UI_SPEC §6.3, questions window). Keyboard, axe and the size of the window are in
  * e2e/dkt306-rule-step.spec.ts. All content is synthetic.
  */
 import { QueryClientProvider } from '@tanstack/react-query';
