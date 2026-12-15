@@ -437,6 +437,8 @@ export const queryKeys = {
   usageSettings: () => [ROOT, 'settings', 'usage'] as const,
   work: (query: RouteQueryInput<'work.get'> = {}) => [ROOT, 'work', query] as const,
   workers: () => [ROOT, 'workers'] as const,
+  /** DKT-454: a project's worker settings, refreshed with the workers. */
+  workerSettings: (key: string) => [ROOT, 'workers', 'settings', key] as const,
   burndown: (query: RouteQueryInput<'burndown.get'> = {}) => [ROOT, 'burndown', query] as const,
   item: (id: string) => [ROOT, 'item', id] as const,
   /** Owner-only live successor candidates; refreshed with the item. */

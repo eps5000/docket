@@ -126,7 +126,7 @@ async function fits(page: Page, name: string) {
       root.style.fontSize = size === 1 ? '' : `${size}em`;
       const cut = [...root.querySelectorAll('button, select, input')].filter((el) => {
         const own = el.getBoundingClientRect();
-        const box = el.closest('section')!.getBoundingClientRect();
+        const box = (el.closest('[data-ws-section]') ?? root).getBoundingClientRect();
         return own.right > box.right + 1 || el.scrollWidth > el.clientWidth + 1;
       });
       return {

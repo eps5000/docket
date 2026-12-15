@@ -1,0 +1,158 @@
+/** DKT-454: add or edit one worker machine. Nothing here is a secret: commands carry none. */
+import { Fragment, useId, useState } from 'react';
+import { Button, Dialog } from '../../components/kit';
+import { apiClient } from '../../app/queryClient';
+import type { Machine } from '../agents/workersModel';
+import { formProblem, machineBody, machineForm, type MachineForm } from './workerSettingsModel';
+
+const COMMANDS = [
+  ['create', 'Create command', 'Makes a box; Docket adds its name.'],
+  ['reach', 'Reach command', 'Opens a shell on the box, as SSH does.'],
+  ['list', 'List command', 'Lists the boxes, so that none is left over.'],
+  ['delete', 'Delete command', 'Deletes a box.'],
+  ['setup', 'Setup command (optional)', 'Runs once on a new box.'],
+] as const;
+
+export function MachineEditor({
+  project,
+  machine,
+  sort,
+  onClose,
+  onSaved,
+}: {
+  project: string;
+  /** Null adds a machine. */
+  machine: Machine | null;
+  /** Where a new machine goes: after the last. */
+  sort: number;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState<MachineForm>(() => machineForm(machine, sort));
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const set = (patch: Partial<MachineForm>) => setForm((current) => ({ ...current, ...patch }));
+  const title = machine ? `Edit ${machine.name}` : 'Add a machine';
+  const id = useId();
+  const field = (key: keyof MachineForm, label: string, hint?: string, type = 'text') => (
+    <div className="ws-field">
+      <label htmlFor={`${id}-${key}`}>{label}</label>
+      <input
+        id={`${id}-${key}`}
+        type={type}
+        value={String(form[key] ?? '')}
+        onChange={(event) => set({ [key]: event.target.value })}
+        aria-describedby={hint ? `${id}-${key}-hint` : undefined}
+        {...(type === 'number' ? { min: 0, step: 'any' } : {})}
+      />
+      {hint && (
+        <span id={`${id}-${key}-hint`} className="src">
+          {hint}
+        </span>
+      )}
+    </div>
+  );
+  const save = async () => {
+    const problem = formProblem(form);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const body = {
+        ...machineBody(form, machine ?? undefined),
+        idempotency_key: crypto.randomUUID(),
+      };
+      if (machine)
+        await apiClient['workers.updateMachine']({
+          params: { id: machine.id },
+          body: { ...body, expected_version: machine.version },
+        });
+      else await apiClient['workers.createMachine']({ body: { ...body, project_key: project } });
+      onSaved();
+    } catch (failure) {
+      setError(
+        (failure as { code?: string })?.code === 'conflict'
+          ? 'This machine changed since you opened it. Close and open it again.'
+          : failure instanceof Error
+            ? failure.message
+            : 'The machine could not be saved.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Dialog
+      title={title}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={saving} onClick={() => void save()}>
+            {machine ? 'Save machine' : 'Add machine'}
+          </Button>
+        </>
+      }
+    >
+      <div className="ws-editor">
+        {machine ? (
+          <p className="src">
+            {form.kind === 'local'
+              ? 'This PC: set how many workers it runs at once.'
+              : form.kind === 'ssh'
+                ? 'A computer reached by SSH.'
+                : 'A cloud provider, by the commands that make, reach, list and delete a box.'}
+          </p>
+        ) : (
+          <div className="ws-field">
+            <label htmlFor={`${id}-kind`}>Kind</label>
+            <select
+              id={`${id}-kind`}
+              value={form.kind}
+              onChange={(event) => set({ kind: event.target.value as MachineForm['kind'] })}
+            >
+              <option value="ssh">A computer reached by SSH</option>
+              <option value="box">A cloud box provider</option>
+            </select>
+          </div>
+        )}
+        {field('name', 'Name')}
+        {field(
+          'slots',
+          'Slots',
+          form.kind === 'local'
+            ? 'Workers at once on this PC; empty follows Workers at once.'
+            : 'Workers at once on it.',
+          'number',
+        )}
+        {form.kind === 'ssh' && (
+          <>
+            {field('target', 'SSH target', 'A host alias from your SSH config.')}
+            {field('work_dir', 'Working folder', 'Where workers clone and work on that machine.')}
+          </>
+        )}
+        {form.kind === 'box' && (
+          <>
+            {field('provider', 'Provider', 'One name for every machine of this provider.')}
+            {COMMANDS.map(([key, label, hint]) => (
+              <Fragment key={key}>{field(key, label, hint)}</Fragment>
+            ))}
+            <p className="src">
+              A program and its arguments, as you would type them; no shell and no credential.
+            </p>
+            {field('price', 'Hourly price in dollars', 'For the estimate.', 'number')}
+            {field('cap', 'Weekly cap in dollars', 'No new box past it.', 'number')}
+          </>
+        )}
+        {error && (
+          <p role="alert" className="ws-error">
+            {error}
+          </p>
+        )}
+      </div>
+    </Dialog>
+  );
+}

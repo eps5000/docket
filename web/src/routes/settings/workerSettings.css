@@ -1,0 +1,163 @@
+/* DKT-454: Settings > Workers. Layout only; kit tokens only. */
+.tl .ws {
+  display: grid;
+  gap: 10px;
+}
+.tl .ws-project {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tl .ws select,
+.tl .ws input,
+.tl .ws-editor select,
+.tl .ws-editor input {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 8px;
+  max-width: 100%;
+  font: inherit;
+}
+.tl .ws-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+@media (max-width: 960px) {
+  .tl .ws-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.tl .ws-col {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.tl .ws-box {
+  min-width: 0;
+}
+.tl .ws-box h2 {
+  font-size: 1em;
+  margin: 0 0 6px;
+}
+.tl .ws-box h3 {
+  font-size: 0.95em;
+  margin: 10px 0 4px;
+}
+.tl .ws-row {
+  display: grid;
+  grid-template-columns: minmax(0, 13em) minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: baseline;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tl .ws-row > label {
+  font-weight: 600;
+}
+.tl .ws-num {
+  width: 7em;
+}
+.tl .ws-table {
+  width: 100%;
+}
+.tl .ws-table :is(th, td) {
+  vertical-align: top;
+}
+.tl .ws-sub th {
+  padding-left: 1.5em;
+  font-weight: 400;
+}
+.tl .ws-holds,
+.tl .ws-signins,
+.tl .ws-caps,
+.tl .ws-costs {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+}
+.tl .ws-signins li,
+.tl .ws-caps li,
+.tl .ws-costs li {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tl .ws-signins li {
+  display: grid;
+  grid-template-columns: minmax(0, 7em) minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: baseline;
+}
+.tl .ws-cap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+}
+.tl .ws-meter {
+  display: inline-block;
+  width: 80px;
+  height: 8px;
+  border-radius: 4px;
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.tl .ws-meter i {
+  display: block;
+  height: 100%;
+  background: var(--brand);
+}
+.tl .ws-capedit {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.tl .ws-github {
+  margin-top: 8px;
+}
+.tl .ws-github pre {
+  margin: 4px 0;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tl .ws-ok {
+  color: var(--ok);
+}
+.tl .ws-warn {
+  color: var(--warn);
+}
+.tl .ws-bad,
+.tl .ws-error {
+  color: var(--bad);
+}
+.tl .ws-mut {
+  color: var(--ink-3);
+}
+.tl .ws-save {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+.tl .ws-save .ws-error {
+  margin: 0;
+}
+.tl .ws-editor {
+  display: grid;
+  gap: 8px;
+}
+.tl .ws-field {
+  display: grid;
+  gap: 2px;
+}
+.tl .ws-field > label {
+  font-weight: 600;
+}
+.tl .ws-add {
+  margin: 8px 0 0;
+}

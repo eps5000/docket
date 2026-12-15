@@ -16,6 +16,7 @@ import {
   memoryWarning,
   parseCommand,
   formatCommand,
+  formProblem,
   saveBody,
   signInRows,
   tokenState,
@@ -273,13 +274,65 @@ describe('the machine editor', () => {
   });
 });
 
+describe('the machine form', () => {
+  it('says what is missing before anything is sent', () => {
+    const ssh = {
+      kind: 'ssh' as const,
+      name: 'Home',
+      slots: '1',
+      sort: 1,
+      target: 'h',
+      work_dir: '/w',
+    };
+    expect(formProblem(ssh)).toBeNull();
+    expect(formProblem({ ...ssh, name: ' ' })).toBe('Give the machine a name.');
+    expect(formProblem({ ...ssh, slots: '0' })).toBe('Slots is a whole number, 1 or more.');
+    expect(formProblem({ ...ssh, slots: '1.5' })).toBe('Slots is a whole number, 1 or more.');
+    expect(formProblem({ ...ssh, work_dir: '' })).toBe(
+      'An SSH machine needs its target and working folder.',
+    );
+    // This PC alone may follow Workers at once.
+    expect(formProblem({ kind: 'local', name: 'This PC', slots: '', sort: 0 })).toBeNull();
+    const box = {
+      kind: 'box' as const,
+      name: 'Boxes',
+      slots: '1',
+      sort: 2,
+      provider: 'p',
+      create: 'p create',
+      reach: 'p ssh',
+      list: 'p list',
+      delete: 'p rm',
+      setup: '',
+      price: '0.2',
+      cap: '20',
+    };
+    expect(formProblem(box)).toBeNull();
+    expect(formProblem({ ...box, provider: '' })).toBe('Name the provider.');
+    expect(formProblem({ ...box, list: '' })).toBe(
+      'The list command is a program and its arguments, with no shell and no credential.',
+    );
+    expect(formProblem({ ...box, setup: 'sh -c x' })).toBe(
+      'The setup command is a program and its arguments, with no shell and no credential.',
+    );
+    expect(formProblem({ ...box, cap: '' })).toBe(
+      'Set the hourly price and the weekly cap in dollars.',
+    );
+  });
+});
+
 describe('the screen', () => {
   beforeEach(() => {
     vi.setSystemTime(NOW);
     api.settings.mockResolvedValue({ settings });
     api.chats.mockResolvedValue({
       settings: chat,
-      runner: { version: '1', last_seen_at: new Date(NOW).toISOString(), agents: runnerAgents },
+      runner: {
+        version: '1',
+        last_seen_at: new Date(NOW).toISOString(),
+        // Another project's own agent is not this project's choice.
+        agents: [...runnerAgents, { name: 'Elsewhere', state: 'ready', project_key: 'DKT' }],
+      },
     });
     api.workflow.mockResolvedValue({ source: 'default', content_md: '', version_no: 0 });
     api.workers.mockResolvedValue(
@@ -328,10 +381,14 @@ describe('the screen', () => {
     fireEvent.change(screen.getByLabelText('Claude sign-in on other machines'), {
       target: { value: 'copy_from_this_pc' },
     });
+    expect(screen.getByText(/New starts are held\. Release them on/)).toBeTruthy();
+    const roles = screen.getByRole('region', { name: 'Agents by role' });
+    expect(roles.textContent).toContain('Gemini, then Codex');
+    expect(within(roles).queryByRole('option', { name: 'Elsewhere' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Save worker settings' }));
     await waitFor(() => expect(api.save).toHaveBeenCalled());
-    const body = api.save.mock.calls[0][0].body;
-    expect(api.save.mock.calls[0][0].params).toEqual({ key: 'RCP' });
+    const body = api.save.mock.calls[0]![0].body;
+    expect(api.save.mock.calls[0]![0].params).toEqual({ key: 'RCP' });
     expect(body).toMatchObject({
       started_by: 'docket',
       total_workers: 5,
@@ -351,7 +408,7 @@ describe('the screen', () => {
     fireEvent.change(await screen.findByLabelText('Workers at once'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save worker settings' }));
     await waitFor(() => expect(api.save).toHaveBeenCalled());
-    expect(api.save.mock.calls[0][0].body.total_workers).toBeNull();
+    expect(api.save.mock.calls[0]![0].body.total_workers).toBeNull();
   });
 
   it('says what a refused save means and keeps the draft', async () => {
@@ -422,6 +479,10 @@ describe('the screen', () => {
     expect(spending?.textContent).toContain('Tokens not reported');
     expect(spending?.textContent).toContain('Estimates are not bills.');
     expect(screen.getByText(/Execution capacity holds its new starts\./)).toBeTruthy();
+    expect(screen.queryByText(/New starts are held/)).toBeNull();
+    expect(screen.getByRole('region', { name: /^Workers for Recipes/ }).textContent).toContain(
+      '4 per epic',
+    );
   });
 
   it('saves a new weekly cap for a box with its stored version', async () => {
@@ -432,7 +493,7 @@ describe('the screen', () => {
     fireEvent.change(cap, { target: { value: '30' } });
     fireEvent.click(within(spending).getByRole('button', { name: 'Save Namespace cap' }));
     await waitFor(() => expect(api.update).toHaveBeenCalled());
-    const { params, body } = api.update.mock.calls[0][0];
+    const { params, body } = api.update.mock.calls[0]![0];
     expect(params).toEqual({ id: 'wm_box' });
     expect(body).toMatchObject({ weekly_cap_usd: 30, expected_version: 1, kind: 'box' });
   });
@@ -452,7 +513,7 @@ describe('the screen', () => {
     fireEvent.change(within(dialog).getByLabelText('Slots'), { target: { value: '2' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add machine' }));
     await waitFor(() => expect(api.create).toHaveBeenCalled());
-    expect(api.create.mock.calls[0][0].body).toMatchObject({
+    expect(api.create.mock.calls[0]![0].body).toMatchObject({
       project_key: 'RCP',
       kind: 'ssh',
       name: 'Home server',
