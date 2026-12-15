@@ -105,6 +105,7 @@ const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.superse
  * was given. An earlier one was seen when a later decision of the same question
  * replaced it (`supersedes_id`): that happens only to an answer an agent had. One
  * that was changed before any agent had it is withdrawn instead and never shows.
+ * A question that names no decision counts for any of its own, as before.
  */
 /**
  * The same rule as SQL, for any query an agent's input reaches: `alias` names
@@ -113,7 +114,7 @@ const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.superse
 export const seenByAgents = (alias: string) =>
   `(${alias}.question_id IS NULL OR EXISTS (SELECT 1 FROM questions ga
   WHERE ga.id = ${alias}.question_id AND ga.withdrawn_at IS NULL
-  AND ((ga.read_by_agent_at IS NOT NULL AND ga.decision_id = ${alias}.id)
+  AND ((ga.read_by_agent_at IS NOT NULL AND COALESCE(ga.decision_id, ${alias}.id) = ${alias}.id)
     OR EXISTS (SELECT 1 FROM decision_records gs
       WHERE gs.supersedes_id = ${alias}.id AND gs.question_id = ga.id))))`;
 const GIVEN = `AND ${seenByAgents('d')}`;

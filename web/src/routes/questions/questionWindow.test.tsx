@@ -597,6 +597,44 @@ describe('opening', () => {
     );
   });
 
+  it('after an answer saved elsewhere, shows it as it is now and keeps what was written (DKT-668)', async () => {
+    const saved: QuestionEntryItem = {
+      ...answered(A, 'Chose: Everyone'),
+      can: { ...A.can, answer: true, answer_refusal: null },
+    };
+    stored = [saved, B];
+    page();
+    act(() => openQuestionWindow(setOf(saved, B), A.id));
+    await heading(A.text);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Tell people.' } });
+    fireEvent.click(screen.getByRole('radio', { name: /Only the maker/ }));
+    // Another tab changed the answer first.
+    stored = [
+      {
+        ...saved,
+        version: saved.version + 1,
+        answer: {
+          ...saved.answer!,
+          text: 'Chose: Nobody',
+          answered_at: '2026-12-14T10:09:00.000Z',
+        },
+      },
+      B,
+    ];
+    reply = (url) =>
+      url.endsWith('/answer')
+        ? Promise.resolve(refusal(409, 'conflict', 'This question changed.'))
+        : undefined;
+    press('Change my answer');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(
+      'An answer was saved elsewhere after you opened this, so yours isn’t saved',
+    );
+    expect(screen.getByRole('dialog').textContent).toContain('Your answer: Chose: Nobody');
+    expect(screen.getAllByRole<HTMLInputElement>('radio').some((r) => r.checked)).toBe(false);
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Tell people.');
+  });
+
   it('shows that it works while it reads, and a second press does nothing', async () => {
     let answer = (_: Response) => {};
     const sets: string[] = [];
