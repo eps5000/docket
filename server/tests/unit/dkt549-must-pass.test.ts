@@ -140,9 +140,9 @@ describe('DKT-549 Must pass before release', () => {
     const refusal = d.fails(
       OWNER_ACTOR,
       (w, s) => s.humanReview.decideMove(w, { moveId: move.id, decision: 'approve' }),
-      'review_item_protected',
+      'conflict',
     );
-    expect(refusal.message).toMatch(/Must pass before release/);
+    expect(refusal.message).toMatch(/already kept as review/);
   });
 
   it.each([false, true])(
@@ -194,7 +194,9 @@ describe('DKT-549 Must pass before release', () => {
           }),
         'conflict',
       );
-      expect(refusal.message).toContain(`Remove the Must pass mark on ${copy!.id} on ${first.id} first`);
+      expect(refusal.message).toContain(
+        `Remove the Must pass mark on ${copy!.id} on ${first.id} first`,
+      );
       expect(hrOf(d, first.id)[0]).toMatchObject({
         id: copy!.id,
         state: 'declared',
@@ -240,7 +242,7 @@ describe('DKT-549 Must pass before release', () => {
     expect(
       d.row<{ state: string }>('SELECT state FROM review_moves WHERE hr_item_id=?', firstHr!.id),
     ).toEqual({ state: 'kept' });
-    const result = owner(d, (w, s) =>
+    const result = d.write(OWNER_ACTOR, (w, s) =>
       s.humanReview.approveAllMoves(w, { key: 'RCP', move_ids: moves.map((m) => m.id) }),
     );
     expect(result.approved).toHaveLength(1);

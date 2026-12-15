@@ -755,6 +755,10 @@ export function createHumanReviewService(deps: ServiceDeps): HumanReviewService 
           must_pass_before_release: input.must_pass_before_release,
           must_pass_reason: reason,
         });
+        const closedMoves = input.must_pass_before_release ? pendingMovesOf(w.db, h.id) : [];
+        const moveInverses = closedMoves.map((m) =>
+          w.update('review_moves', m.id, { state: 'kept', decided_at: w.now }),
+        );
         w.event({
           type: 'human_review.updated',
           summary: `You ${input.must_pass_before_release ? 'marked' : 'unmarked'} human review ${quote(h.text)} on ${item.id} ${input.must_pass_before_release ? 'Must pass before release' : 'as Must pass before release'}`,
@@ -764,8 +768,9 @@ export function createHumanReviewService(deps: ServiceDeps): HumanReviewService 
             hr_item_id: h.id,
             must_pass_before_release: input.must_pass_before_release,
             reason,
+            closed_move_ids: closedMoves.map((m) => m.id),
           },
-          inverse: [inverse],
+          inverse: [inverse, ...moveInverses],
         });
       } else editText(w, item, h, input.text!.trim(), 'You');
       return hrView(w.require('hr_items', h.id) as unknown as HrRow);
