@@ -425,6 +425,18 @@ test('Codex on a fake SSH machine opens its runner bridge with the preset and re
         assert.equal(await on(commands, launch), 1, 'the first try stops only what is its own');
         assert.equal(agent.alive(), true);
       }
+      // DKT-451: the wrapper merges this machine's CODEX_CONFIG under the runner's.
+      const spec = JSON.parse(
+        (
+          await exec('docker', [
+            'exec',
+            host.name,
+            'cat',
+            `/workspace/workers/.docket-runner/${dispatch.id}/agent.json`,
+          ])
+        ).stdout,
+      );
+      assert.deepEqual(spec.merge_env, { CODEX_CONFIG: preset.config_env_json_replace || [] });
       const attempts = (await readFile(join(host.root, `codex-${kind}.jsonl`), 'utf8'))
         .trim()
         .split('\n')

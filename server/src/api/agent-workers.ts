@@ -150,6 +150,23 @@ const skips = (value: string | undefined) =>
     .map((one) => one.trim())
     .filter((one) => /^dp_[A-Za-z0-9_]{1,64}$/.test(one));
 /**
+ * DKT-451: the projects whose GitHub token the runner holds. Keys only, at most 50; anything else
+ * is left out, never refused. No header (an older runner) is undefined: unknown, not "none".
+ */
+const githubTokens = (value: string | undefined) =>
+  value === undefined
+    ? undefined
+    : [
+        ...new Set(
+          value
+            .split(',')
+            .map((one) => one.trim())
+            .filter((one) => /^[A-Z]{2,5}$/.test(one)),
+        ),
+      ]
+        .slice(0, 50)
+        .sort();
+/**
  * An older runner can't bind a requested worker's run (DKT-531) or run a box (DKT-563), so it is
  * never offered one. The first header is compared as a whole, so boxes have their own.
  */
@@ -157,6 +174,7 @@ const runnerCan = (c: Context): RunnerCan => ({
   bindsRuns: c.req.header('x-docket-runner-can') === 'requested-workers',
   runsBoxes: c.req.header('x-docket-runner-boxes') === 'yes',
   skips: skips(c.req.header('x-docket-runner-skip')),
+  githubTokens: githubTokens(c.req.header('x-docket-runner-github-tokens')),
 });
 function write<T>(
   runtime: Runtime,

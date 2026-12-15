@@ -33,7 +33,13 @@ import { closedReason, endRequestedChildrenForItem, type ClosedItem } from './ru
 const LEASE_MS = 10 * 60_000;
 /** What the headers of a runner's request say; an older runner can do neither. */
 /** DKT-700: `skips` names queued dispatches whose box record the runner can't use (at most 20). */
-export type RunnerCan = { bindsRuns: boolean; runsBoxes: boolean; skips?: string[] };
+export type RunnerCan = {
+  bindsRuns: boolean;
+  runsBoxes: boolean;
+  skips?: string[];
+  /** DKT-451: projects with a GitHub token on the runner's PC; undefined when it didn't say. */
+  githubTokens?: string[];
+};
 /** A bound worker loss may be stored either as lost or as a lease-expired end. */
 export const workerLossSql = (dispatchAlias: string, runAlias: string) =>
   `(${dispatchAlias}.state = 'lost' OR (${dispatchAlias}.state = 'ended' AND ${runAlias}.end_reason = 'lease_expired'))`;
@@ -125,6 +131,7 @@ type Machine = {
   name: string;
   kind: string;
   config_json: string;
+  facts_json: string;
   state: string;
   version: number;
   slots: number | null;
@@ -235,6 +242,40 @@ function active(w: WriteContext, id: string, token: string): Dispatch {
 function laterOrNow(value: string | undefined, now: string): string {
   return value && value <= now ? value : now;
 }
+const parsed = (text: string | undefined, otherwise: unknown) => {
+  try {
+    return text === undefined ? otherwise : (JSON.parse(text) as unknown);
+  } catch {
+    return otherwise;
+  }
+};
+/**
+ * DKT-451: how a remote machine signs in each agent in the role's order (its agent, the role's,
+ * then the fallback order), so that a switch can copy too. No entry is the machine's own sign-in.
+ */
+function signInMethods(r: ReadContext, row: Dispatch) {
+  const settings = r.db.sqlite
+    .prepare(
+      'SELECT role_agents_json, remote_sign_in_json FROM worker_settings WHERE project_key = ?',
+    )
+    .get(row.project_key) as { role_agents_json: string; remote_sign_in_json: string } | undefined;
+  const chat = r.db.sqlite
+    .prepare('SELECT fallback_json FROM chat_settings WHERE project_key = ?')
+    .get(row.project_key) as { fallback_json: string } | undefined;
+  const roles = (parsed(settings?.role_agents_json, {}) ?? {}) as Record<string, unknown>;
+  const chosen = (parsed(settings?.remote_sign_in_json, {}) ?? {}) as Record<string, unknown>;
+  const fallback = parsed(chat?.fallback_json, []);
+  const order = [row.agent, roles[row.role], ...(Array.isArray(fallback) ? fallback : [])];
+  const names = [
+    ...new Set(order.filter((one): one is string => typeof one === 'string' && !!one)),
+  ];
+  return Object.fromEntries(
+    names.map((name) => [
+      name,
+      chosen[name] === 'copy_from_this_pc' ? 'copy_from_this_pc' : 'signed_in_on_machine',
+    ]),
+  );
+}
 function workspace(r: ReadContext, row: Dispatch) {
   const item = r.db.sqlite.prepare('SELECT title FROM items WHERE id = ?').get(row.item_id) as {
     title: string;
@@ -274,6 +315,7 @@ function workspace(r: ReadContext, row: Dispatch) {
     branch_hint: branchHint,
     branch_rule: git.branch_rule,
     ...(commit ? { commit } : {}),
+    remote_sign_in: signInMethods(r, row),
   };
 }
 
@@ -848,9 +890,13 @@ export const dispatchesService = {
     const machines = input.machines.map((observation) => {
       const row = machine(read(w), observation.id);
       if (!row) return { id: observation.id, accepted: false, code: 'not_found' };
+      const known = ((parsed(row.facts_json, {}) ?? {}) as Record<string, unknown>)
+        .github_token_projects;
       w.update('worker_machines', row.id, {
         state: observation.state,
         facts_json: JSON.stringify({
+          // DKT-451: a runner's report of its machine keeps what it said of its tokens.
+          ...(known === undefined ? {} : { github_token_projects: known }),
           ...observation.facts,
           version:
             observation.facts.version === undefined
@@ -865,6 +911,21 @@ export const dispatchesService = {
       machineChanged(w, row, project.project_key);
       return { id: observation.id, accepted: true };
     });
+    // DKT-451: the runner's own PC holds the tokens; a runner that says nothing changes nothing.
+    if (can?.githubTokens) {
+      const locals = w.db.sqlite
+        .prepare("SELECT * FROM worker_machines WHERE kind = 'local'")
+        .all() as (Machine & { project_key: string | null })[];
+      for (const local of locals) {
+        const facts = (parsed(local.facts_json, {}) ?? {}) as Record<string, unknown>;
+        if (JSON.stringify(facts.github_token_projects) === JSON.stringify(can.githubTokens))
+          continue;
+        w.update('worker_machines', local.id, {
+          facts_json: JSON.stringify({ ...facts, github_token_projects: can.githubTokens }),
+        });
+        machineChanged(w, local, local.project_key);
+      }
+    }
     const instructions: { action: 'wake'; dispatch_id: string; reason: string }[] = [];
     const workers = input.workers.map((observation) => {
       try {

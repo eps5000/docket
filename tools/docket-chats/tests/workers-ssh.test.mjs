@@ -263,4 +263,14 @@ test("DKT-451: the agent gets the launch's secrets, and the machine's CODEX_CONF
   // A machine value that can't be read is left out; without merge_env, ours replaces it as before.
   assert.deepEqual(JSON.parse(agentEnv({ CODEX_CONFIG: '{' }, spec).CODEX_CONFIG), ours);
   assert.deepEqual(JSON.parse(agentEnv(machine, { env: spec.env }).CODEX_CONFIG), ours);
+  // A docket entry the machine writes as dotted keys goes too, as on this PC.
+  const dotted = {
+    CODEX_CONFIG: JSON.stringify({
+      'mcp_servers.docket.command': 'theirs',
+      mcp_servers: { 'docket.command': 'theirs', mine: { url: 'http://mine' } },
+    }),
+  };
+  assert.deepEqual(JSON.parse(agentEnv(dotted, spec).CODEX_CONFIG), {
+    mcp_servers: { mine: { url: 'http://mine' }, docket: ours.mcp_servers.docket },
+  });
 });

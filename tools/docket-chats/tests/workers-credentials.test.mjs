@@ -49,6 +49,10 @@ test('a GitHub token is saved from stdin, reported by project, and never shown',
   if (process.platform !== 'win32')
     assert.equal((await stat(join(home, 'github-tokens', 'DKT'))).mode & 0o777, 0o600);
   assert.deepEqual(await credentials.savedProjects(), ['DKT']);
+  // A heartbeat never waits for the disk: unknown until the first read is done.
+  assert.equal(credentials.savedProjectsNow(), undefined);
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual(credentials.savedProjectsNow(), ['DKT']);
   assert.equal(await credentials.token('DKT'), TOKEN);
   assert.equal(await credentials.token('GF'), null);
   assert.ok(credentials.known().includes(TOKEN), 'a token read is a known secret');

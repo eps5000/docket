@@ -1810,7 +1810,7 @@ function fakeCredentials(fail?: string) {
   const known: string[] = [];
   return {
     calls,
-    savedProjects: () => Promise.resolve(['RCP']),
+    savedProjectsNow: () => ['RCP'],
     token(project: string) {
       calls.push(`token ${project}`);
       if (!known.includes(TOKEN)) known.push(TOKEN);
@@ -1887,13 +1887,16 @@ describe('DKT-451 sign-ins and the GitHub token of a worker on a box', () => {
   it('masks the token and the copied sign-in in its log, its record and its reasons', async () => {
     const w = await world({ loop: { credentials: fakeCredentials() } });
     copyMode(w);
-    w.plan.prepare = () => {
+    // Both were read by then: the token for prepare, the sign-in for the launch.
+    w.plan.start = () => {
       w.setCloud({ delete: { exit: 1, err: `no ${TOKEN} ${SIGNED}` } });
-      throw refusedByGit(`Git said no to ${TOKEN} after ${SIGNED}`);
+      const reason = `Agent said ${TOKEN} after ${SIGNED}`;
+      throw Object.assign(new Error(reason), { startReason: reason });
     };
     await w.beat();
     await w.pass(3);
-    expect(w.record().reason).toMatch(/^Git said no to \[masked secret\]/);
+    expect(w.record().reason).toMatch(/^Agent said \[masked secret\] after \[masked secret\]/);
+    expect(w.logs.join('\n')).toMatch(/Box delete unclear/);
     const everything = w.logs.join('\n') + readFileSync(w.recordFile, 'utf8');
     for (const secret of [TOKEN, SIGNED]) {
       expect(everything).not.toContain(secret);

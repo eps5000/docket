@@ -34,6 +34,22 @@ const GIT_REFUSES = {
 const isBox = (machine) => machine?.kind === 'box';
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const stoppedError = () => Object.assign(new Error('The step was stopped'), { code: 'stopped' });
+/**
+ * DKT-451: Git asks this for the GitHub token, from the caller's environment (prepare, finish) or
+ * from the file beside it (the agent: Codex hides variables named like a token from its commands).
+ */
+const ASKPASS = `#!/bin/sh
+case "$1" in
+Username*) echo x-access-token ;;
+*) if [ -n "$DOCKET_GIT_PASSWORD" ]; then printf '%s\\n' "$DOCKET_GIT_PASSWORD"; else cat "$(dirname "$0")/github-token"; fi ;;
+esac
+`;
+/** Git with the token: the askpass, and no credential helper that could keep it. */
+const gitAuth = (folder, path, token) => ({
+  GIT_ASKPASS: path.join(folder, 'askpass'),
+  GIT_CONFIG_PARAMETERS: "'credential.helper='",
+  ...(token ? { DOCKET_GIT_PASSWORD: token } : {}),
+});
 
 export function placement(machine) {
   const target = machine?.config?.target;
@@ -185,8 +201,14 @@ async function installFiles(config, machine, dispatch, files) {
     fs.chmodSync(payload.folder,0o700);
     for(const [name,content] of Object.entries(payload.files)){
       const file=path.join(payload.folder,name);
+      if(path.relative(payload.folder,file).split(/[\\/]/).includes('..'))throw Error('outside');
+      for(let dir=path.dirname(file);dir!==payload.folder;dir=path.dirname(dir))
+        if(fs.existsSync(dir)&&fs.lstatSync(dir).isSymbolicLink())throw Error('symlink');
+      fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
       if(fs.existsSync(file)&&fs.lstatSync(file).isSymbolicLink())throw Error('symlink');
-      fs.writeFileSync(file,content,{mode:0o600});fs.chmodSync(file,0o600);
+      // DKT-451: the askpass is a program; everything else is only read.
+      const mode=name==='askpass'?0o700:0o600;
+      fs.writeFileSync(file,content,{mode});fs.chmodSync(file,mode);
     }
     process.stdout.write('ok');
   `,
@@ -429,7 +451,7 @@ async function onBox(config, machine, dispatch, call, payload = {}, timeout) {
       const {spawn,execFileSync}=require('node:child_process');
       const gitEnv={...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never',LC_ALL:'C',
         GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__',
-        GIT_OPTIONAL_LOCKS:'0'};
+        GIT_OPTIONAL_LOCKS:'0',...payload.auth};
       const execGit=${execGit.toString()};
       const box={exports:{}};
       new Function('module','require',payload.source)(box,require);
@@ -465,6 +487,14 @@ export function createSshAdapter(settings) {
     return turn;
   };
   const linkLimits = { pingMs: settings.linkPingMs, lostMs: settings.linkLostMs };
+  /** DKT-451: wipes under way, by dispatch. The next prepare or hand-over of it waits for its own. */
+  const wipes = new Map();
+  const wipe = (machine, dispatch) => {
+    const task = onBox(settings, machine, dispatch, 'wipeSecrets')
+      .catch(() => {}) // Gap 3 of DKT-451: the next start or end of the dispatch removes them.
+      .finally(() => wipes.get(dispatch.id) === task && wipes.delete(dispatch.id));
+    wipes.set(dispatch.id, task);
+  };
   return {
     async check({ machine, agents = [], signal }) {
       const config = { ...settings, signal };
@@ -523,8 +553,9 @@ export function createSshAdapter(settings) {
       }
       return { ...versions, agents: states };
     },
-    async prepare({ dispatch, workspace, machine, signal }) {
+    async prepare({ dispatch, workspace, machine, signal, token }) {
       const config = { ...settings, signal };
+      await wipes.get(dispatch.id);
       const { workDir, path: remotePath } = placement(machine);
       const gitTimeoutMs = config.gitTimeoutMs || 600_000;
       const branch = workspace?.branch_hint?.replace('<owner>', config.workerBranchOwner || '');
@@ -555,13 +586,17 @@ export function createSshAdapter(settings) {
         throw new Error('SSH worker repository or branch is invalid');
       const cloneUrl = repositoryName ? `https://github.com/${repository}.git` : repository;
       const cwd = remotePath.join(workDir, dispatch.id);
+      const folder = privateDir(machine, dispatch);
+      // DKT-451: the token reaches only these Git processes, through stdin and their environment.
+      if (token) await installFiles(config, machine, dispatch, { askpass: ASKPASS });
       await remoteCommand(
         config,
         machine,
         `
         const fs=require('node:fs');const {spawn,execFileSync}=require('node:child_process');
         const gitEnv={...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never',
-          GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__',LC_ALL:'C'};
+          GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__',LC_ALL:'C',
+          ...payload.auth};
         const execGit=${execGit.toString()};
         const git=(args)=>execGit(payload.workDir,args,payload.gitTimeoutMs);
         const refuses=${JSON.stringify(GIT_REFUSES, (_, rule) => (rule instanceof RegExp ? [rule.source, rule.flags] : rule))};
@@ -616,6 +651,7 @@ export function createSshAdapter(settings) {
           requested,
           commit,
           gitTimeoutMs,
+          ...(token && { auth: gitAuth(folder, remotePath, token) }),
         },
         gitTimeoutMs + 60_000,
       ).catch((error) => {
@@ -644,6 +680,38 @@ export function createSshAdapter(settings) {
         'remote-agent.cjs': await readFile(join(here, 'remote-agent.cjs'), 'utf8'),
       });
       return cwd;
+    },
+    /**
+     * DKT-451: one launch's sign-in and GitHub token, into the private folder and nowhere else.
+     * The agent finds them through secrets.json; finish or teardown wipes them.
+     */
+    async handOver({ dispatch, machine, signIn, token, signal }) {
+      const config = { ...settings, signal };
+      const { path: remotePath } = placement(machine);
+      const folder = privateDir(machine, dispatch);
+      const files = {};
+      const env = {};
+      if (signIn) {
+        const dir = remotePath.join('sign-in', signIn.dir);
+        for (const [name, bytes] of Object.entries(signIn.files))
+          files[remotePath.join(dir, name)] = Buffer.from(bytes, 'base64').toString('utf8');
+        env[signIn.variable] = remotePath.join(folder, dir);
+      }
+      if (token) {
+        files.askpass = ASKPASS;
+        files['github-token'] = `${token}\n`;
+        // gh reads this folder; its name hides nothing from Codex's commands.
+        files['gh/hosts.yml'] = `github.com:\n    oauth_token: ${token}\n    git_protocol: https\n`;
+        Object.assign(env, gitAuth(folder, remotePath), {
+          GH_TOKEN: token,
+          GH_CONFIG_DIR: remotePath.join(folder, 'gh'),
+        });
+      }
+      await wipes.get(dispatch.id);
+      await installFiles(config, machine, dispatch, {
+        ...files,
+        'secrets.json': JSON.stringify({ env }),
+      });
     },
     /** Writes on a prepared box which generation it is. finish works only on that one. */
     async markBox({ dispatch, machine, generation, signal }) {
@@ -926,6 +994,10 @@ export function createSshAdapter(settings) {
           env,
           cwd,
           watchdog_ms: config.watchdogMs,
+          // DKT-451: the machine's own CODEX_CONFIG stays under ours (remote-agent.cjs agentEnv).
+          ...(env.CODEX_CONFIG
+            ? { merge_env: { CODEX_CONFIG: agentConfig.config_env_json_replace || [] } }
+            : {}),
         });
       const bringCopies = async () => {
         const copies = runCopies(config, dispatch);
@@ -988,7 +1060,7 @@ export function createSshAdapter(settings) {
      * Ends a launch on its box: no process of it is left or can still start, its run credential is
      * back on this PC, and all work is on origin. clean says that all three are proven.
      */
-    async finish({ dispatch, machine, launchId, generation, signal }) {
+    async finish({ dispatch, machine, launchId, generation, signal, token }) {
       const config = { ...settings, signal };
       const launch = launchOf(machine, dispatch, launchId);
       if (!isBox(machine) || !Number.isSafeInteger(generation)) throw new Error('Invalid box');
@@ -1017,7 +1089,13 @@ export function createSshAdapter(settings) {
       if (early) return { ...early, ...facts };
       const gitTimeoutMs = config.finishGitTimeoutMs || 120_000;
       const limit = 2 * gitTimeoutMs + 60_000;
-      const asked = { launchId: launch, gitTimeoutMs };
+      const asked = {
+        launchId: launch,
+        gitTimeoutMs,
+        ...(token && {
+          auth: gitAuth(privateDir(machine, dispatch), placement(machine).path, token),
+        }),
+      };
       const work = await onBox(config, machine, dispatch, 'workState', asked, limit).catch(
         () => null,
       );
@@ -1045,8 +1123,13 @@ export function createSshAdapter(settings) {
         await agent?.close();
       } finally {
         if (!preserve) await removePrivate(settings, machine, dispatch);
+        // DKT-451: the run stays for the wake, the sign-in and token go, and nobody waits for it.
+        else if (!isBox(machine)) wipe(machine, dispatch);
       }
     },
-    close: () => gateway.close(),
+    async close() {
+      await Promise.allSettled(wipes.values());
+      return gateway.close();
+    },
   };
 }
