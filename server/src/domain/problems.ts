@@ -221,11 +221,48 @@ export const explain = {
     error: string | null;
     /** DKT-136: the producer or coordinator triages it first (check-ins.ts). */
     route?: { who: 'agent' | 'owner'; who_text: string };
+    /** DKT-711: Docket's worker was lost, and the ticket isn't Ready, so nothing restarts it. */
+    lost?: { branch: string | null };
   }): ProblemExplanation {
+    if (f.lost)
+      return {
+        what: `${f.item}'s worker was lost: its process ended and nothing was heard from it again. Nothing restarts it, because ${f.item} isn't Ready.`,
+        fix: `Claim ${f.item}${f.lost.branch ? ` or start a takeover on branch ${f.lost.branch}` : ''}, or move it back to Ready so Docket starts it again.`,
+        ...(f.route ? { who: f.route.who, who_text: f.route.who_text } : RECOVERY),
+      };
     return {
       what: `${f.item}'s lead run failed${f.error ? `: ${f.error}` : '.'} Nothing retries it on its own, so ${f.item} is Blocked until someone triages it.`,
       fix: `Read the error in Activity, then start an agent on ${f.item} again, or move it back to Ready for any agent to claim.`,
       ...(f.route ? { who: f.route.who, who_text: f.route.who_text } : RECOVERY),
+    };
+  },
+
+  /** DKT-711: the planner's own wait, in the Workers page's words ("Three starts failed"). */
+  start_stopped(f: {
+    item: string;
+    what: string;
+    said: string | null;
+    route: { who: 'agent' | 'owner'; who_text: string };
+  }): ProblemExplanation {
+    return {
+      what: `Docket won't start ${f.item} again by itself: ${f.what.toLowerCase()}.${f.said ? ` The last one said: ${f.said.replace(/\.?$/, '.')}` : ''} It stays Ready, and nobody works on it.`,
+      fix: `Fix the cause, then claim ${f.item}, start a takeover on its branch, or move it to Planning and back to Ready so Docket tries again.`,
+      who: f.route.who,
+      who_text: f.route.who_text,
+    };
+  },
+
+  /** DKT-711: a requested worker lost for good, whose end woke nobody. */
+  requested_worker_lost(f: {
+    item: string;
+    role: string;
+    route: { who: 'agent' | 'owner'; who_text: string };
+  }): ProblemExplanation {
+    return {
+      what: `${f.item}'s ${f.role} was lost for good: Docket won't ask for it again, and nobody was told.`,
+      fix: `Ask for the ${f.role} again on ${f.item}, or carry on without it.`,
+      who: f.route.who,
+      who_text: f.route.who_text,
     };
   },
 

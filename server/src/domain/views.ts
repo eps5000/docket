@@ -153,6 +153,7 @@ import {
   eventRow,
   isRunOpen,
   ms,
+  projectCoordinators,
   requireItem,
   summarize,
   windowsOf,
@@ -203,6 +204,7 @@ const checkInsOf = (scan: ReturnType<typeof checkInScan>) => ({
   calmRuns: scan.calm,
 });
 import { producerPresence } from './epic-producer.js';
+import type { WorkerStops } from './stuck-tickets.js';
 import type { Config } from '../config.js';
 
 type Scope = 'all' | string;
@@ -740,6 +742,8 @@ interface ProblemsInput {
   backupTrouble: BackupTrouble | null;
   /** The recovery thresholds (BUILD_SPEC §5.16), and DKT-136's producer grace. */
   config: RecoveryConfig & Pick<Config, 'producerGraceMs'>;
+  /** DKT-711: the Ready tickets the planner won't start again, and the losses it won't restart. */
+  stuck: WorkerStops;
   /** Agent files changed outside Docket (decision 30), already scoped. */
   drift: Problem[];
   /** DKT-136: lead runs whose declared check-in passed (scoped and routed), and runs quiet as declared. */
@@ -1209,6 +1213,37 @@ const STAMP: Intl.DateTimeFormatOptions = {
   minute: '2-digit',
 };
 
+/**
+ * DKT-711: requested workers lost for good: not asked for again on their ticket since, the
+ * ticket still open, and the `run.ended` of their run woke nobody (no `chat_wakes` row).
+ */
+export const LOST_REQUESTS_SQL = `SELECT d.item_id, d.role, d.run_id, coalesce(d.ended_at, d.created_at) AS ended_at
+  FROM dispatches d JOIN items i ON i.id = d.item_id
+  WHERE d.requested_by = 'producer' AND d.state = 'lost' AND d.run_id IS NOT NULL
+    AND i.status NOT IN ('done', 'canceled') AND i.archived_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM dispatches again WHERE again.item_id = d.item_id
+      AND again.role = d.role AND again.requested_by = 'producer' AND again.rowid > d.rowid)
+    AND NOT EXISTS (SELECT 1 FROM events e INDEXED BY events_item_type_seq
+      WHERE e.item_id = d.item_id AND e.type = 'run.ended'
+        AND json_extract(e.data, '$.run_id') = d.run_id
+        AND EXISTS (SELECT 1 FROM chat_wakes cw WHERE cw.event_cursor = e.seq))`;
+
+/**
+ * DKT-711: whether the planner's last flag of these kinds on a ticket woke a hosted producer chat.
+ * A paused project or one without a chat drops that wake; then the Problem wakes it instead.
+ */
+const FLAG_WOKE_SQL = `SELECT EXISTS (SELECT 1 FROM chat_wakes cw WHERE cw.event_cursor = e.seq) AS woke
+  FROM events e INDEXED BY events_item_type_seq
+  WHERE e.item_id = @item AND e.type = 'run.wait_flagged'
+    AND json_extract(e.data, '$.kind') IN (SELECT value FROM json_each(@kinds))
+    AND (@dispatch IS NULL OR json_extract(e.data, '$.dispatch_id') = @dispatch)
+  ORDER BY e.seq DESC LIMIT 1`;
+const STUCK_FLAGS = JSON.stringify([
+  'worker_start_exhausted',
+  'worker_restart_exhausted',
+  'worker_branch_unverified',
+]);
+
 function problemsOf({
   s,
   allScope,
@@ -1220,6 +1255,7 @@ function problemsOf({
   drift,
   checkIns,
   calmRuns,
+  stuck,
   wakeOnly = false,
 }: ProblemsInput): Problem[] {
   const { index, items, now } = s;
@@ -1418,6 +1454,97 @@ function problemsOf({
     });
   }
 
+  // DKT-711: a Docket worker lost on a ticket the planner won't restart (In progress, Review)
+  // is a failed run too: nothing retries it. It wakes the producer only if the loss's flag didn't.
+  // A flag not written yet (before the planner's next pass) counts as waking: it decides then.
+  const flagWoke = (item: string, kinds: string, dispatch: string | null) =>
+    wakeOnly &&
+    !!(
+      (sql.prepare(FLAG_WOKE_SQL).get({ item, kinds, dispatch }) as { woke: number } | undefined)
+        ?.woke ?? 1
+    );
+  for (const lost of stuck.notReady) {
+    const item = items.get(lost.item_id);
+    if (!item || flagWoke(item.id, '["worker_lost_not_ready"]', lost.dispatch_id)) continue;
+    const route = checkInRoute({
+      item: item.id,
+      producer: item.epic_id ? producerPresence(s.db, item.epic_id, now) : null,
+      coordinator: projectCoordinators(s.db, item.project_key)[0] ?? null,
+      since: lost.since,
+      now,
+      graceMs: config.producerGraceMs,
+    });
+    push({
+      ...base,
+      kind: 'failed_run',
+      id: `failed_run:lost:${lost.dispatch_id}`,
+      item_id: item.id,
+      title: item.title,
+      reason: `${item.id}'s worker was lost. Nothing restarts it, because ${item.id} isn't Ready · Blocked · next: ${route.name ?? 'you'}`,
+      run_id: lost.run_id,
+      reached_you: route.reached,
+      observed_at: lost.since,
+      explanation: explain.failed_run({ item: item.id, error: null, route, lost }),
+    });
+  }
+
+  // DKT-711: a Ready ticket that Docket won't start again, routed like a failed run.
+  for (const [id, stop] of stuck.ready) {
+    const item = items.get(id);
+    if (!item || flagWoke(id, STUCK_FLAGS, null)) continue;
+    const route = checkInRoute({
+      item: id,
+      producer: item.epic_id ? producerPresence(s.db, item.epic_id, now) : null,
+      coordinator: projectCoordinators(s.db, item.project_key)[0] ?? null,
+      since: stop.since,
+      now,
+      graceMs: config.producerGraceMs,
+    });
+    push({
+      ...base,
+      kind: 'start_stopped',
+      id: `start_stopped:${id}`,
+      item_id: id,
+      title: item.title,
+      reason: `Docket won't start ${id} again: ${stop.what.toLowerCase()} · next: ${route.name ?? 'you'}`,
+      reached_you: route.reached,
+      observed_at: stop.since,
+      explanation: explain.start_stopped({ item: id, what: stop.what, said: stop.said, route }),
+    });
+  }
+
+  // DKT-711: a requested worker lost for good whose end woke nobody (a paused project, no chat).
+  for (const lost of sql.prepare(LOST_REQUESTS_SQL).all() as {
+    item_id: string;
+    role: string;
+    run_id: string;
+    ended_at: string;
+  }[]) {
+    const item = items.get(lost.item_id);
+    if (!item) continue;
+    const epic = item.type === 'Epic' ? item.id : item.epic_id;
+    const route = checkInRoute({
+      item: lost.item_id,
+      producer: epic ? producerPresence(s.db, epic, now) : null,
+      coordinator: projectCoordinators(s.db, item.project_key)[0] ?? null,
+      since: lost.ended_at,
+      now,
+      graceMs: config.producerGraceMs,
+    });
+    push({
+      ...base,
+      kind: 'requested_worker_lost',
+      id: `requested_worker_lost:${lost.run_id}`,
+      item_id: lost.item_id,
+      title: item.title,
+      run_id: lost.run_id,
+      reason: `${lost.item_id}'s ${lost.role} was lost for good, and nobody was told · next: ${route.name ?? 'you'}`,
+      reached_you: route.reached,
+      observed_at: lost.ended_at,
+      explanation: explain.requested_worker_lost({ item: lost.item_id, role: lost.role, route }),
+    });
+  }
+
   // Work that may be lost or left running ranks before date and link problems.
   if (!wakeOnly) recoveryProblems(s, runs, config, push, base);
   // Instructions changed outside Docket: every later agent follows them (decision 30).
@@ -1539,7 +1666,8 @@ function problemsOf({
     const idle = idleTickets(s.db, now, { ids: inScope.map((i) => i.id) });
     for (const item of inScope) {
       const t = idle.get(item.id);
-      if (!t) continue;
+      // DKT-711: a lost worker's failed run already says nobody works on it.
+      if (!t || stuck.notReady.some((lost) => lost.item_id === item.id)) continue;
       push({
         ...base,
         kind: 'idle_ticket',
@@ -1879,6 +2007,8 @@ SELECT i.* FROM candidates c JOIN items i ON i.id = c.item_id
 export function createViewsService(
   deps: ServiceDeps,
   liveSessions: () => LiveQuestionSession[] = () => [],
+  /** DKT-711: given by services.ts, which may load the dispatcher (views.ts can't: a cycle). */
+  stuck: (db: Db, now: string) => WorkerStops = () => ({ ready: new Map(), notReady: [] }),
 ): ViewsService {
   const windows = () => windowsOf(deps.config);
   // Needs you is read repeatedly between writes. A lease can expire without
@@ -2107,6 +2237,7 @@ export function createViewsService(
       config: deps.config,
       drift: wakeOnly ? [] : driftProblems(r.db, s.inScope, scope === 'all'),
       ...checkInsOf(checkInScan(r.db, r.now, deps.config, new Set(s.items.keys()))),
+      stuck: stuck(r.db, r.now),
       wakeOnly,
     });
     const stalledOnsets = new Map<string, string>();
