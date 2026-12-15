@@ -218,6 +218,8 @@ describe('None of these', () => {
     save(second, { none: true });
     expect(row(second)).toMatchObject({ answer: NOTHING_CHOSEN, revision: 2 });
 
+    // DKT-650: two answers go to the agent 2 minutes after the last one.
+    d.clock.advance(2 * 60_000);
     for (const read of Object.values(agentReads())) {
       expect(read).toMatchObject({
         answer: `${NOTHING_CHOSEN} Note: Open the last week I edited.`,

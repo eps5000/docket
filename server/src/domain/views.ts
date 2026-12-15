@@ -3838,7 +3838,7 @@ export function createViewsService(
         .prepare(
           `SELECT q.id, q.answered_at, q.read_by_agent_at, qr.coordinator,
                 qr.state AS relay_state, qr.attempt_count, qr.acknowledged_at
-         FROM questions q LEFT JOIN question_relays qr ON qr.question_id = q.id
+         FROM questions q LEFT JOIN question_relays qr ON qr.id = q.relay_id
          WHERE q.item_id = ? AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL
          ORDER BY q.answered_at DESC, q.id DESC LIMIT 1`,
         )

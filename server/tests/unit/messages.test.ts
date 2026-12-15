@@ -9,11 +9,17 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { In } from '../../src/domain/contracts.js';
-import { undoMutation } from '../../src/domain/undo.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
 import type { Services } from '../../src/domain/contracts.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { askForm } from '../helpers.js';
+
+/** The owner's Undo, as the route runs it: the answer's relay goes with it (DKT-650). */
+const undoAnswer = (d: Domain, mutation_id: string) =>
+  d.server.runtime.write.run(
+    { actor: OWNER_ACTOR, operation: 'undo', args: { mutation_id } },
+    (w) => d.services.undo.undo(w, { mutation_id }),
+  );
 
 let d: Domain;
 beforeEach(() => {
@@ -265,7 +271,7 @@ describe('answering', () => {
         question_id,
       ).n,
     ).toBe(1);
-    undoMutation(d.server.runtime.write, mutation_id);
+    undoAnswer(d, mutation_id);
     expect(question(question_id)).toMatchObject({ answer: null, answered_at: null });
     expect(
       d.row<{ n: number }>(
@@ -583,7 +589,7 @@ describe('owner notes: delivered exactly once', () => {
 
   it('is undoable before it is read', () => {
     const { result, mutation_id } = addNote('RCP-14', 'Oops.');
-    undoMutation(d.server.runtime.write, mutation_id);
+    undoAnswer(d, mutation_id);
     expect(d.rows('SELECT id FROM owner_notes WHERE id = ?', result.id)).toEqual([]);
     expect(getItem({ id: 'RCP-14' }).unread_owner_notes).toEqual([]);
   });

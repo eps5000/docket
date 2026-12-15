@@ -8,7 +8,7 @@ import { ToolError, type DiscussRequest } from '@docket/shared';
 import type { QuestionsService, ServiceDeps } from '../contracts.js';
 import type { WriteContext } from '../write.js';
 import { assertCurrent, save, undo } from './answers.js';
-import { readyAnswers, sendNow } from './delivery.js';
+import { anythingDue, readyAnswers, sendDue, sendNow } from './delivery.js';
 import { start } from './discuss.js';
 import { putOff } from './later.js';
 import { callingRun } from './rights.js';
@@ -64,6 +64,8 @@ export function createQuestionsService(deps: ServiceDeps): QuestionsService {
       sendNow(w, deps, input.item_id);
       return questionSet(w, deps, input.item_id);
     },
+    anythingDue: (r) => anythingDue(r, deps),
+    sendDue: (w) => sendDue(w, deps),
     putOff(w, input) {
       const question = load(w, input.question_id);
       assertCurrent(question, input.expected_version);

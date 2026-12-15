@@ -1,6 +1,13 @@
-/** Bounded waits for a running build change or the decision on one pinned item request. */
+/**
+ * Bounded waits for a running build change, or for the owner on an item: one
+ * named request, or (DKT-650) every needed answer of the item.
+ */
 import { ToolError } from '@docket/shared';
 import type { Runtime } from '../runtime.js';
+import { readContext, type ReadContext } from './contracts.js';
+import { isReady, itemAnswers, readyAt, unreadAnswers } from './questions/delivery.js';
+import { neededNow, type StoredQuestion } from './questions/state.js';
+import { SYSTEM_ACTOR } from './write.js';
 
 export interface ConditionalInput {
   until_production?: string;
@@ -48,17 +55,70 @@ function linearMain(runtime: Runtime, target: string, running: string): 'yes' | 
   return positions.size === 1 ? [...positions][0]! : 'unknown';
 }
 
-function decision(runtime: Runtime, item: string, ref?: string): { ref: string; done: boolean } {
+/** The answers part of a decision wait: the item wait's ref is `<item>_<event seq it began at>`. */
+interface Decision {
+  ref: string;
+  done: boolean;
+  /** When to look again although no event came: an answer that is ready by then. */
+  recheckAt?: number;
+}
+
+const itemRef = (item: string, ref: string): number | null => {
+  const rest = ref.startsWith(`${item}_`) ? ref.slice(item.length + 1) : '';
+  return /^[0-9]{1,15}$/.test(rest) ? Number(rest) : null;
+};
+
+/** The earliest time one of these saved answers becomes ready, as epoch ms. */
+function firstReady(r: ReadContext, answers: StoredQuestion[]): number | undefined {
+  const times = answers
+    .map((q) => readyAt(r, q))
+    .filter((at): at is string => at !== null)
+    .map((at) => Date.parse(at));
+  return times.length > 0 ? Math.min(...times) : undefined;
+}
+
+/**
+ * DKT-650: an item wait without a named question. It ends when every needed
+ * question of the item is answered and ready, or when the owner sent answers on
+ * the item (*Send these now*) after it began. It doesn't know who waits
+ * (docket-wait sends no run), so it never ends for one agent's answer alone.
+ */
+function itemDecision(runtime: Runtime, r: ReadContext, item: string, since: number): Decision {
+  const deps = { services: () => runtime.services };
+  const { ready } = itemAnswers(r, deps, item);
+  const sent = runtime.db.sqlite
+    .prepare(
+      "SELECT 1 FROM events WHERE item_id = ? AND type = 'question.answers_sent' AND seq > ? LIMIT 1",
+    )
+    .get(item, since);
+  const unready = unreadAnswers(r, item).filter((q) => !isReady(r, deps, q));
+  return { ref: `${item}_${since}`, done: ready || !!sent, recheckAt: firstReady(r, unready) };
+}
+
+function decision(
+  runtime: Runtime,
+  item: string,
+  ref: string | undefined,
+  since: number,
+): Decision {
   const sql = runtime.db.sqlite;
+  const r = readContext(runtime.db, SYSTEM_ACTOR, runtime.clock());
+  const deps = { services: () => runtime.services };
   if (ref) {
+    const began = itemRef(item, ref);
+    if (began !== null) return itemDecision(runtime, r, item, began);
     const question = sql
-      .prepare('SELECT id, answered_at, withdrawn_at FROM questions WHERE id = ? AND item_id = ?')
-      .get(ref, item) as
-      { id: string; answered_at: string | null; withdrawn_at: string | null } | undefined;
+      .prepare('SELECT * FROM questions WHERE id = ? AND item_id = ?')
+      .get(ref, item) as StoredQuestion | undefined;
     if (question) {
       if (question.withdrawn_at)
         throw new ToolError('conflict', 'That question was withdrawn. Read the item again.');
-      return { ref, done: question.answered_at !== null };
+      // A named question: its answer, once it is ready (at once with the switch off).
+      return {
+        ref,
+        done: isReady(r, deps, question),
+        recheckAt: firstReady(r, [question]),
+      };
     }
     const packet = sql
       .prepare('SELECT id, state FROM packets WHERE id = ? AND item_id = ?')
@@ -70,18 +130,25 @@ function decision(runtime: Runtime, item: string, ref?: string): { ref: string; 
     }
     throw new ToolError('not_found', 'That decision is not on this item. Read the item again.');
   }
-  const question = sql
-    .prepare(
-      'SELECT id FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
-    )
-    .get(item) as { id: string } | undefined;
-  if (question) return { ref: question.id, done: false };
+  // One needed question and no answer to read: wait for it, as before.
+  const needed = neededNow(r, item);
+  if (needed.length === 1 && unreadAnswers(r, item).length === 0)
+    return { ref: needed[0]!.id, done: false };
+  // Several, or answers too: wait for every needed answer of the item.
+  if (itemAnswers(r, deps, item).waits) return itemDecision(runtime, r, item, since);
   const packet = sql
     .prepare(
       "SELECT id FROM packets WHERE item_id = ? AND state = 'open' ORDER BY round DESC LIMIT 1",
     )
     .get(item) as { id: string } | undefined;
   if (packet) return { ref: packet.id, done: false };
+  // Only a question that can wait or is being discussed is open: wait for it, as before.
+  const question = sql
+    .prepare(
+      'SELECT id FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
+    )
+    .get(item) as { id: string } | undefined;
+  if (question) return { ref: question.id, done: false };
   const latest = sql
     .prepare(
       `SELECT id, done FROM (
@@ -147,17 +214,28 @@ export async function waitForCondition(
     .get() as {
     seq: number;
   };
-  const first = decision(runtime, item, input.decision_ref);
+  const first = decision(runtime, item, input.decision_ref, latest.seq);
   if (first.done) return { condition_status: 'changed', decision_ref: first.ref };
+  // An answer that becomes ready by time writes no event: look again then.
+  const untilReady =
+    first.recheckAt === undefined
+      ? timeoutMs
+      : Math.max(1_000, first.recheckAt - runtime.clock().getTime() + 1_000);
   const waited = await runtime.changes.wait({
     cursor: latest.seq,
     item_id: item,
-    types: ['review.decided', 'question.answered', 'packet.withdrawn', 'question.withdrawn'],
-    timeoutMs,
+    types: [
+      'review.decided',
+      'question.answered',
+      'question.answers_sent',
+      'packet.withdrawn',
+      'question.withdrawn',
+    ],
+    timeoutMs: Math.min(timeoutMs, untilReady),
     signal,
   });
   if (waited.status === 'closed' || waited.status === 'aborted')
     return { condition_status: waited.status };
-  const after = decision(runtime, item, first.ref);
+  const after = decision(runtime, item, first.ref, latest.seq);
   return { condition_status: after.done ? 'changed' : 'timeout', decision_ref: first.ref };
 }

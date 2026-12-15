@@ -53,7 +53,7 @@ export async function startupHousekeeping(
   for (;;) {
     const { result: withdrawn } = runtime.write.run(
       { actor: DOCKET_ACTOR, operation: 'closed_question_cleanup', args: {}, idempotencyKey: null },
-      (w) => withdrawClosedQuestions(w),
+      (w) => withdrawClosedQuestions(w, runtime.config),
     );
     closedQuestions.push(...withdrawn);
     if (withdrawn.length < 100) break;
