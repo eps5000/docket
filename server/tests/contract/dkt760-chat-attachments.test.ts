@@ -283,6 +283,80 @@ it('refuses files that would put one queued turn over the 100 MB prompt budget',
   });
 });
 
+it('counts the original files when a new message joins a retry turn', async () => {
+  server = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: KEY } });
+  insertProject(server.runtime.db, 'TST');
+  await host('/agent/chats/runner-heartbeat', 'POST', {
+    version: 'test',
+    agents: [{ name: 'codex', state: 'configured' }],
+  });
+  const ids: string[] = [];
+  for (let index = 0; index < 11; index++) {
+    const uploaded = await upload(
+      `retry-${index}.txt`,
+      new TextEncoder().encode('note'),
+      'text/plain',
+    );
+    expect(uploaded.status).toBe(200);
+    ids.push(uploaded.data.attachment!.id);
+  }
+  for (const id of ids.slice(0, 10))
+    server.runtime.db.sqlite
+      .prepare('UPDATE chat_attachments SET size=? WHERE id=?')
+      .run(10 * 1024 * 1024, id);
+  const first = await server.request('/api/chats/ch_a_TST/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      body: 'First',
+      attachment_ids: ids.slice(0, 10),
+      agent: 'codex',
+      expected_version: 0,
+      idempotency_key: 'retry-budget-first',
+    }),
+  });
+  expect(first.status, await first.clone().text()).toBe(200);
+  const original = (await first.json()) as { turn: { id: string } };
+  const claim = await host(`/agent/chats/turns/${original.turn.id}/claim`, 'POST', {
+    idempotency_key: 'retry-budget-claim',
+  });
+  expect(claim.status).toBe(200);
+  const { lease_token } = (await claim.json()) as { lease_token: string };
+  const finish = await host(
+    `/agent/chats/turns/${original.turn.id}/finish`,
+    'POST',
+    { outcome: 'interrupted', idempotency_key: 'retry-budget-finish' },
+    lease_token,
+  );
+  expect(finish.status).toBe(200);
+  const version = () =>
+    (
+      server.runtime.db.sqlite.prepare("SELECT version FROM chats WHERE id='ch_a_TST'").get() as {
+        version: number;
+      }
+    ).version;
+  const retry = await server.request(`/api/chats/ch_a_TST/turns/${original.turn.id}/retry`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ expected_version: version(), idempotency_key: 'retry-budget-retry' }),
+  });
+  expect(retry.status).toBe(200);
+  const next = await server.request('/api/chats/ch_a_TST/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      body: 'Second',
+      attachment_ids: [ids[10]],
+      expected_version: version(),
+      idempotency_key: 'retry-budget-second',
+    }),
+  });
+  expect(next.status).toBe(400);
+  expect(await next.json()).toMatchObject({
+    error: { code: 'validation', message: expect.stringContaining('100 MB') },
+  });
+});
+
 it('stops staging a chat file as soon as its streamed bytes exceed 10 MB', async () => {
   server = createTestServer();
   let pulled = 0;

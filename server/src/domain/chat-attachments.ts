@@ -197,9 +197,11 @@ export function createChatAttachmentsService(deps: ServiceDeps) {
       const queuedBytes = w.db.sqlite
         .prepare(
           `SELECT COALESCE(SUM(a.size),0) AS size FROM chat_attachments a
-           JOIN chat_messages m ON m.id = a.message_id WHERE m.turn_id = ?`,
+           JOIN chat_messages m ON m.id = a.message_id
+           WHERE m.author = 'owner' AND m.turn_id IN
+             (?, (SELECT retry_of FROM chat_turns WHERE id = ?))`,
         )
-        .get(turnId) as { size: number };
+        .get(turnId, turnId) as { size: number };
       if (
         queuedBytes.size + rows.reduce((total, row) => total + row.size, 0) >
         CHAT_TURN_MAX_FILE_BYTES
