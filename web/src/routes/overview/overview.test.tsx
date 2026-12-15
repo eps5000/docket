@@ -1261,6 +1261,94 @@ describe('text equivalents', () => {
 });
 
 describe('computed owner actions', () => {
+  it('DKT-659: one entry of two questions counts two in the heading, the group, the parts and the badge', async () => {
+    const asked = (id: string, item: string, text: string) => ({
+      kind: 'question' as const,
+      item_id: item,
+      title: 'Ticket',
+      project: 'GF',
+      question_id: id,
+      run_id: 'run_live',
+      asked_by: 'implementer',
+      text,
+      asked_at: AT,
+    });
+    needs = quiet({
+      for_you_now: [
+        asked('q1', 'GF-1', 'Which loading window?'),
+        asked('q2', 'GF-2', 'Which pier?'),
+      ],
+      question_groups: [
+        {
+          item_id: 'GF-10',
+          title: 'Production operations',
+          project: 'GF',
+          needed: [
+            {
+              id: 'q1',
+              item_id: 'GF-1',
+              text: 'Which loading window?',
+              asked_by: 'implementer',
+              asked_at: AT,
+              kind: 'plain',
+              reach: 'ticket',
+              needed_reason: null,
+            },
+            {
+              id: 'q2',
+              item_id: 'GF-2',
+              text: 'Which pier?',
+              asked_by: 'implementer',
+              asked_at: AT,
+              kind: 'plain',
+              reach: 'ticket',
+              needed_reason: null,
+            },
+          ],
+          waiting: [
+            {
+              id: 'q3',
+              item_id: 'GF-1',
+              text: 'Which paper size?',
+              asked_by: 'implementer',
+              asked_at: AT,
+              waits_for: { item_id: 'GF-4', title: 'Print' },
+            },
+          ],
+          discussion: [],
+          unsent: 1,
+        },
+      ],
+      owner_actions: [
+        {
+          id: 'questions:GF-10',
+          kind: 'question',
+          reason: '2 unanswered questions',
+          action_text: 'Answer 2 questions on GF-10 Production operations.',
+          sources: ['q1', 'q2'],
+          target: '/items/GF-10',
+          item_id: 'GF-10',
+          epic: { id: 'GF-10', title: 'Production operations' },
+          count: 2,
+        },
+      ],
+    });
+    renderAt();
+    await screen.findByRole('heading', { level: 2, name: 'Needs you · 2' });
+    const group = document.querySelector('[data-needs-epic-group]')!;
+    expect(group.getAttribute('data-count')).toBe('2');
+    const entry = group.querySelector('[data-row="question-entry"]')!;
+    expect(entry.textContent).toContain('2 questions left, 1 answered');
+    expect(
+      within(entry as HTMLElement).getByRole('button', { name: 'Send these now' }),
+    ).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Can wait · 1' })).toBeTruthy();
+    expect(ownerNeedsYouCount(needs)).toBe(2);
+    const parts = ownerActionParts(needs);
+    expect(parts.questions).toBe(2);
+    await waitFor(() => expect(nav().querySelector('.badge')?.textContent).toContain('2'));
+  });
+
   it('groups two epics and a loose ticket and preserves the badge count', async () => {
     needs = quiet({
       for_you_now: [

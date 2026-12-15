@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import {
   PRIORITIES,
   type EpicHeadline as HeadlineData,
@@ -24,6 +25,7 @@ import { EpicMenu } from './EpicMenu';
 import { InlineTextEdit } from './InlineEdit';
 import { askerOf } from './ItemBanners';
 import { QuestionSuccessor } from './QuestionSuccessor';
+import { isSeveral, openQuestionOf } from '../needs-you/QuestionEntry';
 
 /** The approved one-sentence header. The server owns every headline word. */
 export function EpicHeader({
@@ -71,9 +73,19 @@ export function EpicHeader({
   );
   const pick = data?.answer_pick;
   const pickHere = headline?.state === 'pick' && !!pick;
+  // DKT-659: with several questions on (the item carries its entry), *Answer* or
+  // *Continue* for the epic's questions opens the questions window, wherever
+  // the question is: the same window as Needs you and the item page. Today's
+  // dialog stays for the one question needed now, when it is the epic's own,
+  // and *Review the plan* opens the approval it names.
+  const several = data?.questions !== undefined;
+  const entry = data?.questions?.group;
   const answerHere =
     !!question &&
     !question.answer &&
+    (!several ||
+      headline?.state === 'approve' ||
+      (!!entry?.needed.some((q) => q.id === question.id) && !isSeveral(entry))) &&
     (rowAnswersHere ||
       (!!action &&
         (action.label.toLowerCase().startsWith('answer') ||
@@ -82,9 +94,13 @@ export function EpicHeader({
         action.href.startsWith(`/items/${encodeURIComponent(id)}`)));
   /** *Answer* was pressed and Docket reads which questions are open. */
   const answerOpening = answerHere && answerOpen && !answerRead;
+  // Only while the entry has a question needed now; otherwise the action stays a link.
+  const opensWindow = (label: string, href: string) =>
+    !!entry?.needed.length && /^(answer|continue)\b/i.test(label) && href.startsWith('/items/');
+  const windowHere = !!action && !answerHere && !pickHere && opensWindow(action.label, action.href);
   const startHere = headline?.state === 'idea' && !!action;
   const resumeHere = headline?.state === 'projpause' && !!action;
-  const localAction = answerHere || startHere || resumeHere || pickHere;
+  const localAction = answerHere || startHere || resumeHere || pickHere || windowHere;
   const visibleHeadline: HeadlineData | undefined =
     headline && ['many', 'tq'].includes(headline.state) && headline.owner_rows.length > 0
       ? { ...headline, action: undefined }
@@ -159,8 +175,20 @@ export function EpicHeader({
     setAnswerRead(false);
     setAnswerOpen(true);
   };
+  const navigate = useNavigate();
+  /**
+   * The window for the epic's questions, on the first one needed now; the
+   * linked item when Docket can't say which are open.
+   */
+  const openWindow = (href: string) => {
+    void openQuestionOf(id, entry?.needed[0]?.id).then((opened) => {
+      if (!opened) void navigate(href);
+    });
+  };
   const onAction = () => {
-    if (pickHere) {
+    if (windowHere && action) {
+      openWindow(action.href);
+    } else if (pickHere) {
       setSuccessorOpen(true);
     } else if (answerHere) {
       openAnswer();
@@ -351,7 +379,9 @@ export function EpicHeader({
                 row.target === id &&
                 row.action.label.toLowerCase().startsWith('answer')
                   ? openAnswer
-                  : undefined
+                  : row.target === id && opensWindow(row.action.label, row.action.href)
+                    ? () => openWindow(row.action.href)
+                    : undefined
               }
             />
           ) : loading ? (

@@ -1,5 +1,12 @@
 /** Set-based inputs for the epic headline. Callers supply facts they have already read. */
-import type { EpicEdge, EpicRollup, Problem, ProjectPause, WorkflowState } from '@docket/shared';
+import type {
+  EpicEdge,
+  EpicRollup,
+  Problem,
+  ProjectPause,
+  QuestionGroup,
+  WorkflowState,
+} from '@docket/shared';
 import type { Config } from '../config.js';
 import type { LiveQuestionSession, ReadContext } from './contracts.js';
 import { epicEdges, type HeadlineEpicEdge } from './epic-edges.js';
@@ -7,6 +14,8 @@ import { unshapedByEpic } from './epic-readiness.js';
 import { epicRollups, rollupFor, stalledEpics } from './epic-rollup.js';
 import { midflightByEpic } from './midflight.js';
 import { lostAnsweredQuestions } from './messages.js';
+import { questionEntriesOf } from './questions/entries.js';
+import { severalOn } from './questions/switch.js';
 import { BlockIndex, windowsOf, type ItemRow } from './model.js';
 import { projectPauses } from './project-pause.js';
 import { DOCKET_REPO } from './production-pending.js';
@@ -117,6 +126,11 @@ export interface HeadlineReadOptions {
 
 export interface HeadlineFact {
   item: ItemRow;
+  /**
+   * DKT-659: the epic's one entry of questions with several questions on (null
+   * when it has none); undefined while they are off, so today's counts hold.
+   */
+  entry?: QuestionGroup | null;
   children: readonly ItemRow[];
   rollup: EpicRollup;
   problems: readonly Problem[];
@@ -577,6 +591,9 @@ export function readHeadlineFacts(
   const futureReview = new Set(
     reviewSignals.filter((row) => row.kind === 'future').map((row) => row.epic_id),
   );
+  const entries = severalOn(db)
+    ? new Map(questionEntriesOf(context, options, ids).map((g) => [g.item_id, g]))
+    : null;
   const facts = new Map<string, HeadlineFact>();
   for (const id of ids) {
     const item = items.get(id);
@@ -589,6 +606,7 @@ export function readHeadlineFacts(
       problems: existing?.problems ?? missingProblems,
       workflowState: existing?.workflowState ?? states.get(id),
       questions: questionsByEpic.get(id) ?? [],
+      ...(entries ? { entry: entries.get(id) ?? null } : {}),
       relatedReleaseQuestions: relatedByEpic.get(id) ?? [],
       // The supplied activity flag may count a quiet but leased run.
       activeAgent: active.has(id),
