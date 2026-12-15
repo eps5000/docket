@@ -174,7 +174,10 @@ export const workersRoutes = {
                 model: z.string().nullable(),
                 state: z.string(),
                 reason: z.string().nullable(),
-                /** The part of `reason` that the runner wrote: evidence, not a sentence of Docket. */
+                /**
+                 * The runner's text, evidence and not a sentence of Docket: the end of `reason`, or
+                 * else why a wake or a box start failed. The page shows it only behind Details.
+                 */
                 failure: z.string().optional(),
                 elapsed_ms: z.number().nullable(),
                 last_output: z.string().nullable(),
@@ -198,6 +201,7 @@ export const workersRoutes = {
             epic: itemId.nullable(),
             role: z.string(),
             reason: z.string(),
+            /** As a row's `failure`. */
             failure: z.string().optional(),
             /** When the limit in `reason` ends. */
             until: z.string().nullable().optional(),

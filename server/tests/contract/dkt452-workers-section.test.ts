@@ -494,6 +494,8 @@ const QUEUED: Record<string, () => Record<string, unknown> | void> = {
   'runner-off': runnerOff,
   next: () => {},
   refused: () => refusedBox,
+  'refused-takeover': () => ({ ...refusedBox, reason: 'Takeover on rcp-2: Ready, free slot' }),
+  'broken-refused': () => (health(3, 'Agent could not start'), { ...box(), ...refusedBox }),
 };
 const STATES: Record<string, () => unknown> = {
   starting: () => fresh(),
