@@ -14,7 +14,7 @@ import {
   test,
   useSeededContainer,
 } from './fixtures';
-import { ownerClearStatusPin, ownerReady, ownerStatus } from './fixtures/owner';
+import { ownerReady, ownerStatus } from './fixtures/owner';
 
 useSeededContainer();
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -23,17 +23,11 @@ test.afterAll(() => resetSeededContainer());
 const HOST_KEY = 'docket-e2e-host-capability-only-435';
 const KEY = 'RCP';
 const EPIC = 'RCP-1';
+const HELD = 'RCP-17';
 const maxRetries = 2;
 const CLOCK = /\d\d:\d\d/;
 type Workers = RouteResult<'workers.list'>;
-type Json = {
-  id: string;
-  run_id: string;
-  version: number;
-  item: Json;
-  settings: Json;
-  status: string;
-};
+type Json = { id: string; run_id: string; version: number; item: Json; settings: Json };
 
 const panel = (page: Page) => page.getByRole('region', { name: 'Worker', exact: true });
 const read = async (page: Page) =>
@@ -146,15 +140,12 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
   const ticket = async (title: string) => {
     const { item } = await call('create_item', {
       project: KEY,
-      epic: EPIC,
       type: 'Task',
       title,
       status: 'planning',
       outcome_md: `${title} works.`,
       acceptance: [`${title} is tested.`],
     });
-    // An agent's new ticket in a started epic is stored in Inbox (FR-307): the owner moves it on.
-    if (item.status === 'inbox') await ownerStatus('planning', item.id);
     await call('declare_shared_changes', { id: item.id, none: true });
     return item.id;
   };
@@ -167,11 +158,6 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
     await host.to(dispatch, 'session', { agent: 'codex', acp_session_id: `dkt453-${id}`, run_id });
     await host.to(dispatch, 'state', { state: 'working', reason: 'Agent started' });
     return { id, dispatch, run_id };
-  };
-  // The owner's move pins the status; with the pin cleared, its epic's workflow lets it start.
-  const readied = async (...ids: string[]) => {
-    await ownerReady(...ids);
-    await ownerClearStatusPin(...ids);
   };
   const path = `/api/projects/${KEY}/worker-settings`;
   const settings = async (change: object) => {
@@ -199,8 +185,9 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
     await page.context().addInitScript((key) => sessionStorage.setItem('docket.scope', key), KEY);
     await page.goto('/agents');
     await call('claim_lead', { id: EPIC, agent_label: 'rcp-producer' });
-    // Only this test's tickets are Ready.
-    await ownerStatus('planning', ...(await read(page)).waiting.map((w) => w.item_id));
+    // Only this test's tickets are Ready. RCP-17, ready in the seed, is the epic's ticket held below.
+    const seeded = new Set([...(await read(page)).waiting.map((w) => w.item_id), HELD]);
+    await ownerStatus('planning', ...seeded);
     await settings({
       started_by: 'docket',
       total_workers: 20,
@@ -211,8 +198,16 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
     await thisPc(5);
     const work = await ticket('Dispatcher pass');
     const dying = await ticket('Scale a recipe');
-    await readied(work, dying);
+    await ownerReady(work, dying);
     const working = await start(work);
+    // An agent's new ticket in a started epic waits for triage (FR-307): it joins RCP-1 once it runs.
+    const { item } = await call('get_item', { id: work, view: 'summary' });
+    await call('update_item', {
+      id: work,
+      expected_version: item.version,
+      epic: EPIC,
+      run_id: working.run_id,
+    });
     const lost = await start(dying, mortal);
     await host.beat();
 
@@ -264,12 +259,12 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
       await expect(header).not.toContainText('Workers');
       await expect(header.getByRole('checkbox')).toHaveCount(0);
       await fits(page, line, 'epic Workers line');
-      const held = await ticket('Print a list');
+      const held = HELD;
       const hold = line.getByRole('checkbox', { name: 'Hold new starts for this epic' });
       await hold.check();
       await expect(page.getByText(`Held new starts for ${EPIC}`)).toBeVisible();
       await expect(line).toContainText('new starts held');
-      await readied(held);
+      await ownerReady(held);
       await expect.poll(() => waitOf(page, held), { timeout: 90_000 }).toBe('Epic held');
       await page.goto(`/items/${held}`);
       await expect(panel(page)).toContainText('Waiting to start: Epic held');
@@ -310,7 +305,7 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
       await thisPc(null);
       await settings({ total_workers: 1 });
       const priced = await ticket('Print a price list');
-      await readied(priced);
+      await ownerReady(priced);
       await expect
         .poll(() => waitOf(page, priced), { timeout: 90_000 })
         .toBe('Waiting for a free slot');
