@@ -327,5 +327,7 @@ it('hides sensitive file names even when a stale suggestion response contains th
   const list = await screen.findByRole('listbox', { name: 'Files, tickets and documents' });
   await waitFor(() => expect(within(list).getByRole('option', { name: /README.md/ })).toBeTruthy());
   for (const name of ['passwords.txt', 'key.ts', '.env.local'])
-    expect(within(list).queryByRole('option', { name: new RegExp(name.replace('.', '\\.')) })).toBeNull();
+    expect(
+      within(list).queryByRole('option', { name: new RegExp(name.replace('.', '\\.')) }),
+    ).toBeNull();
 });

@@ -4,7 +4,11 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ownerPrompt, safeOwnerMessages } from '../lib/runner.mjs';
-import { publishMentionFiles, safeMentionFile, trackedMentionFiles } from '../lib/mention-files.mjs';
+import {
+  publishMentionFiles,
+  safeMentionFile,
+  trackedMentionFiles,
+} from '../lib/mention-files.mjs';
 
 const hash = 'a'.repeat(40);
 const gitOutput =
