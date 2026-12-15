@@ -102,7 +102,8 @@ export function supersededReviewCopy(
       currentHomeId: null,
       noLiveReason: `No current review copy is linked from ${origin}.`,
     };
-  } catch {
+  } catch (error) {
+    if (!(error instanceof ToolError)) throw error;
     return {
       currentHomeId: null,
       noLiveReason: `The current review home cannot be found. Reload and ask for the link to be repaired.`,
