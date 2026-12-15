@@ -202,7 +202,13 @@ it('enforces the file size, count and secret-file refusals on the server', async
   expect(secret.data.error?.message).toBe(
     '.env was not added because it can hold passwords or keys.',
   );
-  for (const name of ['private.key.txt', 'credentials.json', 'id_rsa.txt']) {
+  for (const name of [
+    'private.key.txt',
+    'credentials.json',
+    'id_rsa.txt',
+    'service-account.json',
+    '.npmrc.txt',
+  ]) {
     const disguised = await upload(name, new TextEncoder().encode('KEY=value'), 'text/plain');
     expect(disguised.status).toBe(400);
     expect(disguised.data.error?.message).toBe(
@@ -221,6 +227,60 @@ it('enforces the file size, count and secret-file refusals on the server', async
   // Ten abandoned uploads cannot prevent the owner from choosing a fresh batch.
   const eleventh = await upload('extra.txt', new TextEncoder().encode('note'), 'text/plain');
   expect(eleventh.status).toBe(200);
+});
+
+it('refuses files that would put one queued turn over the 100 MB prompt budget', async () => {
+  server = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: KEY } });
+  insertProject(server.runtime.db, 'TST');
+  await host('/agent/chats/runner-heartbeat', 'POST', {
+    version: 'test',
+    agents: [{ name: 'codex', state: 'configured' }],
+  });
+  const ids: string[] = [];
+  for (let index = 0; index < 11; index++) {
+    const uploaded = await upload(
+      `note-${index}.txt`,
+      new TextEncoder().encode('note'),
+      'text/plain',
+    );
+    expect(uploaded.status).toBe(200);
+    ids.push(uploaded.data.attachment!.id);
+  }
+  for (const id of ids.slice(0, 10))
+    server.runtime.db.sqlite
+      .prepare('UPDATE chat_attachments SET size=? WHERE id=?')
+      .run(10 * 1024 * 1024, id);
+  const firstResponse = await server.request('/api/chats/ch_a_TST/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      body: 'First',
+      attachment_ids: ids.slice(0, 10),
+      agent: 'codex',
+      expected_version: 0,
+      idempotency_key: 'first-batch',
+    }),
+  });
+  expect(firstResponse.status, await firstResponse.text()).toBe(200);
+  const version = (
+    server.runtime.db.sqlite.prepare('SELECT version FROM chats WHERE id=?').get('ch_a_TST') as {
+      version: number;
+    }
+  ).version;
+  const secondResponse = await server.request('/api/chats/ch_a_TST/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      body: 'Second',
+      attachment_ids: [ids[10]],
+      expected_version: version,
+      idempotency_key: 'second-batch',
+    }),
+  });
+  expect(secondResponse.status).toBe(400);
+  expect(await secondResponse.json()).toMatchObject({
+    error: { code: 'validation', message: expect.stringContaining('100 MB') },
+  });
 });
 
 it('stops staging a chat file as soon as its streamed bytes exceed 10 MB', async () => {

@@ -4,6 +4,7 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import {
   CHAT_FILE_MAX_BYTES,
   CHAT_FILE_MAX_COUNT,
+  CHAT_TURN_MAX_FILE_BYTES,
   chatFileSize,
   isSensitiveChatFileName,
   ToolError,
@@ -171,6 +172,7 @@ export function createChatAttachmentsService(deps: ServiceDeps) {
       messageId: string,
       ids: string[],
       agent: string | null,
+      turnId: string,
     ) {
       if (ids.length > MAX || new Set(ids).size !== ids.length)
         throw new ToolError('validation', 'A message can hold 10 files.');
@@ -192,6 +194,20 @@ export function createChatAttachmentsService(deps: ServiceDeps) {
           throw new ToolError('validation', 'A file no longer meets the chat limit.');
         rows.push(row);
       }
+      const queuedBytes = w.db.sqlite
+        .prepare(
+          `SELECT COALESCE(SUM(a.size),0) AS size FROM chat_attachments a
+           JOIN chat_messages m ON m.id = a.message_id WHERE m.turn_id = ?`,
+        )
+        .get(turnId) as { size: number };
+      if (
+        queuedBytes.size + rows.reduce((total, row) => total + row.size, 0) >
+        CHAT_TURN_MAX_FILE_BYTES
+      )
+        throw new ToolError(
+          'validation',
+          'This queued reply already has 100 MB of files. Wait for it to start, then send again.',
+        );
       for (const row of rows)
         w.update('chat_attachments', row.id, { message_id: messageId, recipient_agent: agent });
       return rows.map(publicRow);

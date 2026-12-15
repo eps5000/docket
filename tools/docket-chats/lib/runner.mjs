@@ -18,8 +18,8 @@ const TURN_LEASE_MS = 10 * 60_000;
 const MAX_TURN_OUTPUT_BYTES = 1024 * 1024;
 const MAX_OWNER_PROMPT_BYTES = 64 * 1024;
 const MAX_CHAT_FILE_BYTES = 10 * 1024 * 1024;
-const MAX_CHAT_FILES = 10;
-const MAX_CHAT_PROMPT_FILE_BYTES = MAX_CHAT_FILE_BYTES * MAX_CHAT_FILES;
+const MAX_CHAT_FILES_PER_MESSAGE = 10;
+const MAX_CHAT_PROMPT_FILE_BYTES = MAX_CHAT_FILE_BYTES * MAX_CHAT_FILES_PER_MESSAGE;
 const MANUAL_SWITCH_LINE =
   'Agent could not complete the turn. Manual switch to another agent is available.\n';
 const defaultClock = {
@@ -610,11 +610,12 @@ export function createRunner(options) {
           (config.args || []).some((arg) => /@agentclientprotocol\/codex-acp(?:@|$)/.test(arg));
         let promptFileBytes = 0;
         for (const ownerMessage of turn.owner_messages || []) {
+          let messageFileCount = 0;
           for (const file of ownerMessage.attachments || []) {
             let why = null;
             if (!file.available) why = `it was sent only to the original agent`;
-            else if (promptFiles.length >= MAX_CHAT_FILES)
-              why = `the prompt already has ${MAX_CHAT_FILES} files`;
+            else if (messageFileCount >= MAX_CHAT_FILES_PER_MESSAGE)
+              why = `the message already has ${MAX_CHAT_FILES_PER_MESSAGE} files`;
             else if (Number.isFinite(file.size) && file.size > MAX_CHAT_FILE_BYTES)
               why = `the file exceeds the 10 MB chat limit`;
             else if (file.kind === 'image' && !capabilities.image)
@@ -636,6 +637,7 @@ export function createRunner(options) {
                 continue;
               }
               promptFileBytes += bytes.length;
+              messageFileCount++;
               if (file.kind === 'image')
                 promptFiles.push({
                   type: 'image',
