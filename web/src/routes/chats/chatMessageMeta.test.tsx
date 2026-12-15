@@ -88,24 +88,20 @@ it.each(['advisor', 'planner', 'producer'])(
   async (role) => {
     show(role, [agentMessage('cm_1', [{ type: 'owner_message', message_id: 'cm_owner' }])]);
     const row = (await screen.findByText('Reply cm_1')).closest('[data-message-id]')!;
-    expect(within(row as HTMLElement).getByText(new RegExp(`^${role} worked`, 'i'))).toBeTruthy();
+    expect(within(row as HTMLElement).getByText(new RegExp(`^${role}$`, 'i'))).toBeTruthy();
+    expect(within(row as HTMLElement).getByText(/^worked for /)).toBeTruthy();
     expect(within(row as HTMLElement).getByText(/Ran on Codex gpt-6/)).toBeTruthy();
   },
 );
 
-it('shows an owner message trigger once in the folded turn', async () => {
+it('leaves the repeated owner-message trigger out of the folded turn', async () => {
   const trigger = [{ type: 'owner_message', message_id: 'cm_owner' }];
   show('planner', [
     agentMessage('cm_1', trigger),
     agentMessage('cm_2', trigger, '2026-12-12T01:00:01Z'),
   ]);
   await screen.findByText('Reply cm_2');
-  expect(screen.getAllByText('Your message')).toHaveLength(1);
-  expect(
-    within(document.querySelector('[data-message-id="cm_2"]') as HTMLElement).getByText(
-      'Your message',
-    ),
-  ).toBeTruthy();
+  expect(screen.queryByText('Your message')).toBeNull();
 });
 
 it('shows Start planning as the turn trigger', async () => {
@@ -138,7 +134,7 @@ it('keeps a planner reply labelled Planner after the chat changes to Producer', 
     },
   ]);
   const row = (await screen.findByText('Reply cm_1')).closest('[data-message-id]')!;
-  expect(within(row as HTMLElement).getByText(/^Planner worked/)).toBeTruthy();
+  expect(within(row as HTMLElement).getByText('Planner')).toBeTruthy();
 });
 
 it('does not move the trigger to a later reply when the page begins mid-turn', async () => {

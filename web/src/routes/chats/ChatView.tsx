@@ -36,6 +36,7 @@ import { ChatWidth, useChatWidth } from './ChatWidth';
 import {
   buildTurnWork,
   isFoldableLine,
+  liveTurnDetails,
   visibleLineParts,
   TurnWork,
   type WorkSummary,
@@ -320,7 +321,10 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     // DKT-424 orders by created_at DESC, id DESC; the transcript is ascending.
     return [...byId.values()].sort(compareMessages);
   }, [older, read.messages]);
-  const turnWork = useMemo(() => buildTurnWork(messages, chat.role), [messages, chat.role]);
+  const turnWork = useMemo(
+    () => buildTurnWork(messages, chat.role, status?.chat.status ?? chat.status),
+    [messages, chat.role, chat.status, status?.chat.status],
+  );
   const cards = useMemo(() => {
     const byRecord = new Map<string, ChatCard>();
     for (const card of [...extraCards, ...(read.cards ?? [])])
@@ -431,19 +435,10 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   );
   const role =
     chat.scope === 'advisor' ? 'advisor' : chat.role === 'producer' ? 'producer' : 'planner';
-  const latestAgent = [...messages].reverse().find((message) => message.author === 'agent');
+  const liveTurn = liveTurnDetails(messages, status?.chat.status === 'running');
   const interruptedRecorded = messages.some(
     (message) => message.author === 'docket' && /^Interrupted\b/.test(message.body),
   );
-  const latestTool =
-    latestAgent?.kind === 'line' && isFoldableLine(latestAgent)
-      ? latestAgent.body
-          .trim()
-          .split(/\r?\n/)
-          .filter(Boolean)
-          .at(-1)
-          ?.replace(/^used (?:tool )?/, '')
-      : null;
   const workingAgents = status?.runner?.agents ?? [];
   const defaultAgent = status?.default_agent;
   const working = (state: string) => ['configured', 'ready', 'auth_unknown'].includes(state);
@@ -829,8 +824,8 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                       <ChatStatus
                         chat={status.chat}
                         role={role}
-                        startedAt={latestAgent?.turn_started_at}
-                        latestTool={latestTool}
+                        startedAt={liveTurn.startedAt}
+                        latestTool={liveTurn.latestTool}
                         onStop={closed ? undefined : () => void stop()}
                       />
                     )}

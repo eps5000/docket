@@ -53,7 +53,7 @@ export function visibleLineParts(message: Message): string[] {
     if (!reset) return line;
     const date = new Date(reset[1]!);
     return Number.isFinite(date.valueOf())
-      ? `Waiting for usage reset on ${date.toLocaleString(undefined, {
+      ? `Every agent is at its usage limit. Waiting until ${date.toLocaleString(undefined, {
           month: 'short',
           day: 'numeric',
           hour: 'numeric',
@@ -80,10 +80,12 @@ export function turnTrigger(json: string | null | undefined): string {
     return 'Started by Docket';
   }
   if (!Array.isArray(triggers)) return 'Started by Docket';
+  if (triggers.length > 0 && triggers.every((trigger) => trigger?.type === 'owner_message'))
+    return '';
   const descriptions = triggers.flatMap((trigger: unknown) => {
     if (!trigger || typeof trigger !== 'object' || !('type' in trigger))
       return ['Started by Docket'];
-    if (trigger.type === 'owner_message') return ['Your message'];
+    if (trigger.type === 'owner_message') return [];
     if (trigger.type === 'planning_request') return ['Start planning'];
     if (trigger.type !== 'wake' || !('events' in trigger) || !Array.isArray(trigger.events))
       return ['Started by Docket'];
@@ -106,6 +108,7 @@ export function turnTrigger(json: string | null | undefined): string {
 export function buildTurnWork(
   messages: Message[],
   chatRole: string,
+  chatStatus = 'idle',
 ): {
   summaries: Map<string, WorkSummary>;
   folded: Set<string>;
@@ -117,15 +120,41 @@ export function buildTurnWork(
     if (message.author === 'agent' && message.turn_id)
       turns.set(message.turn_id, [...(turns.get(message.turn_id) ?? []), message]);
   }
+  const latestFinished = [...messages]
+    .reverse()
+    .find((message) => message.author === 'agent' && message.turn_id && message.turn_ended_at);
+  const abnormalTurns = new Set<string>();
+  if (
+    ['interrupted', 'failed', 'waiting'].includes(chatStatus) &&
+    latestFinished?.turn_id &&
+    !messages
+      .slice(messages.indexOf(latestFinished) + 1)
+      .some((message) => message.author === 'owner')
+  )
+    abnormalTurns.add(latestFinished.turn_id);
+  let precedingTurnId: string | null = null;
+  for (const message of messages) {
+    if (message.author === 'agent' && message.turn_id) precedingTurnId = message.turn_id;
+    if (
+      message.author === 'docket' &&
+      /^(?:Interrupted|Failed|Stopped)\b/i.test(message.body) &&
+      (message.turn_id || precedingTurnId)
+    )
+      abnormalTurns.add((message.turn_id || precedingTurnId)!);
+  }
   for (const turn of turns.values()) {
     const source = [...turn].reverse().find((message) => message.turn_ended_at);
     if (!source) continue;
-    const target =
-      [...turn].reverse().find((message) => message.kind === 'text') ??
-      [...turn].reverse().find((message) => parts(message).tools.length);
+    const abnormal = abnormalTurns.has(source.turn_id!);
+    const target = abnormal
+      ? [...turn]
+          .reverse()
+          .find((message) => message.kind === 'text' || parts(message).tools.length)
+      : ([...turn].reverse().find((message) => message.kind === 'text') ??
+        [...turn].reverse().find((message) => parts(message).tools.length));
     if (!target) continue;
     const lines = turn.flatMap((message): WorkLine[] => {
-      if (message.kind === 'text' && message.id !== target.id)
+      if (!abnormal && message.kind === 'text' && message.id !== target.id)
         return [{ id: message.id, text: message.body, kind: 'progress' }];
       return parts(message).tools.map((text) => ({ id: message.id, text, kind: 'tool' }));
     });
@@ -141,10 +170,44 @@ export function buildTurnWork(
       trigger: first ? turnTrigger(first.turn_trigger_json ?? source.turn_trigger_json) : null,
     });
     for (const message of turn)
-      if (message.id !== target.id && (isFoldableLine(message) || message.kind === 'text'))
+      if (
+        message.id !== target.id &&
+        (isFoldableLine(message) || (!abnormal && message.kind === 'text'))
+      )
         folded.add(message.id);
   }
   return { summaries, folded };
+}
+
+/** Read live status only from output belonging to the unfinished current turn. */
+export function liveTurnDetails(messages: Message[], running: boolean) {
+  if (!running) return { startedAt: null, latestTool: null };
+  const latest = [...messages]
+    .reverse()
+    .find(
+      (message) =>
+        message.author === 'agent' &&
+        message.turn_id &&
+        message.turn_started_at &&
+        !message.turn_ended_at,
+    );
+  if (!latest) return { startedAt: null, latestTool: null };
+  const tool = [...messages]
+    .reverse()
+    .find(
+      (message) =>
+        message.author === 'agent' && message.turn_id === latest.turn_id && isFoldableLine(message),
+    );
+  return {
+    startedAt: latest.turn_started_at ?? null,
+    latestTool:
+      tool?.body
+        .trim()
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .at(-1)
+        ?.replace(/^used (?:tool )?/, '') ?? null,
+  };
 }
 
 function duration(start: string | null | undefined, end: string | null | undefined): string | null {
@@ -183,15 +246,17 @@ export function TurnWork({
   }
   const worked = duration(source.turn_started_at, source.turn_ended_at);
   const when = new Date(source.turn_ended_at ?? source.created_at);
+  const validTime = Number.isFinite(when.valueOf());
   return (
     <details ref={details} className="chat-turn-work">
       <summary>
-        <span>
-          {role} worked{worked ? ` for ${worked}` : ''}{' '}
-          {Number.isFinite(when.valueOf())
-            ? when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-            : ''}
-        </span>
+        <b>{role}</b>
+        <span>worked{worked ? ` for ${worked}` : ''}</span>
+        {validTime && (
+          <time dateTime={when.toISOString()}>
+            {when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+          </time>
+        )}
       </summary>
       <div className="chat-turn-steps">
         {trigger && <span>{trigger}</span>}
@@ -214,7 +279,7 @@ export function TurnWork({
             </span>
           </span>
         ))}
-        <span>
+        <span className="chat-work-use">
           Ran on {[source.turn_agent, source.turn_model].filter(Boolean).join(' ') || 'an agent'},{' '}
           {formatTurnUsage(usage, source.turn_cost_usd)}.
         </span>

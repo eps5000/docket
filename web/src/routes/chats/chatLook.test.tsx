@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { ChatView } from './ChatView';
-import { buildTurnWork, visibleLineParts } from './TurnWork';
+import { buildTurnWork, liveTurnDetails, visibleLineParts } from './TurnWork';
 
 const api = vi.hoisted(() => ({
   read: vi.fn(),
@@ -83,7 +83,10 @@ it('shows plain replies, one folded turn, and a persistent width switch', async 
   expect(screen.getByText('Plans and runs this epic.')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Narrow' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Full width' })).toBeTruthy();
-  expect(screen.getByText(/Producer worked for 1 min 23 s/)).toBeTruthy();
+  const work = document.querySelector('.chat-turn-work')!;
+  expect(work.querySelector('summary > b')?.textContent).toBe('Producer');
+  expect(work.querySelector('summary > span')?.textContent).toBe('worked for 1 min 23 s');
+  expect(work.querySelector('summary > time')?.textContent).toBeTruthy();
   expect(
     document.querySelector('.chat-message-assistant')?.classList.contains('chat-message-boxed'),
   ).toBe(false);
@@ -122,4 +125,128 @@ it('folds known tools and preceding agent progress while leaving switches and un
   ]);
   expect(visibleLineParts(messages[2]!)).toEqual(['Switching to Claude while Codex is limited.']);
   expect(visibleLineParts(messages[3]!)).toEqual(['An unfamiliar notice.']);
+  expect(
+    visibleLineParts({
+      ...base,
+      id: 'wait',
+      kind: 'line',
+      body: 'Waiting for usage reset at 2026-12-15T14:00:00Z.',
+    })[0],
+  ).toMatch(/^Every agent is at its usage limit\. Waiting until /);
+});
+
+it('reads live time and tool only from output in the unfinished turn', () => {
+  const previous = {
+    id: 'prior-tool',
+    author: 'agent',
+    kind: 'line',
+    body: 'used tool Docket: get_item',
+    turn_id: 'ct_prior',
+    turn_started_at: '2026-12-14T03:00:00Z',
+    turn_ended_at: '2026-12-14T03:01:00Z',
+    created_at: '2026-12-14T03:00:30Z',
+  };
+  expect(liveTurnDetails([previous], true)).toEqual({ startedAt: null, latestTool: null });
+  const current = {
+    ...previous,
+    id: 'current-text',
+    kind: 'text',
+    body: 'Checking the latest plan.',
+    turn_id: 'ct_current',
+    turn_started_at: '2026-12-14T03:10:00Z',
+    turn_ended_at: null,
+    created_at: '2026-12-14T03:10:10Z',
+  };
+  expect(liveTurnDetails([previous, current], true)).toEqual({
+    startedAt: '2026-12-14T03:10:00Z',
+    latestTool: null,
+  });
+  expect(
+    liveTurnDetails(
+      [
+        previous,
+        current,
+        { ...current, id: 'current-tool', kind: 'line', body: 'used tool Docket: get_context' },
+      ],
+      true,
+    ),
+  ).toEqual({ startedAt: '2026-12-14T03:10:00Z', latestTool: 'Docket: get_context' });
+});
+
+it.each(['interrupted', 'failed', 'waiting'])(
+  'keeps every reply fragment visible in a %s turn while folding only tools',
+  (status) => {
+    const base = {
+      author: 'agent',
+      turn_id: 'ct_1',
+      turn_ended_at: '2026-12-14T03:13:00Z',
+      created_at: '2026-12-14T03:12:00Z',
+    };
+    const messages = [
+      { ...base, id: 'first', kind: 'text', body: 'First reply part.' },
+      { ...base, id: 'tool', kind: 'line', body: 'used tool Docket: get_item' },
+      { ...base, id: 'last', kind: 'text', body: 'Second reply part.' },
+    ];
+    const work = buildTurnWork(messages, 'producer', status);
+    expect([...work.folded]).toEqual(['tool']);
+    expect(work.summaries.get('last')?.lines.map((line) => line.id)).toEqual(['tool']);
+    const toolLast = buildTurnWork(messages.slice(0, 2), 'producer', status);
+    expect([...toolLast.folded]).toEqual([]);
+    expect(toolLast.summaries.get('tool')?.lines.map((line) => line.id)).toEqual(['tool']);
+  },
+);
+
+it('keeps a previous completed turn folded when a newer abnormal turn has no output', () => {
+  const messages = [
+    {
+      id: 'progress',
+      author: 'agent',
+      kind: 'text',
+      body: 'Checking the plan.',
+      turn_id: 'ct_previous',
+      turn_ended_at: '2026-12-14T03:13:00Z',
+      created_at: '2026-12-14T03:12:00Z',
+    },
+    {
+      id: 'final',
+      author: 'agent',
+      kind: 'text',
+      body: 'The plan is ready.',
+      turn_id: 'ct_previous',
+      turn_ended_at: '2026-12-14T03:13:00Z',
+      created_at: '2026-12-14T03:13:00Z',
+    },
+    {
+      id: 'next-owner',
+      author: 'owner',
+      kind: 'text',
+      body: 'Please continue.',
+      turn_id: null,
+      created_at: '2026-12-14T03:20:00Z',
+    },
+  ];
+  expect([...buildTurnWork(messages, 'producer', 'interrupted').folded]).toEqual(['progress']);
+});
+
+it('keeps historical interrupted reply fragments visible when a stored line records the stop', () => {
+  const base = {
+    author: 'agent',
+    turn_id: 'ct_interrupted',
+    turn_ended_at: '2026-12-14T03:13:00Z',
+    created_at: '2026-12-14T03:12:00Z',
+  };
+  const messages = [
+    { ...base, id: 'first', kind: 'text', body: 'First reply part.' },
+    { ...base, id: 'tool', kind: 'line', body: 'used tool Docket: get_item' },
+    { ...base, id: 'last', kind: 'text', body: 'Second reply part.' },
+    {
+      id: 'interrupted',
+      author: 'docket',
+      kind: 'line',
+      body: 'Interrupted. The process stopped.',
+      turn_id: null,
+      created_at: '2026-12-14T03:14:00Z',
+    },
+  ];
+  expect([...buildTurnWork(messages, 'producer', 'idle').folded]).toEqual(['tool']);
 });

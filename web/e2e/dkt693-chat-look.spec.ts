@@ -3,10 +3,12 @@ import { expect, expectAxeClean, setTheme, test, useSeededContainer } from './fi
 
 useSeededContainer();
 
-const pictures = 'C:/Users/erics/orca/workspaces/task-lite/_producer/p307/pr693';
+const pictures =
+  process.env.DKT693_CAPTURE_DIR ?? 'C:/Users/erics/orca/workspaces/task-lite/_producer/p307/pr693';
 type Variant =
   | 'messy'
   | 'switch-wait'
+  | 'wait-all'
   | 'failed'
   | 'interrupted'
   | 'queued'
@@ -22,6 +24,16 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
   agent,
   ownerPage: page,
 }) => {
+  const captureNames = new Set(
+    process.env.DKT693_CAPTURE_FILES?.split(',')
+      .map((name) => name.trim())
+      .filter(Boolean),
+  );
+  const capture = async (name: string) => {
+    if (process.env.DKT693_CAPTURE !== '1') return;
+    if (captureNames.size && !captureNames.has(name)) return;
+    await page.screenshot({ path: `${pictures}/${name}` });
+  };
   const created = await agent.call('create_item', {
     project: 'RCP',
     type: 'Epic',
@@ -40,7 +52,24 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
   await page.route(`**/api/items/${id}`, async (route) => {
     const response = await route.fetch();
     const body = await response.json();
-    if (variant === 'done') body.item.status = 'done';
+    const done = variant === 'done';
+    const planning = variant === 'planner' || variant === 'outcomes' || variant === 'approval';
+    body.item.status = done ? 'done' : planning ? 'planning' : 'progress';
+    body.headline = {
+      state: done ? 'done' : planning ? 'planning' : 'building',
+      verdict: done ? 'done' : variant === 'no-agent' ? 'waiting' : 'agents_on_it',
+      verdict_word: done ? 'Done' : variant === 'no-agent' ? 'Waiting' : 'Agents on it',
+      text: done
+        ? 'This epic is complete.'
+        : variant === 'no-agent'
+          ? 'The chat is waiting for a working agent.'
+          : planning
+            ? 'The planning chat is reviewing this epic.'
+            : 'The producer is working through this epic.',
+      detail: done ? 'Its chat remains readable.' : 'The conversation and saved records are below.',
+      owner_rows: [],
+      counts: { later: 0, problems: 0, waiting_epics: 0 },
+    };
     await route.fulfill({ response, json: body });
   });
   const chat = () => ({
@@ -172,7 +201,7 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
         turn_cost_usd: 0.19,
       },
     ];
-    if (variant === 'switch-wait')
+    if (variant === 'switch-wait' || variant === 'wait-all')
       all.splice(
         6,
         0,
@@ -180,8 +209,21 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
           'switch',
           'agent',
           'line',
-          'Switching to Claude while Codex is usage limited.\nWaiting for usage reset at 2026-12-15T14:00:00Z.',
+          'Switching to Claude while Codex is usage limited.',
           21,
+          'ct_2',
+        ),
+      );
+    if (variant === 'wait-all')
+      all.splice(
+        7,
+        0,
+        message(
+          'wait',
+          'agent',
+          'line',
+          'Waiting for usage reset at 2026-12-15T14:00:00Z.',
+          22,
           'ct_2',
         ),
       );
@@ -333,6 +375,7 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
         await expect(button).toHaveAttribute('aria-pressed', 'true');
         const log = page.getByRole('region', { name: 'Chat messages' });
         await expect(log.getByText('The remaining choice is yours.')).toBeVisible();
+        await expect(page.getByText('The producer is working through this epic.')).toBeVisible();
         const dimensions = await page.evaluate(() => ({
           page: document.documentElement.scrollWidth,
           viewport: innerWidth,
@@ -357,6 +400,20 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
             ),
           );
           expect(order, 'folded work comes before the final reply').toBe(true);
+          const folded = log.locator('.chat-turn-work').last();
+          await expect(folded.locator('summary > b')).toHaveText('Producer');
+          await expect(folded.locator('summary > span')).toHaveText('worked for 1 min 23 s');
+          await expect(folded.locator('summary > time')).toHaveText(/9:23 PM/);
+          const foldedStyle = await folded.locator('summary').evaluate((summary) => ({
+            gap: getComputedStyle(summary).gap,
+            roleWeight: getComputedStyle(summary.querySelector('b')!).fontWeight,
+            replyGap:
+              summary.parentElement!.nextElementSibling!.getBoundingClientRect().top -
+              summary.parentElement!.getBoundingClientRect().bottom,
+          }));
+          expect(foldedStyle.gap).toBe('7px');
+          expect(Number(foldedStyle.roleWeight)).toBeGreaterThanOrEqual(600);
+          expect(foldedStyle.replyGap).toBeGreaterThanOrEqual(7);
           const tops = await page
             .locator('.chat-heading')
             .evaluate((header) =>
@@ -369,10 +426,9 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
             'header controls stay on one row',
           ).toBeLessThan(12);
         }
-        if (process.env.DKT693_CAPTURE === '1')
-          await page.screenshot({
-            path: `${pictures}/epic-${viewport.width}x${viewport.height}-${theme}-${width === 'Narrow' ? 'narrow' : 'full'}.png`,
-          });
+        await capture(
+          `epic-${viewport.width}x${viewport.height}-${theme}-${width === 'Narrow' ? 'narrow' : 'full'}.png`,
+        );
       }
     }
   }
@@ -387,14 +443,35 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
   await setTheme(page, 'dark');
   await page.getByRole('button', { name: 'Narrow' }).click();
   await page.getByRole('region', { name: 'Chat messages' }).evaluate((log) => (log.scrollTop = 0));
-  if (process.env.DKT693_CAPTURE === '1')
-    await page.screenshot({ path: `${pictures}/state-messy-top.png` });
+  await capture('state-messy-top.png');
   const openedWork = page.locator('.chat-turn-work').first();
   await openedWork.locator('summary').click();
+  await expect(openedWork.getByText('Your message')).toHaveCount(0);
   await expect(openedWork.getByText('Docket: get_context')).toBeInViewport();
   await expect(openedWork.getByText('Docket: get_item')).toBeInViewport();
-  if (process.env.DKT693_CAPTURE === '1')
-    await page.screenshot({ path: `${pictures}/state-messy-work-open.png` });
+  const stepStyle = await openedWork.evaluate((work) => {
+    const steps = work.querySelector('.chat-turn-steps')!;
+    const tool = work.querySelector('.chat-work-tool')!;
+    return {
+      size: getComputedStyle(steps).fontSize,
+      gap: getComputedStyle(steps).gap,
+      line: getComputedStyle(steps).borderLeftWidth,
+      toolSize: getComputedStyle(tool).fontSize,
+    };
+  });
+  expect(stepStyle).toEqual({ size: '13px', gap: '7px', line: '2px', toolSize: '12.5px' });
+  const goToLatest = page.getByRole('button', { name: 'Go to latest' });
+  await expect(goToLatest).toBeVisible();
+  const clearance = await page.locator('.chat-log-wrap').evaluate((wrap) => {
+    const log = wrap.querySelector('.chat-log')!.getBoundingClientRect();
+    const button = wrap.querySelector('.chat-go-latest')!.getBoundingClientRect();
+    return button.top - log.bottom;
+  });
+  expect(clearance, 'Go to latest stays outside message boxes').toBeGreaterThanOrEqual(0);
+  await capture('state-messy-work-open.png');
+  await setTheme(page, 'light');
+  await capture('state-messy-work-open-light.png');
+  await setTheme(page, 'dark');
   await page.getByRole('button', { name: 'Full width' }).click();
   const second = await agent.call('create_item', {
     project: 'RCP',
@@ -417,6 +494,7 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
 
   for (const state of [
     'switch-wait',
+    'wait-all',
     'failed',
     'interrupted',
     'queued',
@@ -435,8 +513,17 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
     await expect(log).toBeVisible();
     if (state === 'switch-wait') {
       await expect(log.getByText(/Switching to Claude/)).toBeVisible();
-      await expect(log.getByText(/Waiting for usage reset on/)).toBeVisible();
+      await expect(log.getByText(/Every agent is at its usage limit/)).toHaveCount(0);
+    }
+    if (state === 'wait-all') {
+      const switching = log.getByText(/Switching to Claude/);
+      const waiting = log.getByText(/Every agent is at its usage limit\. Waiting until/);
+      await expect(switching).toBeVisible();
+      await expect(waiting).toBeVisible();
       await expect(log.getByText(/2026-12-15T14:00:00Z/)).toHaveCount(0);
+      const switchY = await switching.evaluate((element) => element.getBoundingClientRect().top);
+      const waitY = await waiting.evaluate((element) => element.getBoundingClientRect().top);
+      expect(switchY, 'switch line comes before the all-agent wait').toBeLessThan(waitY);
     }
     if (state === 'failed')
       await expect(page.getByRole('button', { name: 'Retry with selected agent' })).toBeVisible();
@@ -483,8 +570,7 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
         'failed header controls stay on one row',
       ).toBeLessThan(12);
     }
-    if (process.env.DKT693_CAPTURE === '1')
-      await page.screenshot({ path: `${pictures}/state-${state}.png` });
+    await capture(`state-${state}.png`);
   }
 
   variant = 'messy';
@@ -536,7 +622,10 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
   await page.getByRole('button', { name: 'Advisor' }).click();
   const advisor = page.getByRole('complementary', { name: /Advisor · RCP/ });
   await expect(advisor.getByText(/Knows the whole RCP project/)).toBeVisible();
-  await expect(advisor.getByText(/Advisor worked for/).first()).toBeVisible();
+  await expect(advisor.locator('.chat-turn-work summary > b').first()).toHaveText('Advisor');
+  await expect(advisor.locator('.chat-turn-work summary > span').first()).toContainText(
+    'worked for',
+  );
   await expect(advisor.getByRole('group', { name: 'Chat width' })).toHaveCount(0);
   const panelFit = await advisor.evaluate((panel) => {
     const log = panel.querySelector('.chat-log')!.getBoundingClientRect();
@@ -551,7 +640,6 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
   for (const theme of ['dark', 'light'] as const) {
     await setTheme(page, theme);
     await expectAxeClean(page, `DKT-693 Advisor ${theme}`, { themes: [theme] });
-    if (process.env.DKT693_CAPTURE === '1')
-      await page.screenshot({ path: `${pictures}/advisor-1440x900-${theme}.png` });
+    await capture(`advisor-1440x900-${theme}.png`);
   }
 });
