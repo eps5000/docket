@@ -42,6 +42,38 @@ function eventData(type: string) {
 }
 
 describe('DKT-429 chat record tagging and provenance', () => {
+  it('links records from a retried turn to its original owner message', () => {
+    const sent = d.write(OWNER_ACTOR, (w, s) =>
+      s.chats.send(w, 'ch_a_TST', 'Please record this after retry.', 0),
+    );
+    d.write(OWNER_ACTOR, (w, s) => s.chats.stop(w, 'ch_a_TST', 1));
+    const retry = d.write(OWNER_ACTOR, (w, s) => s.chatTurns.retry(w, 'ch_a_TST', sent.turn.id, 2));
+    d.sql
+      .prepare(
+        "UPDATE chat_turns SET state = 'running', mcp_session_id = ?, lease_until = ? WHERE id = ?",
+      )
+      .run('sess-codex', '2099-01-01T00:00:00.000Z', retry.turn.id);
+    registerChatSession(d.server.runtime.db, 'sess-codex');
+    const item = d.write(d.agent('codex'), (w, s) =>
+      s.items.create(w, {
+        project: 'TST',
+        type: 'Implementation',
+        title: 'Retried work',
+        priority: 2,
+        status: 'planning',
+      }),
+    );
+    expect(d.services.chats.advisor(d.read(OWNER_ACTOR), 'TST').cards).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          record_id: item.id,
+          turn_id: retry.turn.id,
+          source_message_id: sent.message.id,
+        }),
+      ]),
+    );
+  });
+
   it('tags every record mutation from the registered session only while its turn runs', () => {
     const source = runningChat();
     const agent = d.agent('codex');

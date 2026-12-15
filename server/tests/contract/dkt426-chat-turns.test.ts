@@ -16,6 +16,7 @@ type TestData = {
     version: number;
   };
   messages: { author: string; kind: string; body: string }[];
+  message: { id: string; body: string };
   ack: number;
   state: string;
   registered: boolean;
@@ -661,6 +662,119 @@ describe('DKT-426 host turn queue', () => {
         })
       ).status,
     ).toBe(409);
+  });
+
+  it('marks only the latest interrupted turn retryable and replays owner words stopped before claim', async () => {
+    await start();
+    const sent = await send('ch_a_RCP', 'words before claim');
+    const first = sent.data.turn.id;
+    expect(
+      (
+        await call('POST', '/api/chats/ch_a_RCP/stop', {
+          expected_version: sent.data.chat.version,
+          idempotency_key: 'stop-before-claim',
+        })
+      ).status,
+    ).toBe(200);
+    const status = await call('GET', '/api/chats/ch_a_RCP/status');
+    expect(status.data.chat.retry_turn_id).toBe(first);
+    const retry = await call('POST', `/api/chats/ch_a_RCP/turns/${first}/retry`, {
+      expected_version: status.data.chat.version,
+      idempotency_key: 'retry-before-claim',
+    });
+    expect(retry.status).toBe(200);
+    expect((await call('GET', '/api/chats/ch_a_RCP/status')).data.chat.retry_turn_id).toBeNull();
+    const claim = await call('POST', `/agent/chats/turns/${retry.data.turn.id}/claim`, {});
+    expect(claim.data.owner_messages).toEqual([
+      { id: sent.data.message.id, body: 'words before claim' },
+    ]);
+  });
+
+  it('replays both owner messages when retrying a claimed interrupted turn', async () => {
+    await start();
+    const first = await send('ch_a_RCP', 'first words');
+    const second = await send('ch_a_RCP', 'second words');
+    expect(second.data.turn.id).toBe(first.data.turn.id);
+    const claimed = await call('POST', `/agent/chats/turns/${first.data.turn.id}/claim`, {});
+    expect(claimed.data.owner_messages.map((message) => message.body)).toEqual([
+      'first words',
+      'second words',
+    ]);
+    await call('POST', `/agent/chats/turns/${first.data.turn.id}/finish`, {
+      outcome: 'interrupted',
+    });
+    const status = await call('GET', '/api/chats/ch_a_RCP/status');
+    const retry = await call('POST', `/api/chats/ch_a_RCP/turns/${first.data.turn.id}/retry`, {
+      expected_version: status.data.chat.version,
+      idempotency_key: 'retry-owner-words',
+    });
+    const retriedClaim = await call('POST', `/agent/chats/turns/${retry.data.turn.id}/claim`, {});
+    expect(retriedClaim.data.owner_messages).toEqual(claimed.data.owner_messages);
+  });
+
+  it('claims owner messages from the first try and a message queued onto its retry', async () => {
+    await start();
+    const first = await send('ch_a_RCP', 'first words');
+    await call('POST', '/api/chats/ch_a_RCP/stop', {
+      expected_version: first.data.chat.version,
+      idempotency_key: 'stop-first-try',
+    });
+    const status = await call('GET', '/api/chats/ch_a_RCP/status');
+    const retry = await call('POST', `/api/chats/ch_a_RCP/turns/${first.data.turn.id}/retry`, {
+      expected_version: status.data.chat.version,
+      idempotency_key: 'retry-with-more-words',
+    });
+    const later = await send('ch_a_RCP', 'words sent before retry claim');
+    expect(later.data.turn.id).toBe(retry.data.turn.id);
+    const claim = await call('POST', `/agent/chats/turns/${retry.data.turn.id}/claim`, {});
+    expect(claim.data.owner_messages).toEqual([
+      { id: first.data.message.id, body: 'first words' },
+      { id: later.data.message.id, body: 'words sent before retry claim' },
+    ]);
+  });
+
+  it('restores an interrupted chat and Retry after its newer queued message is undone', async () => {
+    await start();
+    const first = await send('ch_a_RCP', 'first words');
+    await call('POST', '/api/chats/ch_a_RCP/stop', {
+      expected_version: first.data.chat.version,
+      idempotency_key: 'stop-before-new-message',
+    });
+    const newer = await send('ch_a_RCP', 'undo these words');
+    expect((await call('GET', '/api/chats/ch_a_RCP/status')).data.chat.retry_turn_id).toBeNull();
+    const undone = await call('DELETE', `/api/chats/ch_a_RCP/messages/${newer.data.message.id}`, {
+      expected_version: newer.data.chat.version,
+      idempotency_key: 'undo-new-message',
+    });
+    expect(undone.status).toBe(200);
+    const status = await call('GET', '/api/chats/ch_a_RCP/status');
+    expect(status.data.chat.status).toBe('interrupted');
+    expect(status.data.chat.retry_turn_id).toBe(first.data.turn.id);
+  });
+
+  it('does not mark an older interrupted turn retryable while a newer message waits', async () => {
+    await start();
+    const first = await send('ch_a_RCP', 'first owner message');
+    await call('POST', `/agent/chats/turns/${first.data.turn.id}/claim`, {});
+    const newer = await send('ch_a_RCP', 'newer owner message');
+    await call('POST', `/agent/chats/turns/${first.data.turn.id}/finish`, {
+      outcome: 'interrupted',
+    });
+    const status = await call('GET', '/api/chats/ch_a_RCP/status');
+    expect(status.data.chat.status).toBe('queued');
+    expect(status.data.chat.retry_turn_id).toBeNull();
+    expect(
+      (await call('GET', '/api/projects/RCP/chats/advisor')).data.chat.retry_turn_id,
+    ).toBeNull();
+    expect(
+      (
+        await call('POST', `/api/chats/ch_a_RCP/turns/${first.data.turn.id}/retry`, {
+          expected_version: status.data.chat.version,
+          idempotency_key: 'retry-older-turn',
+        })
+      ).status,
+    ).toBe(409);
+    expect(newer.data.turn.id).not.toBe(first.data.turn.id);
   });
 
   it('offers a signed-out turn for retry on another working agent', async () => {

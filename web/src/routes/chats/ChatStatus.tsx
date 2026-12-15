@@ -64,7 +64,7 @@ export function ChatStatus({
       : chat.status === 'waiting'
         ? waitText(chat.wait_reason)
         : chat.status === 'interrupted'
-          ? 'Interrupted. Retry the reply.'
+          ? 'Interrupted.'
           : chat.status === 'failed'
             ? chat.wait_reason || 'Agent could not complete the turn.'
             : chat.status === 'queued'
@@ -84,6 +84,11 @@ export function ChatStatus({
           {(chat.status === 'running' || chat.status === 'queued') && onStop && (
             <Button size="sm" onClick={onStop}>
               Stop reply
+            </Button>
+          )}
+          {chat.status === 'interrupted' && chat.retry_turn_id && onRetry && (
+            <Button size="sm" disabled={retryDisabled} onClick={onRetry}>
+              Retry
             </Button>
           )}
         </div>
