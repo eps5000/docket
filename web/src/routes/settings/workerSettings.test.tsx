@@ -1,0 +1,493 @@
+// @vitest-environment jsdom
+/** DKT-454: Settings > Workers. Every rule of the screen fails one of these when it is taken out. */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { workersFixture } from '../agents/workers.fixture';
+import { WorkerSettings } from './WorkerSettings';
+import {
+  GITHUB_TOKEN_STEP,
+  SIGN_OUT_WARNING,
+  epicCosts,
+  isPreset,
+  machineBody,
+  machineWords,
+  memoryWarning,
+  parseCommand,
+  formatCommand,
+  saveBody,
+  signInRows,
+  tokenState,
+} from './workerSettingsModel';
+
+const api = vi.hoisted(() => ({
+  settings: vi.fn(),
+  save: vi.fn(),
+  workers: vi.fn(),
+  chats: vi.fn(),
+  workflow: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
+}));
+vi.mock('../../app/queryClient', () => ({
+  apiClient: {
+    'workers.settings': api.settings,
+    'workers.saveSettings': api.save,
+    'workers.list': api.workers,
+    'chats.settings': api.chats,
+    'workflow.get': api.workflow,
+    'workers.createMachine': api.create,
+    'workers.updateMachine': api.update,
+  },
+}));
+vi.mock('../../lib/undo', () => ({ showToast: vi.fn(), showErrorToast: vi.fn() }));
+
+const NOW = Date.parse('2026-12-15T12:00:00Z');
+const fx = workersFixture(NOW);
+/** The shipped presets, as the runner reports their sign-in step. */
+const CODEX_STEP = 'In a terminal, run: npx -y @agentclientprotocol/codex-acp@2.12.0 cli login';
+const CLAUDE_STEP =
+  'In a terminal, run: npx -y @agentclientprotocol/claude-agent-acp@0.117.1 --cli auth login';
+const runnerAgents = [
+  { name: 'Codex', state: 'ready', sign_in: CODEX_STEP },
+  { name: 'Claude', state: 'ready', sign_in: CLAUDE_STEP },
+  { name: 'Gemini', state: 'ready' },
+];
+const settings = {
+  project_key: 'RCP',
+  started_by: 'orca' as const,
+  total_workers: null,
+  role_agents: { implementer: 'Codex', reviewer: 'Claude' },
+  own_starts: 'over_cap_after_confirm' as const,
+  remote_sign_in: { Codex: 'copy_from_this_pc' as const },
+  memory_threshold_mb: null,
+  held: false,
+  version: 3,
+};
+const chat = {
+  agent: 'Claude',
+  model: null,
+  fallback: ['Gemini', 'Codex'],
+  custom_agents: [],
+  on_usage_limit: 'next',
+  access: 'full',
+  wakes_per_hour: 6,
+  version: 1,
+};
+
+describe('sign-ins for other machines', () => {
+  it('lists each agent of the roles, then of the Chats usage-limit order, once each', () => {
+    const rows = signInRows(settings, chat.fallback, runnerAgents, []);
+    expect(rows.map((row) => row.agent)).toEqual(['Codex', 'Claude', 'Gemini']);
+  });
+  it('offers the copy only for the shipped Codex and Claude ACP presets', () => {
+    expect(isPreset('Codex', runnerAgents, [])).toBe(true);
+    expect(isPreset('Claude', runnerAgents, [])).toBe(true);
+    expect(isPreset('Gemini', runnerAgents, [])).toBe(false);
+    // A name alone is no preset: the runner decides by the package it starts.
+    expect(isPreset('Codex', [{ name: 'Codex', state: 'ready' }], [])).toBe(false);
+    expect(isPreset('Mine', [], [{ name: 'Mine', command: 'my-agent', args: ['--acp'] }])).toBe(
+      false,
+    );
+    const custom = { name: 'Mine', command: 'npx', args: ['@agentclientprotocol/codex-acp'] };
+    expect(isPreset('Mine', [], [custom])).toBe(true);
+  });
+  it('reads a stored copy for an agent that is not a preset as its own sign-in', () => {
+    const stored = { ...settings, remote_sign_in: { Gemini: 'copy_from_this_pc' as const } };
+    const rows = signInRows(stored, chat.fallback, runnerAgents, []);
+    expect(rows.find((row) => row.agent === 'Gemini')).toMatchObject({
+      preset: false,
+      method: 'signed_in_on_machine',
+    });
+    expect(rows.find((row) => row.agent === 'Codex')?.method).toBe('signed_in_on_machine');
+    expect(saveBody({ ...stored }, stored, rows).remote_sign_in).toEqual({
+      Gemini: 'signed_in_on_machine',
+    });
+  });
+});
+
+describe('the GitHub token', () => {
+  const local = (facts: Record<string, unknown>) => [fx.machine({ facts })];
+  it('says saved, not saved with the step, or not known yet, from the runner list only', () => {
+    expect(tokenState(local({ github_token_projects: ['RCP'] }), 'RCP').text).toBe(
+      'Token saved on this PC',
+    );
+    const none = tokenState(local({ github_token_projects: ['DKT'] }), 'RCP');
+    expect(none).toMatchObject({ kind: 'none', text: 'No token saved' });
+    expect(none.step).toBe(GITHUB_TOKEN_STEP('RCP'));
+    expect(GITHUB_TOKEN_STEP('RCP')).toMatch(/manage\.ps1 -Action GitHubToken -Project RCP$/);
+    expect(tokenState(local({}), 'RCP').text).toBe('Not known yet');
+    expect(tokenState([], 'RCP').text).toBe('Not known yet');
+    expect(tokenState(local({ github_token_projects: 'RCP' }), 'RCP').text).toBe('Not known yet');
+  });
+});
+
+describe('machine state', () => {
+  const data = fx.data();
+  it('says Working, Not checked yet, or Not working with its reason', () => {
+    const ssh = fx.machine({
+      id: 'wm_ssh',
+      name: 'Home server',
+      kind: 'ssh',
+      config: { target: 'homebox', work_dir: '/w' },
+      state: 'unknown',
+      last_seen: null,
+    });
+    expect(machineWords(fx.machine(), data, NOW).state).toBe('Working');
+    expect(machineWords({ ...ssh, state: 'ready' }, data, NOW).state).toBe('Working');
+    expect(machineWords(ssh, data, NOW).state).toBe('Not checked yet');
+    expect(machineWords({ ...ssh, state: 'unavailable' }, data, NOW).state).toBe(
+      'Not working: the runner gave no reason.',
+    );
+    const broken = fx.box({
+      used_slots: 0,
+      health: { state: 'not_working', message: 'Agent could not start', until: null },
+    });
+    expect(machineWords(broken, data, NOW).state).toBe('Not working: agent could not start');
+    const raw = fx.box({
+      used_slots: 0,
+      health: { state: 'not_working', message: 'model_not_found for run_01KB', until: null },
+    });
+    expect(machineWords(raw, data, NOW)).toMatchObject({
+      state: 'Not working',
+      detail: 'model_not_found for run_01KB',
+    });
+    expect(machineWords(fx.box({ state: 'unknown', health: undefined }), data, NOW).state).toBe(
+      'Not checked yet',
+    );
+  });
+  it('says what kind each machine is and its slots', () => {
+    const pc = machineWords(fx.machine({ slots: null }), data, NOW);
+    expect(pc).toMatchObject({ kind: 'This computer', slots: 'Follows Workers at once' });
+    const ssh = fx.machine({ kind: 'ssh', config: { target: 'homebox', work_dir: '/w' } });
+    expect(machineWords(ssh, data, NOW).kind).toBe('SSH · homebox · /w');
+    expect(machineWords(fx.box(), data, NOW)).toMatchObject({
+      kind: 'Cloud boxes · namespace · $0.25 an hour',
+      slots: '1',
+    });
+  });
+});
+
+describe('cost', () => {
+  it("lists each epic's cost this week, and says when tokens were not reported", () => {
+    const groups = [
+      fx.group([fx.row({ agent_tokens: null, cost_usd: null })]),
+      fx.group([fx.row()], { epic_id: 'RCP-5', title: 'Search', week_cost_usd: 3 }),
+    ];
+    expect(epicCosts(groups)).toEqual([
+      { id: 'RCP-1', title: 'Execution capacity', cost: '~$12.60', tokens: 'Tokens not reported' },
+      { id: 'RCP-5', title: 'Search', cost: '~$3.00', tokens: null },
+    ]);
+  });
+});
+
+describe('memory rule', () => {
+  it('warns that no worker starts while no machine reports its free memory', () => {
+    const quiet = [fx.machine({ facts: {} })];
+    expect(memoryWarning(null, quiet)).toBeNull();
+    expect(memoryWarning(2048, quiet)).toBe(
+      'No machine reports its free memory yet, so with this rule no worker starts.',
+    );
+    expect(memoryWarning(2048, [fx.machine()])).toBeNull();
+  });
+});
+
+describe('the machine editor', () => {
+  it('splits a command into arguments, with no shell and no credential', () => {
+    expect(parseCommand('nsc create --duration "2 h"')).toEqual([
+      'nsc',
+      'create',
+      '--duration',
+      '2 h',
+    ]);
+    expect(formatCommand(['nsc', 'create', '--duration', '2 h'])).toBe(
+      'nsc create --duration "2 h"',
+    );
+    expect(parseCommand('')).toBeNull();
+    expect(parseCommand('bash -c "nsc create"')).toBeNull();
+    expect(parseCommand('nsc create --token=abc')).toBeNull();
+  });
+  it('builds an SSH machine and a box, and keeps what the form does not show', () => {
+    expect(
+      machineBody({
+        kind: 'ssh',
+        name: 'Home server',
+        slots: '2',
+        target: 'homebox',
+        work_dir: '/w',
+        sort: 3,
+      }),
+    ).toMatchObject({
+      kind: 'ssh',
+      name: 'Home server',
+      slots: 2,
+      sort: 3,
+      config: { target: 'homebox', work_dir: '/w' },
+      hourly_price_usd: null,
+      weekly_cap_usd: null,
+    });
+    const stored = fx.box({
+      config: {
+        provider: 'namespace',
+        create: ['a'],
+        reach: ['a'],
+        list: ['a'],
+        delete: ['a'],
+        stop: ['s'],
+        name_prefix: 'dk',
+      },
+    });
+    const body = machineBody(
+      {
+        kind: 'box',
+        name: 'Namespace',
+        slots: '3',
+        provider: 'namespace',
+        create: 'nsc create',
+        reach: 'nsc ssh',
+        list: 'nsc list',
+        delete: 'nsc destroy',
+        setup: '',
+        price: '0.3',
+        cap: '25',
+        sort: 1,
+      },
+      stored,
+    );
+    expect(body).toMatchObject({
+      config: {
+        provider: 'namespace',
+        create: ['nsc', 'create'],
+        reach: ['nsc', 'ssh'],
+        list: ['nsc', 'list'],
+        delete: ['nsc', 'destroy'],
+        stop: ['s'],
+        name_prefix: 'dk',
+      },
+      hourly_price_usd: 0.3,
+      weekly_cap_usd: 25,
+      slots: 3,
+    });
+    expect('setup' in body.config).toBe(false);
+  });
+});
+
+describe('the screen', () => {
+  beforeEach(() => {
+    vi.setSystemTime(NOW);
+    api.settings.mockResolvedValue({ settings });
+    api.chats.mockResolvedValue({
+      settings: chat,
+      runner: { version: '1', last_seen_at: new Date(NOW).toISOString(), agents: runnerAgents },
+    });
+    api.workflow.mockResolvedValue({ source: 'default', content_md: '', version_no: 0 });
+    api.workers.mockResolvedValue(
+      fx.data({
+        machines: [
+          fx.machine({ facts: { github_token_projects: ['RCP'], free_memory_mb: 9318 } }),
+          fx.box(),
+        ],
+        groups: [fx.group([fx.row({ agent_tokens: null, cost_usd: null })], { held: true })],
+      }),
+    );
+  });
+  afterEach(() => {
+    cleanup();
+    vi.resetAllMocks();
+    vi.useRealTimers();
+  });
+  function show() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <WorkerSettings projects={[{ key: 'RCP', name: 'Recipes' }] as never} scope="RCP" />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('saves the settings with the stored hold and version', async () => {
+    api.settings.mockResolvedValue({ settings: { ...settings, held: true } });
+    api.save.mockResolvedValue({ settings: { ...settings, version: 4 }, waiting: [] });
+    show();
+    fireEvent.change(await screen.findByLabelText('Who starts workers'), {
+      target: { value: 'docket' },
+    });
+    fireEvent.change(screen.getByLabelText('Workers at once'), { target: { value: '5' } });
+    fireEvent.change(screen.getByLabelText('Your own starts'), {
+      target: { value: 'within_caps' },
+    });
+    fireEvent.change(screen.getByLabelText('Wait when free memory is under'), {
+      target: { value: '2048' },
+    });
+    fireEvent.change(screen.getByLabelText('Implementer agent'), { target: { value: 'Claude' } });
+    fireEvent.click(screen.getByText('Readiness verifier, planner, investigator'));
+    fireEvent.change(screen.getByLabelText('Planner agent'), { target: { value: 'Gemini' } });
+    fireEvent.change(screen.getByLabelText('Claude sign-in on other machines'), {
+      target: { value: 'copy_from_this_pc' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save worker settings' }));
+    await waitFor(() => expect(api.save).toHaveBeenCalled());
+    const body = api.save.mock.calls[0][0].body;
+    expect(api.save.mock.calls[0][0].params).toEqual({ key: 'RCP' });
+    expect(body).toMatchObject({
+      started_by: 'docket',
+      total_workers: 5,
+      own_starts: 'within_caps',
+      memory_threshold_mb: 2048,
+      role_agents: { implementer: 'Claude', reviewer: 'Claude', planner: 'Gemini' },
+      remote_sign_in: { Codex: 'copy_from_this_pc', Claude: 'copy_from_this_pc' },
+      held: true,
+      expected_version: 3,
+    });
+  });
+
+  it('empties Workers at once to Docket’s run limit', async () => {
+    api.settings.mockResolvedValue({ settings: { ...settings, total_workers: 4 } });
+    api.save.mockResolvedValue({ settings, waiting: [] });
+    show();
+    fireEvent.change(await screen.findByLabelText('Workers at once'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save worker settings' }));
+    await waitFor(() => expect(api.save).toHaveBeenCalled());
+    expect(api.save.mock.calls[0][0].body.total_workers).toBeNull();
+  });
+
+  it('says what a refused save means and keeps the draft', async () => {
+    api.save.mockRejectedValueOnce(
+      Object.assign(new Error('Worker settings changed since you read them. Reload and retry.'), {
+        code: 'conflict',
+      }),
+    );
+    show();
+    fireEvent.change(await screen.findByLabelText('Who starts workers'), {
+      target: { value: 'docket' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save worker settings' }));
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Worker settings changed since you opened them.',
+    );
+    expect(screen.getByLabelText<HTMLSelectElement>('Who starts workers').value).toBe('docket');
+    api.save.mockRejectedValueOnce(
+      Object.assign(new Error('Number must be less than or equal to 100'), { code: 'validation' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save worker settings' }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert')?.textContent).toContain(
+        'Number must be less than or equal to 100',
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLSelectElement>('Who starts workers').value).toBe('orca'),
+    );
+  });
+
+  it('shows sign-ins, the warning beside Copy, the token state and no secret', async () => {
+    api.workers.mockResolvedValue(
+      fx.data({
+        machines: [
+          fx.machine({
+            facts: { github_token_projects: ['DKT'], token: 'ghp_SECRETSECRETSECRETSECRET' },
+          }),
+        ],
+      }),
+    );
+    show();
+    const signIns = await screen.findByRole('region', { name: 'Sign-ins for other machines' });
+    const codex = within(signIns).getByLabelText('Codex sign-in on other machines');
+    expect((codex as HTMLSelectElement).value).toBe('copy_from_this_pc');
+    expect(within(signIns).getAllByText(SIGN_OUT_WARNING)).toHaveLength(1);
+    expect(within(signIns).queryByLabelText('Gemini sign-in on other machines')).toBeNull();
+    expect(
+      within(signIns)
+        .getByText(/Gemini/)
+        .closest('[data-sign-in]')?.textContent,
+    ).toContain('Signed in on that machine');
+    expect(await within(signIns).findByText('No token saved')).toBeTruthy();
+    expect(within(signIns).getByText(GITHUB_TOKEN_STEP('RCP'))).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/ghp_|SECRET/);
+  });
+
+  it('shows the machines, the cloud cap meter, epic costs and the epic hold', async () => {
+    show();
+    const machines = await screen.findByRole('region', { name: 'Machines' });
+    expect(await within(machines).findByText('Namespace')).toBeTruthy();
+    expect(within(machines).getByRole('button', { name: 'Edit Namespace' })).toBeTruthy();
+    const spending = screen.getByRole('region', { name: 'Cloud spending' });
+    expect(spending?.textContent).toContain('~$3.40 of $20.00 a week');
+    expect(spending?.textContent).toContain('Execution capacity');
+    expect(spending?.textContent).toContain('~$12.60');
+    expect(spending?.textContent).toContain('Tokens not reported');
+    expect(spending?.textContent).toContain('Estimates are not bills.');
+    expect(screen.getByText(/Execution capacity holds its new starts\./)).toBeTruthy();
+  });
+
+  it('saves a new weekly cap for a box with its stored version', async () => {
+    api.update.mockResolvedValue({ machine: fx.box({ weekly_cap_usd: 30, version: 2 }) });
+    show();
+    const spending = await screen.findByRole('region', { name: 'Cloud spending' });
+    const cap = await within(spending).findByLabelText('Namespace weekly cap in dollars');
+    fireEvent.change(cap, { target: { value: '30' } });
+    fireEvent.click(within(spending).getByRole('button', { name: 'Save Namespace cap' }));
+    await waitFor(() => expect(api.update).toHaveBeenCalled());
+    const { params, body } = api.update.mock.calls[0][0];
+    expect(params).toEqual({ id: 'wm_box' });
+    expect(body).toMatchObject({ weekly_cap_usd: 30, expected_version: 1, kind: 'box' });
+  });
+
+  it('adds an SSH machine through the editor', async () => {
+    api.create.mockResolvedValue({ machine: fx.machine({ id: 'wm_new', kind: 'ssh' }) });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a machine…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add a machine' });
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Home server' } });
+    fireEvent.change(within(dialog).getByLabelText('SSH target'), {
+      target: { value: 'homebox' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('Working folder'), {
+      target: { value: '/w' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('Slots'), { target: { value: '2' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add machine' }));
+    await waitFor(() => expect(api.create).toHaveBeenCalled());
+    expect(api.create.mock.calls[0][0].body).toMatchObject({
+      project_key: 'RCP',
+      kind: 'ssh',
+      name: 'Home server',
+      slots: 2,
+      sort: 2,
+      config: { target: 'homebox', work_dir: '/w' },
+    });
+  });
+
+  it('keeps the editor open with the server’s words on a refusal', async () => {
+    api.create.mockRejectedValue(
+      Object.assign(new Error('Set the box hourly price and weekly cap before saving it.'), {
+        code: 'validation',
+      }),
+    );
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a machine…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add a machine' });
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Home server' } });
+    fireEvent.change(within(dialog).getByLabelText('SSH target'), { target: { value: 'h' } });
+    fireEvent.change(within(dialog).getByLabelText('Working folder'), { target: { value: '/w' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add machine' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      'Set the box hourly price and weekly cap before saving it.',
+    );
+  });
+
+  it('warns beside the memory rule while no machine reports its memory', async () => {
+    api.settings.mockResolvedValue({ settings: { ...settings, memory_threshold_mb: 2048 } });
+    api.workers.mockResolvedValue(fx.data({ machines: [fx.machine({ facts: {} })] }));
+    show();
+    expect(
+      await screen.findByText(
+        'No machine reports its free memory yet, so with this rule no worker starts.',
+      ),
+    ).toBeTruthy();
+  });
+});
