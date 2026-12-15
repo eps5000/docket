@@ -2134,6 +2134,26 @@ describe('the sweep (DKT-527)', () => {
     expect(kept()).toEqual([]);
   });
 
+  it('waits for the end before it deletes a box at an earlier provider with no record here (review N6)', async () => {
+    const w = await world({ ...swept, older: true });
+    w.pause(); // Queued, and nobody claims it: a claim could come at any time.
+    const key = `older/${w.box}`;
+    await w.restart(() => {
+      const saved = json<object>(w.stateFile);
+      const sweep = { [key]: { provider: 'older', name: w.box, earlier: true } };
+      writeFileSync(w.stateFile, JSON.stringify({ ...saved, sweep }));
+    });
+    w.addOlderBox();
+    await w.pass(25);
+    expect(w.row().state).toBe('queued');
+    expect([w.olderBoxes(), checks(w)]).toEqual([[w.box], 0]);
+    w.cancel();
+    await w.pass(2, LIVE);
+    expect(w.row().state).toBe('ended');
+    await w.pass(10);
+    expect([w.olderBoxes(), checks(w)]).toEqual([[], 0]);
+  });
+
   it('runs every 10 minutes', async () => {
     const w = await begun(swept);
     const lists = () => w.sent.filter((one) => one.name === 'machines').length;
