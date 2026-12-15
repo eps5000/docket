@@ -39,6 +39,7 @@ import { ownerDecisionProvenance } from './decision-source-index.js';
 import {
   ownerMessageInChat,
   runningChatTurn,
+  type Actor,
   type InverseOp,
   type Row,
   type WriteContext,
@@ -89,12 +90,26 @@ const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.superse
   FROM decision_records d`;
 
 /**
- * DKT-570: what an agent reads. The decision of an answer reaches agents once an
- * agent was given that answer: until then the answer is the asking agent's to
- * read first (DKT-649), and the owner can still undo it.
+ * DKT-570: what an agent reads. The decision of an answer reaches agents once its
+ * answer was given: until then the answer is its own agent's to read first
+ * (DKT-649), and the owner can still undo it. Once given, it is an ordinary owner
+ * decision for every agent in its scope. A moot or withdrawn answer is never given,
+ * so its decision never shows.
  */
+const GIVEN_ANSWER = `g.read_by_agent_at IS NOT NULL AND g.withdrawn_at IS NULL`;
 const GIVEN = `AND (d.question_id IS NULL OR EXISTS (SELECT 1 FROM questions g
-  WHERE g.id = d.question_id AND g.read_by_agent_at IS NOT NULL))`;
+  WHERE g.id = d.question_id AND ${GIVEN_ANSWER}))`;
+
+const missing = (id: string) =>
+  new ToolError('not_found', `No decision ${id}. Check it with list_decisions include_inactive.`);
+
+/** DKT-570: an answer's decision that this caller may not see yet, so it reads as missing. */
+function unseen(db: Db, actor: Actor, row: { question_id: string | null }): boolean {
+  if (actor.kind !== 'agent' || !row.question_id) return false;
+  return !db.sqlite
+    .prepare(`SELECT 1 FROM questions g WHERE g.id = ? AND ${GIVEN_ANSWER}`)
+    .get(row.question_id);
+}
 
 /** Owner records first, then newest. */
 /** DKT-570: how an answer's decision is named in the feed; `docket-relay` matches it. */
@@ -450,7 +465,8 @@ function answerRecorded(
   db: Db,
   input: { project: string; decision: string; relayed_from?: string | undefined },
 ): DecisionRecord | undefined {
-  const where = `d.status = 'active' AND (d.project_key = ? OR d.all_projects = 1)`;
+  // Only an answer that was given: before that, its decision would hand it over.
+  const where = `d.status = 'active' AND (d.project_key = ? OR d.all_projects = 1) ${GIVEN}`;
   const asked = /\bq_[A-Za-z0-9]+/.exec(input.relayed_from ?? '')?.[0];
   const row = (
     asked
@@ -484,6 +500,8 @@ const ownerOnly = (what: string) =>
 export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
   /** The record, or `not_found`; `conflict` with `current` on a stale expected version. */
   function load(w: WriteContext, id: string, expected?: number): DecisionDbRow {
+    const stored = w.get('decision_records', id) as DecisionDbRow | undefined;
+    if (stored && unseen(w.db, w.actor, stored)) throw missing(id);
     try {
       return w.checkVersion('decision_records', id, expected) as unknown as DecisionDbRow;
     } catch (err) {
@@ -590,7 +608,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
       let old: DecisionDbRow | null = null;
       if (input.supersedes) {
         const row = w.get('decision_records', input.supersedes) as DecisionDbRow | undefined;
-        if (!row) {
+        if (!row || unseen(w.db, w.actor, row)) {
           throw new ToolError(
             'not_found',
             `No decision ${input.supersedes}. Check it with list_decisions include_inactive.`,

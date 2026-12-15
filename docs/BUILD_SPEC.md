@@ -1992,15 +1992,15 @@ The owner answers once; the answer is kept as a decision where it applies, so ag
 | "None of these" | The readable answer: "None of the offered options was chosen. Note: …" |
 | A planning form, scope choice, known gaps or permission | Nothing more: they keep the record they had (`kindOf`) |
 | A question that already has a decision | Nothing more |
-| An agent publishes the same answer (`relayed_from` names the question, or the same text on an answer's decision) | The answer's decision is returned, nothing is written |
+| An agent publishes the same answer (`relayed_from` names the question, or the same text on an answer's decision) after the answer was given | The answer's decision is returned, nothing is written. Before that, the publish is an ordinary one: nothing of the answer comes back |
 
 - **Undo.** The owner's Undo of the answer withdraws its decision (`records.undone`, "Its answer was undone."). An undo of that undo is refused and changes nothing. Answering again writes exactly one new decision.
 - **The feed.** Its `decision.published` reads "Owner kept an answer as a decision: <title>". `docket-relay` doesn't count it as an owner update of its own: the answer has its own relay, and a new lead sees the decision only once the answer is given.
 - **Withdrawal.** The owner withdrawing an answered question withdraws its decision in the same event (`records.withdrawn`), and its Undo restores both. An agent's or coordinator's withdrawal leaves it.
-- **Who reads it.** The owner, at once. An agent, only once the answer was given (`read_by_agent_at`): the answer is given once to its own agent (DKT-649), and others see only that it exists. The same filter runs in `list_decisions`, `get_item`, `get_context` and the settled-question check.
+- **Who reads it.** The owner, at once. An agent, only once the answer was given (`read_by_agent_at`, and the question not withdrawn): until then the answer is its own agent's to read first (DKT-649), and others see only that it exists. From then on it is an ordinary owner decision for every agent in its scope. A moot or withdrawn answer is never given, so its decision never reaches an agent. The same rule runs in `list_decisions`, `get_item`, `get_context`, the settled-question check and the dedupe, and an agent naming such a decision before then (`withdraw_decision`, `set_decision_build`, `supersedes`) gets `not_found`, as for a decision that doesn't exist.
 - **Where it shows.** A ticket's answer decision also shows from its epic (`inScopeOf`; context §5.15 section 8; UI_SPEC §6.3.5, "On its tickets"). Every project shows on every project's Decisions page as a section of its own (UI_SPEC §6.3.7) and in every project's `get_context` and `list_decisions`.
 - **Only the owner decides for every project.** An agent's `publish_decision` with scope `all` is `forbidden`; it asks with `ask_owner` reach `all`.
-- **Not a request.** No Needs you card, count or digest row. The settled-question check matches an answer's decision only to the same question (normalized text), so a similar question is still asked; other decisions match as before.
+- **Not a request.** No Needs you card, count or digest row. "Already decided" keeps DKT-666's rule: it skips decisions from answers on the same epic (or the same item without one), so a follow-up reaches the owner; an answer's decision from another epic settles a question like any other decision, once its answer was given.
 - **Changing an answer** is DKT-668: `records.changed` stays unbuilt, and the owner's read gives `question: { id, item_id, can_change: false }`.
 
 ## 6. MCP tool contract
