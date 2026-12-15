@@ -5,6 +5,7 @@ import {
   useAui,
   type Attachment,
 } from '@assistant-ui/react';
+import { Icon } from '../../components/kit/icons';
 
 function AttachmentPreview({ attachment }: { attachment: Attachment }) {
   const [url, setUrl] = useState<string>();
@@ -55,7 +56,7 @@ export function ChatAttachmentControls({
           <ul className="chat-attachment-errors">
             {errors.map((error, index) => (
               <li key={`${index}:${error}`}>
-                {error}
+                <span>{error}</span>
                 <button
                   type="button"
                   aria-label={`Dismiss ${error}`}
@@ -88,6 +89,7 @@ export function ChatAttachmentAction({ count, agent }: { count: number; agent: s
   return (
     <div className="chat-attachment-action">
       <ComposerPrimitive.AddAttachment type="button" className="btn" aria-label="Attach">
+        <Icon name="clip" small />
         Attach
       </ComposerPrimitive.AddAttachment>
       {count > 0 && (

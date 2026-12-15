@@ -165,6 +165,7 @@ test('chat files in the epic and Advisor match the reviewed states in both theme
   };
   const choose = async (scope: ReturnType<typeof page.locator>) => {
     const picker = page.waitForEvent('filechooser');
+    await expect(scope.getByRole('button', { name: 'Attach' }).locator('svg')).toBeVisible();
     await scope.getByRole('button', { name: 'Attach' }).click();
     await (
       await picker
@@ -190,8 +191,15 @@ test('chat files in the epic and Advisor match the reviewed states in both theme
   await page.reload();
   await expect(page.getByRole('button', { name: 'View architecture.png' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'review.pdf' })).toBeVisible();
+  expect(
+    await page
+      .locator('.chat-message-user .chat-sent-files')
+      .evaluate((files) => files.nextElementSibling?.classList.contains('chat-owner-text')),
+  ).toBe(true);
   await capture('sentfiles');
 
+  sent = false;
+  await page.reload();
   const picker = page.waitForEvent('filechooser');
   await page
     .getByRole('region', { name: 'Epic chat' })
@@ -199,12 +207,30 @@ test('chat files in the epic and Advisor match the reviewed states in both theme
     .click();
   await (
     await picker
-  ).setFiles({ name: '.env', mimeType: 'text/plain', buffer: Buffer.from('KEY=value') });
+  ).setFiles([
+    { name: 'architecture.png', mimeType: 'image/png', buffer: png },
+    { name: 'release-journey.webm', mimeType: 'video/webm', buffer: Buffer.from('video') },
+    {
+      name: 'dkt-307-evidence.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.alloc(38 * 1024 * 1024),
+    },
+    { name: '.env', mimeType: 'text/plain', buffer: Buffer.from('KEY=value') },
+  ]);
+  await expect(page.getByText('architecture.png')).toBeVisible();
+  await expect(page.getByText('This file goes only to fake-agent.')).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText(
+    'release-journey.webm was not added. Attach pictures, PDFs or text files.',
+  );
+  await expect(page.getByRole('alert')).toContainText(
+    'dkt-307-evidence.pdf was not added. It is 38 MB and the limit is 10 MB.',
+  );
   await expect(page.getByRole('alert')).toContainText(
     '.env was not added because it can hold passwords or keys.',
   );
   await capture('badfiles');
 
+  sent = true;
   await page.reload();
   await page.getByRole('button', { name: 'View architecture.png' }).click();
   await expect(page.getByRole('dialog', { name: 'Picture' })).toBeVisible();

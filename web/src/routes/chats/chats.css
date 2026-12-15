@@ -490,6 +490,8 @@
   border: 0;
   background: transparent;
   color: inherit;
+  margin-left: auto;
+  flex: none;
 }
 .tl .chat-sent-files {
   display: flex;

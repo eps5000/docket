@@ -189,14 +189,14 @@ function ChatMessageRow() {
     >
       {role === 'user' && <span className="chat-message-author">You</span>}
       {summary && <TurnWork summary={summary} target={records?.target ?? null} anchorId={id} />}
+      {stored?.attachments && <ChatSentFiles chatId={stored.chat_id} files={stored.attachments} />}
       {stored?.author === 'agent' ? (
         <Markdown text={stored.body} chat />
-      ) : stored ? (
+      ) : stored?.body ? (
         <span className="chat-owner-text">{stored.body}</span>
-      ) : (
+      ) : !stored ? (
         <MessagePrimitive.Parts />
-      )}
-      {stored?.attachments && <ChatSentFiles chatId={stored.chat_id} files={stored.attachments} />}
+      ) : null}
       {role === 'user' && (
         <div className="chat-message-meta">
           {when && Number.isFinite(when.valueOf()) && (
