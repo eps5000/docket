@@ -109,7 +109,7 @@ export function createDispatchLoop(options) {
     if (!key) throw new Error('Worker host capability is unavailable');
     return key;
   }
-  async function request(path, body, lease, runsBoxes = boxes?.on(), signal = NEVER) {
+  async function request(path, body, lease, runsBoxes = boxes?.on(), signal = NEVER, extra = {}) {
     const response = await fetchImpl(root + path, {
       method: body === undefined ? 'GET' : 'POST',
       redirect: 'error',
@@ -119,6 +119,7 @@ export function createDispatchLoop(options) {
         'x-docket-runner-can': 'requested-workers',
         ...(runsBoxes ? { 'x-docket-runner-boxes': 'yes' } : {}),
         ...(lease ? { 'x-docket-dispatch-lease': lease } : {}),
+        ...extra,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -705,7 +706,11 @@ export function createDispatchLoop(options) {
   async function dispatchOnce() {
     if (closed) return false;
     await replay();
-    const wait = (can) => request('/agent/dispatches/wait', undefined, undefined, can);
+    // DKT-700 (gap 9): box dispatches whose record can't be used; an older Docket ignores this.
+    const skips = boxes?.skips() || [];
+    const skip = skips.length ? { 'x-docket-runner-skip': skips.join(',') } : {};
+    const wait = (can) =>
+      request('/agent/dispatches/wait', undefined, undefined, can, undefined, skip);
     let { dispatch, machine } = await wait();
     if (dispatch && machine?.kind === 'box') {
       if (await boxes?.take(dispatch, machine)) return true;
@@ -993,13 +998,19 @@ export function createDispatchLoop(options) {
         if ([400, 413].includes(error.status)) state.clearPendingHeartbeat();
         throw error;
       }
+      // DKT-700: a box's stop comes before what the answer says of it, so that a pause that ends
+      // in the same answer starts nothing.
+      const stopped = new Set();
+      for (const instruction of report.instructions || [])
+        if (instruction.action === 'stop' && (await boxes?.instructed(instruction)))
+          stopped.add(instruction);
       if (boxes)
         for (const worker of body.workers) {
           const heard = report.workers?.find((one) => one.dispatch_id === worker.dispatch_id);
-          if (heard) boxes.heard(worker, heard.accepted);
+          if (heard) boxes.heard(worker, heard);
         }
       for (const instruction of report.instructions || []) {
-        if (boxes?.instructed(instruction)) continue;
+        if (stopped.has(instruction) || (await boxes?.instructed(instruction))) continue;
         const entry = active.get(instruction.dispatch_id);
         if (instruction.action === 'stop' && entry) {
           if (entry.starting) {
@@ -1121,6 +1132,7 @@ export function createDispatchLoop(options) {
           openAgentSession,
           bridgeReady,
           claimRun,
+          createBind,
           recordSession,
           sendFirstPrompt,
         },
@@ -1131,6 +1143,7 @@ export function createDispatchLoop(options) {
     heartbeat,
     replay,
     waitForBoxes: async () => boxes?.idle(),
+    boxRecords: () => boxes?.boxRecords() || [],
     activeCount: () => active.size + (boxes?.count() || 0),
     waitForStarts: () => Promise.allSettled([...backgroundStarts]),
     async waitForTurns() {

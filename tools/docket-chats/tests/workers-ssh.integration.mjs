@@ -249,7 +249,7 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
       machine,
     });
   await assert.rejects(prepareAt('a'.repeat(40)), {
-    message: `Commit aaaaaaaaaaaa isn't in ${workspace.repository}. Push it, then ask for this worker again.`,
+    message: `Commit aaaaaaaaaaaa isn't on a branch of ${workspace.repository}. Push it, then ask for this worker again.`,
     refusedByGit: true,
   });
   // That try stopped between the clone and the checkout, as a killed one does. The next one goes on.
@@ -1284,6 +1284,23 @@ const WORK = [
       ' && git add . && git update-index --add --cacheinfo 160000,$(git rev-parse HEAD),sub && mkdir sub' +
       ' && git commit -qm declared && git push -q origin HEAD:refs/heads/sub4',
     true,
+  ],
+  [
+    // DKT-700 (G35): a reviewed commit that was force-pushed away is no work of this worker.
+    'the commit it started at, force-pushed away since',
+    `git switch -q --detach && ${commit} && git push -q origin HEAD:refs/heads/reviewed` +
+      ' && git push -q origin :refs/heads/reviewed',
+    true,
+  ],
+  [
+    // DKT-700 (G36): a submodule list that fails is no answer.
+    'a submodule list that Git cannot read',
+    // Git reads .gitmodules only for a submodule in the index, so the list fails only with one.
+    "printf '[submodule' > .gitmodules && git add .gitmodules" +
+      ' && git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),sub"' +
+      ' && git commit -qm bad' +
+      ' && git push -q origin HEAD:refs/heads/bad1',
+    'unclear',
   ],
   ['another origin', 'git remote set-url origin /srv/seed', 'origin_changed'],
   ['the lock of a Git command', 'touch .git/refs/remotes/origin/main.lock', 'unclear'],
