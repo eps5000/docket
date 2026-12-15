@@ -14,6 +14,7 @@
  * (BUILD_SPEC §5.1, §5.3). Ending a lead on the owner's behalf is
  * `endLeadForOwner`, which US7's owner cancel reuses with `canceled`.
  */
+import { OWNER_STOP_NOTE, OWNER_STOPPED, ownerStopped } from './owner-stop.js';
 import { createHash } from 'node:crypto';
 import type { Config } from '../config.js';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -1375,6 +1376,14 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         }
       }
 
+      // DKT-687: a start the owner stopped before its claim reached Docket doesn't claim.
+      if (
+        input.orchestrator?.dispatch_id &&
+        w.db.sqlite
+          .prepare('SELECT 1 FROM dispatches WHERE id = ? AND stopped_by_owner_at IS NOT NULL')
+          .get(input.orchestrator.dispatch_id)
+      )
+        throw new ToolError('conflict', `${OWNER_STOPPED}: this worker can't claim ${item.id}.`);
       if (w.actor.kind === 'agent' && item.type !== 'Epic') {
         const admission = runAdmission(w.db, deps.config, item.project_key, item.epic_id);
         if (item.epic_id && admission.active_epic >= admission.per_epic) {
@@ -1527,6 +1536,9 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         );
       }
       assertOwnRun(w, run);
+      // DKT-687: the owner stopped it; the claim stays until a message wakes it or the owner acts.
+      if (w.actor.kind !== 'owner' && ownerStopped(w.db, run.id))
+        throw new ToolError('conflict', `${OWNER_STOP_NOTE} The ticket stays claimed.`);
       if (!run.is_lead) {
         throw new ToolError(
           'validation',
@@ -2099,6 +2111,12 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     finish(w, input) {
       const run = requireRun(w.db, input.run_id);
       assertOwnRun(w, run);
+      // DKT-687: as release_lead, finish_run can't end a run the owner stopped.
+      if (w.actor.kind !== 'owner' && ownerStopped(w.db, run.id))
+        throw new ToolError(
+          'conflict',
+          `${OWNER_STOPPED}: the run stays parked until the owner's Start or a message wakes it.`,
+        );
       if (!isRunOpen(run.state) || leaseExpired(run, w.now)) throw runEndedError(w.db, run, w.now);
       const item = requireItem(w.db, run.item_id);
       checkExit(w.db, input.exit);
@@ -2183,10 +2201,12 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       checkExit(w.db, input.exit);
       // Parking again updates what it waits on; it has been parked since the first time.
       const parkedAt = run.state === 'parked' && run.parked_at ? run.parked_at : w.now;
+      // DKT-687: the owner's stop keeps its reason and empty wait; the agent's words are in the event.
+      const stopped = ownerStopped(w.db, run.id);
       w.update('runs', run.id, {
         state: 'parked',
-        parked_reason: input.reason,
-        waiting_on: waiting,
+        parked_reason: stopped ? OWNER_STOPPED : input.reason,
+        waiting_on: stopped ? {} : waiting,
         parked_at: parkedAt,
         // The lease is suspended: a parked run keeps its claim and never expires (§5.16).
         lease_expires_at: null,
@@ -2238,6 +2258,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     pausedParkNote(r, runId) {
       const run = getRun(r.db, runId);
       if (run?.state !== 'parked') return null;
+      if (ownerStopped(r.db, run.id)) return OWNER_STOP_NOTE;
       const project = requireItem(r.db, run.item_id).project_key;
       return projectPause(r.db, project) ? pausedParkNote(project) : null;
     },

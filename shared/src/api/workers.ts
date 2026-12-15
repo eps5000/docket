@@ -123,6 +123,24 @@ export const workersRoutes = {
       }),
     ),
   }),
+  /** DKT-687: the owner's Stop. A claimed run is parked in the same write; nothing restarts it. */
+  'workers.stop': route({
+    method: 'POST',
+    path: '/api/dispatches/:id/stop',
+    group: 'workers',
+    params: input({ id: z.string().regex(/^dp_[A-Za-z0-9_]+$/) }),
+    query: noInput,
+    body: input({ expected_version: expectedVersion.optional(), idempotency_key: idempotencyKey }),
+    response: json(
+      ownerMutationOutput({
+        dispatch_id: z.string().regex(/^dp_[A-Za-z0-9_]+$/),
+        state: z.string(),
+        run_id: z.string().nullable(),
+        run_state: z.string().nullable(),
+        stopped_by_owner_at: z.string().nullable(),
+      }),
+    ),
+  }),
   'workers.list': route({
     method: 'GET',
     path: '/api/workers',
@@ -169,6 +187,8 @@ export const workersRoutes = {
                 ended_at: z.string().nullable().optional(),
                 /** How an ended dispatch ended, when its runner said. */
                 end_outcome: z.string().nullable().optional(),
+                /** DKT-687: when the owner stopped it; a later message's wake clears it. */
+                stopped_by_owner_at: z.string().nullable().optional(),
                 /** True when the run's saved workspace is damaged. */
                 workspace_unreadable: z.boolean().optional(),
                 dispatch_id: z.string().nullable(),
