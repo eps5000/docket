@@ -163,9 +163,11 @@ describe('the set', () => {
         text: 'Chose: Per 100 g. Note: Keep it short.',
         choice: { option: 'Per 100 g', recommended: false, note: 'Keep it short.' },
         none: false,
+        note: 'Keep it short.',
         given: false,
       },
-      can: { answer: false, answer_refusal: 'You already answered this question.' },
+      // DKT-668: a saved answer can be changed while its item is open.
+      can: { answer: true, answer_refusal: null },
     });
     expect(result.unsent).toBe(1);
     expect(result.next_ready_at).toBe(new Date(d.clock.now().getTime() + minutes(2)).toISOString());

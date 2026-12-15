@@ -11,7 +11,8 @@ import { paths } from '../../lib/paths';
  * *Show all* when it's longer), *Show reasoning* (the optional "why",
  * collapsed), scope chip, authority badge (never solid, so it
  * can't look like review approval), author and date, and the actions.
- * The decisions slice (US5) wires the actions to the API.
+ * The decisions slice (US5) wires the actions to the API. A decision that
+ * came from an answer the owner can still change has *Change* (DKT-668).
  */
 export function DecisionRow({
   record,
@@ -22,6 +23,7 @@ export function DecisionRow({
   onSupersede,
   onGrant,
   onSetBuild,
+  onChangeAnswer,
 }: {
   record: OwnerDecisionRead;
   /** False for read-only places (an inherited record shown on a ticket may still act; the caller decides). */
@@ -33,6 +35,8 @@ export function DecisionRow({
   onSupersede?: () => void;
   onGrant?: () => void;
   onSetBuild?: (ticketId: string | null, kind: 'code' | 'agent_file') => void;
+  /** Opens the questions window on the answer it came from. */
+  onChangeAnswer?: (question: { id: string; item_id: string }) => void;
 }) {
   const [more, setMore] = useState(false);
   const [why, setWhy] = useState(false);
@@ -116,6 +120,15 @@ export function DecisionRow({
         )}
         {canAct && (!inactive || record.status === 'retired') && !withdrawing && (
           <span className="row" style={{ marginLeft: 'auto', gap: 4 }}>
+            {!inactive && record.question?.can_change && onChangeAnswer && (
+              <Button
+                size="sm"
+                aria-label={`Change: ${record.title}`}
+                onClick={() => onChangeAnswer(record.question!)}
+              >
+                Change
+              </Button>
+            )}
             {!inactive && record.authority === 'agent' && onConfirm && (
               <Button size="sm" onClick={onConfirm}>
                 Confirm

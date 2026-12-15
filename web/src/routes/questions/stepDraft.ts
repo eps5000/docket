@@ -41,7 +41,8 @@ export function initialDraft(q: QuestionEntryItem): StepDraft {
   if (q.answer) {
     const { choice, none, text } = q.answer;
     const onlyEpic = !!q.rule && q.answer.reach === 'epic';
-    const note = choice?.note ?? '';
+    // What the owner wrote with it, also with "None of these" (DKT-668).
+    const note = q.answer.note ?? choice?.note ?? '';
     if (none) return { ...blank, picked: NONE, note, onlyEpic };
     if (choice) return { ...blank, picked: choice.option, note, onlyEpic };
     // Own words, from today's *Something else*.

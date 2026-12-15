@@ -6,7 +6,7 @@
 import type { AgentQuestion, QuestionState } from '@docket/shared';
 import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { choiceField } from '../question-form.js';
-import { isReady, reachOf, readyAnswers, unreadAnswers } from './delivery.js';
+import { isReady, reachOf, readyAnswers, toldAnswer, unreadAnswers } from './delivery.js';
 import { mayRead, type QuestionCaller } from './rights.js';
 import { several } from './rules.js';
 import { factsOf, openByUrgency, stateOf, type StoredQuestion } from './state.js';
@@ -51,7 +51,8 @@ export function questionsFor(
     id: q.id,
     text: q.text,
     asked_at: q.created_at,
-    answer: answer ? q.answer : null,
+    // A changed answer says so to an agent that had the old one (DKT-668).
+    answer: answer ? (r.actor.kind === 'owner' ? q.answer : toldAnswer(r, q)) : null,
     answered_at: q.answered_at,
     ...choiceField(answer ? q.answer_choice : null),
   });

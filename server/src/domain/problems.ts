@@ -253,6 +253,30 @@ export const explain = {
     };
   },
 
+  /** DKT-527: a cloud box that its worker left behind. */
+  box_left(f: {
+    item: string;
+    box: string | null;
+    work: string | null;
+    finding: string | null;
+    route: { who: 'agent' | 'owner'; who_text: string };
+  }): ProblemExplanation {
+    const why =
+      f.finding === 'work_not_on_origin'
+        ? 'Its work is not all on origin, so it is kept.'
+        : f.finding === 'work_unreadable'
+          ? "Its work couldn't be read, so it is kept."
+          : f.finding === 'delete_failed'
+            ? 'Deleting it has failed for an hour.'
+            : "Its worker ended an hour ago, and it isn't reported deleted.";
+    return {
+      what: `${f.item}'s cloud box ${f.box ?? ''} still exists and costs money. ${why}${f.work ? ` The worker worked on ${f.work}.` : ''}`,
+      fix: `Save what is on it${f.work ? ` to ${f.work}` : ''}, then delete the box at its provider; the runner sees it gone at its next sweep.`,
+      who: f.route.who,
+      who_text: f.route.who_text,
+    };
+  },
+
   /** DKT-711: a requested worker lost for good, whose end woke nobody. */
   requested_worker_lost(f: {
     item: string;

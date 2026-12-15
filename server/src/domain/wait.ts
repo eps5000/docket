@@ -31,7 +31,8 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { agingFrom, decisionHold, heldByOwner } from './decision-hold.js';
-import { BlockIndex, actorName, leaseExpired, ms, type RunRow } from './model.js';
+import { epicProducer, normaliseLabel } from './epic-producer.js';
+import { BlockIndex, OPEN_STORED_SQL, actorName, leaseExpired, ms, type RunRow } from './model.js';
 import { auditFreshAt, PARKED_AUDIT_FRESH_MS } from './orca-audit-freshness.js';
 import { pauseLiftedAt, projectPause, projectPauses } from './project-pause.js';
 import { clearedAt, parkInfo, parseJson, waitLink } from './recovery-model.js';
@@ -156,6 +157,47 @@ export function waitCoordinator(db: Db, run: RunRow, project: string): string | 
     projectCoordinators(db, project)[0] ??
     null
   );
+}
+
+/** DKT-758: who relays an orchestrator wait's wake, with the words a Problem shows. */
+export interface WaitRelay {
+  kind: 'orchestrator' | 'coordinator' | 'lead';
+  name: string;
+  item_id: string | null;
+  who_text: string;
+}
+
+/** DKT-758: the card's name for an orchestrator wait that nobody can relay. */
+export const NO_ORCHESTRATOR = 'no orchestrator recorded';
+
+/**
+ * DKT-758: the agent that relays an orchestrator wait's wake, never the owner:
+ * the recorded orchestrator, the project's registered coordinator, the open run
+ * that started a child run, then the run's or its epic's producer (not itself).
+ */
+export function waitRelay(db: Db, run: RunRow): WaitRelay | null {
+  const to = (kind: WaitRelay['kind'], name: string, item_id: string | null, role: string) => ({
+    kind,
+    name,
+    item_id,
+    who_text: `${role}: ${name}`,
+  });
+  const recorded = orchestratorOf(run)?.name;
+  if (recorded) return to('orchestrator', recorded, null, 'Coordinator');
+  const item = db.sqlite
+    .prepare('SELECT project_key, type, epic_id FROM items WHERE id = ?')
+    .get(run.item_id) as { project_key: string; type: string; epic_id: string | null } | undefined;
+  const registered = item ? projectCoordinators(db, item.project_key)[0] : undefined;
+  if (registered) return to('coordinator', registered, null, 'Coordinator');
+  const parent = db.sqlite
+    .prepare(`SELECT item_id, client, label FROM runs WHERE id = ? AND state IN ${OPEN_STORED_SQL}`)
+    .get(run.parent_run_id ?? '') as Pick<RunRow, 'item_id' | 'client' | 'label'> | undefined;
+  if (parent)
+    return to('lead', actorName({ kind: 'agent', ...parent }), parent.item_id, 'Started by');
+  const epic = item?.type === 'Epic' ? run.item_id : (item?.epic_id ?? null);
+  const name = run.producer ?? (epic ? epicProducer(db, epic)?.name : undefined);
+  if (!name || (run.label && normaliseLabel(name) === normaliseLabel(run.label))) return null;
+  return to('lead', name, epic, 'Producer');
 }
 
 // ---- The reader ----
@@ -535,7 +577,6 @@ export class WaitReader {
     const parkedAt = run.parked_at ?? run.updated_at;
     const named = this.named(run, waiting, first);
     const open = named.filter((b) => !b.cleared);
-    const project = this.index.project(run.item_id) ?? '';
     const orchestrator = orchestratorOf(run);
     const info = parkInfo(this.db, run, this.now, this.index);
     const hold = decisionHold(this.db, run);
@@ -553,7 +594,14 @@ export class WaitReader {
     // Who moves it: the blocker's live lead, the recorded orchestrator, a coordinator, the owner.
     const blocker = open[0];
     const live = blocker ? this.lead(blocker.moves.id) : null;
-    const registered = projectCoordinators(this.db, project)[0];
+    // DKT-758: a wait on the orchestrator goes to the agent that relays it, never the owner.
+    const relay = waitRelay(this.db, run);
+    const fallback: Pick<WaitCard['next_owner'], 'kind' | 'name'> =
+      relay && (waiting.orchestrator || relay.kind !== 'lead')
+        ? { kind: relay.kind, name: relay.name }
+        : waiting.orchestrator
+          ? { kind: 'orchestrator', name: NO_ORCHESTRATOR }
+          : { kind: 'owner', name: 'the owner' };
     const who: Pick<WaitCard['next_owner'], 'kind' | 'name'> = held_by
       ? { kind: 'owner', name: 'the owner' }
       : waiting.orchestrator && waiting.wake && !blocker
@@ -563,11 +611,7 @@ export class WaitReader {
               kind: 'lead',
               name: actorName({ kind: 'agent', client: live.client, label: live.label }),
             }
-          : orchestrator?.name
-            ? { kind: 'orchestrator', name: orchestrator.name }
-            : registered
-              ? { kind: 'coordinator', name: registered }
-              : { kind: 'owner', name: 'the owner' };
+          : fallback;
     const step = held_by
       ? HELD_STEP
       : waiting.orchestrator && this.wakeCycle(run)
@@ -581,7 +625,9 @@ export class WaitReader {
               : waiting.orchestrator
                 ? waiting.wake
                   ? `${run.item_id}: on ${waiting.wake.event}, relay by ${waiting.wake.due_at}`
-                  : `${run.item_id}: name a wake event, actor and deadline`
+                  : who.name === NO_ORCHESTRATOR
+                    ? `${run.item_id}: no orchestrator is recorded; name a wake event, actor and deadline, or say what it waits for`
+                    : `${run.item_id}: name a wake event, actor and deadline`
                 : waiting.until
                   ? `${run.item_id}: it can resume at ${waiting.until}`
                   : `${run.item_id}: resume it or say what it waits for`;
@@ -617,7 +663,14 @@ export class WaitReader {
       coordinator: waiting.orchestrator === true,
       until: waiting.until ?? null,
       waited_since: since ?? parkedAt,
-      next_owner: { ...who, item_id: held_by ? null : (blocker?.moves.id ?? null), step },
+      next_owner: {
+        ...who,
+        item_id: held_by
+          ? null
+          : (blocker?.moves.id ??
+            (who === fallback && relay?.kind === 'lead' ? relay.item_id : null)),
+        step,
+      },
       resumes_when: held_by
         ? `${HELD_STEP}: ${relayText(run, orchestrator, this.now)}.`
         : resumeSentence(run, open, waiting, orchestrator, info.resume_ready, this.now),

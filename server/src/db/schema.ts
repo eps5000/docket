@@ -3046,6 +3046,11 @@ export const dispatches = sqliteTable(
     state_observed_at: text('state_observed_at'),
     box_state: text('box_state'),
     box_observed_at: text('box_observed_at'),
+    /** DKT-527: what the sweep found on a box whose record closed, until "deleted" clears it. */
+    box_finding: text('box_finding', {
+      enum: ['work_not_on_origin', 'work_unreadable', 'delete_failed'],
+    }),
+    box_finding_at: text('box_finding_at'),
     /** DKT-530: a start that has neither worked nor ended yet. */
     start_open: integer('start_open', { mode: 'boolean' }).notNull().default(false),
     /** DKT-530: failed starts in a row since a box failed this ticket, and the last one's machine. */

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-668 adds an optional note to a saved answer (the text of a choice or of None of these), so changing an answer starts from it. Older clients ignore it; no route input or required response field changes.",
+  "sources": ["questions.ts"]
+}

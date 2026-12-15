@@ -31,6 +31,7 @@ import type { AnswerPick } from './epic-headline-facts.js';
 import { entryRollup, epicHeadlines, epicWaitReasons, listHeadline } from './epic-headline-read.js';
 import { epicHeadlineRows } from './epic-headline-rows.js';
 import { latestAnswer } from './latest-answer.js';
+import { itemAnswers } from './questions/set.js';
 import { planningDocumentLinks } from './planning-document-links.js';
 import {
   auditFreshAt,
@@ -96,6 +97,7 @@ import {
   type QuestionGroup,
 } from '@docket/shared';
 import { migrationStatus, type Db } from '../db/client.js';
+import { requestedCheckout } from './requested-workers.js';
 import { APP_VERSION, readWebBundleId } from '../version.js';
 import {
   isNotImplemented,
@@ -182,7 +184,13 @@ import { ticketActuals } from './ticket-actuals.js';
 import { epicPlanningOf } from './epic-planning.js';
 import { explainIdle, idleDay, idleTickets } from './idle.js';
 import { producersByItem, storedActivity, storedStatusUpdate } from './run-activity.js';
-import { WaitReader, openWaitFlags, verifiedLiveDispatch, waitCoordinator } from './wait.js';
+import {
+  WaitReader,
+  openWaitFlags,
+  verifiedLiveDispatch,
+  waitCoordinator,
+  waitRelay,
+} from './wait.js';
 import { UNDO_WINDOW_MS } from './undo.js';
 import { allowedOriginsFor } from '../api/guards.js';
 import {
@@ -233,6 +241,43 @@ type WorkFilterRow = {
 };
 
 const isOpenStatus = (s: string) => (OPEN_STATUSES as readonly string[]).includes(s);
+
+/** DKT-527: boxes of ended or lost dispatches that Docket still counts, or that the sweep reported. */
+const LEFT_BOXES_SQL = `
+  SELECT d.id, d.item_id, d.run_id, d.requested_by, d.box_name, d.box_finding, d.box_finding_at,
+         coalesce(d.ended_at, d.updated_at) AS since
+  FROM dispatches d
+  WHERE d.state IN ('ended','lost')
+    AND (d.box_finding IS NOT NULL
+      OR (coalesce(d.ended_at, d.updated_at) <= @before
+        AND EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id = d.id AND b.ended_at IS NULL)))
+  ORDER BY d.id`;
+type LeftBox = {
+  id: string;
+  item_id: string;
+  run_id: string | null;
+  requested_by: string;
+  box_name: string | null;
+  box_finding: string | null;
+  box_finding_at: string | null;
+  since: string;
+};
+const hourBefore = (now: string) => new Date(Date.parse(now) - 3_600_000).toISOString();
+/** The branch the worker worked on, or a requested worker's commit (it has no branch). */
+function boxWork(db: Db, box: LeftBox): string | null {
+  if (!box.run_id) return null;
+  if (box.requested_by === 'producer') {
+    const sha = requestedCheckout(db, box.run_id).head_sha;
+    return sha ? `commit ${sha}` : null;
+  }
+  const raw = db.sqlite.prepare('SELECT workspace FROM runs WHERE id = ?').pluck().get(box.run_id);
+  try {
+    const branch = (JSON.parse(String(raw)) as { branch?: unknown }).branch;
+    return typeof branch === 'string' && branch ? `branch ${branch}` : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Activity rows the item page loads at once ("small enough to load at once"). */
 export const ACTIVITY_LIMIT = 200;
@@ -1031,8 +1076,9 @@ function recoveryProblems(
         },
       });
     } else if (missingWake) {
-      const coordinator = coordinatorOf(run);
-      const actor = waiting.wake?.actor ?? coordinator ?? 'the owner';
+      // DKT-758: the agent that relays the wake holds this first, never the owner.
+      const relay = waitRelay(db, run);
+      const actor = waiting.wake?.actor ?? relay?.name ?? 'the parked agent';
       const why = cycle
         ? 'the named wake depends on this parked item'
         : !waiting.wake
@@ -1052,8 +1098,10 @@ function recoveryProblems(
         explanation: {
           what: `${run.item_id} is parked and keeps its claim, but ${why}. Docket cannot wake the Orca session.`,
           fix: `${actor}: record an external wake event and deadline with update_run_status, or revise the wait. Verify custody before any handoff; no claim or host action is automatic.`,
-          who: coordinator ? 'agent' : 'owner',
-          who_text: coordinator ? `Coordinator: ${actor}` : 'You: no coordinator is named',
+          who: 'agent',
+          who_text:
+            relay?.who_text ??
+            'The parked agent: no orchestrator, coordinator or producer is recorded',
         },
       });
     }
@@ -1097,6 +1145,8 @@ function recoveryProblems(
       // DKT-246: a person label alone cannot make a problem the owner's. A
       // current action appears separately in owner_actions; legacy unmatched
       // parks stay with the producer and coordinator.
+      // DKT-758: an orchestrator wait goes first to its relay, else to the parked lead itself.
+      const relay = waiting.orchestrator ? waitRelay(db, run) : null;
       const route: RecoveryRoute = waiting.person
         ? {
             who: 'agent',
@@ -1105,12 +1155,13 @@ function recoveryProblems(
           }
         : recoveryRoute({
             item: run.item_id,
-            lead: false,
-            coordinator: coordinatorOf(run),
+            lead: !!waiting.orchestrator && !relay,
+            coordinator: waiting.orchestrator ? (relay?.name ?? null) : coordinatorOf(run),
             since: new Date(ms(aging) + config.parkMaxMs).toISOString(),
             now,
             graceMs: config.agentProblemGraceMs,
           });
+      if (relay?.kind === 'lead') route.who_text = relay.who_text;
       push({
         ...base,
         kind: 'parked_too_long',
@@ -1502,6 +1553,41 @@ function problemsOf({
       reached_you: route.reached,
       observed_at: lost.since,
       explanation: explain.failed_run({ item: item.id, error: null, route, lost }),
+    });
+  }
+
+  // DKT-527: a box that its worker left behind, from Docket's own record: its dispatch ended or
+  // was lost an hour ago and its box isn't reported deleted, or the sweep found it can't go.
+  // One Problem per box, routed like a failed run; it goes with an accepted "deleted".
+  for (const box of sql.prepare(LEFT_BOXES_SQL).all({ before: hourBefore(now) }) as LeftBox[]) {
+    const item = items.get(box.item_id);
+    if (!item) continue;
+    const route = checkInRoute({
+      item: item.id,
+      producer: item.epic_id ? producerPresence(s.db, item.epic_id, now) : null,
+      coordinator: projectCoordinators(s.db, item.project_key)[0] ?? null,
+      since: box.box_finding_at ?? box.since,
+      now,
+      graceMs: config.producerGraceMs,
+    });
+    const work = boxWork(s.db, box);
+    push({
+      ...base,
+      kind: 'dispatch_resources',
+      id: `dispatch_resources:box:${box.id}`,
+      item_id: item.id,
+      title: item.title,
+      run_id: box.run_id,
+      reason: `${item.id}'s cloud box ${box.box_name ?? ''} is still there after its worker ended · next: ${route.name ?? 'you'}`,
+      reached_you: route.reached,
+      observed_at: box.box_finding_at ?? box.since,
+      explanation: explain.box_left({
+        item: item.id,
+        box: box.box_name,
+        work,
+        finding: box.box_finding,
+        route,
+      }),
     });
   }
 
@@ -4079,18 +4165,20 @@ export function createViewsService(
           ...child,
           workflow_state: pageStates.get(child.id),
         })),
-        decisions,
+        // DKT-668: as the Decisions page reads them, so one from an answer offers *Change*.
+        decisions: deps.services().decisions.ownerRead(r, decisions),
         plan_history,
         activity,
         open_packet,
         from_review,
         answer_unread: unreadAnswer,
         latest_question_status: latestQuestionStatus,
-        // DKT-659: the one entry of its epic, as Needs you shows it. Its answers, each
-        // with *Change*, come with changing an answer (DKT-668).
-        ...(severalOn(r.db)
-          ? { questions: { group: questionEntryOf(r, deps, row.id), answers: [] } }
-          : {}),
+        // DKT-659: the one entry of its epic, as Needs you shows it, with the switch on.
+        // DKT-668: its answers, each with *Change*, with or without the switch.
+        questions: {
+          group: severalOn(r.db) ? questionEntryOf(r, deps, row.id) : null,
+          answers: itemAnswers(r, row.id),
+        },
         question_form: question && !question.answered_at ? parseQuestionForm(question.form) : null,
         notes_unread: notes.n,
         label_briefs,
