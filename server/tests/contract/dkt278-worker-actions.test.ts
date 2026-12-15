@@ -407,6 +407,17 @@ describe('DKT-738 Start after the owner stopped a worker', () => {
     expect(queued()).toMatchObject([{ restarts: 0, run_id: null }]);
   });
 
+  it('a stopped worker its runner has not parked yet: Start says to try again, no message', async () => {
+    pass();
+    const { id } = working();
+    await stop(id);
+    expect(await start()).toMatchObject({
+      status: 409,
+      body: { message: "RCP-2's worker is still stopping. Try Start again in a minute." },
+    });
+    expect(sql().prepare('SELECT 1 FROM worker_messages').all()).toEqual([]);
+  });
+
   it('a stopped worker whose dispatch is open wakes on a message from the owner', async () => {
     pass();
     const { id, token, run_id } = working();
@@ -565,7 +576,7 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
     [
       'is gone',
       "DELETE FROM worker_machines WHERE id = 'wm_local'",
-      "The machine RCP-2's run was on is gone. Claim the ticket, or move it to Planning and back to Ready.",
+      "The machine RCP-2's run was on is gone. Release RCP-2's lead claim, then start it from Waiting to start.",
     ],
   ])('its machine %s: refused, and the stop record stays', async (_, change, reason) => {
     const { id } = await stranded();
@@ -575,6 +586,58 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
     expect(refused).toMatchObject({ status: 409, body: { message: reason } });
     expect(row(id).stopped_by_owner_at).not.toBeNull();
     expect(rows().filter((d) => d.state !== 'ended')).toEqual([]);
+  });
+
+  it('three failed resumes in a row: the fourth Start is refused as for any ticket', async () => {
+    const { run_id } = await stranded();
+    for (const at of [1, 2, 3]) {
+      const id = (await start()).body.dispatch_id as string;
+      const { lease_token } = system((w) =>
+        dispatchesService.claim(w, id, 'runner', `claim-${at}`, KEY, {
+          bindsRuns: true,
+          runsBoxes: true,
+        }),
+      ) as { lease_token: string };
+      system((w) =>
+        dispatchesService.end(w, id, lease_token, { outcome: 'failed', reason: 'No agent' }),
+      );
+      s.clock.advance(MINUTE);
+    }
+    expect(await start({ over_cap: true })).toMatchObject({
+      status: 409,
+      body: { message: 'Three tries failed; waits for its producer' },
+    });
+    expect(run(run_id)).toMatchObject({ state: 'parked' });
+  });
+
+  it.each([
+    ['moves to Done', "UPDATE items SET status = 'done' WHERE id = 'RCP-2'"],
+    ['is canceled', "UPDATE items SET status = 'canceled' WHERE id = 'RCP-2'"],
+    ["loses its run to the owner's release", ''],
+  ])('a queued resume whose ticket %s ends as stale, holding no slot', async (_, change) => {
+    await stranded();
+    const id = (await start()).body.dispatch_id as string;
+    if (change) sql().prepare(change).run();
+    else expect((await owner('/api/items/RCP-2/release', {}, false)).status).toBe(200);
+    pass();
+    expect(row(id)).toMatchObject({ state: 'ended', reason: 'Ticket no longer Ready to start' });
+  });
+
+  it("a run parked with the stop's words that Docket never started: refused plainly", async () => {
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'").run();
+    sql()
+      .prepare(
+        `INSERT INTO runs (id,item_id,client,label,is_lead,state,parked_reason,last_signal_at,last_signal_kind,created_at,updated_at)
+         VALUES ('run_own','RCP-2','codex','rcp-2-implementer',1,'parked','Stopped by the owner',?,'report',?,?)`,
+      )
+      .run(now(), now(), now());
+    expect(await start()).toMatchObject({
+      status: 409,
+      body: {
+        message:
+          "Docket didn't start RCP-2's run, so it can't start it again. Release RCP-2's lead claim, then start it from Waiting to start.",
+      },
+    });
   });
 });
 

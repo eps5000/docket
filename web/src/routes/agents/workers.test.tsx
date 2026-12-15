@@ -539,14 +539,20 @@ it('shows any other refusal of a Start as it is, with no confirm', async () => {
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
-it('starts again a worker the owner stopped, unless its ticket waits to start', async () => {
-  const stopped = { stopped_by_owner_at: ago(60), reason: 'Stopped by the owner' };
+it('starts again a worker the owner stopped, only while its ticket is In progress', async () => {
+  const stopped = {
+    stopped_by_owner_at: ago(60),
+    item_status: 'progress',
+    reason: 'Stopped by the owner',
+  };
   const ended = { state: 'ended' as const, end_outcome: 'interrupted', ended_at: ago(60) };
   const rows = [
     row({ ...stopped, item_id: 'RCP-3', title: 'Parked by the stop', state: 'parked' }),
     row({ ...stopped, ...ended, item_id: 'RCP-4', title: 'Its run parked' }),
     row({ ...stopped, ...ended, item_id: 'RCP-5', title: 'Never claimed', run_id: null }),
     row({ ...stopped, ...ended, item_id: 'RCP-6', title: 'Released' }),
+    row({ ...stopped, ...ended, item_id: 'RCP-7', title: 'Done since', item_status: 'done' }),
+    row({ ...stopped, ...ended, item_id: 'RCP-8', title: 'Canceled', item_status: 'canceled' }),
   ];
   await show(
     data({ groups: [group(rows), noEpic()], waiting: [wait('RCP-6', 'Stopped by the owner')] }),
@@ -558,6 +564,8 @@ it('starts again a worker the owner stopped, unless its ticket waits to start', 
   expect(startOf('Its run parked')).toBeTruthy();
   expect(startOf('Never claimed')).toBeNull();
   expect(startOf('Released')).toBeNull();
+  expect(startOf('Done since')).toBeNull();
+  expect(startOf('Canceled')).toBeNull();
   api['workers.start'].mockResolvedValue({ mutation_id: 'mut_3', dispatch_id: 'dp_3' });
   fireEvent.click(screen.getByRole('button', { name: 'Start the worker on RCP-4 again' }));
   await waitFor(() =>
