@@ -241,10 +241,11 @@ export const explain = {
   start_stopped(f: {
     item: string;
     what: string;
+    said: string | null;
     route: { who: 'agent' | 'owner'; who_text: string };
   }): ProblemExplanation {
     return {
-      what: `Docket won't start ${f.item} again by itself: ${f.what.toLowerCase()}. It stays Ready, and nobody works on it.`,
+      what: `Docket won't start ${f.item} again by itself: ${f.what.toLowerCase()}.${f.said ? ` The last one said: ${f.said.replace(/\.?$/, '.')}` : ''} It stays Ready, and nobody works on it.`,
       fix: `Fix the cause, then claim ${f.item}, start a takeover on its branch, or move it to Planning and back to Ready so Docket tries again.`,
       who: f.route.who,
       who_text: f.route.who_text,

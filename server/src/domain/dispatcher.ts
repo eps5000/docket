@@ -517,7 +517,7 @@ type RetryHistory = {
   latest_id: string;
   latest_reason: string;
 };
-const FAILED_START_WAIT = 'Three tries failed; waits for its producer';
+export const FAILED_START_WAIT = 'Three tries failed; waits for its producer';
 const STALE_QUEUE_REASON = 'Ticket no longer Ready to start';
 const runDispatchSql = (run: string) =>
   `CASE WHEN json_valid(${run}.orchestrator) THEN json_extract(${run}.orchestrator,'$.dispatch_id') END`;

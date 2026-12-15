@@ -195,7 +195,7 @@ import {
 import { hostGitFactsFor, hostGitState } from './host-git.js';
 import { checkInRoute, checkInScan, checkInText, type OverdueCheckIn } from './check-ins.js';
 import { quietLeadsOf } from './quiet-lead.js';
-import { LOST_WORKER_PROBLEM, producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
+import { producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
 import { typeFields } from './ticket-types.js';
 import type { LiveQuestionSession } from './contracts.js';
 
@@ -1228,6 +1228,22 @@ export const LOST_REQUESTS_SQL = `SELECT d.item_id, d.role, d.run_id, coalesce(d
         AND json_extract(e.data, '$.run_id') = d.run_id
         AND EXISTS (SELECT 1 FROM chat_wakes cw WHERE cw.event_cursor = e.seq))`;
 
+/**
+ * DKT-711: whether the planner's last flag of these kinds on a ticket woke a hosted producer chat.
+ * A paused project or one without a chat drops that wake; then the Problem wakes it instead.
+ */
+const FLAG_WOKE_SQL = `SELECT EXISTS (SELECT 1 FROM chat_wakes cw WHERE cw.event_cursor = e.seq) AS woke
+  FROM events e INDEXED BY events_item_type_seq
+  WHERE e.item_id = @item AND e.type = 'run.wait_flagged'
+    AND json_extract(e.data, '$.kind') IN (SELECT value FROM json_each(@kinds))
+    AND (@dispatch IS NULL OR json_extract(e.data, '$.dispatch_id') = @dispatch)
+  ORDER BY e.seq DESC LIMIT 1`;
+const STUCK_FLAGS = JSON.stringify([
+  'worker_start_exhausted',
+  'worker_restart_exhausted',
+  'worker_branch_unverified',
+]);
+
 function problemsOf({
   s,
   allScope,
@@ -1439,10 +1455,14 @@ function problemsOf({
   }
 
   // DKT-711: a Docket worker lost on a ticket the planner won't restart (In progress, Review)
-  // is a failed run too: nothing retries it. Its producer was woken at the loss (run.wait_flagged).
+  // is a failed run too: nothing retries it. It wakes the producer only if the loss's flag didn't.
+  const flagWoke = (item: string, kinds: string, dispatch: string | null) =>
+    wakeOnly &&
+    !!(sql.prepare(FLAG_WOKE_SQL).get({ item, kinds, dispatch }) as { woke: number } | undefined)
+      ?.woke;
   for (const lost of stuck.notReady) {
     const item = items.get(lost.item_id);
-    if (!item) continue;
+    if (!item || flagWoke(item.id, '["worker_lost_not_ready"]', lost.dispatch_id)) continue;
     const route = checkInRoute({
       item: item.id,
       producer: item.epic_id ? producerPresence(s.db, item.epic_id, now) : null,
@@ -1454,7 +1474,7 @@ function problemsOf({
     push({
       ...base,
       kind: 'failed_run',
-      id: `${LOST_WORKER_PROBLEM}${lost.dispatch_id}`,
+      id: `failed_run:lost:${lost.dispatch_id}`,
       item_id: item.id,
       title: item.title,
       reason: `${item.id}'s worker was lost. Nothing restarts it, because ${item.id} isn't Ready · Blocked · next: ${route.name ?? 'you'}`,
@@ -1468,7 +1488,7 @@ function problemsOf({
   // DKT-711: a Ready ticket that Docket won't start again, routed like a failed run.
   for (const [id, stop] of stuck.ready) {
     const item = items.get(id);
-    if (!item) continue;
+    if (!item || flagWoke(id, STUCK_FLAGS, null)) continue;
     const route = checkInRoute({
       item: id,
       producer: item.epic_id ? producerPresence(s.db, item.epic_id, now) : null,
@@ -1486,7 +1506,7 @@ function problemsOf({
       reason: `Docket won't start ${id} again: ${stop.what.toLowerCase()} · next: ${route.name ?? 'you'}`,
       reached_you: route.reached,
       observed_at: stop.since,
-      explanation: explain.start_stopped({ item: id, what: stop.what, route }),
+      explanation: explain.start_stopped({ item: id, what: stop.what, said: stop.said, route }),
     });
   }
 
@@ -1643,7 +1663,8 @@ function problemsOf({
     const idle = idleTickets(s.db, now, { ids: inScope.map((i) => i.id) });
     for (const item of inScope) {
       const t = idle.get(item.id);
-      if (!t) continue;
+      // DKT-711: a lost worker's failed run already says nobody works on it.
+      if (!t || stuck.notReady.some((lost) => lost.item_id === item.id)) continue;
       push({
         ...base,
         kind: 'idle_ticket',

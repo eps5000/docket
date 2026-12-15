@@ -116,7 +116,7 @@ export const PROBLEM_RESOLVERS = {
   ],
   start_stopped: [
     'producer',
-    'Fix the cause, then claim the ticket, or move it to Planning and back to Ready.',
+    'Fix the cause, then claim the ticket, start a takeover on its branch, or move it to Planning and back to Ready.',
   ],
   requested_worker_lost: ['producer', 'Ask for the worker again, or carry on without it.'],
 } as const satisfies Record<
@@ -125,15 +125,10 @@ export const PROBLEM_RESOLVERS = {
 >;
 
 /** A read-derived problem that can make a hosted producer chat wake. Evented kinds wake by their event. */
-/** DKT-711: a lost worker's `failed_run` id: the planner's run.wait_flagged woke its producer. */
-export const LOST_WORKER_PROBLEM = 'failed_run:lost:';
 export const producerWakeProblem = (problem: Problem): boolean =>
   !!problem.item_id &&
-  !problem.id?.startsWith(LOST_WORKER_PROBLEM) &&
   problem.kind !== 'check_in_overdue' &&
   problem.kind !== 'missed_pickup' &&
-  // DKT-711: the planner's run.wait_flagged already woke the producer.
-  problem.kind !== 'start_stopped' &&
   PROBLEM_RESOLVERS[problem.kind][0] === 'producer';
 
 const target = (itemId: string | null, problemId?: string) =>
