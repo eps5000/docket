@@ -36,10 +36,84 @@ test('epic and Advisor mentions group, filter, and send references in both theme
     created_at: '',
     updated_at: '',
   };
-  let messages: unknown[] = [];
+  let messages: unknown[] = [
+    {
+      id: 'cm_reply',
+      chat_id: chatId,
+      author: 'agent',
+      kind: 'text',
+      body: 'I checked the plan. The next step is to link the project records in the chat.',
+      turn_id: 'ct_previous',
+      ref_json: null,
+      turn_agent: 'Codex',
+      turn_model: 'gpt-6',
+      turn_state: 'done',
+      created_at: '2026-12-15T10:02:00Z',
+    },
+    {
+      id: 'cm_request',
+      chat_id: chatId,
+      author: 'owner',
+      kind: 'text',
+      body: 'Please check the plan for this epic and tell me what is next.',
+      turn_id: 'ct_previous',
+      ref_json: null,
+      created_at: '2026-12-15T10:00:00Z',
+    },
+  ];
   await page.route(`**/api/items/${epicId}/chat`, (route) =>
     route.fulfill({ json: { chat, messages, next_before: null } }),
   );
+  await page.route('**/api/projects/RCP/chats/advisor', (route) =>
+    route.fulfill({
+      json: {
+        chat: { ...chat, id: 'ch_a_RCP', scope: 'advisor', item_id: null, role: 'advisor' },
+        messages: [
+          {
+            id: 'cm_advisor_reply',
+            chat_id: 'ch_a_RCP',
+            author: 'agent',
+            kind: 'text',
+            body: 'I can help with records across Recipe App.',
+            turn_id: 'ct_advisor',
+            ref_json: null,
+            turn_agent: 'Codex',
+            turn_model: 'gpt-6',
+            turn_state: 'done',
+            created_at: '2026-12-15T10:04:00Z',
+          },
+          {
+            id: 'cm_advisor_ask',
+            chat_id: 'ch_a_RCP',
+            author: 'owner',
+            kind: 'text',
+            body: 'What should I review today?',
+            turn_id: 'ct_advisor',
+            ref_json: null,
+            created_at: '2026-12-15T10:03:00Z',
+          },
+        ],
+        next_before: null,
+      },
+    }),
+  );
+  await page.route('**/api/chats/*/status', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/')[3];
+    return route.fulfill({
+      json: {
+        chat:
+          id === chatId ? chat : { ...chat, id, scope: 'advisor', item_id: null, role: 'advisor' },
+        unread_count: 0,
+        latest_agent_message_id: null,
+        default_agent: 'codex',
+        runner: {
+          version: 'fake',
+          agents: [{ name: 'codex', state: 'ready' }],
+          last_seen_at: new Date().toISOString(),
+        },
+      },
+    });
+  });
   await page.route('**/api/chats/*/mentions**', (route) => {
     const q = new URL(route.request().url()).searchParams.get('q')?.toLowerCase() ?? '';
     const options = {
@@ -139,23 +213,11 @@ test('epic and Advisor mentions group, filter, and send references in both theme
     await capture(`filter-mention-${theme}.png`);
     await input.fill('Please check @nonesuch');
     await expect(list.getByText(/Nothing matches/)).toBeVisible();
+    await expectAxeClean(page, `no matching mention ${theme}`);
     await capture(`nothing-mention-${theme}.png`);
-
-    await input.fill('Please check @');
-    await list.getByRole('option', { name: /README.md project folder/ }).click();
-    await expect(input).toHaveValue('Please check @README.md ');
-    if (theme === 'dark') {
-      await page.getByRole('button', { name: 'Send' }).click();
-      await expect(
-        page.getByRole('region', { name: 'Chat messages' }).getByText('Please check @README.md'),
-      ).toBeVisible();
-      await capture('sent-mention-dark.png');
-    }
   }
-  await page.evaluate(() => {
-    document.body.dataset.theme = 'light';
-  });
-  await capture('sent-mention-light.png');
+  await input.press('Escape');
+  await expect(list).toBeHidden();
   await page.getByRole('button', { name: 'Advisor' }).click();
   const panel = page.getByRole('complementary', { name: /Advisor · RCP/ });
   const advisorInput = panel.getByRole('textbox', { name: 'Message the advisor' });
@@ -170,4 +232,20 @@ test('epic and Advisor mentions group, filter, and send references in both theme
     await expectAxeClean(page, `Advisor mention ${theme}`);
     await capture(`advisor-mention-${theme}.png`);
   }
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await page.evaluate(() => {
+    document.body.dataset.theme = 'dark';
+  });
+  await input.fill('Please check @');
+  await list.getByRole('option', { name: /README.md project folder/ }).click();
+  await expect(input).toHaveValue('Please check @README.md ');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect(
+    page.getByRole('region', { name: 'Chat messages' }).getByText('Please check @README.md'),
+  ).toBeVisible();
+  await capture('sent-mention-dark.png');
+  await page.evaluate(() => {
+    document.body.dataset.theme = 'light';
+  });
+  await capture('sent-mention-light.png');
 });

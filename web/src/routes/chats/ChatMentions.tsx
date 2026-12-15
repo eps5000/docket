@@ -111,7 +111,7 @@ export function ChatMentions({
                   );
                 })
               : !suggestions.isFetching && (
-                  <p>
+                  <p role="option" aria-disabled="true">
                     Nothing matches “{query ?? ''}”. Files that can hold passwords or keys are never
                     listed.
                   </p>
