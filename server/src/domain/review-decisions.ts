@@ -1164,6 +1164,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
                 source_item_id: string;
                 source_state: string;
               }[];
+              const repointed: string[] = [];
               for (const row of incoming) {
                 const supersededSource = supersededReviewCopy(w.db, {
                   id: row.source_hr_item_id,
@@ -1180,7 +1181,21 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
                     moved_at: w.now,
                   }),
                 );
+                repointed.push(row.source_hr_item_id);
               }
+              if (repointed.length)
+                j.event({
+                  type: 'human_review.updated',
+                  summary: `The earlier review copy on ${oldHomeId} now points to ${destination.itemId}`,
+                  item_id: oldHomeId,
+                  project_key: parent.project_key,
+                  data: {
+                    hr_item_id: old.id,
+                    repointed_sources: repointed,
+                    destination_item_id: destination.itemId,
+                  },
+                  objects: [{ kind: 'item', id: destination.itemId }],
+                });
               removeItem(w, requireItem(w.db, oldHomeId), old, 'You');
             } else {
               j.add(

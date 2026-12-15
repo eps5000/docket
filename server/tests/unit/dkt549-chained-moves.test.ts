@@ -329,6 +329,7 @@ describe('DKT-720 one live home for a review move chain', () => {
     const second = newTicket(d);
     const third = newTicket(d);
     const fourth = newTicket(d);
+    const fifth = newTicket(d);
     const [sourceHr] = declare(d, source, ['Try the whole journey.']);
     submit(d, source);
     owner(d, (w, s) =>
@@ -357,8 +358,16 @@ describe('DKT-720 one live home for a review move chain', () => {
         firstHr!.id,
       ),
     ).toEqual({ destination_item_id: second.id });
-    rehome(sourceHr!.id, fourth.id);
-    expect(liveRows([first.id, second.id, third.id, fourth.id])).toHaveLength(1);
+    const fourthMove = rehome(sourceHr!.id, fourth.id);
+    undo(d, fourthMove.mutation_id);
+    expect(
+      d.row<{ destination_item_id: string }>(
+        'SELECT destination_item_id FROM review_item_transfers WHERE source_hr_item_id = ?',
+        firstHr!.id,
+      ),
+    ).toEqual({ destination_item_id: second.id });
+    rehome(sourceHr!.id, fifth.id);
+    expect(liveRows([first.id, second.id, third.id, fourth.id, fifth.id])).toHaveLength(1);
     const version = d.row<{ version: number }>(
       'SELECT version FROM items WHERE id = ?',
       second.id,
