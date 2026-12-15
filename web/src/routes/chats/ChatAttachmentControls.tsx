@@ -7,7 +7,13 @@ import {
 } from '@assistant-ui/react';
 import { Icon } from '../../components/kit/icons';
 
-function AttachmentPreview({ attachment }: { attachment: Attachment }) {
+function AttachmentPreview({
+  attachment,
+  sizeOf,
+}: {
+  attachment: Attachment;
+  sizeOf: (id: string) => number | undefined;
+}) {
   const [url, setUrl] = useState<string>();
   useEffect(() => {
     if (attachment.type !== 'image' || !attachment.file) return;
@@ -16,7 +22,7 @@ function AttachmentPreview({ attachment }: { attachment: Attachment }) {
     reader.readAsDataURL(attachment.file);
     return () => reader.abort();
   }, [attachment.file, attachment.type]);
-  const bytes = attachment.file?.size;
+  const bytes = attachment.file?.size ?? sizeOf(attachment.id);
   const size =
     bytes === undefined
       ? ''
@@ -45,9 +51,11 @@ function AttachmentPreview({ attachment }: { attachment: Attachment }) {
 export function ChatAttachmentControls({
   errors,
   dismiss,
+  sizeOf,
 }: {
   errors: string[];
   dismiss: (index: number) => void;
+  sizeOf: (id: string) => number | undefined;
 }) {
   return (
     <>
@@ -73,7 +81,7 @@ export function ChatAttachmentControls({
         <ComposerPrimitive.Attachments>
           {({ attachment }) => (
             <AttachmentPrimitive.Root className="chat-attachment-chip" key={attachment.id}>
-              <AttachmentPreview attachment={attachment} />
+              <AttachmentPreview attachment={attachment} sizeOf={sizeOf} />
               <AttachmentPrimitive.Remove aria-label={`Remove ${attachment.name}`}>
                 ×
               </AttachmentPrimitive.Remove>

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Attachment } from '@assistant-ui/react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatThread } from './ChatView';
+import { createChatAttachmentAdapter } from './chatAttachmentAdapter';
 
 const api = vi.hoisted(() => ({ upload: vi.fn(), send: vi.fn() }));
 globalThis.ResizeObserver = class {
@@ -80,6 +82,40 @@ it('keeps a refused type out of the composer with the prototype wording', async 
   expect(screen.getByRole('button', { name: 'Send' }).hasAttribute('disabled')).toBe(true);
 });
 
+it('refuses disguised credential file names before upload', async () => {
+  const refused: string[] = [];
+  const adapter = createChatAttachmentAdapter('ch_a_TST', (reason) => refused.push(reason));
+  for (const name of ['private.key.txt', 'credentials.json', 'id_rsa.txt'])
+    await expect(adapter.add({ file: new File(['value'], name) })).rejects.toThrow(
+      `${name} was not added because it can hold passwords or keys.`,
+    );
+  expect(refused).toHaveLength(3);
+  expect(api.upload).not.toHaveBeenCalled();
+});
+
+it('counts restored files with their sizes alongside newly chosen files', async () => {
+  const refused: string[] = [];
+  const adapter = createChatAttachmentAdapter('ch_a_TST', (reason) => refused.push(reason));
+  adapter.trackRestored(
+    Array.from({ length: 5 }, (_, index) => ({ id: `ca_restored${index}`, size: 2048 })),
+  );
+  expect(adapter.sizeOf('ca_restored0')).toBe(2048);
+  const added: Attachment[] = [];
+  for (let index = 0; index < 5; index++)
+    added.push(
+      (await adapter.add({ file: new File(['note'], `note-${index}.txt`) })) as Attachment,
+    );
+  expect(adapter.sizeOf(added[0]!.id)).toBe(4);
+  await expect(adapter.add({ file: new File(['note'], 'eleventh.txt') })).rejects.toThrow(
+    'eleventh.txt was not added. A message can hold 10 files.',
+  );
+  expect(refused).toHaveLength(1);
+  await adapter.remove(added[0]!);
+  expect(await adapter.add({ file: new File(['note'], 'replacement.txt') })).toMatchObject({
+    name: 'replacement.txt',
+  });
+});
+
 it('sends a files-only message after assistant-ui uploads the attachment', async () => {
   api.upload.mockResolvedValue({
     attachment: { id: 'ca_test', name: 'notes.txt', mime: 'text/plain', size: 5, kind: 'text' },
@@ -116,4 +152,23 @@ it('sends a files-only message after assistant-ui uploads the attachment', async
       }),
     ),
   );
+});
+
+it('restores an uploaded file with its size when sending the message fails', async () => {
+  api.upload.mockResolvedValue({
+    attachment: { id: 'ca_failed', name: 'notes.txt', mime: 'text/plain', size: 5, kind: 'text' },
+  });
+  api.send.mockRejectedValue(new Error('offline'));
+  show();
+  fireEvent.drop(document.querySelector('.chat-composer')!, {
+    dataTransfer: {
+      files: [new File(['hello'], 'notes.txt', { type: 'text/plain' })],
+      types: ['Files'],
+    },
+  });
+  expect(await screen.findByText('notes.txt')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByText('Could not send the message. Try again.')).toBeTruthy();
+  expect(screen.getByText('5 bytes')).toBeTruthy();
+  expect(screen.getByText('This file goes only to Codex.')).toBeTruthy();
 });
