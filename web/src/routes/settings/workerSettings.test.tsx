@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 /** DKT-454: Settings > Workers. Every rule of the screen fails one of these when it is taken out. */
+import { readFileSync } from 'node:fs';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../lib/api';
 import { workersFixture } from '../agents/workers.fixture';
-import css from './workerSettings.css?raw';
 import { WorkerSettings } from './WorkerSettings';
 import {
   GITHUB_TOKEN_STEP,
+  agentLabel,
   SIGN_OUT_WARNING,
   epicCosts,
   isPreset,
@@ -110,6 +111,21 @@ describe('sign-ins for other machines', () => {
     );
     const custom = { name: 'Mine', command: 'npx', args: ['@agentclientprotocol/codex-acp'] };
     expect(isPreset('Mine', [], [custom])).toBe(true);
+  });
+  it('marks a role option as Chats does: only signed-out and not-working agents', () => {
+    const runner = [
+      { name: 'A', state: 'configured' },
+      { name: 'B', state: 'auth_unknown' },
+      { name: 'C', state: 'unavailable' },
+      { name: 'D', state: 'ready', signed_in: false },
+    ];
+    expect(['A', 'B', 'C', 'D', 'E'].map((name) => agentLabel(name, runner))).toEqual([
+      'A',
+      'B',
+      'C (not working)',
+      'D (signed out)',
+      'E',
+    ]);
   });
   it('reads a stored copy for an agent that is not a preset as its own sign-in', () => {
     const stored = { ...settings, remote_sign_in: { Gemini: 'copy_from_this_pc' as const } };
@@ -519,6 +535,9 @@ describe('the screen', () => {
   });
 
   it('leaves the kit border and look on every control', async () => {
+    // Read from disk: a `?raw` import of CSS is empty under vitest.
+    const css = readFileSync(`${__dirname}/workerSettings.css`, 'utf8');
+    expect(css).toContain('.tl .ws select');
     for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^}]*)\}/g))
       if (/\b(select|input|textarea)\b/.test(selector!))
         expect(body).not.toMatch(/border|background|color|padding/);

@@ -18,6 +18,7 @@ import type { Machine, Workers } from '../agents/workersModel';
 import { MachineEditor } from './MachineEditor';
 import {
   ESTIMATES,
+  agentLabel,
   OTHER_ROLES,
   ROLES,
   SIGN_OUT_WARNING,
@@ -180,11 +181,6 @@ function ProjectWorkers({ project }: { project: Project }) {
   const role = (name: string, label: string) => {
     const value = current?.role_agents[name] ?? '';
     const names = value && !agentNames.includes(value) ? [...agentNames, value] : agentNames;
-    const mark = (agent: string) => {
-      const reported = runnerAgents.find((a) => a.name === agent);
-      if (reported?.signed_in === false) return `${agent} (signed out)`;
-      return reported && reported.state !== 'ready' ? `${agent} (not working)` : agent;
-    };
     return (
       <select
         aria-label={`${label} agent`}
@@ -199,7 +195,7 @@ function ProjectWorkers({ project }: { project: Project }) {
         <option value="">Not set</option>
         {names.map((agent) => (
           <option key={agent} value={agent}>
-            {mark(agent)}
+            {agentLabel(agent, runnerAgents)}
           </option>
         ))}
       </select>

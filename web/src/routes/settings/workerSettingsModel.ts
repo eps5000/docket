@@ -52,6 +52,15 @@ export function isPreset(name: string, runner: RunnerAgent[], custom: CustomAgen
   return !!reported?.sign_in && namesPackage(reported.sign_in);
 }
 
+/** Chats' rule for a working agent (AgentPicker, ChatAvailability): ready, configured or auth_unknown. */
+const WORKING_STATES = ['ready', 'configured', 'auth_unknown'];
+/** A role option's words: an agent the runner reports signed out or not working says so. */
+export function agentLabel(name: string, runner: RunnerAgent[]): string {
+  const reported = runner.find((agent) => agent.name === name);
+  if (reported?.signed_in === false) return `${name} (signed out)`;
+  return reported && !WORKING_STATES.includes(reported.state) ? `${name} (not working)` : name;
+}
+
 export type SignInRow = { agent: string; preset: boolean; method: SignInMethod };
 /** Each agent of the roles, then of the Chats usage-limit order, once each, in that order. */
 export function signInRows(
