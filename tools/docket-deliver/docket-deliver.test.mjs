@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   advance,
   docketProfileMatches,
+  livePort,
   pushArgs,
   queueStateFromChecks,
   selectBatch,
@@ -612,6 +617,31 @@ test('dirty worktree evidence caps paths while retaining the full count', async 
   assert.equal(outcome.evidence.paths[0], 'scratch-0.txt');
 });
 
+test('the live adapter retains Git status paths for tracked and untracked files', async () => {
+  const worktree = mkdtempSync(join(tmpdir(), 'dkt722-deliver-'));
+  const git = (...args) =>
+    execFileSync('git', ['-C', worktree, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
+  try {
+    git('init', '-b', 'work');
+    git('config', 'user.name', 'Fixture');
+    git('config', 'user.email', 'fixture@example.invalid');
+    git('remote', 'add', 'origin', 'https://github.com/eps5000/docket.git');
+    writeFileSync(join(worktree, 'tracked.txt'), 'before');
+    git('add', 'tracked.txt');
+    git('commit', '-m', 'fixture');
+    writeFileSync(join(worktree, 'tracked.txt'), 'after');
+    writeFileSync(join(worktree, 'throwaway.mjs'), 'temporary');
+    const local = await livePort({ ...request, worktree }).local();
+    assert.equal(local.repo, request.repo);
+    assert.equal(local.branch, 'work');
+    assert.equal(local.clean, false);
+    assert.equal(local.dirtyCount, 2);
+    assert.deepEqual(local.dirtyPaths, [' M tracked.txt', '?? throwaway.mjs']);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
 test('local repo, branch and head mismatches have separate reasons and observed values', async () => {
   for (const [field, observed, reason, expectedKey, observedKey] of [
     ['repo', 'other/repo', 'changed_repo', 'expectedRepo', 'observedRepo'],
@@ -841,7 +871,10 @@ test('a dequeue before any batch also needs an explicit named same-round retry',
   const retry = await advance({ ...request, queueRecovery: 'queue-flake-1' }, port, ledger);
   assert.equal(retry.reason, 'queued');
   assert.deepEqual(calls, ['enqueue']);
-  assert.equal((await advance({ ...request, queueRecovery: 'queue-flake-1' }, port, ledger)).reason, 'awaiting_batch');
+  assert.equal(
+    (await advance({ ...request, queueRecovery: 'queue-flake-1' }, port, ledger)).reason,
+    'awaiting_batch',
+  );
   assert.deepEqual(calls, ['enqueue']);
 });
 
