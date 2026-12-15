@@ -573,6 +573,42 @@ test('changed local or remote head holds before push', async () => {
   assert.deepEqual(wrongPr.calls, []);
 });
 
+test('dirty worktree at the reviewed head names its paths and keeps the same round', async () => {
+  const { port, calls } = fake({
+    local: async () => ({
+      repo: request.repo,
+      branch: request.branch,
+      head: request.head,
+      clean: false,
+      dirtyPaths: [' M tracked.txt', '?? throwaway.mjs'],
+      dirtyCount: 2,
+    }),
+  });
+  const outcome = await advance(request, port, {});
+  assert.equal(outcome.reason, 'dirty_worktree');
+  assert.deepEqual(outcome.evidence.paths, ['tracked.txt', 'throwaway.mjs']);
+  assert.equal(outcome.evidence.count, 2);
+  assert.match(outcome.nextAction, /same request/i);
+  assert.deepEqual(calls, []);
+});
+
+test('local repo, branch and head mismatches have separate reasons and observed values', async () => {
+  for (const [field, observed, reason, expectedKey, observedKey] of [
+    ['repo', 'other/repo', 'changed_repo', 'expectedRepo', 'observedRepo'],
+    ['branch', 'other-branch', 'changed_branch', 'expectedBranch', 'observedBranch'],
+    ['head', B, 'changed_head', 'expectedHead', 'observedHead'],
+  ]) {
+    const local = { repo: request.repo, branch: request.branch, head: request.head, clean: true };
+    local[field] = observed;
+    const { port, calls } = fake({ local: async () => local });
+    const outcome = await advance(request, port, {});
+    assert.equal(outcome.reason, reason);
+    assert.equal(outcome.evidence[expectedKey], request[field]);
+    assert.equal(outcome.evidence[observedKey], observed);
+    assert.deepEqual(calls, []);
+  }
+});
+
 test('push carries an exact remote lease and a raced remote cannot be overwritten', async () => {
   assert.deepEqual(pushArgs(request, B), [
     'push',
@@ -728,6 +764,38 @@ test('dequeue, stale batch and uncertain merged identity hold', async () => {
     (await advance(request, mismatch.port, { ...ledger })).reason,
     'uncertain_merged_identity',
   );
+});
+
+test('a failed closed batch gives evidence and a named same-round queue recovery', async () => {
+  const ledger = {
+    key: 'eps5000/docket:DKT-284:42:review-1',
+    pushed: true,
+    queued: true,
+    queuedAt: '2026-12-15T07:00:00Z',
+    batchHead: B,
+    batchNumber: 99,
+  };
+  const { port, calls } = fake({
+    remote: async () => A,
+    batch: async () => ({ number: 99, head: B, state: 'CLOSED', included: [42], base: 'main' }),
+    checks: async (sha) =>
+      sha === A
+        ? { build: 'SUCCESS', e2e: 'SUCCESS' }
+        : { build: 'SUCCESS', e2e: 'FAILURE', 'full-suite': 'SKIPPED' },
+  });
+  const held = await advance(request, port, ledger);
+  assert.equal(held.reason, 'dequeued_or_batch_closed');
+  assert.equal(held.evidence.batchNumber, 99);
+  assert.equal(held.evidence.batchHead, B);
+  assert.deepEqual(held.evidence.failedChecks, { e2e: 'FAILURE', 'full-suite': 'SKIPPED' });
+  assert.match(held.nextAction, /queueRecovery/);
+  assert.deepEqual(calls, []);
+
+  const retry = await advance({ ...request, queueRecovery: 'unrelated-flake-1' }, port, ledger);
+  assert.equal(retry.state, 'waiting');
+  assert.equal(retry.reason, 'queued');
+  assert.deepEqual(calls, ['enqueue']);
+  assert.equal(ledger.queueRecoveryUsed, 'unrelated-flake-1');
 });
 
 test('denied access holds without a mutation', async () => {
