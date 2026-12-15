@@ -81,7 +81,18 @@ const rank = (role: string) => {
   return at < 0 ? ROLE_ORDER.length : at;
 };
 
-/** The settings to save: the stored hold and version, and no copy for an agent that can't. */
+/** Workers at once before it is sent: empty, or 1 to 100 as the server takes it. */
+export const settingsProblem = (draft: WorkerSettingsData) =>
+  draft.total_workers === null || inRange(draft.total_workers, 1, 100)
+    ? null
+    : 'Workers at once is a whole number from 1 to 100.';
+const inRange = (value: number | null, min: number, max: number, whole = true) =>
+  value !== null && (!whole || Number.isInteger(value)) && value >= min && value <= max;
+
+/**
+ * The settings to save: the stored hold and version, and no copy for an agent shown as unable to.
+ * An agent not in `rows` (the runner hasn't reported it) keeps its stored method.
+ */
 export function saveBody(
   draft: WorkerSettingsData,
   stored: WorkerSettingsData,
@@ -91,7 +102,9 @@ export function saveBody(
   const remote = Object.fromEntries(
     Object.entries(draft.remote_sign_in).map(([agent, method]) => [
       agent,
-      method === 'copy_from_this_pc' && !presets.get(agent) ? 'signed_in_on_machine' : method,
+      method === 'copy_from_this_pc' && presets.get(agent) === false
+        ? 'signed_in_on_machine'
+        : method,
     ]),
   ) as Record<string, SignInMethod>;
   return {
@@ -129,11 +142,16 @@ export function machineWords(machine: Machine, data: Workers, now: number) {
   const words = machineOf(machine, data, now);
   let state = words.state.text;
   let detail: string | null = null;
+  let facts = words.facts;
   if (NOT_WORKING.test(state)) {
     const message = machine.kind === 'box' ? machine.health?.message : null;
     const reason = message ? say(message) : null;
-    if (reason?.text) state = `${state}: ${inline(reason.text)}`;
-    else if (reason?.detail) detail = reason.detail;
+    if (reason?.text) {
+      state = `${state}: ${inline(reason.text)}`;
+      // machineOf put the reason first among the facts: said once, in the state.
+      const rest = facts.split(' · ').slice(1).join(' · ');
+      facts = rest.charAt(0).toUpperCase() + rest.slice(1);
+    } else if (reason?.detail) detail = reason.detail;
     else state = `${state}: ${NO_REASON}`;
   }
   const config = machine.config as { target?: string; work_dir?: string; provider?: string };
@@ -151,7 +169,7 @@ export function machineWords(machine: Machine, data: Workers, now: number) {
     slots: machine.slots === null ? 'Follows Workers at once' : String(machine.slots),
     state,
     tone: words.state.tone,
-    facts: words.facts,
+    facts,
     detail,
   };
 }
@@ -200,8 +218,11 @@ export function parseCommand(line: string): string[] | null {
   const args = matches.map((match) => match[0].replace(/^(?:"([\s\S]*)"|'([\s\S]*)')$/, '$1$2'));
   return args.every(safeAcpCommand) ? args : null;
 }
+/** An argument with a double quote is single-quoted; one with both quotes can't round-trip. */
 export const formatCommand = (args: readonly string[] | undefined) =>
-  (args ?? []).map((arg) => (/[\s"']/.test(arg) ? `"${arg}"` : arg)).join(' ');
+  (args ?? [])
+    .map((arg) => (arg.includes('"') ? `'${arg}'` : /[\s']/.test(arg) ? `"${arg}"` : arg))
+    .join(' ');
 
 export const BOX_COMMANDS = ['create', 'reach', 'list', 'delete', 'setup'] as const;
 export type MachineForm = {
@@ -280,9 +301,10 @@ export function machineForm(machine: Machine | null, sort: number): MachineForm 
 /** What is wrong with the form before it is sent, in plain words, or null. */
 export function formProblem(form: MachineForm): string | null {
   if (!form.name.trim()) return 'Give the machine a name.';
+  if (form.name.trim().length > 120) return 'A name is at most 120 characters.';
   const slots = number(form.slots);
-  if (!(form.kind === 'local' && slots === null) && !(Number.isInteger(slots) && slots! >= 1))
-    return 'Slots is a whole number, 1 or more.';
+  if (!(form.kind === 'local' && slots === null) && !inRange(slots, 1, 100))
+    return 'Slots is a whole number from 1 to 100.';
   if (form.kind === 'ssh' && !(form.target?.trim() && form.work_dir?.trim()))
     return 'An SSH machine needs its target and working folder.';
   if (form.kind === 'box') {
@@ -293,8 +315,8 @@ export function formProblem(form: MachineForm): string | null {
         return `The ${key} command is a program and its arguments, with no shell and no credential.`;
     }
     for (const value of [form.price, form.cap])
-      if (!(number(value) !== null && number(value)! >= 0))
-        return 'Set the hourly price and the weekly cap in dollars.';
+      if (!inRange(number(value), 0, 100_000, false))
+        return 'Set the hourly price and the weekly cap in dollars, up to 100,000.';
   }
   return null;
 }

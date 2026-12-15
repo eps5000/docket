@@ -42,6 +42,7 @@ export function MachineEditor({
         type={type}
         value={String(form[key] ?? '')}
         onChange={(event) => set({ [key]: event.target.value })}
+        className="input"
         aria-describedby={hint ? `${id}-${key}-hint` : undefined}
         {...(type === 'number' ? { min: 0, step: 'any' } : {})}
       />
@@ -53,6 +54,8 @@ export function MachineEditor({
     </div>
   );
   const save = async () => {
+    // Save stays focusable while it saves (a disabled button drops focus out of the dialog).
+    if (saving) return;
     const problem = formProblem(form);
     if (problem) {
       setError(problem);
@@ -91,7 +94,7 @@ export function MachineEditor({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={saving} onClick={() => void save()}>
+          <Button variant="primary" aria-disabled={saving || undefined} onClick={() => void save()}>
             {machine ? 'Save machine' : 'Add machine'}
           </Button>
         </>

@@ -123,6 +123,14 @@ describe('sign-ins for other machines', () => {
       Gemini: 'signed_in_on_machine',
     });
   });
+  it('keeps every stored method while the runner has not reported its agents', () => {
+    const stored = {
+      ...settings,
+      remote_sign_in: { Codex: 'copy_from_this_pc' as const, Gemini: 'copy_from_this_pc' as const },
+    };
+    // No rows: no agent is known to be unable to copy, so nothing is rewritten.
+    expect(saveBody({ ...stored }, stored, []).remote_sign_in).toEqual(stored.remote_sign_in);
+  });
 });
 
 describe('the GitHub token', () => {

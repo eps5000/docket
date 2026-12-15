@@ -8,17 +8,9 @@
   align-items: center;
   gap: 10px;
 }
-.tl .ws select,
-.tl .ws input,
-.tl .ws-editor select,
-.tl .ws-editor input {
-  background: var(--panel);
-  color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 5px 8px;
+/* Controls keep the kit's look (--ctl border); only their width is limited here. */
+.tl .ws select {
   max-width: 100%;
-  font: inherit;
 }
 .tl .ws-cols {
   display: grid;
@@ -58,7 +50,7 @@
 .tl .ws-row > label {
   font-weight: 600;
 }
-.tl .ws-num {
+.tl .ws .ws-num {
   width: 7em;
 }
 .tl .ws-table {

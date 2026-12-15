@@ -318,7 +318,8 @@ test('Settings > Workers: settings, machines, agents, cost and sign-ins', async 
       await dialog.getByLabel('Slots').fill('3');
       await dialog.getByRole('button', { name: 'Save machine' }).click();
       await expect(dialog).toBeHidden();
-      await expect(machineRow(page, 'Namespace')).toContainText('3');
+      // Cells after the row header: kind, slots, state, actions.
+      await expect(machineRow(page, 'Namespace').getByRole('cell').nth(1)).toHaveText('3');
 
       // The runner reports the SSH machine working, then not working with no reason.
       await host.beat({ 'Home server': 'ready' });

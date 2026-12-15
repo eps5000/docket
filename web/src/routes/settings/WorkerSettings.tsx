@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { parseSwitches, type SettingsResponse } from '@docket/shared';
-import { Button, Card, EmptyState, Skeleton } from '../../components/kit';
+import { Button, Callout, Card, EmptyState, Skeleton } from '../../components/kit';
 import { QueryState } from '../../app/QueryState';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
@@ -26,6 +26,7 @@ import {
   machineWords,
   memoryWarning,
   saveBody,
+  settingsProblem,
   signInRows,
   tokenState,
   type SignInMethod,
@@ -36,6 +37,7 @@ import './workerSettings.css';
 type Project = SettingsResponse['projects'][number];
 const MEMORY = [1024, 2048, 4096, 8192];
 const gb = (mb: number) => `${Number((mb / 1024).toFixed(1))} GB`;
+const agentsLoading = <Skeleton lines={3} label="Loading agents" />;
 
 export function WorkerSettings({ projects, scope }: { projects: Project[]; scope: string }) {
   const [chosen, setChosen] = useState<string | null>(null);
@@ -129,7 +131,8 @@ function ProjectWorkers({ project }: { project: Project }) {
   const update = (patch: Partial<WorkerSettingsData>) =>
     setDraft((before) => ({ ...(before ?? stored!), ...patch }));
 
-  const runnerAgents = (chats.data?.runner?.agents ?? []).filter(
+  const runner = chats.data?.runner;
+  const runnerAgents = (runner?.agents ?? []).filter(
     (agent) => !agent.project_key || agent.project_key === key,
   );
   const custom = chats.data?.settings.custom_agents ?? [];
@@ -147,12 +150,15 @@ function ProjectWorkers({ project }: { project: Project }) {
 
   const save = async () => {
     if (!current || !stored) return;
+    const problem = settingsProblem(current);
+    if (problem) return setError(problem);
     setSaving(true);
     setError(null);
     try {
       await apiClient['workers.saveSettings']({
         params: { key },
-        body: saveBody(current, stored, rows),
+        // Until the runner reports its agents, no preset is known and no method is changed.
+        body: saveBody(current, stored, runner ? rows : []),
       });
       await qc.invalidateQueries({ queryKey: queryKeys.workers() });
       setDraft(null);
@@ -174,6 +180,11 @@ function ProjectWorkers({ project }: { project: Project }) {
   const role = (name: string, label: string) => {
     const value = current?.role_agents[name] ?? '';
     const names = value && !agentNames.includes(value) ? [...agentNames, value] : agentNames;
+    const mark = (agent: string) => {
+      const reported = runnerAgents.find((a) => a.name === agent);
+      if (reported?.signed_in === false) return `${agent} (signed out)`;
+      return reported && reported.state !== 'ready' ? `${agent} (not working)` : agent;
+    };
     return (
       <select
         aria-label={`${label} agent`}
@@ -188,7 +199,7 @@ function ProjectWorkers({ project }: { project: Project }) {
         <option value="">Not set</option>
         {names.map((agent) => (
           <option key={agent} value={agent}>
-            {agent}
+            {mark(agent)}
           </option>
         ))}
       </select>
@@ -243,7 +254,7 @@ function ProjectWorkers({ project }: { project: Project }) {
                         type="number"
                         min={1}
                         max={100}
-                        className="ws-num"
+                        className="input ws-num"
                         value={current.total_workers ?? ''}
                         onChange={(event) =>
                           update({
@@ -274,7 +285,7 @@ function ProjectWorkers({ project }: { project: Project }) {
                   <Row
                     label="Wait when free memory is under"
                     hint={
-                      memoryWarning(current.memory_threshold_mb, machines) ??
+                      (data && memoryWarning(current.memory_threshold_mb, machines)) ??
                       'Free memory and load show on Agents either way.'
                     }
                   >
@@ -316,54 +327,58 @@ function ProjectWorkers({ project }: { project: Project }) {
                   </QueryState>
                 </Box>
                 <Box title="Agents by role">
-                  <div className="tablewrap">
-                    <table className="ws-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">Role</th>
-                          <th scope="col">Agent</th>
-                          <th scope="col">Then, on a usage limit</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {ROLES.map((r) => (
-                          <tr key={r.key}>
-                            <th scope="row">{r.label}</th>
-                            <td>{role(r.key, r.label)}</td>
-                            <td>{order}</td>
-                          </tr>
-                        ))}
-                        <tr>
-                          <th scope="row">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-expanded={others}
-                              onClick={() => setOthers((open) => !open)}
-                            >
-                              Readiness verifier, planner, investigator
-                            </Button>
-                          </th>
-                          <td>
-                            {others
-                              ? 'One agent each, below'
-                              : OTHER_ROLES.map((r) => current.role_agents[r.key] || 'Not set')
-                                  .filter((v, i, all) => all.indexOf(v) === i)
-                                  .join(', ')}
-                          </td>
-                          <td>{order}</td>
-                        </tr>
-                        {others &&
-                          OTHER_ROLES.map((r) => (
-                            <tr key={r.key} className="ws-sub">
-                              <th scope="row">{r.label}</th>
-                              <td>{role(r.key, r.label)}</td>
+                  <QueryState query={chats} skeleton={agentsLoading}>
+                    {() => (
+                      <div className="tablewrap">
+                        <table className="ws-table">
+                          <thead>
+                            <tr>
+                              <th scope="col">Role</th>
+                              <th scope="col">Agent</th>
+                              <th scope="col">Then, on a usage limit</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {ROLES.map((r) => (
+                              <tr key={r.key}>
+                                <th scope="row">{r.label}</th>
+                                <td>{role(r.key, r.label)}</td>
+                                <td>{order}</td>
+                              </tr>
+                            ))}
+                            <tr>
+                              <th scope="row">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-expanded={others}
+                                  onClick={() => setOthers((open) => !open)}
+                                >
+                                  Readiness verifier, planner, investigator
+                                </Button>
+                              </th>
+                              <td>
+                                {others
+                                  ? 'One agent each, below'
+                                  : OTHER_ROLES.map((r) => current.role_agents[r.key] || 'Not set')
+                                      .filter((v, i, all) => all.indexOf(v) === i)
+                                      .join(', ')}
+                              </td>
                               <td>{order}</td>
                             </tr>
-                          ))}
-                      </tbody>
-                    </table>
-                  </div>
+                            {others &&
+                              OTHER_ROLES.map((r) => (
+                                <tr key={r.key} className="ws-sub">
+                                  <th scope="row">{r.label}</th>
+                                  <td>{role(r.key, r.label)}</td>
+                                  <td>{order}</td>
+                                </tr>
+                              ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </QueryState>
                   <p className="src">
                     The usage-limit order is shared with Chats; a worker that switches keeps its
                     ticket and run. <Link to="/settings#chats">Change it in Chats</Link>.
@@ -380,52 +395,61 @@ function ProjectWorkers({ project }: { project: Project }) {
                   </QueryState>
                 </Box>
                 <Box title="Sign-ins for other machines">
-                  {rows.length ? (
-                    <ul className="ws-signins">
-                      {rows.map((row) => (
-                        <li key={row.agent} data-sign-in={row.agent}>
-                          <strong>{row.agent}</strong>
-                          {row.preset ? (
-                            <div>
-                              <select
-                                aria-label={`${row.agent} sign-in on other machines`}
-                                value={row.method}
-                                onChange={(event) =>
-                                  update({
-                                    remote_sign_in: {
-                                      ...current.remote_sign_in,
-                                      [row.agent]: event.target.value as SignInMethod,
-                                    },
-                                  })
-                                }
-                              >
-                                <option value="copy_from_this_pc">
-                                  Copy my sign-in from this PC
-                                </option>
-                                <option value="signed_in_on_machine">
+                  <QueryState query={chats} skeleton={agentsLoading}>
+                    {() =>
+                      !runner ? (
+                        <p className="src">
+                          The sign-ins show once the runner reports its agents.{' '}
+                          <Link to={paths.settings('chats')}>How to start it</Link>
+                        </p>
+                      ) : rows.length ? (
+                        <ul className="ws-signins">
+                          {rows.map((row) => (
+                            <li key={row.agent} data-sign-in={row.agent}>
+                              <strong>{row.agent}</strong>
+                              {row.preset ? (
+                                <div>
+                                  <select
+                                    aria-label={`${row.agent} sign-in on other machines`}
+                                    value={row.method}
+                                    onChange={(event) =>
+                                      update({
+                                        remote_sign_in: {
+                                          ...current.remote_sign_in,
+                                          [row.agent]: event.target.value as SignInMethod,
+                                        },
+                                      })
+                                    }
+                                  >
+                                    <option value="copy_from_this_pc">
+                                      Copy my sign-in from this PC
+                                    </option>
+                                    <option value="signed_in_on_machine">
+                                      Signed in on that machine
+                                    </option>
+                                  </select>
+                                  <div className="src">
+                                    {row.method === 'copy_from_this_pc'
+                                      ? SIGN_OUT_WARNING
+                                      : 'The machine uses its own sign-in.'}
+                                  </div>
+                                </div>
+                              ) : (
+                                <div>
                                   Signed in on that machine
-                                </option>
-                              </select>
-                              <div className="src">
-                                {row.method === 'copy_from_this_pc'
-                                  ? SIGN_OUT_WARNING
-                                  : 'The machine uses its own sign-in.'}
-                              </div>
-                            </div>
-                          ) : (
-                            <div>
-                              Signed in on that machine
-                              <div className="src">
-                                Docket can copy only the Codex and Claude ACP sign-ins.
-                              </div>
-                            </div>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="src">Choose agents by role first.</p>
-                  )}
+                                  <div className="src">
+                                    Docket can copy only the Codex and Claude ACP sign-ins.
+                                  </div>
+                                </div>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="src">Choose agents by role first.</p>
+                      )
+                    }
+                  </QueryState>
                   <p className="src">
                     A copied sign-in is handed to the worker for its life and wiped after.
                   </p>
@@ -434,7 +458,12 @@ function ProjectWorkers({ project }: { project: Project }) {
               </div>
             </div>
             <div className="ws-save">
-              <Button variant="primary" disabled={saving || !draft} onClick={() => void save()}>
+              {/* Until the agents are read no preset is known, so Save would lose a copy. */}
+              <Button
+                variant="primary"
+                disabled={saving || !draft || !chats.data}
+                onClick={() => void save()}
+              >
                 {saving ? 'Saving…' : 'Save worker settings'}
               </Button>
               {error && (
@@ -496,6 +525,12 @@ function Machines({
 }) {
   return (
     <>
+      {data.runner.state === 'off' && (
+        <Callout tone="warn" role="status">
+          <strong>Runner not running.</strong> Workers need the Docket runner on this PC.{' '}
+          <Link to={paths.settings('chats')}>How to start it</Link>
+        </Callout>
+      )}
       <div className="tablewrap">
         <table className="ws-table">
           <thead>
@@ -637,7 +672,7 @@ function CapRow({ machine, data }: { machine: Machine; data: Workers }) {
           type="number"
           min={0}
           step="any"
-          className="ws-num"
+          className="input ws-num"
           value={value}
           onChange={(event) => setValue(event.target.value)}
         />
