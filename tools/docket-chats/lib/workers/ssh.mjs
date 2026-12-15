@@ -39,7 +39,7 @@ const stoppedError = () => Object.assign(new Error('The step was stopped'), { co
  * from the file beside it (the agent: Codex hides variables named like a token from its commands).
  * It answers the token's own host only; any other host that asks gets nothing.
  */
-const askpass = (host) => {
+export const askpass = (host) => {
   const at = /^(https?):\/\/([A-Za-z0-9.-]+(?::\d{1,5})?)$/.exec(host);
   if (!at) throw new Error('Invalid Git host for the token');
   return `#!/bin/sh

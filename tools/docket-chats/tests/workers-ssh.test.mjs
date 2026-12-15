@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { createLink, createSshAdapter } from '../lib/workers/ssh.mjs';
+import { askpass, createLink, createSshAdapter } from '../lib/workers/ssh.mjs';
 
 const require = createRequire(import.meta.url);
 const wrapperFile = resolve('tools/docket-chats/lib/workers/remote-agent.cjs');
@@ -287,4 +287,27 @@ test("DKT-451: the agent takes only its own launch's secrets, never an older lau
   await writeFile(file, JSON.stringify({ env: { GH_TOKEN: 'made-up' } }));
   assert.deepEqual(launchSecrets(file, 'ssh_new'), {});
   assert.deepEqual(launchSecrets(join(folder, 'none.json'), 'ssh_new'), {});
+});
+
+test('DKT-451: the askpass answers the whole prompts of the token host, and nothing else', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'dkt451-askpass-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(join(folder, 'askpass'), askpass('https://github.com'));
+  const env = { ...process.env, DOCKET_GIT_PASSWORD: 'made-up-token' };
+  const ask = (prompt) => {
+    const { status, stdout } = spawnSync('sh', [join(folder, 'askpass'), prompt], { env });
+    return [status, String(stdout)];
+  };
+  assert.deepEqual(ask("Username for 'https://github.com': "), [0, 'x-access-token\n']);
+  assert.deepEqual(ask("Password for 'https://x-access-token@github.com': "), [
+    0,
+    'made-up-token\n',
+  ]);
+  // A newer Git shows the user name decoded: this one copies the token host's prompt.
+  for (const prompt of [
+    "Password for 'https://x-access-token@github.com'@evil.example': ",
+    "Username for 'https://github.com.evil.example': ",
+    "Password for 'https://other@github.com': ",
+  ])
+    assert.deepEqual(ask(prompt), [1, ''], prompt);
 });
