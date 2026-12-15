@@ -26,7 +26,14 @@ const EPIC = 'RCP-1';
 const maxRetries = 2;
 const CLOCK = /\d\d:\d\d/;
 type Workers = RouteResult<'workers.list'>;
-type Json = { id: string; run_id: string; version: number; item: Json; settings: Json };
+type Json = {
+  id: string;
+  run_id: string;
+  version: number;
+  item: Json;
+  settings: Json;
+  status: string;
+};
 
 const panel = (page: Page) => page.getByRole('region', { name: 'Worker', exact: true });
 const read = async (page: Page) =>
@@ -146,6 +153,8 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
       outcome_md: `${title} works.`,
       acceptance: [`${title} is tested.`],
     });
+    // An agent's new ticket in a started epic is stored in Inbox (FR-307): the owner moves it on.
+    if (item.status === 'inbox') await ownerStatus('planning', item.id);
     await call('declare_shared_changes', { id: item.id, none: true });
     return item.id;
   };
