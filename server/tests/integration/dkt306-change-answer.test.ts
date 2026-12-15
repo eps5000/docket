@@ -10,20 +10,14 @@
  * (FR-021). Changing works with several questions off and on. All content is
  * synthetic.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { questionSetSchema, type QuestionKind, type QuestionSet } from '@docket/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { questionSetSchema, type QuestionSet } from '@docket/shared';
 import type { In, Services } from '../../src/domain/contracts.js';
 import { kindOf, type StoredQuestion } from '../../src/domain/questions/state.js';
-import type * as StateModule from '../../src/domain/questions/state.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { ORIGIN, parseSetCookies } from './harness.js';
-
-vi.mock('../../src/domain/questions/state.js', async (original) => {
-  const real = await original<typeof StateModule>();
-  return { ...real, kindOf: vi.fn(real.kindOf) };
-});
 
 const SWITCHES = [
   ['off', {}],
@@ -48,10 +42,7 @@ function start(env: Record<string, string>, coordinator = false) {
         run_id,
       );
 }
-afterEach(() => {
-  vi.mocked(kindOf).mockRestore();
-  return d.cleanup();
-});
+afterEach(() => d.cleanup());
 
 const ask = (text: string, more: Partial<In<'ask_owner'>> = {}, by = lead) =>
   (
@@ -233,7 +224,7 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
     expect(question(id).relay_id).not.toBeNull();
     expect(question(id).relay_id).not.toBe(firstRelay);
     expect(
-      d.rows("SELECT id FROM events WHERE type = 'question.relayed' AND item_id = 'RCP-17'"),
+      d.rows("SELECT seq FROM events WHERE type = 'question.relayed' AND item_id = 'RCP-17'"),
     ).toHaveLength(2);
 
     // Told once: "changed", and both answers.
@@ -388,23 +379,51 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
 describe('what keeps its own way back', () => {
   beforeEach(() => start({ DOCKET_SEVERAL_QUESTIONS: 'on' }));
 
-  const WAYS: [QuestionKind, RegExp][] = [
-    ['outcomes', /back to Planning/],
-    ['approval', /back to Planning/],
-    ['scope', /into or out of the epic/],
-    ['known_gaps', /back to Planning/],
-  ];
-  it.each(WAYS)('%s: refused, saying what to do instead, and nothing is stored', (kind, way) => {
-    const id = ask('Which amount does the card show?');
-    save(id, { option: 'Per serving' });
-    vi.mocked(kindOf).mockReturnValue(kind);
-    expect(entry(id).can.answer).toBe(false);
-    expect(entry(id).can.answer_refusal).toMatch(way);
-    const before = written();
-    const err = refused(() => save(id, { option: 'Per 100 g' }));
-    expect(err.message).toMatch(way);
-    expect(written()).toBe(before);
-  });
+  /** What makes Docket's forms what they are, put on an answered question. */
+  const FORMS = [
+    [
+      'outcomes',
+      '$.form',
+      { kind: 'confirm_outcomes', outcomes: 'A card shows one amount.' },
+      /back to Planning/,
+    ],
+    [
+      'approval',
+      '$.form',
+      {
+        kind: 'approve_planning_set',
+        documents: [
+          { name: 'spec.md', document_version_id: 'dv_01SYNTHETICSPEC' },
+          { name: 'plan.md', document_version_id: 'dv_01SYNTHETICPLAN' },
+        ],
+      },
+      /back to Planning/,
+    ],
+    [
+      'scope',
+      '$.scope_decision',
+      { ticket_id: 'RCP-17', reasons: ['letter'] },
+      /into or out of the epic/,
+    ],
+    ['known_gaps', '$.ready_with_gaps', { gaps: ['No print view yet.'] }, /back to Planning/],
+  ] as const;
+  it.each(FORMS)(
+    '%s: refused, saying what to do instead, and nothing is stored',
+    (kind, path, form, way) => {
+      const id = ask('Which amount does the card show?');
+      save(id, { option: 'Per serving' });
+      d.sql
+        .prepare('UPDATE questions SET form = json_set(form, ?, json(?)) WHERE id = ?')
+        .run(path, JSON.stringify(form), id);
+      expect(kindOf(question(id))).toBe(kind);
+      expect(entry(id).can.answer).toBe(false);
+      expect(entry(id).can.answer_refusal).toMatch(way);
+      const before = written();
+      const err = refused(() => save(id, { option: 'Per 100 g' }));
+      expect(err.message).toMatch(way);
+      expect(written()).toBe(before);
+    },
+  );
 
   it('a permission: refused, saying how to take it back, and nothing is stored', () => {
     const id = ask('May I merge it?', {

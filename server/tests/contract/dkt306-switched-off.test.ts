@@ -207,7 +207,7 @@ describe('with the switch off', () => {
       ).toBeNull();
   });
 
-  it('the new routes refuse and store nothing', async () => {
+  it('the new routes refuse and store nothing, except those that change an answer', async () => {
     const [open] = ids('SELECT id FROM questions WHERE answered_at IS NULL');
     const stored = () =>
       JSON.stringify([
@@ -215,10 +215,11 @@ describe('with the switch off', () => {
         sql().prepare('SELECT count(*) AS n FROM events').get(),
       ]);
     const before = stored();
+    // DKT-668: changing an answer works without the switch, so reading the set works too.
+    const set = await owner('GET', '/api/items/RCP-17/questions');
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+    expect((set.body.set as Json).can).toMatchObject({ several: false });
     const calls: [string, string, Json?][] = [
-      ['GET', '/api/items/RCP-17/questions'],
-      ['POST', `/api/questions/${open}/answer`, { text: 'Yes.', expected_version: 1 }],
-      ['POST', `/api/questions/${open}/undo`, { expected_version: 1 }],
       ['POST', '/api/items/RCP-17/questions/send', {}],
       ['POST', `/api/questions/${open}/later`, { ticket_id: 'RCP-12', expected_version: 1 }],
       [

@@ -35,11 +35,11 @@ import {
   type TestServer,
 } from './harness.js';
 
-/** DKT-306: answer "not available" while several questions are switched off. */
+/**
+ * DKT-306: answer "not available" while several questions are switched off.
+ * Reading the set, answering and taking an answer back work without it (DKT-668).
+ */
 const SWITCHED_OFF: readonly RouteId[] = [
-  'questions.set',
-  'questions.answer',
-  'questions.undo',
   'questions.sendNow',
   'questions.later',
   'questions.discuss',
@@ -163,6 +163,10 @@ const B2_ROUTES: readonly RouteId[] = [
   // US6 (B13, T120): steering a ticket (content in the US6 tests).
   'items.answer',
   'questions.dismiss',
+  // DKT-668: the question set, answering and taking an answer back work without the switch.
+  'questions.set',
+  'questions.answer',
+  'questions.undo',
   'items.split',
   'items.addNote',
   'items.release',

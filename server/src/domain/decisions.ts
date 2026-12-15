@@ -33,6 +33,8 @@ import type { Db } from '../db/client.js';
 import { type DecisionsService, type ReadContext, type ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { callerName } from './model.js';
+import { changeRefusal } from './questions/records.js';
+import type { StoredQuestion } from './questions/state.js';
 import { decisionBuildState, type BuildKind } from './decision-retirement.js';
 import { buildLinkVersionBumps } from './decision-provenance.js';
 import { ownerDecisionProvenance } from './decision-source-index.js';
@@ -97,15 +99,23 @@ const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.superse
  * (DKT-649), and the owner can still undo it. Once given, it is an ordinary owner
  * decision for every agent in its scope. A moot or withdrawn answer is never given,
  * so its decision never shows.
+ *
+ * DKT-668: an answer can be changed, so a question can have several decisions.
+ * The one it names (`questions.decision_id`) is seen once the answer as it is now
+ * was given. An earlier one was seen when a later decision of the same question
+ * replaced it (`supersedes_id`): that happens only to an answer an agent had. One
+ * that was changed before any agent had it is withdrawn instead and never shows.
  */
-const GIVEN_ANSWER = `g.read_by_agent_at IS NOT NULL AND g.withdrawn_at IS NULL`;
 /**
  * The same rule as SQL, for any query an agent's input reaches: `alias` names
  * `decision_records`. Other places that take a decision ID from an agent use it.
  */
 export const seenByAgents = (alias: string) =>
-  `(${alias}.question_id IS NULL OR EXISTS (SELECT 1 FROM questions g
-  WHERE g.id = ${alias}.question_id AND ${GIVEN_ANSWER}))`;
+  `(${alias}.question_id IS NULL OR EXISTS (SELECT 1 FROM questions ga
+  WHERE ga.id = ${alias}.question_id AND ga.withdrawn_at IS NULL
+  AND ((ga.read_by_agent_at IS NOT NULL AND ga.decision_id = ${alias}.id)
+    OR EXISTS (SELECT 1 FROM decision_records gs
+      WHERE gs.supersedes_id = ${alias}.id AND gs.question_id = ga.id))))`;
 const GIVEN = `AND ${seenByAgents('d')}`;
 
 /**
@@ -132,11 +142,11 @@ const missing = (id: string) =>
   new ToolError('not_found', `No decision ${id}. Check it with list_decisions include_inactive.`);
 
 /** DKT-570: an answer's decision that this caller may not see yet, so it reads as missing. */
-function unseen(db: Db, actor: Actor, row: { question_id: string | null }): boolean {
+function unseen(db: Db, actor: Actor, row: { id: string; question_id: string | null }): boolean {
   if (actor.kind !== 'agent' || !row.question_id) return false;
   return !db.sqlite
-    .prepare(`SELECT 1 FROM questions g WHERE g.id = ? AND ${GIVEN_ANSWER}`)
-    .get(row.question_id);
+    .prepare(`SELECT 1 FROM decision_records d WHERE d.id = ? AND ${seenByAgents('d')}`)
+    .get(row.id);
 }
 
 /** Owner records first, then newest. */
@@ -266,24 +276,30 @@ export function decisionChatSources(db: Db, records: DecisionRecord[]) {
 
 /**
  * DKT-570, for the owner's pages: the question each record's answer came from.
- * An answer can't be changed yet (DKT-668), so `can_change` is false.
+ * *Change* (DKT-668) is on the decision the answer names now, while it can be
+ * changed; never on one a change replaced.
  */
 function answerSources(db: Db, records: DecisionRecord[]) {
   const rows = records.length
     ? (db.sqlite
         .prepare(
-          `SELECT d.id, q.id AS question_id, q.item_id FROM decision_records d
+          `SELECT q.*, d.id AS record_id FROM decision_records d
            JOIN questions q ON q.id = d.question_id
            WHERE d.id IN (SELECT value FROM json_each(?))`,
         )
-        .all(JSON.stringify(records.map((d) => d.id))) as {
-        id: string;
-        question_id: string;
-        item_id: string;
-      }[])
+        .all(JSON.stringify(records.map((d) => d.id))) as (StoredQuestion & {
+        record_id: string;
+      })[])
     : [];
   return new Map(
-    rows.map((row) => [row.id, { id: row.question_id, item_id: row.item_id, can_change: false }]),
+    rows.map((row) => [
+      row.record_id,
+      {
+        id: row.id,
+        item_id: row.item_id,
+        can_change: row.decision_id === row.record_id && changeRefusal(db, row) === null,
+      },
+    ]),
   );
 }
 

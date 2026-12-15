@@ -2,8 +2,8 @@
  * What one answer window shows (DKT-306): the open questions of an epic and
  * its tickets, needed now first, then those that can wait, each group in the
  * order asked. DKT-651 reads it; DKT-653 adds what a rule affects and replaces,
- * and when *Only this epic* is offered; DKT-656 what changed while the owner was
- * reading.
+ * and when *Only this epic* is offered; DKT-668 that a saved answer can be
+ * changed; DKT-656 what changed while the owner was reading.
  */
 import {
   WAITS_FOR_LATER,
@@ -15,7 +15,12 @@ import {
 import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { requireItem } from '../model.js';
 import { planningDocumentLinks } from '../planning-document-links.js';
-import { isNoneAnswer, parseQuestionChoice, parseQuestionForm } from '../question-form.js';
+import {
+  formatNone,
+  isNoneAnswer,
+  parseQuestionChoice,
+  parseQuestionForm,
+} from '../question-form.js';
 import { affectedEpics, replacedBy } from './affected.js';
 import { answerRefusal } from './answers.js';
 import { several } from './rules.js';
@@ -24,13 +29,25 @@ import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
 /** A run in one of these states can still get its answer itself. */
 const WORKING_RUNS: readonly string[] = ['open', 'needs_input', 'parked'];
 
+/** How a saved "None of these" starts; what follows is the owner's own text. */
+const NONE_NOTE = `${formatNone(undefined)} Note: `;
+
 /** The owner's saved answer, or null. */
 function savedAnswer(q: StoredQuestion): SavedAnswer | null {
   if (q.answered_at === null) return null;
+  const none = isNoneAnswer(q.answer_choice);
+  const text = q.answer ?? '';
+  const choice = parseQuestionChoice(q.answer_choice);
   return {
-    text: q.answer ?? '',
-    choice: parseQuestionChoice(q.answer_choice),
-    none: isNoneAnswer(q.answer_choice),
+    text,
+    choice,
+    none,
+    // DKT-668: what the owner wrote, so a change starts from it.
+    note: none
+      ? text.startsWith(NONE_NOTE)
+        ? text.slice(NONE_NOTE.length)
+        : null
+      : (choice?.note ?? null),
     reach: q.answer_reach ?? q.reach,
     answered_at: q.answered_at,
     given: q.read_by_agent_at !== null,
@@ -56,7 +73,7 @@ function entry(
     ? (sql.prepare('SELECT state FROM runs WHERE id = ?').get(q.run_id) as
         { state: string } | undefined)
     : undefined;
-  const refusal = answerRefusal(q);
+  const refusal = answerRefusal(r, q);
   return {
     id: q.id,
     version: q.revision,
@@ -109,7 +126,10 @@ function entry(
       // A rule can be limited to its epic; a permission never sets a rule (DKT-647).
       only_epic: refusal === null && kind === 'rule' && inEpic,
       recommendation:
-        refusal === null && kind === 'plain' && !!form?.options.some((o) => o.recommended),
+        refusal === null &&
+        q.answered_at === null &&
+        kind === 'plain' &&
+        !!form?.options.some((o) => o.recommended),
       later: false, // DKT-655
       discuss: false, // DKT-608
     },

@@ -552,6 +552,51 @@ describe('opening', () => {
     expect(screen.queryAllByRole('radio')).toEqual([]);
   });
 
+  it('on a saved "None of these" to change it: its text is there, and the change names the version read (DKT-668)', async () => {
+    const none: QuestionEntryItem = {
+      ...answered(A),
+      answer: {
+        text: 'None of the offered options was chosen. Note: Let me choose in settings.',
+        choice: null,
+        none: true,
+        note: 'Let me choose in settings.',
+        reach: 'epic',
+        answered_at: '2026-12-14T10:05:00.000Z',
+        given: true,
+      },
+      can: { ...A.can, answer: true, answer_refusal: null },
+    };
+    stored = [none, B];
+    page();
+    act(() => openQuestionWindow(setOf(none, B), A.id));
+    await heading(A.text);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain('The agent already has this answer');
+    expect(dialog.textContent).toContain(
+      'If you change it, the agent is told and the earlier decision is marked as replaced.',
+    );
+    expect((screen.getByRole('radio', { name: /None of these/ }) as HTMLInputElement).checked).toBe(
+      true,
+    );
+    expect(
+      (
+        screen.getByRole('textbox', {
+          name: 'What do you want instead? (optional)',
+        }) as HTMLTextAreaElement
+      ).value,
+    ).toBe('Let me choose in settings.');
+    fireEvent.click(screen.getByRole('radio', { name: /Only the maker/ }));
+    press('Change my answer');
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0]).toMatchObject({
+      id: A.id,
+      body: { expected_version: none.version, option: 'Only the maker' },
+    });
+    await waitFor(() =>
+      expect(toasts.snapshot()[0]).toMatchObject({ message: 'Changed. The agent is told.' }),
+    );
+  });
+
   it('shows that it works while it reads, and a second press does nothing', async () => {
     let answer = (_: Response) => {};
     const sets: string[] = [];
