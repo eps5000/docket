@@ -1,17 +1,27 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EpicHeadline, ItemDetailResponse } from '@docket/shared';
 import { EPIC_HEADLINE_WORDS } from '../../../../server/src/domain/headline-words';
+import { queryKeys } from '../../lib/api';
 import type * as openQuestions from '../questions/openQuestions';
 import { EpicHeader } from './EpicHeader';
 
-const mocks = vi.hoisted(() => ({ successors: vi.fn(), set: vi.fn(), open: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  successors: vi.fn(),
+  set: vi.fn(),
+  answer: vi.fn(),
+  open: vi.fn(),
+}));
 vi.mock('../../app/queryClient', () => ({
-  apiClient: { 'questionSuccessors.list': mocks.successors, 'questions.set': mocks.set },
+  apiClient: {
+    'questionSuccessors.list': mocks.successors,
+    'questions.set': mocks.set,
+    'items.answer': mocks.answer,
+  },
 }));
 vi.mock('../questions/openQuestions', async (original) => ({
   ...(await original<typeof openQuestions>()),
@@ -20,7 +30,8 @@ vi.mock('../questions/openQuestions', async (original) => ({
 
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
+  sessionStorage.clear();
+  vi.resetAllMocks();
 });
 
 const records = [
@@ -470,4 +481,199 @@ it('the answer button shows that the questions are read, and hands over to the q
   mocks.set.mockResolvedValue({ set });
   await userEvent.click(action);
   await waitFor(() => expect(mocks.open).toHaveBeenCalledTimes(2));
+});
+
+/** DKT-667: the header shows the epic's next question in the same dialog, and gives it no key. */
+describe('the question changes while its dialog is open', () => {
+  const record = records[0];
+  const asking = (id: string, text: string) => {
+    const data = detail(record, {
+      state: 'tq',
+      verdict: 'needs_you',
+      verdict_word: 'Needs you',
+      text: 'The harbor needs an answer.',
+      detail: '',
+      action: undefined,
+      owner_rows: [
+        {
+          target: record.id,
+          text: 'Choose the loading window.',
+          action: { label: 'Answer', href: `/items/${record.id}` },
+          tickets: 1,
+        },
+      ],
+      counts: { later: 0, problems: 0, waiting_epics: 0 },
+    } as EpicHeadline);
+    data.item.open_question = {
+      id,
+      text,
+      asked_at: '2026-01-19T12:00:00.000Z',
+      answer: null,
+    } as ItemDetailResponse['item']['open_question'];
+    data.question_form = {
+      context: 'Synthetic harbor context.',
+      why_it_matters: 'It decides the loading plan.',
+      options: [
+        { label: `Yes to ${id}`, description: 'Do it.', consequences: 'Done.', recommended: true },
+        { label: `No to ${id}`, description: 'Leave it.', consequences: 'Nothing changes.' },
+      ],
+      recommendation_reason: 'It is ready.',
+      details: null,
+    };
+    return data;
+  };
+  const FIRST = asking('q-61', 'Which loading window?');
+  const SECOND = asking('q-62', 'May the harbor close early?');
+  /** What Docket answers for the epic; the page reads it again after an answer. */
+  let now: ItemDetailResponse;
+  function Page() {
+    const { data } = useQuery({ queryKey: queryKeys.item(record.id), queryFn: () => now });
+    // Another part of the page, which takes longer to read again.
+    useQuery({
+      queryKey: queryKeys.bootstrap(),
+      queryFn: () => new Promise((resolve) => setTimeout(() => resolve(1), 60)),
+    });
+    return data ? (
+      <>
+        <output>{data.item.open_question?.id}</output>
+        <EpicHeader id={record.id} data={data} />
+      </>
+    ) : null;
+  }
+  let client: QueryClient;
+  const start = async () => {
+    now = FIRST;
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <Page />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Answer' }));
+    await screen.findByRole('dialog', { name: 'Which loading window?' });
+  };
+  const ask = async (next: ItemDetailResponse) => {
+    now = next;
+    void client.invalidateQueries({ queryKey: queryKeys.item(record.id) });
+    await screen.findByText(next.item.open_question!.id);
+  };
+  const note = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: /Add a note/ });
+
+  it('shows nothing until the new one is read, then starts it with its own text', async () => {
+    mocks.set.mockRejectedValue(new Error('switched off'));
+    mocks.answer.mockResolvedValue({ mutation_id: 'mut_2' });
+    await start();
+    await userEvent.click(screen.getByRole('radio', { name: /^No to q-61/ }));
+    await userEvent.type(note(), 'Only on Mondays.');
+
+    let read = () => {};
+    mocks.set.mockReturnValue(
+      new Promise((_, reject) => {
+        read = () => reject(new Error('switched off'));
+      }),
+    );
+    await ask(SECOND);
+    // Between the two there is nothing to send, also with the keyboard.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send answer' })).toBeNull();
+    await userEvent.keyboard('{Control>}{Enter}{/Control}');
+    expect(mocks.answer).not.toHaveBeenCalled();
+
+    await act(async () => read());
+    const dialog = await screen.findByRole('dialog', { name: 'May the harbor close early?' });
+    expect(note().value).toBe('');
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /^Yes to q-62/ }).checked).toBe(
+      true,
+    );
+    expect(screen.queryByRole('radio', { name: /q-61/ })).toBeNull();
+    // The focus is in the dialog, and a key meant for the old question sends nothing.
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard('{Enter} {Control>}{Enter}{/Control}');
+    expect(mocks.answer).not.toHaveBeenCalled();
+
+    await userEvent.type(note(), 'Not in June.');
+    await userEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mocks.answer.mock.calls.map(([call]) => call.body)).toEqual([
+      { question_id: 'q-62', option: 'Yes to q-62', note: 'Not in June.' },
+    ]);
+
+    // The old text is still with its own question.
+    await ask(FIRST);
+    mocks.set.mockRejectedValue(new Error('switched off'));
+    await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
+    await screen.findByRole('dialog', { name: 'Which loading window?' });
+    expect(note().value).toBe('Only on Mondays.');
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /^No to q-61/ }).checked).toBe(true);
+  });
+
+  it('an answer that fails after the change stays with its question', async () => {
+    mocks.set.mockRejectedValue(new Error('switched off'));
+    let fail = () => {};
+    mocks.answer.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = () => reject(new Error('No connection.'));
+      }),
+    );
+    await start();
+    await userEvent.type(note(), 'Only on Mondays.');
+    await userEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+    await ask(SECOND);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await act(async () => fail());
+    await screen.findByRole('dialog', { name: 'May the harbor close early?' });
+    expect(note().value).toBe('');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await ask(FIRST);
+    await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
+    await screen.findByRole('dialog', { name: 'Which loading window?' });
+    expect(note().value).toBe('Only on Mondays.');
+    expect(mocks.answer).toHaveBeenCalledTimes(1);
+  });
+
+  it('an answer saved after closing leaves the next question open', async () => {
+    mocks.set.mockRejectedValue(new Error('switched off'));
+    let save = () => {};
+    mocks.answer.mockReturnValueOnce(
+      new Promise((resolve) => {
+        save = () => resolve({ mutation_id: 'mut_3' });
+      }),
+    );
+    await start();
+    await userEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await ask(SECOND);
+    await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
+    await screen.findByRole('dialog', { name: 'May the harbor close early?' });
+    await userEvent.type(note(), 'Not in June.');
+    save();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    expect(screen.getByRole('dialog', { name: 'May the harbor close early?' })).toBeTruthy();
+    expect(note().value).toBe('Not in June.');
+  });
+
+  it('an answer closes the dialog before the next question is there, and opens nothing', async () => {
+    mocks.set.mockRejectedValueOnce(new Error('switched off'));
+    mocks.answer.mockImplementation(async () => {
+      now = SECOND;
+      return { mutation_id: 'mut_1' };
+    });
+    await start();
+    mocks.set.mockResolvedValue({
+      set: {
+        item_id: record.id,
+        can: { several: true },
+        questions: [{ id: 'q-62' }, { id: 'q-63' }],
+      },
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    expect(mocks.answer).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(mocks.open).not.toHaveBeenCalled();
+    expect(document.activeElement).not.toBe(document.body);
+  });
 });

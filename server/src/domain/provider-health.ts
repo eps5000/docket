@@ -3,6 +3,7 @@
  * across its machines; a runner heartbeat never writes this fact.
  */
 import type { Db } from '../db/client.js';
+import { providerName } from './worker-cost.js';
 import type { Row, WriteContext } from './write.js';
 
 const MINUTE = 60_000;
@@ -125,8 +126,8 @@ export const providerFull = (fact: BoxProvider) => !fact.slots || fact.used >= f
 export function providerWait(fact: BoxProvider): string | null {
   if (fact.state === 'working') return null;
   return fact.state === 'paused'
-    ? `Waits for ${fact.provider}: ${fact.message}`
-    : `${fact.provider} is not working: ${fact.message}`;
+    ? `Waits for ${providerName(fact)}: ${fact.message}`
+    : `${providerName(fact)} is not working: ${fact.message}`;
 }
 
 type BoxStart = { id: string; machine_id: string | null; start_open: number; box_failures: number };
