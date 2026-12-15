@@ -109,6 +109,31 @@ const agentDecisions = (reader: Actor, include_inactive = false) =>
     } as Parameters<Services['decisions']['list']>[1]) as unknown as { items: Listed[] }
   ).items;
 
+const statusOf = (id: string) =>
+  d.row<{ status: string }>('SELECT status FROM decision_records WHERE id = ?', id).status;
+/** How the owner reads a decision (the Decisions page). */
+const ownerDecision = (id: string) => {
+  const r = d.read(OWNER_ACTOR);
+  const { items } = d.services.decisions.list(r, {
+    project: 'RCP',
+    include_inactive: true,
+    limit: 100,
+  } as Parameters<Services['decisions']['list']>[1]);
+  return d.services.decisions.ownerRead(r, items).find((x) => x.id === id)!;
+};
+/** A project decision a rule can name. */
+const publishOld = () =>
+  (
+    owner((w, s) =>
+      s.decisions.publish(w, {
+        project: 'RCP',
+        scope: { kind: 'project' },
+        title: 'Amounts are shown per 100 g',
+        decision: 'Recipes show amounts per 100 g.',
+      }),
+    ).result as { id: string }
+  ).id;
+
 /** Everything a save could write. */
 const written = () =>
   JSON.stringify([
@@ -188,11 +213,18 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
     expect(question(id).decision_id).toBe(now.find((x) => x.status === 'active')!.id);
     for (const reader of [lead, d.agent('codex')])
       expect(JSON.stringify(agentDecisions(reader, true))).not.toContain(first.id);
-    // The owner still reads it.
-    expect(
-      d.row<{ status: string }>('SELECT status FROM decision_records WHERE id = ?', first.id)
-        .status,
-    ).toBe('withdrawn');
+    // The owner reads it as replaced by the new answer's decision, in the Decisions and the history.
+    const current = question(id).decision_id!;
+    expect(statusOf(first.id)).toBe('superseded');
+    expect(ownerDecision(first.id).superseded_by_id).toBe(current);
+    const history = d.row<{ type: string; summary: string; data: string }>(
+      `SELECT type, summary, data FROM events WHERE json_extract(data, '$.decision_id') = ?
+        ORDER BY seq DESC LIMIT 1`,
+      first.id,
+    );
+    expect(history.type).toBe('decision.superseded');
+    expect(history.summary).toMatch(/replaced by your new answer/);
+    expect(JSON.parse(history.data)).toMatchObject({ superseded_by: current });
   });
 
   it('after an agent has it, the agent is told once with both answers and the old decision is replaced', () => {
@@ -389,6 +421,67 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
   });
 });
 
+describe('a rule changed between Only this epic and the rule', () => {
+  beforeEach(() => start({ DOCKET_SEVERAL_QUESTIONS: 'on' }, true));
+
+  const RULE = 'Recipes show amounts per serving.';
+  const askRule = (old: string) =>
+    ask('Which amount do recipes show?', { reach: 'project', rule: { text: RULE, replaces: old } });
+  /** In force for this agent: in its list of active decisions. */
+  const inForceFor = (reader: Actor, id: string) => agentDecisions(reader).some((x) => x.id === id);
+
+  for (const given of [false, true]) {
+    const when = given ? 'after the agent had it' : 'before the agent had it';
+
+    it(`widening to the rule, ${when}: the named decision is replaced, as a first answer would`, () => {
+      const old = publishOld();
+      const id = askRule(old);
+      save(id, { option: 'Per serving', reach: 'epic' });
+      expect(statusOf(old)).toBe('active');
+      if (given) expect(answerOf(id)).toBeDefined();
+      const widen = () => save(id, { option: 'Per serving' });
+
+      // Undo of the change puts the named decision back in force.
+      const { mutation_id } = widen();
+      expect(statusOf(old)).toBe('superseded');
+      owner((w, s) => s.undo.undo(w, { mutation_id }));
+      expect(statusOf(old)).toBe('active');
+
+      widen();
+      const now = question(id).decision_id!;
+      expect(statusOf(old)).toBe('superseded');
+      expect(ownerDecision(old).superseded_by_id).toBe(now);
+      // Agents keep the earlier view until the new answer is given.
+      for (const reader of [lead, d.agent('codex')]) expect(inForceFor(reader, old)).toBe(true);
+      expect(answerOf(id)).toBeDefined();
+      expect(inForceFor(d.agent('codex'), old)).toBe(false);
+      expect(
+        agentDecisions(d.agent('codex'), true).find((x) => x.id === old)?.superseded_by_id,
+      ).toBe(now);
+    });
+
+    it(`narrowing to Only this epic, ${when}: the named decision is in force again`, () => {
+      const old = publishOld();
+      const id = askRule(old);
+      save(id, { option: 'Per serving' });
+      expect(statusOf(old)).toBe('superseded');
+      if (given) expect(answerOf(id)).toBeDefined();
+      const narrow = () => save(id, { option: 'Per serving', reach: 'epic' });
+
+      const { mutation_id } = narrow();
+      expect(statusOf(old)).toBe('active');
+      owner((w, s) => s.undo.undo(w, { mutation_id }));
+      expect(statusOf(old)).toBe('superseded');
+
+      narrow();
+      expect(statusOf(old)).toBe('active');
+      expect(decisionsOf(id).filter((x) => x.status === 'active')).toHaveLength(1);
+      expect(answerOf(id)).toBeDefined();
+      expect(inForceFor(d.agent('codex'), old)).toBe(true);
+    });
+  }
+});
+
 describe('what keeps its own way back', () => {
   beforeEach(() => start({ DOCKET_SEVERAL_QUESTIONS: 'on' }));
 
@@ -474,11 +567,17 @@ describe('the owner routes work with several questions off', () => {
     });
     expect(changed.status, JSON.stringify(changed.body)).toBe(200);
     expect(question(id).answer).toBe('Chose: Per 100 g');
+    const before = written();
     const stale = await api.post(`/api/questions/${id}/answer`, {
       expected_version: version,
       option: 'Per serving',
     });
     expect(stale.status).toBe(409);
+    expect(stale.body.error).toMatchObject({
+      code: 'conflict',
+      current: { id, version: question(id).revision, answer: 'Chose: Per 100 g' },
+    });
+    expect(written()).toBe(before);
 
     // Undo takes the change back while that is possible, with the version read.
     const now = changed.body.set!.questions.find((q) => q.id === id)!.version;
