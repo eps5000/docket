@@ -721,3 +721,68 @@ describe('a rule for every project never replaces a project pause', () => {
     expect(decision(paused).status).toBe('active');
   });
 });
+
+describe('an agent recording an answer again while its replacement is held (DKT-570 dedupe)', () => {
+  beforeEach(() => start());
+
+  it('gets the answer’s decision back, before and after the replacement is given, and nothing is written', () => {
+    // A first rule, answered and given to its agent.
+    const first = askRule('project');
+    save(first, { option: 'Per serving' });
+    d.services.context.getContext(d.read(lead), { id: 'RCP-17', budget: 'large' });
+    const kept = row(first).decision_id!;
+    const text = decision(kept).decision_md;
+    // Its replacement, held back by a second open question.
+    const next = ask('Which amount do recipes show now?', {
+      reach: 'project',
+      rule: { text: 'Amounts are shown per portion everywhere.', replaces: kept },
+    });
+    ask('Which unit for drinks?', { reach: 'epic' });
+    save(next, { option: 'Per serving' });
+    const made = row(next).decision_id!;
+    expect(decision(kept).status).toBe('superseded');
+
+    const relay = (by: Actor, question: string) =>
+      d.write(by, (w, s) =>
+        s.decisions.publish(w, {
+          project: 'RCP',
+          scope: { kind: 'project' },
+          title: 'Amounts per serving',
+          decision: 'The owner chose per serving.',
+          provenance: 'relayed',
+          relayed_from: `owner's answer to ${question}`,
+        }),
+      ) as { id: string; status: string; superseded_by_id: string | null };
+    const copy = (by: Actor, md: string) =>
+      d.write(by, (w, s) =>
+        s.decisions.publish(w, {
+          project: 'RCP',
+          scope: { kind: 'project' },
+          title: 'Copied answer',
+          decision: md,
+        }),
+      ) as { id: string; status: string; superseded_by_id: string | null };
+    const before = d.rows('SELECT id, status FROM decision_records ORDER BY id');
+
+    // Held: the first answer's decision is still in force for agents.
+    for (const by of [lead, d.agent('codex')]) {
+      for (const got of [relay(by, first), copy(by, text)]) {
+        expect(got).toMatchObject({ id: kept, status: 'active', superseded_by_id: null });
+        expect(JSON.stringify(got)).not.toContain(made);
+      }
+    }
+    expect(d.rows('SELECT id, status FROM decision_records ORDER BY id')).toEqual(before);
+
+    // Given: the first is superseded by the second, and both come back as they are.
+    owner((w, s) => s.questions.sendNow(w, { item_id: 'RCP-17' }));
+    d.services.context.getContext(d.read(lead), { id: 'RCP-17', budget: 'large' });
+    const madeText = decision(made).decision_md;
+    for (const by of [lead, d.agent('codex')]) {
+      for (const got of [relay(by, first), copy(by, text)])
+        expect(got).toMatchObject({ id: kept, status: 'superseded', superseded_by_id: made });
+      for (const got of [relay(by, next), copy(by, madeText)])
+        expect(got).toMatchObject({ id: made, status: 'active' });
+    }
+    expect(d.rows('SELECT id, status FROM decision_records ORDER BY id')).toEqual(before);
+  });
+});
