@@ -1401,6 +1401,18 @@ export const dispatchesService = {
       if (!saved.open) clearFinding(w, before);
       return answer;
     }
+    // A pre-table dispatch gets its row first, as the leased report does, so that its hours count.
+    if (!saved.latest) {
+      const selected = machine(read(w), before.machine_id)!;
+      reserveBox(
+        w.db,
+        before.box_observed_at ?? before.created_at,
+        id,
+        selected.id,
+        input.provider,
+        selected.hourly_price_usd,
+      );
+    }
     closeBox(w, before, observedAt);
     changed(w, before, dispatch(read(w), id), 'Runner found the box gone');
     return answer;

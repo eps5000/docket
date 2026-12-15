@@ -1923,6 +1923,32 @@ describe('the sweep (DKT-527)', () => {
     expect(asked).not.toContain('somebody-else');
   });
 
+  it.each([
+    ['has not ended', "UPDATE dispatches SET state='queued', ended_at=NULL WHERE id=?"],
+    ['another runner claimed', "UPDATE dispatches SET runner_id='rnr_other' WHERE id=?"],
+  ])('never touches a box of a dispatch that %s, its record gone', async (_, change) => {
+    const w = await begun(swept);
+    await over(w);
+    w.run(change, w.dispatch);
+    w.addBox();
+    await w.restart(() => rmSync(w.recordFile));
+    await w.pass(25);
+    expect([w.boxes(), checks(w), w.of('deleted'), w.of('findings')]).toEqual([[w.box], 0, [], []]);
+  });
+
+  it('sends "deleted" again after an unclear answer, and forgets the box only once Docket took it', async () => {
+    const w = await begun(swept);
+    await over(w);
+    w.addBox();
+    w.fault('deleted', 500);
+    await w.pass(10);
+    expect([w.boxes(), w.of('deleted').length]).toEqual([[], 1]);
+    await w.pass(10);
+    expect(w.of('deleted')).toHaveLength(2);
+    await w.pass(20);
+    expect(w.of('deleted')).toHaveLength(2);
+  });
+
   it('never touches a box whose record is open, also after its dispatch ended', async () => {
     const w = await begun(swept);
     w.plan.finish = dirty(w);
@@ -1976,15 +2002,21 @@ describe('the sweep (DKT-527)', () => {
     const w = await begun(swept);
     await over(w);
     w.addBox();
+    // Its delete failed once: the box waits for a listing that lacks it.
+    w.setCloud({ delete: { exit: 1, err: 'boom' } });
+    await w.pass(10);
+    expect([w.boxes(), checks(w)]).toEqual([[w.box], 1]);
+    const lookups = () => w.sent.filter((one) => one.name === 'lookup').length;
+    const asked = lookups();
     w.setCloud({ list: { exit: 1 } });
     await w.pass(20);
     w.setCloud({ list: { err: 'partial result, rate limit' } });
     await w.pass(10);
-    expect([w.boxes(), checks(w)]).toEqual([[w.box], 0]);
-    expect(w.sent.filter((one) => one.name === 'lookup')).toEqual([]);
+    expect([w.boxes(), checks(w), lookups() - asked, w.of('deleted')]).toEqual([[w.box], 1, 0, []]);
     w.setCloud({});
     await w.pass(10);
     expect(w.boxes()).toEqual([]);
+    expect(w.of('deleted')).toHaveLength(1);
   });
 
   it('runs every 10 minutes', async () => {
@@ -2007,6 +2039,8 @@ describe('the sweep (DKT-527)', () => {
     await w.pass(20);
     expect(w.of('findings').map((one) => one.body.finding)).toEqual(['delete_failed']);
     expect(w.boxes()).toEqual([w.box]);
+    await w.pass(60);
+    expect(w.of('findings')).toHaveLength(1);
     w.setCloud({});
     await w.pass(60);
     expect(w.boxes()).toEqual([]);
@@ -2059,6 +2093,34 @@ describe('the push turn (DKT-527)', () => {
     expect(w.cancels).toHaveLength(1);
     await w.pass(8);
     expect(w.row()).toMatchObject({ state: 'parked', box_state: 'deleted' });
+    expect(w.record()).toMatchObject({ want: 'park', by: 'owner' });
+  });
+
+  it('is not given when the owner stops the worker while its work is checked', async () => {
+    const w = await begun();
+    let answer: (value: object) => void = () => {};
+    w.plan.checkWork = [() => new Promise((done) => (answer = done))];
+    await w.parkRun();
+    await w.pass(2);
+    expect(checks(w)).toBe(1);
+    w.ownerStops();
+    await w.heartbeat();
+    // The park is recorded; the answer comes before anything else can end the agent.
+    expect(w.record()).toMatchObject({ want: 'park', by: 'owner' });
+    answer({ clean: false, reason: 'uncommitted' });
+    await w.pass(8);
+    expect(w.prompts.filter((one) => PUSH.test(one))).toEqual([]);
+    expect(w.record()).toMatchObject({ want: 'park', by: 'owner' });
+  });
+
+  it('is not given, and the work not checked, when the agent ended during the parking step', async () => {
+    let w!: World;
+    const parking = () => w.agents.at(-1)!.close();
+    w = await begun({ loop: { boxHooks: { parking } } });
+    w.plan.checkWork = [{ clean: false, reason: 'uncommitted' }];
+    await w.parkRun();
+    await w.pass(8);
+    expect([checks(w), w.prompts.filter((one) => PUSH.test(one))]).toEqual([0, []]);
   });
 
   it('ends at once when the ticket is canceled during it', async () => {

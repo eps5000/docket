@@ -648,6 +648,8 @@ describe('DKT-527 the sweep host routes', () => {
     expect(row()).toMatchObject({ box_state: 'created' });
     sql().prepare("UPDATE dispatches SET state='ended' WHERE id='dp_box'").run();
     later(30);
+    expect((await deleted({ box_name: 'docket-dp--other' })).status).toBe(403);
+    expect(row()).toMatchObject({ box_state: 'created' });
     const done = await deleted();
     expect(done.status).toBe(200);
     expect(row()).toMatchObject({ box_state: 'deleted', box_hours: 0.5 });
@@ -686,6 +688,65 @@ describe('DKT-527 the sweep host routes', () => {
     expect(row()).toMatchObject({ box_state: 'deleted' });
   });
 
+  it('takes the runner\'s leased "deleted" by the provider saved for the box too', async () => {
+    const lease = await created({ ends: null });
+    const at = server.clock.now().toISOString();
+    sql().prepare("UPDATE worker_boxes SET generation=2 WHERE dispatch_id='dp_box'").run();
+    sql()
+      .prepare(
+        "INSERT INTO worker_boxes (id,dispatch_id,generation,provider,machine_id,reserved_at,ended_at,hours,created_at,updated_at) VALUES ('wb_old','dp_box',1,'old','wm_box',?,?,0,?,?)",
+      )
+      .run(at, at, at, at);
+    const event = (provider: string) =>
+      post('/agent/boxes/events', {
+        dispatch_id: 'dp_box',
+        lease_token: lease,
+        box_name: 'docket-dp--box',
+        provider,
+        event: 'deleted',
+      });
+    expect((await event('old')).status).toBe(200);
+    expect([row().box_state, openBoxes()]).toEqual(['created', [{ provider: 'fake' }]]);
+    sql()
+      .prepare("UPDATE worker_machines SET config_json=? WHERE id='wm_box'")
+      .run(JSON.stringify({ provider: 'other', list: ['x'], create: ['x'], delete: ['x'] }));
+    expect((await event('fake')).status).toBe(200);
+    expect([row().box_state, openBoxes()]).toEqual(['deleted', []]);
+  });
+
+  it('counts a box without any box row once, by its machine, as before DKT-527', async () => {
+    await created({ ends: 'ended' });
+    sql().prepare("DELETE FROM worker_boxes WHERE dispatch_id='dp_box'").run();
+    later(30);
+    expect((await deleted()).status).toBe(200);
+    expect(row()).toMatchObject({ box_state: 'deleted', box_hours: 0.5 });
+    const before = row().version;
+    later(30);
+    expect((await deleted({ observed_at: server.clock.now().toISOString() })).status).toBe(200);
+    expect(row()).toMatchObject({ box_hours: 0.5, version: before });
+    // Deleted before the box table: no row at all, and a repeat still changes nothing.
+    sql().prepare("DELETE FROM worker_boxes WHERE dispatch_id='dp_box'").run();
+    later(30);
+    expect((await deleted({ observed_at: server.clock.now().toISOString() })).status).toBe(200);
+    expect(row()).toMatchObject({ box_hours: 0.5, version: before });
+  });
+
+  it('clears a finding about a box that is still there once it is reported deleted', async () => {
+    await created();
+    const found = await post('/agent/boxes/findings', {
+      dispatch_id: 'dp_box',
+      box_name: 'docket-dp--box',
+      provider: 'fake',
+      finding: 'delete_failed',
+    });
+    expect(found.status).toBe(200);
+    expect(row()).toMatchObject({ box_state: 'created', box_finding: 'delete_failed' });
+    expect(await boxProblems()).toHaveLength(1);
+    expect((await deleted()).status).toBe(200);
+    expect(row()).toMatchObject({ box_state: 'deleted', box_finding: null, box_finding_at: null });
+    expect(await boxProblems()).toEqual([]);
+  });
+
   it('raises dispatch_resources once, an hour after the end, naming the branch, until "deleted"', async () => {
     await created();
     later(59);
@@ -695,6 +756,13 @@ describe('DKT-527 the sweep host routes', () => {
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ id: 'dispatch_resources:box:dp_box' });
     expect(found[0]!.explanation?.what).toContain('eps5000/rcp-1-box');
+    // Routed like a failed run: the producer reads it and acts.
+    const view = (await (await server.request('/api/needs-you?scope=RCP')).json()) as {
+      handled_by_others?: { id: string; resolver: string; next_step: string }[];
+    };
+    expect(
+      view.handled_by_others?.find((one) => one.id === 'problem:dispatch_resources:box:dp_box'),
+    ).toMatchObject({ resolver: 'producer', next_step: expect.stringContaining('redispatch') });
     expect((await deleted()).status).toBe(200);
     expect(await boxProblems()).toEqual([]);
   });

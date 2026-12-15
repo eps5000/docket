@@ -673,7 +673,6 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       // A saved wake is used up: the owner's park holds until the next wake (review 1, as This PC).
       Object.assign(entry.box, { wake: null, wakeTries: 0, wakeAt: 0 });
       persist(entry);
-      entry.pushTurn?.stop.abort(); // DKT-527: the owner's stop ends a push turn at once.
       // The owner's stop parks a worker that has a run; without one the core ends it.
       await post(entry, {
         type: 'want',
@@ -681,6 +680,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         by: 'owner',
         reason: reason || 'Stopped by the owner',
       });
+      // DKT-527: then the push turn ends at once; its own park would come first otherwise.
+      entry.pushTurn?.stop.abort();
       entry.halt?.(); // A start under way is cut short; a run that exists is parked.
     } else if (action === 'wake') {
       Object.assign(entry.box, { wake: { reason: reason || 'Woken' }, wakeTries: 0, wakeAt: 0 });

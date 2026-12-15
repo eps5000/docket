@@ -1740,6 +1740,25 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
     assert.deepEqual([unreadable.result, unreadable.clean], ['unclear', false]);
   });
 
+  await t.test(
+    'the work check of the sweep and the push turn stops nothing and moves no credential (DKT-527)',
+    async () => {
+      const x = await box('worker');
+      await running(x);
+      const { dispatch, machine } = x;
+      const [pids, boxCopy, pcCopy] = [await x.pids(), await x.boxCopy(), await x.pcCopy()];
+      assert.ok(boxCopy, 'the box has its copy while the worker runs');
+      assert.deepEqual(await adapter.checkWork({ dispatch, machine }), { clean: true });
+      assert.deepEqual(
+        [await x.pids(), await x.boxCopy(), await x.pcCopy()],
+        [pids, boxCopy, pcCopy],
+        'the worker goes on with its credential where it was',
+      );
+      const unreachable = { ...machine, config: { ...machine.config, target: 'no-such-host' } };
+      await assert.rejects(adapter.checkWork({ dispatch, machine: unreachable }));
+    },
+  );
+
   await t.test('a finish that is repeated leaves the newer copy of this PC alone', async () => {
     const x = await box('worker');
     await running(x);
