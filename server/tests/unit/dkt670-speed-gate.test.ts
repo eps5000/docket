@@ -4,7 +4,7 @@
  * gate itself runs in tests/perf/scale.test.ts.
  */
 import { describe, expect, it } from 'vitest';
-import { judgeSpeed, type SpeedSample } from '../perf/speed-gate.js';
+import { judgeRatio, judgeSpeed, type SpeedSample } from '../perf/speed-gate.js';
 
 /** The first-read limit when the samples below were recorded. The live one moves with Docket. */
 const RECORDED_LIMIT_MS = 350;
@@ -158,5 +158,44 @@ describe('the Work speed gate (DKT-670)', () => {
     const { line } = judge(ORDINARY['AMD 7763']!);
     expect(line).toContain('samples 453 299 300 291 311 ms');
     expect(line).toContain('calibration 257 258 250 247 251 ms');
+  });
+});
+
+describe('a limit as a multiple of another read in the same run (DKT-659)', () => {
+  /** Rounds of the switch-off read (base) and the switch-on read (ms), in ms. */
+  const rounds = (base: string, reads: string) => {
+    const bases = base.split(' ').map(Number);
+    return reads.split(' ').map((ms, i) => ({ base: bases[i]!, ms: Number(ms) }));
+  };
+  const today = rounds('12 12.4 11.8 12.1 12.6 12 12.2', '15.6 16.1 15.4 15.9 16.3 15.7 16');
+
+  it('passes a read within the limit, on a machine half as fast too', () => {
+    expect(judgeRatio('switch on', today, 1.46)).toMatchObject({ ok: true });
+    const half = today.map((s) => ({ base: s.base * 2, ms: s.ms * 2 }));
+    expect(judgeRatio('switch on', half, 1.46).adjusted).toBeCloseTo(
+      judgeRatio('switch on', today, 1.46).adjusted,
+    );
+  });
+
+  it('passes when one read meets a busy moment', () => {
+    for (let i = 0; i < today.length; i++)
+      expect(
+        judgeRatio(
+          'switch on',
+          today.map((s, at) => (at === i ? { ...s, ms: s.ms * 3 } : s)),
+          1.46,
+        ).ok,
+      ).toBe(true);
+  });
+
+  it('fails when the read is 20 percent slower than the limit allows', () => {
+    const slower = today.map((s) => ({ ...s, ms: s.base * 1.46 * 1.2 }));
+    expect(judgeRatio('switch on', slower, 1.46)).toMatchObject({ ok: false });
+  });
+
+  it('prints every sample and every base', () => {
+    const { line } = judgeRatio('switch on', today, 1.46);
+    expect(line).toContain('samples 15.60 16.10');
+    expect(line).toContain('base 12.00 12.40');
   });
 });
