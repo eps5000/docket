@@ -110,14 +110,18 @@ test('answered epic chat records are separate and axe clean in both themes', asy
       },
     }),
   );
-  await page.route(`/api/chats/${chat.id}/status`, (route) =>
+  await page.route(`**/api/chats/${chat.id}/status`, (route) =>
     route.fulfill({
       json: {
         chat,
         unread_count: 0,
         latest_agent_message_id: null,
         default_agent: 'fake-agent',
-        runner: null,
+        runner: {
+          version: 'test',
+          last_seen_at: new Date().toISOString(),
+          agents: [{ name: 'fake-agent', state: 'ready' }],
+        },
       },
     }),
   );
@@ -134,6 +138,9 @@ test('answered epic chat records are separate and axe clean in both themes', asy
       document.body.dataset.theme = value;
     }, theme);
     await expectAxeClean(page, `answered epic chat ${theme}`);
+    await page.evaluate((value) => {
+      document.body.dataset.theme = value;
+    }, theme);
     const out = process.env.DOCKET_E2E_SCREENSHOTS;
     if (out) {
       mkdirSync(out, { recursive: true });
