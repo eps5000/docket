@@ -94,7 +94,7 @@ const ROWS: [string, Row[], string, string | RegExp, string][] = [
   ['a failure that ends in a word of the sentence', [row({ state: 'queued', reason: 'Namespace is not working: working', failure: 'working', restarts: 1, run_id: null, last_output_at: null, last_write_at: null })], 'Starting again (1 of 2): Namespace is not workingDetails of RCP-2working42 min', 'No sign yet', '~$1.80'],
   ['a state from a newer server', [row({ state: 'on_hold' })], 'On hold42 min', /pnpm/, '~$1.80'],
   ['stopped by the owner', [row({ state: 'parked', reason: 'Stopped by the owner', stopped_by_owner_at: ago(60) })], 'Stopped by the owner42 min', /pnpm/, '~$1.80'],
-  ['stopped by the owner before its claim', [row({ state: 'ended', end_outcome: 'interrupted', run_id: null, reason: 'Stopped by the owner', failure: 'Stopped by the owner', stopped_by_owner_at: ago(60), ended_at: ago(60) })], 'Stopped by the owner42 min', /^Ended at /, '~$1.80'],
+  ['stopped by the owner before its claim', [row({ state: 'ended', end_outcome: 'interrupted', run_id: null, reason: 'Stopped by the owner', stopped_by_owner_at: ago(60), ended_at: ago(60) })], 'Stopped by the owner42 min', /^Ended at /, '~$1.80'],
   ['stopped by owner, an older row', [row({ state: 'ended', end_outcome: 'failed', reason: 'Stopped by owner', failure: 'Stopped by owner', ended_at: ago(60) })], 'StoppedDetails of RCP-2Stopped by owner42 min', /^Ended at /, '~$1.80'],
   ['damaged workspace', [row({ workspace_unreadable: true })], 'Working42 min', /ago\)Its saved workspace can’t be read$/, '~$1.80'],
 ];
@@ -337,7 +337,8 @@ it('sends a message to a worker that has a run, keeps the text on an error and r
   const early = row({ item_id: 'RCP-3', title: 'Not up yet', state: 'starting', run_id: null });
   await show(data({ groups: [group([row(), early]), noEpic()] }));
   const { open, dialog, box, send } = await write(' ');
-  expect(cells('Not up yet')[6]).toBe('');
+  // Before its run, a worker can be stopped but not written to.
+  expect(cells('Not up yet')[6]).toBe('Stop');
   expect(send).toHaveProperty('disabled', true);
   fireEvent.change(box, { target: { value: ' Cover a paused project. ' } });
   fireEvent.click(send);

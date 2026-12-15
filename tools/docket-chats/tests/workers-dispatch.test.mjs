@@ -411,7 +411,7 @@ async function harness(t, options = {}) {
             dispatch,
             lease: token,
             status: 'claiming',
-            ...(options.replayStopped ? { stopRequested: true } : {}),
+            ...(options.replayStopped ? { stopRequested: true, stopReason: STOPPED } : {}),
           },
         ],
       }),
@@ -1281,6 +1281,9 @@ for (const stage of [...START_STAGES, ...CLAIMED_STAGES]) {
     await waitFor(() => h.stageReached() === stage, stage);
     h.stop();
     await h.loop.heartbeat();
+    // Saved at once: a runner restart before the next step check still cancels the start.
+    const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+    assert.deepEqual([saved.claims[0].stopRequested, saved.claims[0].stopReason], [true, STOPPED]);
     h.unblockStage();
     await starting;
     await h.loop.waitForStarts();
@@ -1389,6 +1392,8 @@ test("a stop runs in the background: another worker's heartbeat does not wait fo
       'the stop held the heartbeat',
     );
     const beats = h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length;
+    // Docket says it again while the process lives; one stop is under way.
+    h.stop('dp_test');
     await h.loop.heartbeat();
     assert.ok(h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length > beats);
   } finally {
@@ -1396,7 +1401,33 @@ test("a stop runs in the background: another worker's heartbeat does not wait fo
     h.unblockNextTeardown();
   }
   await waitFor(() => parkedReports(h).length === 1, 'the stopped worker reported parked');
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(parkedReports(h).length, 1);
   assert.equal(ends(h).length, 0);
+});
+
+test('a message that wakes a worker during its stop starts it only after the stop is reported', async (t) => {
+  const h = await harness(t, { backgroundStarts: true });
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  const release = h.pauseNextParkReport();
+  h.stop();
+  await h.loop.heartbeat();
+  h.wake();
+  try {
+    await h.loop.heartbeat();
+    await h.loop.heartbeat();
+    assert.equal(h.machineCalls.filter((call) => call.method === 'prepare').length, 1);
+  } finally {
+    release();
+  }
+  await waitFor(
+    () => h.machineCalls.filter((call) => call.method === 'prepare').length === 2,
+    'the wake after the stop',
+  );
+  await h.loop.waitForStarts();
+  const states = h.calls.filter((call) => call.path.endsWith('/state')).map((c) => c.body.state);
+  assert.equal(states.at(-1), 'working');
 });
 
 test('a stop saved before a runner restart cancels the replayed start', async (t) => {

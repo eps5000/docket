@@ -1158,7 +1158,6 @@ const ROUTINE = new Set([
   'No output or Docket write for 30 minutes',
   'Wake retry pending',
   'Stopped by owner',
-  OWNER_STOPPED,
 ]);
 /** A ticket's workers that may hold an undelivered message: two restarts and their failed starts. */
 const RECENT_WORKERS = 6;

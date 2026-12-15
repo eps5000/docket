@@ -43,7 +43,7 @@ const restarting = (row: Row) =>
 /** How a worker of this week ended. */
 function historyOf(row: Row): string {
   if (row.state === 'lost') return 'Lost';
-  if (/^(Run interrupted|Stopped by owner)/.test(row.reason ?? '')) return 'Stopped';
+  if (/^(Run interrupted|Stopped by (the )?owner)/.test(row.reason ?? '')) return 'Stopped';
   if (row.end_outcome === 'failed') return 'Failed';
   if (row.end_outcome !== 'ended') return 'Ended';
   return row.run_id ? 'Finished' : 'Stopped';
@@ -129,6 +129,8 @@ export function stateOf(
   if (producer && runnerOff && row.machine_id) return { text: 'Runner not running', dot: 'park' };
   const because = (word: string, reason: string | null) =>
     reason ? `${word}: ${inline(reason)}` : word;
+  // DKT-687: parked or ended, it is the owner's stop that the row says.
+  if (row.stopped_by_owner_at) return { text: 'Stopped by the owner', dot: 'park' };
   if (restarting(row)) {
     const wait = row.state === 'queued' && row.reason ? waitText(row, runnerOff) : null;
     return {

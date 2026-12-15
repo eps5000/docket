@@ -269,6 +269,34 @@ describe('DKT-687 a claimed worker', () => {
     expect(sql().prepare('SELECT count(*) FROM events').pluck().get()).toBe(events);
   });
 
+  it('an ended worker has nothing to stop', async () => {
+    const { id, token } = at('starting');
+    system((w) => dispatchesService.end(w, id, token, { outcome: 'ended', reason: 'Done' }));
+    const refused = await stop(id);
+    expect(refused.status).toBe(409);
+    expect(dispatch(id)!.stopped_by_owner_at).toBeNull();
+  });
+
+  it("after the stop the runner's other reports change nothing; its parked report keeps the stop's words", async () => {
+    const { id, token } = at('working');
+    await stop(id);
+    system((w) => dispatchesService.state(w, id, token, 'stalled', 'Turn ended'));
+    expect(dispatch(id)).toMatchObject({ state: 'working', reason: STOPPED });
+    system((w) => dispatchesService.state(w, id, token, 'parked', 'Run parked'));
+    expect(dispatch(id)).toMatchObject({ state: 'parked', reason: STOPPED });
+  });
+
+  it('a stopped worker whose runner says nothing for an hour is never stalled', async () => {
+    const { id, token } = at('working');
+    await stop(id);
+    for (let minute = 0; minute < 60; minute++) {
+      s.clock.advance(MINUTE);
+      heartbeat(id, token, 'alive', 'running');
+      pass();
+    }
+    expect(dispatch(id)!.state).toBe('working');
+  });
+
   it('a call of the stopped agent records its work but leaves the run parked', async () => {
     const { id } = at('working');
     await stop(id);
@@ -349,13 +377,22 @@ describe('DKT-687 a claimed worker', () => {
   });
 
   it('GET /api/workers gives stopped_by_owner_at and the reason "Stopped by the owner"', async () => {
-    const { id } = at('working');
+    const { id, token } = at('working');
     const { body } = await stop(id);
-    const page = (await (await s.request('/api/workers?project=RCP')).json()) as {
-      groups: { rows: Record<string, unknown>[] }[];
+    const row = async () => {
+      const page = (await (await s.request('/api/workers?project=RCP')).json()) as {
+        groups: { rows: Record<string, unknown>[] }[];
+      };
+      return page.groups.flatMap((g) => g.rows).find((r) => r.dispatch_id === id);
     };
-    const row = page.groups.flatMap((g) => g.rows).find((r) => r.dispatch_id === id);
-    expect(row).toMatchObject({ reason: STOPPED, stopped_by_owner_at: body.stopped_by_owner_at });
+    expect(await row()).toMatchObject({
+      reason: STOPPED,
+      stopped_by_owner_at: body.stopped_by_owner_at,
+    });
+    // Parked, it says the stop in Docket's words, with nothing behind Details.
+    system((w) => dispatchesService.state(w, id, token, 'parked', 'Run parked'));
+    expect(await row()).toMatchObject({ state: 'parked', reason: STOPPED });
+    expect(await row()).not.toHaveProperty('failure');
   });
 });
 
@@ -410,6 +447,27 @@ describe('DKT-687 a worker that has not claimed its ticket', () => {
       expect(queuedAgain()).toBe(1);
     },
   );
+
+  it('a claim that reaches Docket after the stop is refused, and the start ends interrupted', async () => {
+    const { id, token } = at('starting');
+    await stop(id);
+    expect(() =>
+      as(worker, (w) =>
+        s.runtime.services.runs.claim(w, {
+          id: 'RCP-2',
+          agent_label: 'rcp-2-implementer',
+          workspace: { path: 'C:/work/rcp-2', branch: 'eps5000/rcp-2', base_ref: 'origin/main' },
+          orchestrator: { name: 'docket', dispatch_id: id, session_id: 'mcp-worker' },
+        } as never),
+      ),
+    ).toThrow(/Stopped by the owner/);
+    expect(lead()).toBeUndefined();
+    system((w) =>
+      dispatchesService.end(w, id, token, { outcome: 'failed', reason: 'claim refused' }),
+    );
+    expect(dispatch(id)).toMatchObject({ end_outcome: 'interrupted', end_reason: STOPPED });
+    expect(status()).toBe('ready');
+  });
 
   it('a late end after supervision ended it keeps the first end', async () => {
     const { id, token } = at('starting');
@@ -495,6 +553,36 @@ describe('DKT-687 a requested worker', () => {
     expect(
       world.sql.prepare('SELECT state FROM dispatches WHERE id = ?').pluck().get(world.id),
     ).not.toBe('lost');
+  });
+
+  it('stopped after its session opened, a box that ends its dispatch keeps the child run parked', async () => {
+    const world = await open(true, { kind: 'box' });
+    await owner(`/api/dispatches/${world.id}/stop`, h!.server);
+    await host(
+      `/agent/dispatches/${world.id}/end`,
+      { outcome: 'failed', reason: 'Box work stopped' },
+      { lease: world.lease },
+    );
+    expect(
+      world.sql.prepare('SELECT state,end_outcome FROM dispatches WHERE id = ?').get(world.id),
+    ).toMatchObject({ state: 'ended', end_outcome: 'interrupted' });
+    expect(runRow(world.sql, world.run)).toMatchObject({ state: 'parked', parked_reason: STOPPED });
+  });
+
+  it('stopped while its end waits for the run, the requested run stays parked', async () => {
+    const world = await open(true);
+    await host(
+      `/agent/dispatches/${world.id}/end`,
+      { outcome: 'ended', reason: 'Turn over' },
+      { lease: world.lease },
+    );
+    await owner(`/api/dispatches/${world.id}/stop`, h!.server);
+    h!.server.clock.advance(MINUTE);
+    runDispatcherPass(h!.server.runtime.write, h!.server.runtime.config);
+    expect(
+      world.sql.prepare('SELECT state FROM dispatches WHERE id = ?').pluck().get(world.id),
+    ).toBe('ended');
+    expect(runRow(world.sql, world.run)).toMatchObject({ state: 'parked', parked_reason: STOPPED });
   });
 });
 

@@ -20,8 +20,6 @@ const requested = (entry) => entry.dispatch?.requested_by === 'producer';
 /** Whether a worker holds the run: a requested one only once Docket bound it to its session. */
 const claimed = (entry) => Boolean(entry.runId && (!requested(entry) || entry.bound));
 const clockDefault = { now: () => Date.now() };
-/** DKT-687: Docket's words for the owner's stop, when its instruction carries none. */
-const STOPPED = 'Stopped by the owner';
 
 /** Execute Docket-issued dispatches. Placement is entirely behind the machine adapter. */
 export function createDispatchLoop(options) {
@@ -640,7 +638,7 @@ export function createDispatchLoop(options) {
    * start in progress stops at its next step; a working agent is taken down now.
    */
   function stop(entry, reason) {
-    entry.stopReason = reason || STOPPED;
+    entry.stopReason = reason;
     if (entry.starting) {
       if (entry.stopRequested) return;
       entry.stopRequested = true;
@@ -650,21 +648,16 @@ export function createDispatchLoop(options) {
       return;
     }
     // Docket says it again at each heartbeat while the process lives: one stop is enough.
-    if (entry.stopping || entry.stopDone) return;
+    if (entry.stopping) return;
     entry.stopping = stopped(entry)
-      .then(() => {
-        entry.stopDone = true;
-      })
       .catch(() => log('worker stop pending'))
       .finally(() => {
         entry.stopping = null;
-        // A message that woke it during the teardown starts it now.
-        if (entry.wakePending && active.has(entry.id)) scheduleWake(entry, new Set());
       });
   }
   /** Nothing of the worker runs any more. A claimed run stays parked: Docket parked it. */
   async function stopped(entry) {
-    const reason = entry.stopReason || STOPPED;
+    const reason = entry.stopReason;
     entry.stopRequested = false;
     if (!claimed(entry) || entry.stopBeforeBind) return end(entry, 'interrupted', reason);
     // Before the teardown yields: a wake or message read pending from before the stop is over.
@@ -696,10 +689,7 @@ export function createDispatchLoop(options) {
     };
     entry.starting = true;
     entry.status = 'starting';
-    entry.stopDone = false;
     persist(entry);
-    // A stop saved before the runner restarted cancels the replayed start.
-    if (await cancelStoppedStart()) return;
     const agentConfig = agents.get(entry.dispatch.agent);
     if (!agentConfig) throw new Error('Selected worker agent is not configured');
     entry.adapter = entry.machine.kind === 'box' ? null : machines[entry.machine.kind];
@@ -940,7 +930,7 @@ export function createDispatchLoop(options) {
   }
   const runState = async (entry) => (entry.runId ? (await readRun(entry)).state : null);
   async function wake(entry, awakened) {
-    if (entry.agent || entry.starting || entry.stopping || entry.pendingEnd) return;
+    if (entry.agent || entry.starting || entry.pendingEnd) return;
     entry.wakePending = true;
     persist(entry);
     entry.starting = true;
@@ -1054,10 +1044,6 @@ export function createDispatchLoop(options) {
         const entry = active.get(instruction.dispatch_id);
         if (instruction.action === 'stop' && entry) {
           stop(entry, instruction.reason);
-        } else if (instruction.action === 'wake' && entry?.stopping) {
-          // A message woke it during its stop's teardown: it starts once the stop is done.
-          entry.wakePending = true;
-          persist(entry);
         } else if (
           instruction.action === 'wake' &&
           entry &&
@@ -1074,7 +1060,7 @@ export function createDispatchLoop(options) {
       state.clearPendingHeartbeat();
     }
     for (const entry of [...active.values()]) {
-      if (awakened.has(entry.id) || entry.agent || entry.starting || entry.stopping) continue;
+      if (awakened.has(entry.id) || entry.agent || entry.starting) continue;
       if (entry.messageReadPending && !entry.wakePending) {
         try {
           const messages = (await queuedMessages(entry)).filter(

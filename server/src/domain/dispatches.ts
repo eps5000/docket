@@ -1098,9 +1098,9 @@ export const dispatchesService = {
                    WHERE s.project_key = ? AND (s.held = 1 OR COALESCE(h.held,0) = 1)`,
                 )
                 .get(before.item_id, before.project_key);
-              // After the owner's stop its own wait no longer wakes it, only a later message.
+              // After the owner's stop (which empties its wait) only a later message wakes it.
               const stoppedAt = before.stopped_by_owner_at;
-              const readyNow = !held && !stoppedAt && parkInfo(w.db, parked, w.now).resume_ready;
+              const readyNow = !held && parkInfo(w.db, parked, w.now).resume_ready;
               const resumeSource = `resume:${before.run_id}:${parked.parked_at ?? parked.updated_at}`;
               const ready = w.db.sqlite
                 .prepare(

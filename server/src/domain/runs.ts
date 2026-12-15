@@ -14,7 +14,7 @@
  * (BUILD_SPEC §5.1, §5.3). Ending a lead on the owner's behalf is
  * `endLeadForOwner`, which US7's owner cancel reuses with `canceled`.
  */
-import { OWNER_STOP_NOTE, ownerStopped } from './owner-stop.js';
+import { OWNER_STOP_NOTE, OWNER_STOPPED, ownerStopped } from './owner-stop.js';
 import { createHash } from 'node:crypto';
 import type { Config } from '../config.js';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -1381,6 +1381,14 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         }
       }
 
+      // DKT-687: a start the owner stopped before its claim reached Docket doesn't claim.
+      if (
+        input.orchestrator?.dispatch_id &&
+        w.db.sqlite
+          .prepare('SELECT 1 FROM dispatches WHERE id = ? AND stopped_by_owner_at IS NOT NULL')
+          .get(input.orchestrator.dispatch_id)
+      )
+        throw new ToolError('conflict', `${OWNER_STOPPED}: this worker can't claim ${item.id}.`);
       if (w.actor.kind === 'agent' && item.type !== 'Epic') {
         const admission = runAdmission(w.db, deps.config, item.project_key, item.epic_id);
         if (item.epic_id && admission.active_epic >= admission.per_epic) {
