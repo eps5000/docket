@@ -2915,6 +2915,25 @@
                       "answered",
                       "closed"
                     ]
+                  },
+                  "discussion": {
+                    "type": "object",
+                    "properties": {
+                      "started_at": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "started_at",
+                      "text"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -3688,6 +3707,25 @@
                     "answered",
                     "closed"
                   ]
+                },
+                "discussion": {
+                  "type": "object",
+                  "properties": {
+                    "started_at": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "started_at",
+                    "text"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -4324,6 +4362,25 @@
                           "answered",
                           "closed"
                         ]
+                      },
+                      "discussion": {
+                        "type": "object",
+                        "properties": {
+                          "started_at": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "started_at",
+                          "text"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "required": [
@@ -4475,6 +4532,25 @@
                         "answered",
                         "closed"
                       ]
+                    },
+                    "discussion": {
+                      "type": "object",
+                      "properties": {
+                        "started_at": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "started_at",
+                        "text"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -17951,6 +18027,25 @@
                         "answered",
                         "closed"
                       ]
+                    },
+                    "discussion": {
+                      "type": "object",
+                      "properties": {
+                        "started_at": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "started_at",
+                        "text"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -18034,6 +18129,25 @@
                       "answered",
                       "closed"
                     ]
+                  },
+                  "discussion": {
+                    "type": "object",
+                    "properties": {
+                      "started_at": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "started_at",
+                      "text"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
