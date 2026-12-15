@@ -11,6 +11,7 @@ import type { In, Services } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { minutes, startDomain, type Domain } from '../us1-helpers.js';
+import { ORIGIN, parseSetCookies } from './harness.js';
 
 let d: Domain;
 let lead: Actor;
@@ -64,10 +65,27 @@ const row = (id: string) =>
     revision: number;
   }>('SELECT * FROM questions WHERE id = ?', id);
 const decision = (id: string) =>
-  d.row<{ scope_kind: string; scope_id: string | null; all_projects: number; decision_md: string }>(
-    'SELECT * FROM decision_records WHERE id = ?',
-    id,
-  );
+  d.row<{
+    scope_kind: string;
+    scope_id: string | null;
+    all_projects: number;
+    decision_md: string;
+    status: string;
+    version: number;
+    supersedes_id: string | null;
+  }>('SELECT * FROM decision_records WHERE id = ?', id);
+/** An owner decision for the project, as a rule can replace. */
+const publishOld = () =>
+  (
+    owner((w, s) =>
+      s.decisions.publish(w, {
+        project: 'RCP',
+        scope: { kind: 'project' },
+        title: 'Amounts are shown per 100 g',
+        decision: 'Recipes show amounts per 100 g.',
+      }),
+    ).result as { id: string }
+  ).id;
 const status = (id: string, value: string) =>
   d.sql.prepare('UPDATE items SET status = ? WHERE id = ?').run(value, id);
 const affected = (id: string) => entryOf(id).rule!.affected.map((e) => e.item_id);
@@ -146,6 +164,50 @@ describe('what a rule replaces', () => {
       id: byDecision,
       text: RULE,
     });
+  });
+
+  it('is only what is still in force: a decision withdrawn after the question was shown is no longer named, and saving touches it not', () => {
+    const old = publishOld();
+    const id = askRule('project', { rule: { text: RULE, replaces: old } });
+    expect(entryOf(id).rule!.replaces).toMatchObject({ kind: 'decision', id: old });
+    const before = decision(old);
+    owner((w, s) =>
+      s.decisions.withdraw(w, {
+        decision_id: old,
+        expected_version: before.version,
+        reason: 'Recipes no longer show amounts per 100 g.',
+      }),
+    );
+    const withdrawn = decision(old);
+    expect(withdrawn.status).toBe('withdrawn');
+    expect(entryOf(id).rule!.replaces).toBeNull();
+    // The window still holds version 1: the save goes through and supersedes nothing.
+    const { result } = save(id, { option: 'Per serving' });
+    expect(result.questions.find((q) => q.id === id)!.rule!.replaces).toBeNull();
+    expect(decision(row(id).decision_id!)).toMatchObject({ supersedes_id: null, status: 'active' });
+    expect(decision(old)).toEqual(withdrawn);
+  });
+
+  it('is no rule question once that one was answered or withdrawn, also between showing and saving', () => {
+    for (const end of ['answered', 'withdrawn'] as const) {
+      const first = ask(`Which amount do recipes show, ${end}?`, {
+        reach: 'project',
+        rule: { text: RULE },
+      });
+      const next = ask(`Which amount do drinks show, ${end}?`, {
+        reach: 'project',
+        rule: { text: 'Drinks show amounts per glass.', replaces: first },
+      });
+      expect(entryOf(next).rule!.replaces).toMatchObject({ kind: 'question', id: first });
+      if (end === 'answered') save(first, { option: 'Per serving' });
+      else
+        d.write(lead, (w, s) =>
+          s.messages.withdraw(w, { question_id: first, reason: 'Asked in another way.' }),
+        );
+      expect(entryOf(next).rule!.replaces).toBeNull();
+      save(next, { option: 'Per serving' });
+      expect(decision(row(next).decision_id!)).toMatchObject({ supersedes_id: null });
+    }
   });
 });
 
@@ -259,7 +321,7 @@ describe('Only this epic', () => {
 });
 
 describe('a rule without a choice', () => {
-  it('is refused, also through the API: its own words go in the note', () => {
+  it('is refused: its own words go in the note (the owner API is below)', () => {
     start();
     const id = askRule('project');
     const before = row(id);
@@ -280,5 +342,128 @@ describe('a rule without a choice', () => {
     const id = askRule('project');
     owner((w, s) => s.messages.answer(w, { id: 'RCP-17', question_id: id, text: 'Per serving.' }));
     expect(row(id)).toMatchObject({ answer: 'Per serving.', answer_reach: null });
+  });
+});
+
+describe('the owner API refuses what it may not store, and writes nothing', () => {
+  beforeEach(() => start());
+
+  /** The owner's browser: unlocked, with its cookies and CSRF header. */
+  async function browser() {
+    const request = (path: string, init: RequestInit) =>
+      Promise.resolve(d.server.app.request(`${ORIGIN}${path}`, { method: 'POST', ...init }));
+    const cookies = parseSetCookies(
+      await request('/api/session/unlock', {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ key: d.server.runtime.secrets.ownerKey() }),
+      }),
+    );
+    const csrf = cookies.docket_csrf!.value;
+    const headers = {
+      cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${csrf}`,
+      'x-docket-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    return async (question: string, body: Record<string, unknown>) => {
+      const res = await request(`/api/questions/${question}/answer`, {
+        headers,
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as { error?: { code: string } } };
+    };
+  }
+  /** Everything an answer could write. */
+  const written = () => ({
+    questions: d.rows('SELECT * FROM questions ORDER BY id'),
+    decisions: d.rows('SELECT * FROM decision_records ORDER BY id'),
+    events: d.row<{ n: number }>('SELECT COUNT(*) AS n FROM events').n,
+  });
+  const refuses = async (
+    answer: Awaited<ReturnType<typeof browser>>,
+    question: string,
+    body: Record<string, unknown>,
+    code: string,
+  ) => {
+    const before = written();
+    const res = await answer(question, { expected_version: 1, option: 'Per serving', ...body });
+    expect(res.body.error?.code, JSON.stringify(res.body)).toBe(code);
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(written()).toEqual(before);
+  };
+
+  it('a reach other than this epic, on a rule', async () => {
+    const answer = await browser();
+    const id = askRule('all');
+    for (const reach of ['project', 'all', 'ticket'])
+      await refuses(answer, id, { reach }, 'validation');
+  });
+
+  it('Only this epic on a question that sets no rule, a permission or a ticket without an epic', async () => {
+    const answer = await browser();
+    await refuses(answer, ask('Which unit?', { reach: 'epic' }), { reach: 'epic' }, 'validation');
+    await refuses(
+      answer,
+      ask('Which colour?', { reach: 'ticket' }),
+      { reach: 'epic' },
+      'validation',
+    );
+    const permission = ask('May I merge it?', {
+      reach: 'ticket',
+      gap: {
+        kind: 'action',
+        operation: 'merge',
+        target: 'synthetic-pr-17',
+        environment: 'github',
+        role: 'agent',
+        uncovered_field: 'exact_grant',
+      },
+    } as Partial<In<'ask_owner'>>);
+    await refuses(answer, permission, { reach: 'epic' }, 'validation');
+    const other = d.agent('gemini');
+    const { run_id } = d.write(other, (w, s) =>
+      s.runs.claim(w, { id: 'DOC-5' } as In<'claim_lead'>),
+    );
+    const alone = ask(
+      'Which pages are searched?',
+      { reach: 'project', rule: { text: RULE } },
+      'DOC-5',
+      { ...other, run_id },
+    );
+    await refuses(answer, alone, { reach: 'epic' }, 'validation');
+  });
+
+  it('an answered question, a withdrawn one and an older version', async () => {
+    const answer = await browser();
+    const answered = askRule('project');
+    expect((await answer(answered, { expected_version: 1, option: 'Per serving' })).status).toBe(
+      200,
+    );
+    await refuses(answer, answered, { expected_version: 2, reach: 'epic' }, 'conflict');
+    const withdrawn = ask('Which amount do drinks show?', {
+      reach: 'project',
+      rule: { text: RULE },
+    });
+    d.write(lead, (w, s) =>
+      s.messages.withdraw(w, { question_id: withdrawn, reason: 'Asked in another way.' }),
+    );
+    const version = d.row<{ revision: number }>(
+      'SELECT revision FROM questions WHERE id = ?',
+      withdrawn,
+    ).revision;
+    await refuses(answer, withdrawn, { expected_version: version, reach: 'epic' }, 'conflict');
+    const older = ask('Which amount do sauces show?', { reach: 'project', rule: { text: RULE } });
+    await refuses(answer, older, { expected_version: 0, reach: 'epic' }, 'conflict');
+  });
+
+  it('a rule answered with text alone, without a choice', async () => {
+    const answer = await browser();
+    const id = askRule('project');
+    await refuses(answer, id, { option: undefined, text: 'Per serving.' }, 'validation');
+    await refuses(
+      answer,
+      id,
+      { option: undefined, text: 'Per serving.', reach: 'epic' },
+      'validation',
+    );
   });
 });
