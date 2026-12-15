@@ -105,7 +105,7 @@ describe('DKT-721 empty generated review home', () => {
         s.checklist.setChecks(w, {
           id: oldId,
           mode: 'patch',
-          checks: [{ text: 'Check independent work' }],
+          checks: [{ text: 'Check independent work', provenance: 'agent' }],
         }),
       );
     } else if (change === 'work step') {
@@ -181,6 +181,30 @@ describe('DKT-721 empty generated review home', () => {
     rehome(sourceHr!.id, next.id);
     expect(statusOf(d, first.id)?.status).toBe(before);
     expect(hrOf(d, first.id)).toHaveLength(0);
+  });
+
+  it('cancels each untouched generated home through repeated moves', () => {
+    const { source, sourceHr, oldId } = generatedHome();
+    const movedAgain = owner<{ id: string }>(d, (w, s) =>
+      s.reviewDecisions.createFollowUp(w, {
+        hr_item_id: sourceHr.id,
+        replace_existing: true,
+        move: { reason: 'Another home', destination: { create_ticket: true } },
+      }),
+    );
+    const secondId = movedAgain.id;
+    expect(statusOf(d, oldId)?.status).toBe('canceled');
+    expect(statusOf(d, secondId)?.status).toBe('inbox');
+    const movedThird = owner<{ id: string }>(d, (w, s) =>
+      s.reviewDecisions.createFollowUp(w, {
+        hr_item_id: sourceHr.id,
+        replace_existing: true,
+        move: { reason: 'Final home', destination: { create_ticket: true } },
+      }),
+    );
+    expect(statusOf(d, secondId)?.status).toBe('canceled');
+    expect(statusOf(d, movedThird.id)?.status).toBe('inbox');
+    expect(hrList(d.server.runtime.db, source.id)[0]!.moved_to?.item_id).toBe(movedThird.id);
   });
 
   it('refuses a stale repeat without a second cancellation or copy', () => {

@@ -38,6 +38,8 @@ import {
   type ReviewKeep,
 } from '@docket/shared';
 import type { ReviewDecisionsService, ServiceDeps } from './contracts.js';
+import type { Db } from '../db/client.js';
+import { createArchiveService } from './archive.js';
 import { hrRows, parseLastDecision, removeItem, type HrRow } from './human-review.js';
 import { reviewChain, supersededReviewCopy } from './review-chain.js';
 import { allocateItemId, newId } from './ids.js';
@@ -100,6 +102,69 @@ const clip = (text: string, max: number) =>
 export const verifyTitle = (text: string) => `Verify: ${truncate(text, VERIFY_TEXT_MAX)}`;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The only safe automatic cancel is the still-untouched ticket this move created. */
+function untouchedCreatedReviewHome(
+  db: Db,
+  itemId: string,
+  hrId: string,
+  sourceItemId: string,
+  sourceHrId: string,
+): boolean {
+  const item = db.sqlite
+    .prepare('SELECT status, version, archived_at, from_review FROM items WHERE id = ?')
+    .get(itemId) as
+    | { status: string; version: number; archived_at: string | null; from_review: string | null }
+    | undefined;
+  if (!item || item.status !== 'inbox' || item.version !== 1 || item.archived_at) return false;
+  try {
+    const origin = JSON.parse(item.from_review ?? '') as { item_id?: string; hr_item_id?: string };
+    if (origin.item_id !== sourceItemId || origin.hr_item_id !== sourceHrId) return false;
+  } catch {
+    return false;
+  }
+  const events = db.sqlite
+    .prepare('SELECT type FROM events WHERE item_id = ? ORDER BY seq')
+    .all(itemId) as { type: string }[];
+  if (events.length !== 2 || events[0]?.type !== 'item.created' || events[1]?.type !== 'link.added')
+    return false;
+  const reviews = db.sqlite.prepare('SELECT id FROM hr_items WHERE item_id = ?').all(itemId) as {
+    id: string;
+  }[];
+  if (reviews.length !== 1 || reviews[0]?.id !== hrId) return false;
+  const links = db.sqlite
+    .prepare('SELECT from_id, to_id, type FROM links WHERE from_id = ? OR to_id = ?')
+    .all(itemId, itemId) as { from_id: string; to_id: string; type: string }[];
+  if (
+    links.length !== 1 ||
+    links[0]?.from_id !== sourceItemId ||
+    links[0]?.to_id !== itemId ||
+    links[0]?.type !== 'relates'
+  )
+    return false;
+  for (const table of [
+    'owner_notes',
+    'agent_checks',
+    'work_steps',
+    'packets',
+    'runs',
+    'documents',
+    'artifacts',
+    'commits',
+    'item_labels',
+    'review_moves',
+  ]) {
+    if (db.sqlite.prepare(`SELECT 1 FROM ${table} WHERE item_id = ? LIMIT 1`).get(itemId))
+      return false;
+  }
+  if (
+    db.sqlite
+      .prepare("SELECT 1 FROM decision_records WHERE scope_kind = 'item' AND scope_id = ? LIMIT 1")
+      .get(itemId)
+  )
+    return false;
+  return true;
+}
 
 /** Collects inverses; each event takes the ones recorded since the last. */
 class Journal {
@@ -1150,6 +1215,13 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
               .prepare('SELECT 1 FROM packet_items WHERE hr_item_id = ? LIMIT 1')
               .get(old.id);
             if (!history) {
+              const cancelEmptyHome = untouchedCreatedReviewHome(
+                w.db,
+                oldHomeId,
+                old.id,
+                parent.id,
+                h.id,
+              );
               const incoming = w.db.sqlite
                 .prepare(
                   `SELECT t.id, t.source_hr_item_id, t.source_item_id,
@@ -1197,6 +1269,12 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
                   objects: [{ kind: 'item', id: destination.itemId }],
                 });
               removeItem(w, requireItem(w.db, oldHomeId), old, 'You');
+              if (cancelEmptyHome)
+                createArchiveService(deps).cancel(w, {
+                  id: oldHomeId,
+                  expected_version: 1,
+                  reason: `Review work moved to ${destination.itemId}`,
+                });
             } else {
               j.add(
                 w.update('hr_items', old.id, {
