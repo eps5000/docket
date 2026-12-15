@@ -532,6 +532,17 @@ const STATES: Record<string, () => unknown> = {
   'stalled-before': () => (worker(), stall(true)),
   ending: () => worker({ state: 'ending' }),
   finished: () => (earlier(), ended('ended', 'Run finished', { state: 'finished' })),
+  'finished-late': () =>
+    worker(
+      {
+        state: 'ended',
+        end_outcome: 'ended',
+        end_reason: 'Run finished',
+        ended_at: before(1),
+        created_at: before(7 * 1440),
+      },
+      { state: 'finished' },
+    ),
   failed: () => ended('failed', 'Run failed', failure),
   'failed-gone': () => worker(failedThenGone(), failure),
   interrupted: () => ended('failed', 'Run interrupted', closed),

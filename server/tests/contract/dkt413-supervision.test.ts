@@ -285,7 +285,7 @@ describe('DKT-413 worker supervision', () => {
       expect.objectContaining({
         item_id: 'RCP-2',
         reason:
-          "Restarted twice: Docket won't start it again until somebody claims it or starts a takeover",
+          "Restarted twice: Docket won't start it again until somebody claims it, or moves it to Planning and back to Ready",
       }),
     );
     expect(
