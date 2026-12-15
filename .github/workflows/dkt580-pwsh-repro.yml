@@ -1,0 +1,72 @@
+name: DKT-580 PowerShell startup reproduction
+
+on:
+  push:
+    branches:
+      - eps5000/dkt-580-pwsh-start
+
+jobs:
+  compare-homes:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - name: Identify runner and PowerShell
+        run: |
+          printf 'ImageOS=%s ImageVersion=%s\n' "$ImageOS" "$ImageVersion"
+          cat /etc/os-release
+          pwsh --version
+      - name: Compare concurrent starts with shared and isolated empty homes
+        env:
+          DKT580_PARALLEL: '24'
+          DKT580_ROUNDS: '8'
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import subprocess
+          import tempfile
+
+          parallel = int(os.environ['DKT580_PARALLEL'])
+          rounds = int(os.environ['DKT580_ROUNDS'])
+          counts = {mode: {'attempts': 0, 'nonzero': 0, 'missing_sentinel': 0}
+                    for mode in ('shared', 'isolated')}
+          with tempfile.TemporaryDirectory(prefix='dkt580-pwsh-') as root:
+              root = pathlib.Path(root)
+              for round_number in range(rounds):
+                  for mode in (('shared', 'isolated') if round_number % 2 == 0
+                               else ('isolated', 'shared')):
+                      group = root / f'round-{round_number}' / mode
+                      group.mkdir(parents=True)
+                      processes = []
+                      for number in range(parallel):
+                          home = group / ('shared' if mode == 'shared' else str(number))
+                          cache = home / '.cache'
+                          cache.mkdir(parents=True, exist_ok=True)
+                          env = {**os.environ, 'HOME': str(home),
+                                 'XDG_CACHE_HOME': str(cache)}
+                          process = subprocess.Popen(
+                              ['pwsh', '-NoProfile', '-NonInteractive', '-Command',
+                               '[Console]::Out.WriteLine("DKT580_SCRIPT_STARTED")'],
+                              env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+                          processes.append((number, process))
+                      for number, process in processes:
+                          try:
+                              stdout, stderr = process.communicate(timeout=60)
+                          except subprocess.TimeoutExpired:
+                              process.kill()
+                              stdout, stderr = process.communicate()
+                              stderr += '\nTIMED OUT'
+                          counts[mode]['attempts'] += 1
+                          if process.returncode != 0:
+                              counts[mode]['nonzero'] += 1
+                          if 'DKT580_SCRIPT_STARTED' not in stdout:
+                              counts[mode]['missing_sentinel'] += 1
+                          if process.returncode != 0 or 'DKT580_SCRIPT_STARTED' not in stdout:
+                              print(f'FAIL round={round_number} mode={mode} start={number} '
+                                    f'exit={process.returncode} stdout={stdout!r} stderr={stderr!r}',
+                                    flush=True)
+                      print(f'round={round_number} mode={mode} cumulative={counts[mode]}',
+                            flush=True)
+          print(f'FINAL {counts}', flush=True)
+          PY
