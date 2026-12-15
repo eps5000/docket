@@ -491,7 +491,7 @@ describe('the screen', () => {
     const spending = await screen.findByRole('region', { name: 'Cloud spending' });
     const cap = await within(spending).findByLabelText('Namespace weekly cap in dollars');
     fireEvent.change(cap, { target: { value: '30' } });
-    fireEvent.click(within(spending).getByRole('button', { name: 'Save Namespace cap' }));
+    fireEvent.click(within(spending).getByRole('button', { name: 'Save cap for Namespace' }));
     await waitFor(() => expect(api.update).toHaveBeenCalled());
     const { params, body } = api.update.mock.calls[0]![0];
     expect(params).toEqual({ id: 'wm_box' });

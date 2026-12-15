@@ -1,5 +1,5 @@
 /** DKT-454: add or edit one worker machine. Nothing here is a secret: commands carry none. */
-import { Fragment, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { Button, Dialog } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import type { Machine } from '../agents/workersModel';
@@ -35,7 +35,7 @@ export function MachineEditor({
   const title = machine ? `Edit ${machine.name}` : 'Add a machine';
   const id = useId();
   const field = (key: keyof MachineForm, label: string, hint?: string, type = 'text') => (
-    <div className="ws-field">
+    <div className="ws-field" key={key}>
       <label htmlFor={`${id}-${key}`}>{label}</label>
       <input
         id={`${id}-${key}`}
@@ -137,9 +137,7 @@ export function MachineEditor({
         {form.kind === 'box' && (
           <>
             {field('provider', 'Provider', 'One name for every machine of this provider.')}
-            {COMMANDS.map(([key, label, hint]) => (
-              <Fragment key={key}>{field(key, label, hint)}</Fragment>
-            ))}
+            {COMMANDS.map(([key, label, hint]) => field(key, label, hint))}
             <p className="src">
               A program and its arguments, as you would type them; no shell and no credential.
             </p>

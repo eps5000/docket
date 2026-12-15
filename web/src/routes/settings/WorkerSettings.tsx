@@ -64,22 +64,11 @@ export function WorkerSettings({ projects, scope }: { projects: Project[]; scope
 }
 
 /** A section of the tab: a card that is a labelled region. */
-function Box({
-  title,
-  children,
-  extra,
-}: {
-  title: string;
-  children: ReactNode;
-  extra?: ReactNode;
-}) {
+function Box({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
     <Card padded role="region" aria-labelledby={id} className="ws-box" data-ws-section="">
-      <h2 id={id}>
-        {title}
-        {extra}
-      </h2>
+      <h2 id={id}>{title}</h2>
       {children}
     </Card>
   );
@@ -655,7 +644,7 @@ function CapRow({ machine, data }: { machine: Machine; data: Workers }) {
         <Button
           size="sm"
           disabled={saving}
-          aria-label={`Save ${machine.name} cap`}
+          aria-label={`Save cap for ${machine.name}`}
           onClick={() => void save()}
         >
           Save cap
