@@ -42,7 +42,7 @@ import {
   type SelfReadiedRow,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
-import { inForce, seenByAgents } from './decisions.js';
+import { agentStatus, seenByAgents } from './decisions.js';
 import { storedGaps } from './epic-readiness.js';
 import { activeLead, callerName, requireItem, type ItemRow } from './model.js';
 import type { WriteContext } from './write.js';
@@ -368,7 +368,7 @@ function ownerOnRecord(db: Db, item: ItemRow, note: string): boolean {
       .prepare(
         // DKT-570: only by an agent (the owner skips this check), so the agent's rule applies.
         `SELECT 1 FROM decision_records d WHERE d.id IN (SELECT value FROM json_each(?))
-         AND d.project_key = ? AND d.authority = 'owner' AND ${inForce('d', true)}
+         AND d.project_key = ? AND d.authority = 'owner' AND ${agentStatus('d')} = 'active'
          AND ${seenByAgents('d')} LIMIT 1`,
       )
       .get(JSON.stringify(decisions), item.project_key)

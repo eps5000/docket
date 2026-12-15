@@ -92,7 +92,7 @@ export function QuestionStep({
   const checkedRef = useRef<HTMLInputElement>(null);
   const otherRef = useRef<HTMLTextAreaElement>(null);
   const { answer, closed } = question;
-  // An answer that can't be changed is read only; DKT-668 makes it changeable.
+  // A saved answer can be changed while the server says so (DKT-668); else it is read only.
   const asks = question.can.answer;
   const own = hasOwnStep(question);
   const none = draft.picked === NONE;
@@ -213,8 +213,23 @@ export function QuestionStep({
         answer && (
           <Callout className="qw-notice">
             <div id={noticeId}>
-              <b>You already answered this</b>
-              <p>Your answer: {answer.text}</p>
+              {asks && answer.given ? (
+                <>
+                  <b>The agent already has this answer</b>
+                  <p>Your answer: {answer.text}</p>
+                  <p>
+                    If you change it, the agent is told and the earlier decision is marked as
+                    replaced.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <b>You already answered this</b>
+                  <p>Your answer: {answer.text}</p>
+                  {asks && <p>Pick something else below to change it.</p>}
+                  {!asks && question.can.answer_refusal && <p>{question.can.answer_refusal}</p>}
+                </>
+              )}
             </div>
           </Callout>
         )
