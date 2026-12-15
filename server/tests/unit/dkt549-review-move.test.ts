@@ -351,7 +351,7 @@ describe('DKT-549 a move needs named later work', () => {
     const source = newTicket(d);
     const [h] = declare(d, source, ['Try the later path.']);
     submit(d, source);
-    const first = owner(d, (w, s) =>
+    owner(d, (w, s) =>
       s.reviewDecisions.decide(w, {
         id: source.id,
         round: 1,
@@ -364,7 +364,7 @@ describe('DKT-549 a move needs named later work', () => {
         ],
       }),
     );
-    const oldHome = first.created[0]!.id;
+    const oldHome = hrList(d.server.runtime.db, source.id)[0]!.moved_to!.item_id;
     const next = newTicket(d);
     owner(d, (w, s) =>
       s.reviewDecisions.createFollowUp(w, {

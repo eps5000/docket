@@ -541,9 +541,13 @@ export function createSearchService(deps: ServiceDeps): SearchService {
         // covers the work. Keep the shared palette ranking unchanged.
         const reviewItemCount =
           input.project === x.project_key && x.status === 'done'
-            ? (sql
-                .prepare("SELECT count(*) AS n FROM hr_items WHERE item_id = ? AND state != 'deferred'")
-                .get(x.id) as { n: number }).n
+            ? (
+                sql
+                  .prepare(
+                    "SELECT count(*) AS n FROM hr_items WHERE item_id = ? AND state != 'deferred'",
+                  )
+                  .get(x.id) as { n: number }
+              ).n
             : undefined;
         const step = exactMatch(x) ? undefined : stepOf.get(x.id);
         return {
