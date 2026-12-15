@@ -43,12 +43,15 @@ const rec = (id: string, over: Partial<DecisionRecord> = {}): DecisionRecord => 
 });
 
 let pageRecords: DecisionRecord[] = [];
+/** DKT-570: what `scope_kind=all` returns, the decisions for every project. */
+let everyRecords: DecisionRecord[] = [];
 let grantRecords: OwnerGrant[] = [];
 let grantHistoryRows: GrantHistoryRow[] = [];
 let staleGrantSource = false;
 const calls: { method: string; path: string; body: unknown }[] = [];
 
 beforeEach(() => {
+  everyRecords = [];
   grantRecords = [];
   grantHistoryRows = [];
   staleGrantSource = false;
@@ -88,7 +91,8 @@ beforeEach(() => {
         });
       }
       if (route === '/api/decisions' && method === 'GET') {
-        return json(200, { items: pageRecords, next_cursor: null });
+        const every = path.includes('scope_kind=all');
+        return json(200, { items: every ? everyRecords : pageRecords, next_cursor: null });
       }
       if (route === '/api/grants' && method === 'GET') {
         return json(200, { grants: grantRecords });
@@ -691,5 +695,70 @@ describe('the project Decisions page', () => {
     expect(entries(again)).toEqual(['Project decisions', 'New project']);
     await user.click(within(again).getByRole('menuitem', { name: 'Project decisions' }));
     expect(router.state.location.pathname).toBe('/projects/RCP/decisions');
+  });
+});
+
+describe('DKT-570: every project, and an epic’s tickets’ answers', () => {
+  const everywhere = rec('dec_all', {
+    title: 'Deleted things stay for 30 days',
+    scope: { kind: 'all', id: null },
+    authority: 'owner',
+    author: 'owner',
+  });
+  const onTicket = rec('dec_t', {
+    title: 'Where do ticked-off items go?',
+    scope: { kind: 'item', id: 'RCP-17' },
+    authority: 'owner',
+    author: 'owner',
+  });
+
+  it('a ticket shows the decisions for every project as one line, linked to their section', () => {
+    wrap(
+      <DecisionsPanel
+        place={{ kind: 'ticket', project: 'RCP', id: 'RCP-17', epic: null }}
+        records={[everywhere]}
+        hideWhenEmpty
+      />,
+    );
+    const sec = document.querySelector('section[data-section="decisions"]') as HTMLElement;
+    expect(rowTitles(sec)).toEqual([]);
+    const line = sec.querySelector('[data-every-project]')!;
+    expect(line.textContent).toBe('1 decision for every project also applies · View');
+    expect(line.querySelector('a')!.getAttribute('href')).toBe(
+      '/projects/RCP/decisions#every-project',
+    );
+    expect(sec.querySelector('[data-also-apply]')).toBeNull();
+  });
+
+  it('an epic lists the answers on its tickets under each ticket', () => {
+    wrap(
+      <DecisionsPanel
+        place={{ kind: 'epic', project: 'RCP', id: 'RCP-1', title: 'Meal planning MVP' }}
+        records={[rec('dec_e', { scope: { kind: 'epic', id: 'RCP-1' } }), onTicket]}
+      />,
+    );
+    const sec = document.querySelector('section[data-section="decisions"]') as HTMLElement;
+    const group = within(sec).getByRole('group', { name: 'Decisions on its tickets' });
+    expect(within(group).getByRole('heading', { name: 'On its tickets' })).toBeTruthy();
+    const ticket = within(group).getByRole('group', { name: 'RCP-17' });
+    expect(within(ticket).getByRole('link', { name: 'RCP-17' })).toBeTruthy();
+    expect(rowTitles(ticket)).toEqual(['Where do ticked-off items go?']);
+    expect(sec.querySelector('.sectog')!.textContent).toContain('1 in scope');
+  });
+
+  it('the project page has a section of its own for every project', async () => {
+    pageRecords = [rec('dec_p', { title: 'Project rule' })];
+    everyRecords = [everywhere];
+    renderAt('/projects/RCP/decisions');
+    const sec = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('section#every-project');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(within(sec).getByRole('heading', { name: 'Every project' })).toBeTruthy();
+    await waitFor(() => expect(rowTitles(sec)).toEqual(['Deleted things stay for 30 days']));
+    const own = document.querySelector('section[data-section="decisions"]') as HTMLElement;
+    expect(rowTitles(own)).toEqual(['Project rule']);
+    expect(calls.some((c) => c.path.includes('scope_kind=all'))).toBe(true);
   });
 });
