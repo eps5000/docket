@@ -21,6 +21,7 @@
  *   lines routes to a governance owner action. Historical acknowledgement
  *   and grouped-review fields remain stored without a migration.
  */
+import { createHash } from 'node:crypto';
 import {
   LIMITS,
   ToolError,
@@ -407,14 +408,100 @@ export function inScopeOf(
   subject: ScopeSubject,
   opts: { includeInactive?: boolean; ticketAnswers?: boolean; forAgent?: boolean } = {},
 ): DecisionRecord[] {
+  return scopeRows(db, subject, opts)
+    .map((row) => recordView(db, row))
+    .filter((row) => opts.includeInactive || row.status === 'active');
+}
+
+/** Keys sorted at every level, so a print doesn't depend on the order properties come in. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+  );
+}
+
+/**
+ * DKT-571: eight hex characters of SHA-256 over decision records, field for field.
+ */
+export function decisionsPrint(records: readonly object[]): string {
+  return createHash('sha256')
+    .update(JSON.stringify(canonical(records)))
+    .digest('hex')
+    .slice(0, 8);
+}
+
+/**
+ * DKT-571: the print of the decisions a reader sees on an item: every active record
+ * `inScopeOf` gives that reader, whole, as an uncut `get_context` shows them. It is
+ * conservative, not literally the part a reply shows: `get_item` shows only id, title
+ * and authority, and a budgeted `get_context` can cut the list, so a change in a field
+ * or a record a reply leaves out still brings the decisions part. An extra decisions
+ * part is possible, a missed one isn't. It changes whenever the records do, with or
+ * without an event on the item.
+ *
+ * `answers`: the decisions of answers this reply gives. Each travels as its answer
+ * and is left out while it shows nothing more than the answer did when it was
+ * published (version 1); a build link or any later write makes it count.
+ *
+ * Known gap (DKT-776): a decision held over for agents (DKT-653: `agentStatus`
+ * differs from its stored status) shows them the stored version, which the owner's
+ * answer raised. So for agents the print leaves out the version and
+ * `source_event_seq` of any decision a rule question names, held or not: leaving
+ * them out only while held would itself move the print when the hold starts.
+ */
+export function decisionPrint(
+  db: Db,
+  itemId: string,
+  forAgent: boolean,
+  answers: readonly string[] = [],
+): string {
+  const item = db.sqlite
+    .prepare('SELECT id, project_key, type, epic_id FROM items WHERE id = ?')
+    .get(itemId) as Omit<ScopeSubject, 'labels'>;
+  const rows = scopeRows(db, { ...item, labels: labelsOf(db, itemId) }, { forAgent });
+  const named = new Set(
+    forAgent
+      ? (
+          db.sqlite
+            .prepare(
+              `SELECT DISTINCT rule_replaces AS id FROM questions
+               WHERE rule_replaces IN (SELECT value FROM json_each(?))`,
+            )
+            .all(JSON.stringify(rows.map((row) => row.id))) as { id: string }[]
+        ).map((row) => row.id)
+      : [],
+  );
+  const shown = rows.flatMap((row) => {
+    const record = recordView(db, row);
+    if (record.status !== 'active') return [];
+    if (answers.includes(record.id) && record.version === 1) return [];
+    if (named.has(record.id)) {
+      const seen: Partial<DecisionRecord> = { ...record };
+      delete seen.version;
+      delete seen.source_event_seq;
+      return [seen];
+    }
+    return [record];
+  });
+  return decisionsPrint(shown);
+}
+
+function scopeRows(
+  db: Db,
+  subject: ScopeSubject,
+  opts: { includeInactive?: boolean; ticketAnswers?: boolean; forAgent?: boolean },
+): DecisionDbRow[] {
   const epics = [subject.epic_id, subject.type === 'Epic' ? subject.id : null].filter(
     (x): x is string => x !== null,
   );
   const ticketAnswers = subject.type === 'Epic' && opts.ticketAnswers !== false;
-  return (
-    db.sqlite
-      .prepare(
-        `${selectFor(opts.forAgent)} WHERE ${opts.includeInactive ? '' : `${inForce('d', !!opts.forAgent)} AND`} (
+  return db.sqlite
+    .prepare(
+      `${selectFor(opts.forAgent)} WHERE ${opts.includeInactive ? '' : `${inForce('d', !!opts.forAgent)} AND`} (
            d.all_projects = 1 OR (d.project_key = ? AND (
            d.scope_kind = 'project'
            OR (d.scope_kind = 'epic' AND d.scope_id IN (SELECT value FROM json_each(?)))
@@ -423,18 +510,15 @@ export function inScopeOf(
            OR (? AND d.scope_kind = 'item' AND d.question_id IS NOT NULL
              AND d.scope_id IN (SELECT id FROM items WHERE epic_id = ?)))))
          ${opts.forAgent ? GIVEN : ''} ${ORDER}`,
-      )
-      .all(
-        subject.project_key,
-        JSON.stringify(epics),
-        subject.id,
-        JSON.stringify(subject.labels),
-        ticketAnswers ? 1 : 0,
-        subject.id,
-      ) as DecisionDbRow[]
-  )
-    .map((row) => recordView(db, row))
-    .filter((row) => opts.includeInactive || row.status === 'active');
+    )
+    .all(
+      subject.project_key,
+      JSON.stringify(epics),
+      subject.id,
+      JSON.stringify(subject.labels),
+      ticketAnswers ? 1 : 0,
+      subject.id,
+    ) as DecisionDbRow[];
 }
 
 /**

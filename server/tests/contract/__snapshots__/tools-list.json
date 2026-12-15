@@ -441,9 +441,7 @@
         {
           "type": "object",
           "properties": {
-            "context": {
-              "type": "object"
-            },
+            "context": {},
             "token": {
               "type": "string"
             },

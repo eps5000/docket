@@ -1118,7 +1118,8 @@ describe('shared changes follow MCP_SPEC §5.15 (decision 36; B38)', () => {
   });
 
   it('get_context may carry shared; submit_packet may carry held_undeclared', () => {
-    const ctx = result('get_context').properties!.context!;
+    // The full context; the other branch is the parts a changes-only read returns (DKT-571).
+    const ctx = result('get_context').properties!.context!.anyOf![0]!;
     expect(Object.keys(ctx.properties!)).toContain('shared');
     expect(ctx.required).not.toContain('shared');
     expect(Object.keys(ctx.properties!.shared!.properties!).sort()).toEqual([

@@ -251,7 +251,13 @@ describe('an agent that knows only `open_question`', () => {
     for (const several of [false, true]) {
       await start(several);
       const id = await ask(PLANNED, 'Which unit should a recipe show?');
-      const mask = (s: string) => s.replaceAll(id, 'q_1');
+      // DKT-571: the reply that gives the answer lists the decision it wrote, and its
+      // token's print hashes decision ids: they differ from one start to the next.
+      const mask = (s: string) =>
+        s
+          .replaceAll(id, 'q_1')
+          .replace(/dec_[0-9A-Z]{26}/g, 'dec_1')
+          .replace(/(ws1\.\d+\.[\w-]+\.\d+)\.d[0-9a-f]{8}/g, '$1.d');
       const read = async (tool: string, args: Json = {}) => {
         const { text, structured } = expectOk(await h.call(tool, { id: PLANNED, ...args }));
         return { text: mask(text), structured: JSON.parse(mask(JSON.stringify(structured))) };
@@ -489,7 +495,11 @@ describe('a shorter reply marks only what it shows, and says what it leaves out'
       const full = expectOk(await h.call(tool, { id: PLANNED, known }));
       expect(full.text).toContain('Grams.');
       expect(given(id)).toBe(true);
-      expect(expectOk(await h.call(tool, { id: PLANNED, known })).structured.unchanged).toBe(true);
+      // DKT-571: its token covers the decision the answer wrote, now that it was given.
+      const next = String(full.structured.token);
+      expect(expectOk(await h.call(tool, { id: PLANNED, known: next })).structured.unchanged).toBe(
+        true,
+      );
     },
   );
 

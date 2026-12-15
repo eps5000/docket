@@ -172,6 +172,36 @@ const itemBundleOutput = readOutput({
     })
     .optional(),
 });
+/**
+ * A known read has one of three branches: `unchanged`; changes only (`workflow_state`
+ * and `changed_tickets`, with the parts that changed in `item` or `context`, DKT-571);
+ * or the full read (`item` or `context` alone, with `known_rejected` when the token
+ * couldn't be used).
+ */
+const knownBranch =
+  (full: 'item' | 'context') =>
+  (
+    value: {
+      unchanged?: true;
+      workflow_state?: unknown;
+      changed_tickets?: unknown;
+      known_rejected?: string;
+      item?: unknown;
+      context?: unknown;
+      document_text?: unknown;
+    },
+    ctx: z.RefinementCtx,
+  ) => {
+    const whole = !!value[full] && !value.workflow_state;
+    if (
+      Number(!!value.unchanged) + Number(!!value.workflow_state) + Number(whole) !== 1 ||
+      !!value.workflow_state !== !!value.changed_tickets ||
+      (value.known_rejected !== undefined && !whole) ||
+      (value.document_text !== undefined && !whole)
+    )
+      ctx.addIssue({ code: 'custom', message: 'Expected exactly one known-read branch.' });
+  };
+
 export const getItemOutput = itemBundleOutput
   .partial()
   .extend({
@@ -181,14 +211,7 @@ export const getItemOutput = itemBundleOutput
     workflow_state: workflowStateSchema.optional(),
     changed_tickets: z.array(changedTicket).optional(),
   })
-  .superRefine((value, ctx) => {
-    if (
-      Number(!!value.unchanged) + Number(!!value.item) + Number(!!value.workflow_state) !== 1 ||
-      !!value.workflow_state !== !!value.changed_tickets ||
-      (value.known_rejected !== undefined && !value.item)
-    )
-      ctx.addIssue({ code: 'custom', message: 'Expected exactly one known-read branch.' });
-  });
+  .superRefine(knownBranch('item'));
 
 // ---- get_context ----
 
@@ -198,21 +221,40 @@ export const getContextInput = readInput({
   /** About 1k, 3k and 8k tokens. */
   budget: contextBudgetSchema.default('medium'),
 });
+const bundleItem = contextBundleSchema.shape.item;
+/**
+ * DKT-571: the parts of a context that changed since the token, each as the full
+ * read shows it: the item's header, its questions (answers) and unread note count
+ * (notes), the decisions and grants (decisions), the current step (checks), the
+ * blockers and dependents (links), and the cut markers that belong to them.
+ */
+export const contextPartsSchema = z.object({
+  item: bundleItem
+    .pick({ id: true, title: true, type: true, status: true, priority: true, version: true })
+    .extend({
+      unread_owner_notes: bundleItem.shape.unread_owner_notes.optional(),
+      open_question: bundleItem.shape.open_question.optional(),
+      questions: bundleItem.shape.questions,
+    }),
+  decisions: contextBundleSchema.shape.decisions.optional(),
+  grants: contextBundleSchema.shape.grants,
+  grant_rejections: contextBundleSchema.shape.grant_rejections,
+  blockers: contextBundleSchema.shape.blockers.optional(),
+  dependents: contextBundleSchema.shape.dependents.optional(),
+  wait_kind: contextBundleSchema.shape.wait_kind,
+  current_step: contextBundleSchema.shape.current_step,
+  truncated_sections: z.array(z.string()).optional(),
+});
+export type ContextParts = z.infer<typeof contextPartsSchema>;
+
 export const getContextOutput = readOutput({
-  context: contextBundleSchema.optional(),
+  context: z.union([contextBundleSchema, contextPartsSchema]).optional(),
   token: z.string(),
   known_rejected: z.string().optional(),
   unchanged: z.literal(true).optional(),
   workflow_state: workflowStateSchema.optional(),
   changed_tickets: z.array(changedTicket).optional(),
-}).superRefine((value, ctx) => {
-  if (
-    Number(!!value.unchanged) + Number(!!value.context) + Number(!!value.workflow_state) !== 1 ||
-    !!value.workflow_state !== !!value.changed_tickets ||
-    (value.known_rejected !== undefined && !value.context)
-  )
-    ctx.addIssue({ code: 'custom', message: 'Expected exactly one known-read branch.' });
-});
+}).superRefine(knownBranch('context'));
 
 // ---- dependency_subgraph ----
 

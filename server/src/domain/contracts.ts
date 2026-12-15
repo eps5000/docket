@@ -1171,7 +1171,8 @@ export interface DecisionsService {
 
 /** The context bundle (§5.15). Read-only: never marks anything delivered. */
 export interface ContextService {
-  getContext(r: ReadContext, input: In<'get_context'>): ContextBundle;
+  /** `give: false` reads it again without giving the answers it shows (DKT-571). */
+  getContext(r: ReadContext, input: In<'get_context'>, opts?: { give?: boolean }): ContextBundle;
 }
 
 /** Questions and owner notes (§5.7). */
