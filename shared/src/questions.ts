@@ -219,6 +219,8 @@ export const questionGroupSchema = z.object({
   item_id: z.string(),
   title: z.string(),
   project: z.string(),
+  /** DKT-608: the entry is an epic's, so it has a chat tab. Absent from an older server. */
+  epic: z.boolean().optional(),
   /** Each of these counts as one. */
   needed: z.array(
     z.object({

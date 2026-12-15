@@ -111,6 +111,8 @@ describe("Let's discuss on a question", () => {
     expect(view.for_you_now.some((r) => r.kind === 'question' && r.question_id === q)).toBe(false);
     const group = view.question_groups?.find((g) => g.item_id === 'RCP-1');
     expect(group?.discussion.map((x) => x.id)).toEqual([q]);
+    // An epic's entry: Needs you offers its chat tab (DKT-608).
+    expect(group?.epic).toBe(true);
     expect(group?.needed).toEqual([]);
     expect(holding(d.read(), 'RCP-17').map((h) => h.question.id)).toEqual([q]);
     // The agent isn't waiting for an answer any more: it has to talk.

@@ -140,6 +140,7 @@ const group = (more: Partial<QuestionGroup> = {}): QuestionGroup => ({
   item_id: 'RCP-1',
   title: 'Meal planning MVP',
   project: 'RCP',
+  epic: true,
   needed: [
     {
       id: 'q_1',
@@ -257,4 +258,31 @@ it('lists what can wait and what is discussed apart, each with its ticket', () =
   expect(screen.getByRole('button', { name: 'Answer after all' })).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Open review' })).toBeTruthy();
   expect(screen.getAllByRole('link', { name: 'Open the chat' })).toHaveLength(2);
+});
+
+it('offers no chat for a question in discussion on a ticket without an epic (DKT-608)', () => {
+  shown(
+    <QuestionsApart
+      groups={[
+        group({
+          item_id: 'RCP-40',
+          title: 'Print a list',
+          epic: false,
+          needed: [],
+          discussion: [
+            {
+              kind: 'question',
+              id: 'q_5',
+              item_id: 'RCP-40',
+              text: 'Which paper sizes must a printed list fit?',
+              started_at: '2026-12-02T10:03:00.000Z',
+            },
+          ],
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getByRole('heading', { name: 'In discussion · 1' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Answer after all' })).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Open the chat' })).toBeNull();
 });
