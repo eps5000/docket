@@ -75,8 +75,8 @@ const stored = (id: string) =>
 const runState = (by: Actor) =>
   d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', by.run_id).state;
 const events = (type: string) =>
-  d.rows<{ actor: string; summary: string; data: string }>(
-    'SELECT actor, summary, data FROM events WHERE type = ? ORDER BY seq',
+  d.rows<{ actor_kind: string; summary: string; data: string }>(
+    'SELECT actor_kind, summary, data FROM events WHERE type = ? ORDER BY seq',
     type,
   );
 /** What one agent's `get_context` shows of the item's questions. */
@@ -85,7 +85,9 @@ const shown = (by: Actor, id = 'RCP-17'): AgentQuestion[] => {
   return [...(item.questions ?? []), ...(item.open_question ? [item.open_question] : [])];
 };
 const needsYou = () => d.services.views.needsYou(d.read(OWNER_ACTOR), { scope: 'all' });
-const quiet = () => (needsYou().problems ?? []).filter((p) => p.kind === 'discussion_quiet');
+/** Quiet discussions: the agents' problems first, then those that reached the owner. */
+const quiet = (where: 'agent_problems' | 'problems' = 'agent_problems') =>
+  (needsYou()[where] ?? []).filter((p) => p.kind === 'discussion_quiet');
 
 describe("Let's discuss on a question", () => {
   it('shows it in discussion, stops counting it, and still holds its work', () => {
@@ -109,7 +111,7 @@ describe("Let's discuss on a question", () => {
     // The agent isn't waiting for an answer any more: it has to talk.
     expect(runState(lead)).toBe('open');
     expect(events('question.discussion_started')).toEqual([
-      expect.objectContaining({ actor: 'owner' }),
+      expect.objectContaining({ actor_kind: 'owner' }),
     ]);
   });
 
@@ -351,8 +353,19 @@ describe('a quiet discussion', () => {
     });
     expect(problem!.reason).toContain('Who may change a shared list?');
     expect(problem!.explanation?.who).toBe('agent');
+    // It wakes the producer's chat like the producer's other problems.
+    expect(
+      d.services.views.producerProblems(d.read(), 'RCP', ['RCP-1']).problems.map((p) => p.id),
+    ).toContain(`discussion_quiet:${q}`);
+    const routed = () =>
+      needsYou().handled_by_others?.find((x) => x.id === `problem:discussion_quiet:${q}`);
+    expect(routed()).toMatchObject({ resolver: 'producer', escalated: false });
+    // Then it goes the way of any problem nobody fixes: the coordinator after a day more.
+    d.clock.advance(DAY);
+    expect(routed()).toMatchObject({ resolver: 'coordinator', escalated: true });
     answer(q);
-    expect(quiet()).toEqual([]);
+    expect([...quiet(), ...quiet('problems')]).toEqual([]);
+    expect(routed()).toBeUndefined();
   });
 });
 
@@ -371,6 +384,11 @@ describe('outcomes and a planning approval', () => {
     reach: 'epic' as const,
     ...more,
   });
+  const facts = (id: string) =>
+    computeFacts(d.server.runtime.db, id, d.clock.now().toISOString()) as unknown as Record<
+      string,
+      unknown
+    >;
   /** An epic in Planning whose planner asked for its outcomes, then, when asked, its approval. */
   function planned(kind: 'confirm_outcomes' | 'approve_planning_set') {
     const { id } = d.write(producer, (w, s) =>
@@ -421,14 +439,16 @@ describe('outcomes and a planning approval', () => {
       const { id, q } = planned(kind);
       const set = d.services.questions.set(d.read(OWNER_ACTOR), { item_id: id });
       expect(set.questions.find((x) => x.id === q)!.can.discuss).toBe(true);
-      const before = computeFacts(d.server.runtime.db, id, d.clock.now().toISOString());
+      const before = facts(id);
       discuss(q, WORDS);
       owner((w, s) => s.chats.send(w, `ch_e_${id}`, 'Looks good to me, approved.', 0));
       d.clock.advance(60_000);
-      const after = computeFacts(d.server.runtime.db, id, d.clock.now().toISOString());
+      const after = facts(id);
       expect(after.approval_current).toBe(false);
-      expect(after.outcomes_current).toBe(before.outcomes_current);
-      expect(after.owner_waits).toBeGreaterThan(0);
+      expect(after.planning_set_approved).toBe(false);
+      expect(after.owner_outcomes_confirmed).toBe(before.owner_outcomes_confirmed);
+      expect(after.owner_question_open).toBe(true);
+      expect(holding(d.read(), id).map((h) => h.question.id)).toContain(q);
       expect(d.row<{ status: string }>('SELECT status FROM items WHERE id = ?', id).status).toBe(
         'planning',
       );

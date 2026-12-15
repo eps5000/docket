@@ -2,8 +2,8 @@
  * What one answer window shows (DKT-306): the open questions of an epic and
  * its tickets, needed now first, then those that can wait, each group in the
  * order asked. DKT-651 reads it; DKT-653 adds what a rule affects and replaces,
- * and when *Only this epic* is offered; DKT-656 what changed while the owner was
- * reading.
+ * and when *Only this epic* is offered; DKT-608 when *Let's discuss* is; DKT-656
+ * what changed while the owner was reading.
  */
 import {
   WAITS_FOR_LATER,
@@ -18,6 +18,7 @@ import { planningDocumentLinks } from '../planning-document-links.js';
 import { isNoneAnswer, parseQuestionChoice, parseQuestionForm } from '../question-form.js';
 import { affectedEpics, replacedBy } from './affected.js';
 import { answerRefusal } from './answers.js';
+import { discussRefusal } from './discuss.js';
 import { several } from './rules.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
 
@@ -44,6 +45,8 @@ function entry(
   /** The set is an epic's; false for a ticket without one. */
   inEpic: boolean,
   project: string,
+  /** Several questions are on: *Let's discuss* can be offered. */
+  on: boolean,
 ): QuestionEntryItem {
   const sql = r.db.sqlite;
   const form = parseQuestionForm(q.form);
@@ -111,7 +114,7 @@ function entry(
       recommendation:
         refusal === null && kind === 'plain' && !!form?.options.some((o) => o.recommended),
       later: false, // DKT-655
-      discuss: false, // DKT-608
+      discuss: on && discussRefusal(q) === null,
     },
   };
 }
@@ -138,13 +141,14 @@ export function questionSet(
        ORDER BY q.created_at, q.id`,
     )
     .all({ top: top.id, openOn: openOn ?? null }) as (StoredQuestion & { item_title: string })[];
+  const on = several(deps);
   const documents = planningDocumentLinks(
     r.db,
     rows.map((q) => ({ itemId: q.item_id, questionId: q.id })),
   );
   const questions = rows.map((q) => {
     const links = documents.get(q.id);
-    return entry(r, q, links && [...links], top.type === 'Epic', top.project_key);
+    return entry(r, q, links && [...links], top.type === 'Epic', top.project_key, on);
   });
   const unsent = sql
     .prepare(
@@ -171,7 +175,7 @@ export function questionSet(
          ORDER BY created_at, id`,
       )
       .all(top.id) as QuestionSet['tickets'],
-    can: { several: several(deps), later: false, discuss: false },
+    can: { several: on, later: false, discuss: on },
     unsent: unsent.length,
     next_ready_at: nextReadyAt ?? null,
   };
