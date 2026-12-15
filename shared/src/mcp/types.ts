@@ -294,6 +294,10 @@ export const humanReviewItemSchema = z.object({
   moved_from: z
     .array(z.object({ item_id: z.string(), hr_item_id: z.string(), reason: z.string() }))
     .optional(),
+  /** A generated copy whose original move now points elsewhere (DKT-720). */
+  superseded: z
+    .object({ current_home_id: z.string().nullable(), no_live_reason: z.string().nullable() })
+    .optional(),
   /** DKT-60 FR-108: `release_accept` on a Release's accept item; absent otherwise. */
   kind: z.enum(HR_ITEM_KINDS).optional(),
 });
