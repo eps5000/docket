@@ -45,7 +45,8 @@ function historyOf(row: Row): string {
   if (row.state === 'lost') return 'Lost';
   if (/^(Run interrupted|Stopped by owner)/.test(row.reason ?? '')) return 'Stopped';
   if (row.end_outcome === 'failed') return 'Failed';
-  return row.end_outcome === 'ended' && row.run_id ? 'Finished' : 'Stopped';
+  if (row.end_outcome !== 'ended') return 'Ended';
+  return row.run_id ? 'Finished' : 'Stopped';
 }
 const keyOf = (row: { item_id: string; role: string }) => `${row.item_id} ${row.role}`;
 

@@ -1450,7 +1450,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   const waitReason = (w: DispatchPlan['waits'][number]): Reason =>
     STUCK[w.reason]
       ? {
-          reason: `${STUCK[w.reason]}: Docket won't start it again until somebody claims it or starts a takeover`,
+          reason: `${STUCK[w.reason]}: Docket won't start it again until somebody claims it, or moves it to Planning and back to Ready`,
         }
       : (boxWaits.get(w.reason) ?? { reason: w.reason });
   const providerCosts = state.cloud?.providers ?? [];
