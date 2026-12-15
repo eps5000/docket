@@ -79,7 +79,7 @@ import {
 } from '../domain/shared-changes.js';
 import { checkProjectWorktrees } from '../domain/worktree-check.js';
 import { applyCheckInAlerts, planCheckInAlerts } from '../domain/check-ins.js';
-import { SYSTEM_ACTOR, type WriteContext } from '../domain/write.js';
+import { OWNER_ACTOR, SYSTEM_ACTOR, type WriteContext } from '../domain/write.js';
 import {
   clearSweepFailure,
   pruneRecoveredSweepFailures,
@@ -130,6 +130,21 @@ function dueIds(
   cursors.set(phase, rows.at(-1)?.id ?? cursor);
   return rows.map((row) => row.id);
 }
+/**
+ * DKT-650: owner answers whose time has come go to their agents, and relays
+ * that waited for another coordinator's attempt are written. As the owner,
+ * because the installed relay counts only the owner's `question.relayed`. What
+ * is due is worked out from what is stored, so a restart loses nothing.
+ */
+export function answersOnce(runtime: Runtime): number {
+  const questions = runtime.services.questions;
+  const read = readContext(runtime.db, SYSTEM_ACTOR, runtime.clock());
+  if (!questions.anythingDue(read)) return 0;
+  return runtime.write.run({ actor: OWNER_ACTOR, operation: 'questions.send-due', args: {} }, (w) =>
+    questions.sendDue(w),
+  ).result;
+}
+
 export const PING_MS = 60_000;
 /** How long a ping may take before it doesn't count. */
 export const PING_TIMEOUT_MS = 10_000;
@@ -554,6 +569,14 @@ export function startSweeper(
           runtime.log(`sweeper: part lease expired: ${part_leases.join(', ')}`);
       } catch (err) {
         report('lease sweep', err);
+      }
+      await yieldToRequests();
+      if (stopped) return;
+      try {
+        const told = answersOnce(runtime);
+        if (told > 0) runtime.log(`sweeper: owner answers went to ${told} items`);
+      } catch (err) {
+        report('owner answers', err);
       }
       await yieldToRequests();
       if (stopped) return;

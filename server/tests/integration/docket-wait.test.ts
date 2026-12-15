@@ -291,6 +291,64 @@ describe.each(available)('docket-wait (%s)', (shell) => {
     expect(resumed.code, resumed.err).toBe(WAIT_EXIT.changed);
   }, 45_000);
 
+  // DKT-650: the item wait the script got before this change pinned the open question;
+  // now it waits for the item, and the script resumes with the reference it printed.
+  it('waits for the item while an answer is unread and a question open, and resumes', async () => {
+    const now = new Date().toISOString();
+    const sql = s.runtime.db.sqlite;
+    sql
+      .prepare(
+        "INSERT INTO items (id,project_key,type,title,status,created_at,updated_at) VALUES ('RCP-15','RCP','Implementation','Answers','progress',?,?)",
+      )
+      .run(now, now);
+    sql
+      .prepare(
+        `INSERT INTO questions (id,item_id,text,asked_by,answer,answered_at,answer_ready_at,created_at,updated_at)
+         VALUES ('q_wait650a','RCP-15','First choice?','test','Yes',?,?,?,?)`,
+      )
+      .run(now, now, now, now);
+    sql
+      .prepare(
+        `INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at)
+         VALUES ('q_wait650b','RCP-15','Second choice?','test',?,?)`,
+      )
+      .run(now, now);
+    const run = runWait(shell, ['--decision', 'RCP-15', '--timeout', '10', '--url', url]);
+    await until(() => s.runtime.changes.size === 1);
+    s.runtime.write.run(
+      { actor: { kind: 'owner', client: null, label: null }, operation: 'test.answer', args: {} },
+      (w) => {
+        sql
+          .prepare(
+            "UPDATE questions SET answer = 'No', answered_at = ?, answer_ready_at = ? WHERE id = 'q_wait650b'",
+          )
+          .run(now, now);
+        w.event({
+          type: 'question.answered',
+          summary: 'Answered',
+          item_id: 'RCP-15',
+          project_key: 'RCP',
+        });
+      },
+    );
+    const r = await run;
+    expect(r.code, r.err).toBe(WAIT_EXIT.changed);
+    const ref = /^changed decision_ref=(RCP-15_\d+)$/.exec(r.out.trim())?.[1];
+    expect(ref, r.out).toBeDefined();
+    const resumed = await runWait(shell, [
+      '--decision',
+      'RCP-15',
+      '--decision-ref',
+      ref!,
+      '--timeout',
+      '1',
+      '--url',
+      url,
+    ]);
+    expect(resumed.code, resumed.err).toBe(WAIT_EXIT.changed);
+    expect(resumed.out.trim()).toBe(`changed decision_ref=${ref}`);
+  }, 45_000);
+
   it('keeps a pinned decision through a server restart', async () => {
     const now = new Date().toISOString();
     s.runtime.db.sqlite

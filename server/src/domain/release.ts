@@ -552,7 +552,7 @@ export function closeEpicWithRelease(
     data: { status: { old: epic.status, new: 'done' }, release: release.id },
     objects: [{ kind: 'item', id: release.id }],
   });
-  onItemClosed(w, epic.id, 'done');
+  onItemClosed(w, config, epic.id, 'done');
   return inverse;
 }
 

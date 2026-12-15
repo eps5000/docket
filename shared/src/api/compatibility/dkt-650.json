@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-650 changes only the comment on the question.answers_sent event type in enums.ts, to say that Docket also writes it when the 2 minutes after the owner's last answer are over. The list of event types, every schema and every route stay as they were.",
+  "sources": ["enums.ts"]
+}

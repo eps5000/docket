@@ -30,6 +30,7 @@ import type { Db } from '../db/client.js';
 import { ensureReleaseAccept } from './human-review.js';
 import { onItemClosed } from './shared-changes.js';
 import type { ItemRow } from './model.js';
+import type { Config } from '../config.js';
 import { SYSTEM_ACTOR, type Actor, type WriteContext, type WritePath } from './write.js';
 import { manualStatusMove } from './workflow/transitions.js';
 
@@ -74,7 +75,7 @@ export function untouchedPlaceholders(db: Db): Placeholder[] {
 }
 
 /** Cancel and archive each untouched placeholder as Docket, in this write. */
-export function retireReleasePlaceholders(w: WriteContext): Placeholder[] {
+export function retireReleasePlaceholders(w: WriteContext, config: Config): Placeholder[] {
   const found = untouchedPlaceholders(w.db);
   for (const { id, epic } of found) {
     const row = w.require('items', id) as unknown as ItemRow;
@@ -91,7 +92,7 @@ export function retireReleasePlaceholders(w: WriteContext): Placeholder[] {
       },
       objects: [{ kind: 'item', id: epic }],
     });
-    onItemClosed(w, id, 'canceled');
+    onItemClosed(w, config, id, 'canceled');
   }
   return found;
 }
@@ -121,11 +122,12 @@ export function ensureReleaseAcceptItems(w: WriteContext): { added: string[]; ma
 /** At start, after the migrations (and the sample seed): one write, logged when it did anything. */
 export function retireReleasePlaceholdersAtStart(
   write: WritePath,
+  config: Config,
   log: (line: string) => void,
 ): Placeholder[] {
   const { result } = write.run(
     { actor: DOCKET_ACTOR, operation: 'release_migration', args: {}, idempotencyKey: null },
-    (w) => ({ retired: retireReleasePlaceholders(w), accept: ensureReleaseAcceptItems(w) }),
+    (w) => ({ retired: retireReleasePlaceholders(w, config), accept: ensureReleaseAcceptItems(w) }),
   );
   const { retired, accept } = result;
   if (retired.length > 0) {
