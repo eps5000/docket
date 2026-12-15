@@ -77,6 +77,7 @@ test('Change on a decision, after the agent had the answer: the agent is told on
   await expectAxeClean(page, 'decision with Change', {
     include: 'section[data-section="decisions"]',
   });
+  await row.scrollIntoViewIfNeeded();
   await shoot(page, 'decision');
 
   await change.click();
@@ -120,6 +121,7 @@ test('Change on an epic’s answers, with the keyboard alone', async ({ ownerPag
   await expectAxeClean(page, 'your answers with Change', {
     include: '[data-section="your-answers"]',
   });
+  await section.scrollIntoViewIfNeeded();
   await shoot(page, 'your-answers');
 
   await change.focus();
