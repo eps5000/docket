@@ -14,7 +14,7 @@ import {
   test,
   useSeededContainer,
 } from './fixtures';
-import { ownerReady, ownerStatus } from './fixtures/owner';
+import { ownerClearStatusPin, ownerReady, ownerStatus } from './fixtures/owner';
 
 useSeededContainer();
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -168,6 +168,11 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
     await host.to(dispatch, 'state', { state: 'working', reason: 'Agent started' });
     return { id, dispatch, run_id };
   };
+  // The owner's move pins the status; with the pin cleared, its epic's workflow lets it start.
+  const readied = async (...ids: string[]) => {
+    await ownerReady(...ids);
+    await ownerClearStatusPin(...ids);
+  };
   const path = `/api/projects/${KEY}/worker-settings`;
   const settings = async (change: object) => {
     const { settings: now } = (await (await page.request.get(path)).json()) as Json;
@@ -206,7 +211,7 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
     await thisPc(5);
     const work = await ticket('Dispatcher pass');
     const dying = await ticket('Scale a recipe');
-    await ownerReady(work, dying);
+    await readied(work, dying);
     const working = await start(work);
     const lost = await start(dying, mortal);
     await host.beat();
@@ -264,7 +269,7 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
       await hold.check();
       await expect(page.getByText(`Held new starts for ${EPIC}`)).toBeVisible();
       await expect(line).toContainText('new starts held');
-      await ownerReady(held);
+      await readied(held);
       await expect.poll(() => waitOf(page, held), { timeout: 90_000 }).toBe('Epic held');
       await page.goto(`/items/${held}`);
       await expect(panel(page)).toContainText('Waiting to start: Epic held');
@@ -305,7 +310,7 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
       await thisPc(null);
       await settings({ total_workers: 1 });
       const priced = await ticket('Print a price list');
-      await ownerReady(priced);
+      await readied(priced);
       await expect
         .poll(() => waitOf(page, priced), { timeout: 90_000 })
         .toBe('Waiting for a free slot');
