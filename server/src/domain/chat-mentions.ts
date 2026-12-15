@@ -4,7 +4,7 @@ import { ToolError } from '@docket/shared';
 import type { ReadContext } from './contracts.js';
 import type { WriteContext } from './write.js';
 
-export type ChatMention = { kind: 'file' | 'ticket' | 'document'; id: string };
+export type ChatMention = { kind: 'file' | 'ticket' | 'document'; id: string; token?: string };
 type Suggestion = ChatMention & { label: string; description: string };
 type Catalog = {
   active_json: string;

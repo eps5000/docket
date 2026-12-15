@@ -6,7 +6,7 @@ import { allowsPermission, readOnlyMode } from './permissions.mjs';
 import { createBridge, bridgeServerForAgent } from './bridge.mjs';
 import { earliestReset, nextAgent, usageLimit } from './fallback.mjs';
 import { validateAgentCommand } from './config.mjs';
-import { publishMentionFiles } from './mention-files.mjs';
+import { publishMentionFiles, trackedMentionFiles } from './mention-files.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -48,7 +48,7 @@ function turnTokenCounts(result) {
   return Object.keys(counts).length ? counts : null;
 }
 
-function ownerPrompt(messages) {
+export function ownerPrompt(messages) {
   if (!Array.isArray(messages)) return '';
   let remaining = MAX_OWNER_PROMPT_BYTES;
   const kept = [];
@@ -57,7 +57,7 @@ function ownerPrompt(messages) {
     if (typeof message?.body !== 'string') continue;
     const source =
       Array.isArray(message.mentions) && message.mentions.length
-        ? `${message.body}\n\nMentioned references (identifiers only): ${JSON.stringify(message.mentions)}`
+        ? `${message.body}\n\nMentioned references (identifiers only): ${JSON.stringify(message.mentions.map(({ kind, id }) => ({ kind, id })))}`
         : message.body;
     let body = '';
     for (const char of source) {
@@ -72,6 +72,22 @@ function ownerPrompt(messages) {
     messages.length > kept.length ||
     kept.some((body, index) => !body.startsWith(messages[messages.length - 1 - index]?.body ?? ''));
   return `${omitted ? '[Earlier owner message text truncated to 64 KiB]\n' : ''}${kept.reverse().join('\n\n')}`;
+}
+
+/** Recheck live checkout paths just before passing identifiers to an agent. */
+export async function safeOwnerMessages(messages, cwd, git) {
+  if (!messages?.some((message) => message.mentions?.some((ref) => ref.kind === 'file')))
+    return messages;
+  let files = new Set();
+  try {
+    files = new Set(await trackedMentionFiles(cwd, git));
+  } catch {
+    // A checkout or index error must not admit stale file references.
+  }
+  return messages.map((message) => ({
+    ...message,
+    mentions: message.mentions?.filter((ref) => ref.kind !== 'file' || files.has(ref.id)),
+  }));
 }
 
 export function createRunner(options) {
@@ -614,7 +630,9 @@ export function createRunner(options) {
             ? `You are the ${turn.role} for epic ${turn.item_id}. Use Docket MCP through this turn's registered bridge session. Read get_context on ${turn.item_id} first. If you have no live run for this epic, ${turn.role === 'planner' ? `claim_lead on ${turn.item_id} when no lead is held, then start_run as its planning child with that lead's run_id as parent_run_id; if a planning lead already exists, start_run under that lead using the normal planning workflow` : `claim_lead on ${turn.item_id} as its producer when Ready`}. Keep your run_id and do not claim a second run when one is already live. If another agent holds the lead, report the conflict instead of taking it over.`
             : '';
         const currentOwnerIds = new Set((turn.owner_messages || []).map((message) => message.id));
-        const ownerText = ownerPrompt(turn.owner_messages);
+        const ownerText = ownerPrompt(
+          await safeOwnerMessages(turn.owner_messages, cwd, options.mentionGit),
+        );
         const promptFiles = [];
         const unreadableFiles = [];
         const capabilities = entry.agent.capabilities?.promptCapabilities || {};

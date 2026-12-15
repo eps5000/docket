@@ -151,7 +151,7 @@ test('epic and Advisor mentions group, filter, and send references in both theme
   await page.route(`**/api/chats/${chatId}/messages`, (route) => {
     if (route.request().method() !== 'POST') return route.continue();
     const body = route.request().postDataJSON() as { body: string; mentions?: unknown[] };
-    expect(body.mentions).toEqual([{ kind: 'file', id: 'README.md' }]);
+    expect(body.mentions).toEqual([{ kind: 'file', id: 'README.md', token: '@README.md' }]);
     const message = {
       id: 'cm_mention',
       chat_id: chatId,
@@ -195,16 +195,24 @@ test('epic and Advisor mentions group, filter, and send references in both theme
     await mkdir(out, { recursive: true });
     await page.screenshot({ path: join(out, name), animations: 'disabled' });
   };
+  const useTheme = async (theme: 'light' | 'dark') => {
+    await page.evaluate((value) => localStorage.setItem('docket.theme', value), theme);
+    await page.reload();
+    await expect(page.locator('body.tl')).toHaveAttribute('data-theme', theme);
+  };
+  const assertTheme = async (theme: 'light' | 'dark') => {
+    await expect(page.locator('body.tl')).toHaveAttribute('data-theme', theme);
+  };
   for (const theme of ['light', 'dark'] as const) {
-    await page.evaluate((value) => {
-      document.body.dataset.theme = value;
-    }, theme);
+    await useTheme(theme);
     await input.fill('Please check @');
     await expect(list).toBeVisible();
     await expect(list.getByRole('group', { name: 'Files' })).toBeVisible();
     await expect(list.getByRole('group', { name: 'Tickets' })).toBeVisible();
     await expect(list.getByRole('group', { name: 'Documents' })).toBeVisible();
-    await expectAxeClean(page, `epic mention ${theme}`);
+    await assertTheme(theme);
+    await expectAxeClean(page, `epic mention ${theme}`, { themes: [theme] });
+    await assertTheme(theme);
     await capture(`epic-mention-${theme}.png`);
 
     await input.fill('Please check @read');
@@ -213,29 +221,30 @@ test('epic and Advisor mentions group, filter, and send references in both theme
     await capture(`filter-mention-${theme}.png`);
     await input.fill('Please check @nonesuch');
     await expect(list.getByText(/Nothing matches/)).toBeVisible();
-    await expectAxeClean(page, `no matching mention ${theme}`);
+    await assertTheme(theme);
+    await expectAxeClean(page, `no matching mention ${theme}`, { themes: [theme] });
+    await assertTheme(theme);
     await capture(`nothing-mention-${theme}.png`);
   }
   await input.press('Escape');
   await expect(list).toBeHidden();
-  await page.getByRole('button', { name: 'Advisor' }).click();
-  const panel = page.getByRole('complementary', { name: /Advisor · RCP/ });
-  const advisorInput = panel.getByRole('textbox', { name: 'Message the advisor' });
   for (const theme of ['light', 'dark'] as const) {
-    await page.evaluate((value) => {
-      document.body.dataset.theme = value;
-    }, theme);
+    await useTheme(theme);
+    await page.getByRole('button', { name: 'Advisor' }).click();
+    const panel = page.getByRole('complementary', { name: /Advisor · RCP/ });
+    const advisorInput = panel.getByRole('textbox', { name: 'Message the advisor' });
+    await advisorInput.fill('');
     await advisorInput.fill('Look at @');
     await expect(
       panel.getByRole('listbox', { name: 'Files, tickets and documents' }),
     ).toBeVisible();
-    await expectAxeClean(page, `Advisor mention ${theme}`);
+    await assertTheme(theme);
+    await expectAxeClean(page, `Advisor mention ${theme}`, { themes: [theme] });
+    await assertTheme(theme);
     await capture(`advisor-mention-${theme}.png`);
+    await panel.getByRole('button', { name: 'Close' }).click();
   }
-  await panel.getByRole('button', { name: 'Close' }).click();
-  await page.evaluate(() => {
-    document.body.dataset.theme = 'dark';
-  });
+  await useTheme('dark');
   await input.fill('Please check @');
   await list.getByRole('option', { name: /README.md project folder/ }).click();
   await expect(input).toHaveValue('Please check @README.md ');
@@ -243,9 +252,12 @@ test('epic and Advisor mentions group, filter, and send references in both theme
   await expect(
     page.getByRole('region', { name: 'Chat messages' }).getByText('Please check @README.md'),
   ).toBeVisible();
+  await assertTheme('dark');
   await capture('sent-mention-dark.png');
-  await page.evaluate(() => {
-    document.body.dataset.theme = 'light';
-  });
+  await useTheme('light');
+  await expect(
+    page.getByRole('region', { name: 'Chat messages' }).getByText('Please check @README.md'),
+  ).toBeVisible();
+  await assertTheme('light');
   await capture('sent-mention-light.png');
 });

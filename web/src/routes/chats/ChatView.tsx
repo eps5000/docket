@@ -40,7 +40,9 @@ import {
   forgetAcknowledgedDraft,
   onChatDraftAcknowledged,
   readChatDraft,
+  readChatDraftMentions,
   rememberChatDraft,
+  rememberChatDraftMentions,
 } from './chatDraft';
 import {
   buildTurnWork,
@@ -235,15 +237,15 @@ function ChatComposer({
     mentions: MentionRef[],
   ) => Promise<void>;
   stop: () => Promise<void>;
-  restore: { id: string; text: string } | null;
+  restore: { id: string; text: string; mentions: MentionRef[] } | null;
   onRestoreApplied: () => void;
 }) {
   const aui = useAui();
   const inputId = useId();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const text = useAuiState((state) => state.composer.text);
-  const [mentions, setMentions] = useState<MentionRef[]>([]);
-  const mentionQuery = /(?:^|\s)@([^\s@]*)$/.exec(text)?.[1] ?? null;
+  const [mentionCursor, setMentionCursor] = useState(0);
+  const mentionQuery = /(?:^|\s)@([^\s@]*)$/.exec(text.slice(0, mentionCursor))?.[1] ?? null;
   const latestText = useRef(text);
   const restored = useRef<string | null>(null);
   useEffect(() => {
@@ -251,16 +253,22 @@ function ChatComposer({
     restored.current = chatId;
     const draft = readChatDraft(chatId);
     latestText.current = draft;
+    setMentionCursor(draft.length);
     aui.composer.setText(draft);
   }, [aui, chatId]);
   useEffect(() => {
     latestText.current = text;
-  }, [text]);
+    // The mention adapter edits composer text programmatically, without an input event.
+    if (text && text !== readChatDraft(chatId)) rememberChatDraft(chatId, text);
+  }, [chatId, text]);
   useEffect(() => {
     if (!restore) return;
     const next = restoredDraftText(restore.text, latestText.current);
     latestText.current = next;
     rememberChatDraft(chatId, next);
+    const nextMentions = [...restore.mentions, ...readChatDraftMentions(chatId)];
+    rememberChatDraftMentions(chatId, nextMentions);
+    setMentionCursor(next.length);
     aui.composer.setText(next);
     inputRef.current?.focus({ preventScroll: true });
     onRestoreApplied();
@@ -270,6 +278,7 @@ function ChatComposer({
       onChatDraftAcknowledged(chatId, (sentText) => {
         if (latestText.current === sentText && !readChatDraft(chatId)) {
           latestText.current = '';
+          setMentionCursor(0);
           aui.composer.setText('');
         }
       }),
@@ -281,14 +290,12 @@ function ChatComposer({
     // before onNew, which would lose text when Docket rejects a stale version.
     if (readChatDraft(chatId) !== text) rememberChatDraft(chatId, text);
     latestText.current = text;
-    const chosen = mentions.filter(
+    const chosen = readChatDraftMentions(chatId).filter(
       (mention, index, all) =>
         text.includes(mention.token) &&
         all.findIndex((other) => other.kind === mention.kind && other.id === mention.id) === index,
     );
-    void send({ content: [{ type: 'text', text }] }, chosen)
-      .then(() => setMentions([]))
-      .catch(() => undefined);
+    void send({ content: [{ type: 'text', text }] }, chosen).catch(() => undefined);
   };
   const insertMentionTrigger = () => {
     const input = inputRef.current;
@@ -298,12 +305,14 @@ function ChatComposer({
     const addition = `${prefix && !/\s$/.test(prefix) ? ' ' : ''}@`;
     const next = prefix + addition + text.slice(after);
     latestText.current = next;
+    setMentionCursor(before + addition.length);
     rememberChatDraft(chatId, next);
     aui.composer.setText(next, { origin: 'user' });
     input?.focus();
-    requestAnimationFrame(() =>
-      input?.setSelectionRange(before + addition.length, before + addition.length),
-    );
+    setTimeout(() => {
+      input?.setSelectionRange(before + addition.length, before + addition.length);
+      input?.dispatchEvent(new Event('select', { bubbles: true }));
+    }, 0);
   };
   return (
     <ComposerPrimitive.TriggerPopoverRoot>
@@ -321,9 +330,13 @@ function ChatComposer({
           placeholder={`Write a message to the ${role}`}
           rows={1}
           submitMode="none"
+          onChange={(event) =>
+            setMentionCursor(event.currentTarget.selectionStart || event.currentTarget.value.length)
+          }
           onInput={(event) => {
             const input = event.currentTarget;
             latestText.current = input.value;
+            setMentionCursor(input.selectionStart || input.value.length);
             rememberChatDraft(chatId, input.value);
             input.style.height = 'auto';
             input.style.height = `${Math.min(200, input.scrollHeight)}px`;
@@ -356,7 +369,14 @@ function ChatComposer({
         <ChatMentions
           chatId={chatId}
           query={mentionQuery}
-          onInserted={(mention) => setMentions((current) => [...current, mention])}
+          cursor={mentionCursor}
+          onInserted={(mention) => {
+            const next = [...readChatDraftMentions(chatId), mention];
+            rememberChatDraftMentions(chatId, next);
+            setMentionCursor(
+              mentionCursor - (mentionQuery?.length ?? 0) - 1 + mention.token.length + 1,
+            );
+          }}
         />
       </ComposerPrimitive.Root>
     </ComposerPrimitive.TriggerPopoverRoot>
@@ -385,7 +405,11 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [undoneIds, setUndoneIds] = useState<Set<string>>(() => new Set());
-  const [restore, setRestore] = useState<{ id: string; text: string } | null>(null);
+  const [restore, setRestore] = useState<{
+    id: string;
+    text: string;
+    mentions: MentionRef[];
+  } | null>(null);
   const chat = read.chat;
   const statusQuery = useQuery({
     queryKey: queryKeys.chatStatus(chat.id),
@@ -602,7 +626,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
           body: {
             body,
             ...(mentions.length
-              ? { mentions: mentions.map(({ kind, id }) => ({ kind, id })) }
+              ? { mentions: mentions.map(({ kind, id, token }) => ({ kind, id, token })) }
               : {}),
             ...(chat.version === 0 && selectedAgent ? { agent: selectedAgent } : {}),
             expected_version: currentVersion,
@@ -678,7 +702,23 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
           ? { ...current, messages: current.messages.filter((item) => item.id !== message.id) }
           : current,
       );
-      setRestore({ id: message.id, text: message.body });
+      let restoredMentions: MentionRef[] = [];
+      try {
+        const refs: unknown = JSON.parse(message.ref_json ?? '[]');
+        if (Array.isArray(refs))
+          restoredMentions = refs.filter(
+            (ref): ref is MentionRef =>
+              !!ref &&
+              typeof ref === 'object' &&
+              (ref.kind === 'file' || ref.kind === 'ticket' || ref.kind === 'document') &&
+              typeof ref.id === 'string' &&
+              typeof ref.token === 'string' &&
+              message.body.includes(ref.token),
+          );
+      } catch {
+        // Older messages have no saved mention tokens.
+      }
+      setRestore({ id: message.id, text: message.body, mentions: restoredMentions });
       void client.invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) });
       void client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) });
     } catch (cause) {

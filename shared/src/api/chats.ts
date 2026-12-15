@@ -152,6 +152,7 @@ export const chatMessagesResponse = jsonResponse(page);
 const mention = z.object({
   kind: z.enum(['file', 'ticket', 'document']),
   id: z.string().min(1).max(1000),
+  token: z.string().min(1).max(1000).optional(),
 });
 const mentionSuggestion = mention.extend({ label: z.string(), description: z.string() });
 export const chatMentionsResponse = jsonResponse({

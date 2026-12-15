@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ownerPrompt, safeOwnerMessages } from '../lib/runner.mjs';
 import { publishMentionFiles, trackedMentionFiles } from '../lib/mention-files.mjs';
 
 const hash = 'a'.repeat(40);
@@ -12,21 +16,74 @@ const gitOutput =
   ].join('\0') + '\0';
 
 test('only Git index regular files enter the mention catalog', async () => {
+  const fixture = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), 'mention-fixture-'));
+  const cwd = join(fixture, 'code');
+  await mkdir(join(cwd, 'src'), { recursive: true });
+  await writeFile(join(cwd, 'README.md'), 'readme');
+  await writeFile(join(cwd, 'src', 'main.sh'), 'script');
   const git = async (_cwd, args) => {
     assert.deepEqual(args, ['ls-files', '--cached', '--stage', '-z', '--full-name']);
     return gitOutput;
   };
-  assert.deepEqual(await trackedMentionFiles('/chat/code', git), ['README.md', 'src/main.sh']);
-  const calls = [];
-  await publishMentionFiles(
-    { mentionFiles: async (_turn, body) => calls.push(body) },
-    'ct_1',
-    '/chat/code',
-    git,
-  );
-  assert.deepEqual(
-    calls.map((call) => call.paths),
-    [['README.md', 'src/main.sh']],
-  );
-  assert.equal(calls[0].complete, true);
+  try {
+    assert.deepEqual(await trackedMentionFiles(cwd, git), ['README.md', 'src/main.sh']);
+    const calls = [];
+    await publishMentionFiles(
+      { mentionFiles: async (_turn, body) => calls.push(body) },
+      'ct_1',
+      cwd,
+      git,
+    );
+    assert.deepEqual(
+      calls.map((call) => call.paths),
+      [['README.md', 'src/main.sh']],
+    );
+    assert.equal(calls[0].complete, true);
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+test('rejects a tracked path through a junction and rechecks file refs before the prompt', async () => {
+  const fixture = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), 'mention-fixture-'));
+  const cwd = join(fixture, 'code');
+  const outside = join(fixture, 'outside');
+  await mkdir(cwd);
+  await mkdir(outside);
+  await writeFile(join(cwd, 'safe.md'), 'safe');
+  await mkdir(join(cwd, 'swapped'));
+  await writeFile(join(cwd, 'swapped', 'inside.md'), 'inside');
+  await writeFile(join(cwd, '.env'), 'secret');
+  await writeFile(join(outside, 'outside.md'), 'not in the checkout');
+  await symlink(outside, join(cwd, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+  const entries = ['safe.md', 'swapped/inside.md', '.env', 'linked/outside.md'];
+  const git = async () => entries.map((path) => `100644 ${hash} 0\t${path}`).join('\0') + '\0';
+  try {
+    assert.deepEqual(await trackedMentionFiles(cwd, git), ['safe.md', 'swapped/inside.md']);
+    await rm(join(cwd, 'swapped'), { recursive: true });
+    await writeFile(join(outside, 'inside.md'), 'outside after swap');
+    await symlink(outside, join(cwd, 'swapped'), process.platform === 'win32' ? 'junction' : 'dir');
+    const messages = [
+      {
+        body: 'Check these references',
+        mentions: [
+          { kind: 'file', id: 'safe.md' },
+          { kind: 'file', id: 'swapped/inside.md' },
+          { kind: 'file', id: '.env' },
+          { kind: 'file', id: 'linked/outside.md' },
+          { kind: 'ticket', id: 'RCP-1' },
+        ],
+      },
+    ];
+    const safe = await safeOwnerMessages(messages, cwd, git);
+    assert.deepEqual(safe[0].mentions, [
+      { kind: 'file', id: 'safe.md' },
+      { kind: 'ticket', id: 'RCP-1' },
+    ]);
+    const prompt = ownerPrompt(safe);
+    assert.match(prompt, /safe\.md/);
+    assert.doesNotMatch(prompt, /\.env|outside\.md|inside\.md/);
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
 });

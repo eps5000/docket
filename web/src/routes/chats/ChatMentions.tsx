@@ -23,10 +23,12 @@ const mentionFormatter: DirectiveFormatter = {
 export function ChatMentions({
   chatId,
   query,
+  cursor,
   onInserted,
 }: {
   chatId: string;
   query: string | null;
+  cursor: number;
   onInserted: (mention: MentionRef) => void;
 }) {
   const suggestions = useQuery({
@@ -80,6 +82,13 @@ export function ChatMentions({
   return (
     <ComposerPrimitive.TriggerPopover
       char="@"
+      matcher={(value, _char, _cursor) => {
+        const before = value.slice(0, cursor);
+        const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
+        return match
+          ? { query: match[1]!, offset: cursor - match[1]!.length - 1, endOffset: cursor }
+          : null;
+      }}
       adapter={adapter}
       isLoading={suggestions.isFetching}
       aria-label="Files, tickets and documents"

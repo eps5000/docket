@@ -2,13 +2,22 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatThread } from './ChatView';
+import {
+  draftRevision,
+  forgetAcknowledgedDraft,
+  readChatDraftMentions,
+  rememberChatDraft,
+  rememberChatDraftMentions,
+} from './chatDraft';
 
 const api = vi.hoisted(() => ({
   suggestions: vi.fn(),
   status: vi.fn(),
   send: vi.fn(),
+  deleteMessage: vi.fn(),
   markRead: vi.fn(),
 }));
 
@@ -23,6 +32,7 @@ vi.mock('../../app/queryClient', () => ({
     'chats.mentions': api.suggestions,
     'chats.status': api.status,
     'chats.send': api.send,
+    'chats.deleteMessage': api.deleteMessage,
     'chats.markRead': api.markRead,
   },
 }));
@@ -47,6 +57,7 @@ const read = { chat, messages: [], cards: [], cards_next_after: null, next_befor
 
 beforeEach(() => {
   vi.clearAllMocks();
+  sessionStorage.clear();
   api.suggestions.mockResolvedValue({
     code_folder: true,
     files: [{ kind: 'file', id: 'docs/UI_SPEC.md', label: 'UI_SPEC.md', description: 'docs' }],
@@ -55,19 +66,26 @@ beforeEach(() => {
   });
   api.status.mockResolvedValue({ chat, unread_count: 0, runner: null, default_agent: null });
   api.markRead.mockResolvedValue({ chat });
+  api.send.mockImplementation(() => new Promise(() => undefined));
+  api.deleteMessage.mockResolvedValue({ chat });
 });
 afterEach(cleanup);
 
-function show() {
-  return render(
+function show(
+  initialChat = chat,
+  messages: ComponentProps<typeof ChatThread>['read']['messages'] = [],
+) {
+  const view = (activeChat: typeof chat) => (
     <MemoryRouter>
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       >
-        <ChatThread read={read} />
+        <ChatThread key={activeChat.id} read={{ ...read, chat: activeChat, messages }} />
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+  const result = render(view(initialChat));
+  return { ...result, switchTo: (activeChat: typeof chat) => result.rerender(view(activeChat)) };
 }
 
 it('opens the grouped mention list with @, filters, and chooses by keyboard', async () => {
@@ -93,8 +111,92 @@ it('the Mention button opens the list and a chosen reference is sent without con
   fireEvent.click(await screen.findByRole('option', { name: /TST-2/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(api.send).toHaveBeenCalled());
-  expect(api.send.mock.calls[0]?.[0]?.body.mentions).toEqual([{ kind: 'ticket', id: 'TST-2' }]);
+  expect(api.send.mock.calls[0]?.[0]?.body.mentions).toEqual([
+    { kind: 'ticket', id: 'TST-2', token: '@TST-2' },
+  ]);
   expect(JSON.stringify(api.send.mock.calls[0]?.[0])).not.toContain('A ticket');
+});
+
+it('retains chosen IDs through a chat switch and reload before sending', async () => {
+  const view = show();
+  fireEvent.click(screen.getByRole('button', { name: 'Mention' }));
+  fireEvent.click(await screen.findByRole('option', { name: /TST-2/ }));
+  const chosen = screen.getByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Message the planner',
+  }).value;
+  view.switchTo({ ...chat, id: 'ch_e_TST-3' });
+  view.switchTo(chat);
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the planner' }).value,
+    ).toBe(chosen),
+  );
+  view.unmount();
+  show();
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the planner' }).value,
+    ).toBe(chosen),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(api.send).toHaveBeenCalled());
+  expect(api.send.mock.calls[0]?.[0]?.body.mentions).toEqual([
+    { kind: 'ticket', id: 'TST-2', token: '@TST-2' },
+  ]);
+});
+
+it('restores chosen IDs when a queued message is undone', async () => {
+  const queued = {
+    id: 'cm_queued',
+    chat_id: chat.id,
+    author: 'owner' as const,
+    kind: 'text' as const,
+    body: 'Check @TST-2',
+    turn_id: 'ct_queued',
+    ref_json: JSON.stringify([{ kind: 'ticket', id: 'TST-2', token: '@TST-2' }]),
+    turn_state: 'queued' as const,
+    created_at: '2026-12-15T00:00:00Z',
+  };
+  show(chat, [queued]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the planner' }).value,
+    ).toContain('@TST-2'),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(api.send).toHaveBeenCalled());
+  expect(api.send.mock.calls[0]?.[0]?.body.mentions).toEqual([
+    { kind: 'ticket', id: 'TST-2', token: '@TST-2' },
+  ]);
+});
+
+it('keeps newer selected IDs when an older send acknowledges late', () => {
+  rememberChatDraft(chat.id, 'First @TST-2');
+  rememberChatDraftMentions(chat.id, [{ kind: 'ticket', id: 'TST-2', token: '@TST-2' }]);
+  const sentRevision = draftRevision(chat.id);
+  rememberChatDraft(chat.id, 'Next @docs/UI_SPEC.md');
+  rememberChatDraftMentions(chat.id, [
+    { kind: 'file', id: 'docs/UI_SPEC.md', token: '@docs/UI_SPEC.md' },
+  ]);
+  forgetAcknowledgedDraft(chat.id, 'First @TST-2', sentRevision);
+  expect(readChatDraftMentions(chat.id)).toEqual([
+    { kind: 'file', id: 'docs/UI_SPEC.md', token: '@docs/UI_SPEC.md' },
+  ]);
+});
+
+it('uses the caret when editing an earlier mention and using Mention mid-message', async () => {
+  show();
+  const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the planner' });
+  fireEvent.input(input, {
+    target: { value: 'Check @TST-2 and later text', selectionStart: 11, selectionEnd: 11 },
+  });
+  await screen.findByRole('option', { name: /TST-2/ });
+  input.setSelectionRange(7, 7);
+  fireEvent.click(screen.getByRole('button', { name: 'Mention' }));
+  await screen.findByRole('listbox', { name: 'Files, tickets and documents' });
+  await screen.findByRole('group', { name: 'Files' });
+  expect(input.value).toContain('Check @ @TST-2 and later text');
 });
 
 it('filters, reports no match, closes with Escape and chooses with Tab', async () => {
