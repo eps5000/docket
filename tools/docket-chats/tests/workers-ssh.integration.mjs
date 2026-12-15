@@ -2006,12 +2006,12 @@ test(
       args: ['@agentclientprotocol/codex-acp@2.12.0'],
     };
     const signIn = await credentials.signIn(codex);
-    /** Every file on the machine that holds either secret, outside the given folder. */
+    /** Every file that holds either secret, outside the given folder, where Git, the agent or a log could write. */
     const leaks = (inside = '/nowhere') =>
       on(
         ({ sh }, a) =>
           sh(
-            `for s in "${a.token}" "${a.signed}"; do grep -rlsF -- "$s" / --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev --exclude-dir=workspace --exclude-dir=repo || true; done`,
+            `for s in "${a.token}" "${a.signed}"; do grep -rlsF -D skip -- "$s" /home /root /tmp /var /etc /srv /opt /run /dev/shm || true; done`,
           )
             .split('\n')
             .filter((file) => file && !file.startsWith(a.inside + '/')),
@@ -2056,7 +2056,7 @@ test(
           command: 'sh',
           args: [
             '-c',
-            `{ printf '%s\\n' "$CODEX_HOME"; test -n "$GH_TOKEN" && echo token; git ls-remote https://github.com/eps5000/private.git refs/heads/main >/dev/null && echo git; } > ${seen}; ${fakeAgent}`,
+            `{ printf '%s\\n' "$CODEX_HOME"; test -n "$GH_TOKEN" && echo token; grep -q oauth_token "$GH_CONFIG_DIR/hosts.yml" && echo gh; git ls-remote https://github.com/eps5000/private.git refs/heads/main >/dev/null && echo git; } > ${seen}; ${fakeAgent}`,
           ],
         },
         cwd,
@@ -2075,8 +2075,8 @@ test(
       );
       assert.deepEqual(
         lines,
-        [`${folder}/sign-in/codex`, 'token', 'git'],
-        'the agent signs in and pushes',
+        [`${folder}/sign-in/codex`, 'token', 'gh', 'git'],
+        'the agent signs in, and gh and Git have the token',
       );
       const copied = await on(
         ({ fs }, f) => ({ text: fs.readFileSync(f, 'utf8'), mode: fs.statSync(f).mode & 0o777 }),
@@ -2112,6 +2112,17 @@ test(
       assert.equal(await exists(`${x.folder}/sign-in`), false, 'the kept box has no sign-in');
       assert.equal(await exists(`${x.folder}/secrets.json`), false);
       assert.deepEqual(await leaks(), [], 'nothing of either is left on the box');
+    });
+
+    await t.test("on a box whose origin needs the token, finish's Git has it", async () => {
+      const x = await box('worker', { mark: false });
+      await x.change('git remote set-url origin https://github.com/eps5000/private.git');
+      await adapter.markBox({ dispatch: x.dispatch, machine: x.machine, generation: 3 });
+      await adapter.handOver({ ...x, launchId: x.launchId, signIn: null, token: TOKEN });
+      await running(x);
+      const done = await adapter.finish({ ...x, generation: 3, token: TOKEN });
+      assert.deepEqual([done.stopped, done.clean, done.reason], [true, true, undefined]);
+      assert.deepEqual(await leaks(), [], 'the fetch kept the token nowhere');
     });
   },
 );
