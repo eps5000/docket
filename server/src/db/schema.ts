@@ -3047,6 +3047,8 @@ export const dispatches = sqliteTable(
     /** DKT-530: failed starts in a row since a box failed this ticket, and the last one's machine. */
     box_failures: integer('box_failures').notNull().default(0),
     failed_machine_id: text('failed_machine_id'),
+    /** DKT-687: when the owner stopped this worker; cleared by a later message's wake. */
+    stopped_by_owner_at: text('stopped_by_owner_at'),
     version: version(),
     updated_at: text('updated_at').notNull(),
   },

@@ -56,6 +56,7 @@ type Context = {
   now: number;
   runnerOff: boolean;
   onMessage: (row: Row) => void;
+  onStop: (row: Row) => void;
 };
 /** Shows the rest of a list and puts the focus on the first link that this adds. */
 function showAll(setAll: (all: boolean) => void, listId: string, rows: string) {
@@ -82,9 +83,13 @@ export function WorkersSection() {
   const notSetUp = !!view && !view.open && data.docket_projects?.length === 0;
   // Above the rows, so that a failed reload or a finished worker can't close it.
   const [writing, setWriting] = useState<Row | null>(null);
+  const [stopping, setStopping] = useState<Row | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const close = () => {
-    flushSync(() => setWriting(null));
+    flushSync(() => {
+      setWriting(null);
+      setStopping(null);
+    });
     // The button that opened it may be gone with its row.
     if (document.activeElement === document.body) body.current?.focus();
   };
@@ -113,12 +118,18 @@ export function WorkersSection() {
             notSetUp ? (
               <NotSetUp data={d} project={project} />
             ) : (
-              <Running data={d} now={query.dataUpdatedAt} onMessage={setWriting} />
+              <Running
+                data={d}
+                now={query.dataUpdatedAt}
+                onMessage={setWriting}
+                onStop={setStopping}
+              />
             )
           }
         </QueryState>
       </div>
       {writing && <MessageDialog row={writing} onClose={close} />}
+      {stopping && <StopDialog row={stopping} onClose={close} />}
     </Section>
   );
 }
@@ -206,8 +217,8 @@ function NotSetUp({ data, project }: { data: Workers; project: string | undefine
   );
 }
 
-type RunningProps = { data: Workers; now: number; onMessage: Context['onMessage'] };
-function Running({ data, now, onMessage }: RunningProps) {
+type RunningProps = Pick<Context, 'now' | 'onMessage' | 'onStop'> & { data: Workers };
+function Running({ data, now, onMessage, onStop }: RunningProps) {
   const view = viewOf(data);
   const runnerOff = data.runner.state === 'off';
   const limits = limitsOf(view.waiting);
@@ -256,7 +267,7 @@ function Running({ data, now, onMessage }: RunningProps) {
               <EpicGroup
                 key={group.group.epic_id ?? 'none'}
                 view={group}
-                context={{ machines: data.machines, now, runnerOff, onMessage }}
+                context={{ machines: data.machines, now, runnerOff, onMessage, onStop }}
               />
             ))}
           </table>
@@ -424,6 +435,13 @@ function EpicGroup({ view, context }: { view: View; context: Context }) {
 
 function WorkerRow({ row, context }: { row: ShownRow; context: Context }) {
   const canWrite = row.run_id && isOpen(row) && !['queued', 'ending'].includes(row.state);
+  // DKT-687: a parked worker runs nothing to stop; the owner's Start is DKT-738.
+  const canStop =
+    row.dispatch_id &&
+    row.role !== 'producer' &&
+    isOpen(row) &&
+    !row.stopped_by_owner_at &&
+    !['parked', 'ending'].includes(row.state);
   return (
     <tr data-worker={row.item_id} data-state={row.state}>
       <td className="wk-kid">
@@ -447,6 +465,16 @@ function WorkerRow({ row, context }: { row: ShownRow; context: Context }) {
             onClick={() => context.onMessage(row)}
           >
             Message
+          </Button>
+        )}
+        {canStop && (
+          <Button
+            size="sm"
+            variant="danger-text"
+            aria-label={`Stop the worker on ${row.item_id}`}
+            onClick={() => context.onStop(row)}
+          >
+            Stop
           </Button>
         )}
       </td>
@@ -510,6 +538,62 @@ function MessageDialog({ row, onClose }: { row: Row; onClose: () => void }) {
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
+      {error && (
+        <div className="field-err" role="alert">
+          {error}
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function StopDialog({ row, onClose }: { row: Row; onClose: () => void }) {
+  const client = useQueryClient();
+  const key = useRef(crypto.randomUUID());
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => void (closed.current = true);
+  }, []);
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const stop = async () => {
+    if (stopping) return;
+    setStopping(true);
+    setError(null);
+    try {
+      const { mutation_id } = await apiClient['workers.stop']({
+        params: { id: row.dispatch_id! },
+        body: { idempotency_key: key.current },
+      });
+      toastSuccess(`Stopped the worker on ${row.item_id}`, mutation_id);
+      void client.invalidateQueries({ queryKey: queryKeys.workers() });
+      if (!closed.current) onClose();
+    } catch (cause) {
+      if (closed.current) return showErrorToast(cause);
+      setError(cause instanceof Error ? cause.message : 'The worker was not stopped.');
+      setStopping(false);
+    }
+  };
+  return (
+    <Dialog
+      title={`Stop the ${roleName(row.role).toLowerCase()} on ${row.item_id}?`}
+      onClose={onClose}
+      destructive
+      footer={
+        <>
+          <DialogCancel onClick={onClose} />
+          <Button variant="danger" onClick={() => void stop()}>
+            Stop worker
+          </Button>
+        </>
+      }
+    >
+      <p>
+        Its agent stops now. A claimed ticket stays claimed and its run is parked; a message from
+        you or its producer wakes it. A worker that hadn't claimed the ticket yet isn't started
+        again by Docket.
+      </p>
       {error && (
         <div className="field-err" role="alert">
           {error}
