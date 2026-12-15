@@ -14,7 +14,9 @@ function before(dir: string): string {
   const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
     entries: { tag: string }[];
   };
-  journal.entries = journal.entries.filter(({ tag }) => !tag.endsWith('_dkt527_box_finding'));
+  // Only the migrations before it: drizzle skips one older than the last applied (DKT-608's 0088).
+  const at = journal.entries.findIndex(({ tag }) => tag.endsWith('_dkt527_box_finding'));
+  journal.entries = journal.entries.slice(0, at);
   for (const { tag } of journal.entries)
     copyFileSync(join(source, `${tag}.sql`), join(target, `${tag}.sql`));
   writeFileSync(join(target, 'meta', '_journal.json'), JSON.stringify(journal));
