@@ -85,8 +85,9 @@ jobs:
       - name: Chat runner fake ACP and POSIX launcher tests
         run: node --test tools/docket-chats/tests/*.test.mjs
 
+      # DKT-451's test took the suite to 219 s on a devbox (155 s before): room to grow.
       - name: SSH worker gateway with disposable sshd
-        run: timeout 300s node --test tools/docket-chats/tests/workers-ssh.integration.mjs
+        run: timeout 420s node --test tools/docket-chats/tests/workers-ssh.integration.mjs
 
       - name: Lint
         run: |
@@ -189,18 +190,40 @@ jobs:
         if: matrix.shard == 1
         run: node --test tools/docket-task-budget/stop.test.mjs tools/docket-producer-replace.test.mjs tools/docket-lead-release.test.mjs
 
-      # FR-106 (T145): both shards run their contract and integration files again in
-      # separate containers with no network. The egress audit fails on any outbound
-      # attempt. (Its own probe test runs in server-integration.)
+  # FR-106 (T145): every contract and integration file runs again in a container with no
+  # network, and the egress audit fails on any outbound attempt. (Its own probe test runs in
+  # server-integration.) DKT-751: its own jobs, so neither the contract shards nor a part
+  # nears 15 minutes. no-egress-files.mjs deals the files by size and gives every part the
+  # route matrix, which splits itself by DOCKET_ROUTE_PART (DKT-697).
+  contract-no-network:
+    name: Contract suite with no network (part ${{ matrix.part }} of 2)
+    needs: plan
+    if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && needs.plan.outputs.mode != 'tree-match'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - uses: ./.github/actions/setup
+
       - name: Contract suite with no network (FR-106)
         run: |
+          LIST=$(node .github/ci/no-egress-files.mjs ${{ matrix.part }} 2)
+          mapfile -t FILES <<< "$LIST"
+          echo "${#FILES[@]} files"
           docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "$PWD:/w" -w /w/server \
             -e NODE_OPTIONS=--import=/w/docker/no-egress/egress-audit.mjs \
             -e DOCKET_EGRESS_LOG=/w/egress-contract.jsonl \
+            -e DOCKET_ROUTE_PART=${{ matrix.part }} \
             node:22-bookworm-slim \
-            node node_modules/vitest/vitest.mjs run tests/contract tests/integration \
-              --exclude tests/integration/no-egress.test.ts --shard=${{ matrix.shard }}/2
+            node node_modules/vitest/vitest.mjs run "${FILES[@]}"
           if [ -s egress-contract.jsonl ]; then
             echo "Outbound connection attempts during the contract suite:"
             cat egress-contract.jsonl
@@ -463,7 +486,7 @@ jobs:
   # draft) they are skipped instead, like every other job.
   build:
     name: build
-    needs: [plan, lint, unit, server-unit, server-integration, contract, image]
+    needs: [plan, lint, unit, server-unit, server-integration, contract, contract-no-network, image]
     if: always() && ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true))
     runs-on: ubuntu-latest
     timeout-minutes: 5

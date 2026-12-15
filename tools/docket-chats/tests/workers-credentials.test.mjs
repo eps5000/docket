@@ -1,0 +1,164 @@
+/**
+ * DKT-451: what this PC hands a remote worker. Every sign-in and token here is made up.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createCredentials, signInMethod } from '../lib/workers/credentials.mjs';
+
+const script = resolve('tools/docket-chats/save-github-token.mjs');
+const TOKEN = `github_pat_${'Made0Up'.repeat(8)}`;
+const CODEX = {
+  name: 'Codex',
+  command: 'npx',
+  args: ['-y', '@agentclientprotocol/codex-acp@2.12.0'],
+};
+const CLAUDE = {
+  name: 'Claude',
+  command: 'npx',
+  args: ['-y', '@agentclientprotocol/claude-agent-acp@0.117.1'],
+};
+const folder = async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'dkt451-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+};
+/** The save script, with the token on stdin only. */
+async function save(home, project, input, ...flags) {
+  const child = spawn(process.execPath, [script, home, project, ...flags], { stdio: 'pipe' });
+  let out = '';
+  child.stdout.on('data', (chunk) => (out += chunk));
+  child.stderr.on('data', (chunk) => (out += chunk));
+  child.stdin.end(input);
+  const [code] = await once(child, 'close');
+  return { code, out, argv: child.spawnargs };
+}
+
+test('a GitHub token is saved from stdin, reported by project, and never shown', async (t) => {
+  const home = await folder(t);
+  const credentials = createCredentials({ home });
+  assert.deepEqual(await credentials.savedProjects(), []);
+  const saved = await save(home, 'DKT', `${TOKEN}\n`);
+  assert.equal(saved.code, 0, saved.out);
+  assert.ok(!saved.argv.join(' ').includes(TOKEN), 'never in argv');
+  assert.ok(!saved.out.includes(TOKEN), 'never printed');
+  if (process.platform !== 'win32')
+    assert.equal((await stat(join(home, 'github-tokens', 'DKT'))).mode & 0o777, 0o600);
+  assert.deepEqual(await credentials.savedProjects(), ['DKT']);
+  // A heartbeat never waits for the disk: unknown until the first read is done.
+  assert.equal(credentials.savedProjectsNow(), undefined);
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual(credentials.savedProjectsNow(), ['DKT']);
+  assert.equal(await credentials.token('DKT'), TOKEN);
+  assert.equal(await credentials.token('GF'), null);
+  assert.ok(credentials.known().includes(TOKEN), 'a token read is a known secret');
+  assert.equal(credentials.mask(`push failed for ${TOKEN}`), 'push failed for [masked secret]');
+
+  const junk = await save(home, 'GF', 'not-a-token-at-all-but-long-enough\n');
+  assert.notEqual(junk.code, 0);
+  assert.ok(!junk.out.includes('not-a-token'), 'a refused value is not echoed');
+  assert.equal((await save(home, 'not a key', `${TOKEN}\n`)).code === 0, false);
+  assert.deepEqual(await credentials.savedProjects(), ['DKT']);
+  assert.equal((await save(home, 'DKT', '', '--remove')).code, 0);
+  assert.deepEqual(await createCredentials({ home }).savedProjects(), []);
+});
+
+test('a preset sign-in is read from its file; others and missing files are refused plainly', async (t) => {
+  const home = await folder(t);
+  const user = await folder(t);
+  const codexHome = join(user, 'elsewhere');
+  await mkdir(codexHome, { recursive: true });
+  const codex = {
+    tokens: {
+      access_token: 'made-up-access-token-0001',
+      refresh_token: 'made-up-refresh-token-0001',
+      account_id: 'made-up-account-id-00001',
+    },
+    last_refresh: '2026-12-15T10:00:00.000Z',
+  };
+  await writeFile(join(codexHome, 'auth.json'), JSON.stringify(codex));
+  await mkdir(join(user, '.claude'), { recursive: true });
+  const claude = {
+    claudeAiOauth: { accessToken: 'made-up-claude-access-01', refreshToken: 'short' },
+    mcpOAuth: { server: { accessToken: 'made-up-mcp-server-token-01' } },
+  };
+  await writeFile(join(user, '.claude', '.credentials.json'), JSON.stringify(claude));
+  const credentials = createCredentials({ home, homedir: user, env: {} });
+
+  // The agent's own setting wins over this PC's environment and the default folder.
+  const fromEnv = await credentials.signIn({ ...CODEX, env: { CODEX_HOME: codexHome } });
+  assert.deepEqual(Object.keys(fromEnv.files), ['auth.json']);
+  assert.equal(fromEnv.variable, 'CODEX_HOME');
+  assert.equal(Buffer.from(fromEnv.files['auth.json'], 'base64').toString(), JSON.stringify(codex));
+  const byDefault = await credentials.signIn(CLAUDE);
+  assert.deepEqual(
+    [byDefault.variable, Object.keys(byDefault.files)],
+    ['CLAUDE_CONFIG_DIR', ['.credentials.json']],
+  );
+  for (const value of [
+    'made-up-access-token-0001',
+    'made-up-refresh-token-0001',
+    'made-up-claude-access-01',
+  ])
+    assert.ok(credentials.known().includes(value), `${value} is known`);
+  assert.equal(credentials.mask('x made-up-refresh-token-0001 y'), 'x [masked secret] y');
+  // Ids and times are not secrets: they would mask plain text.
+  for (const value of ['made-up-account-id-00001', '2026-12-15T10:00:00.000Z'])
+    assert.ok(!credentials.known().includes(value), `${value} is not a secret`);
+  // Claude's file also holds MCP servers' tokens: only its own sign-in goes.
+  assert.deepEqual(
+    JSON.parse(Buffer.from(byDefault.files['.credentials.json'], 'base64').toString()),
+    { claudeAiOauth: claude.claudeAiOauth },
+  );
+  await writeFile(join(user, '.claude', '.credentials.json'), JSON.stringify({ mcpOAuth: {} }));
+  const none = await credentials.signIn(CLAUDE).then(
+    () => null,
+    (error) => error,
+  );
+  assert.match(none.startReason, /^Claude has no sign-in file on this PC to copy\./);
+  // A file that isn't JSON is copied too, and its whole text is a known secret.
+  const plainHome = join(user, 'plain');
+  await mkdir(plainHome, { recursive: true });
+  await writeFile(join(plainHome, 'auth.json'), 'made-up-sign-in-that-is-not-json');
+  await credentials.signIn({ ...CODEX, env: { CODEX_HOME: plainHome } });
+  assert.ok(credentials.known().includes('made-up-sign-in-that-is-not-json'));
+
+  const missing = await credentials.signIn(CODEX).then(
+    () => null,
+    (error) => error,
+  );
+  assert.match(missing.startReason, /^Codex has no sign-in file on this PC to copy\./);
+  assert.match(missing.startReason, /Signed in on that machine/);
+  const custom = await credentials
+    .signIn({ name: 'Codex', command: 'my-codex', args: ['--acp'] })
+    .then(
+      () => null,
+      (error) => error,
+    );
+  assert.match(custom.startReason, /can't copy the sign-in of Codex/);
+  const unreadable = join(user, 'bad');
+  await mkdir(join(unreadable, 'auth.json'), { recursive: true });
+  const broken = await credentials.signIn({ ...CODEX, env: { CODEX_HOME: unreadable } }).then(
+    () => null,
+    (error) => error,
+  );
+  assert.ok(broken.startReason && !/made-up/.test(String(broken.stack)));
+});
+
+test('the method comes from the claim answer; no entry means the machine signs in', () => {
+  const workspace = {
+    remote_sign_in: { Codex: 'copy_from_this_pc', Claude: 'signed_in_on_machine' },
+  };
+  assert.equal(signInMethod(workspace, 'Codex'), 'copy_from_this_pc');
+  assert.equal(signInMethod(workspace, 'Claude'), 'signed_in_on_machine');
+  assert.equal(signInMethod(workspace, 'Other'), 'signed_in_on_machine');
+  assert.equal(signInMethod({}, 'Codex'), 'signed_in_on_machine', 'an older Docket sends none');
+  assert.equal(
+    signInMethod({ remote_sign_in: { Codex: 'anything' } }, 'Codex'),
+    'signed_in_on_machine',
+  );
+});

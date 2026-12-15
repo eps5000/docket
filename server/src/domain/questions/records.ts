@@ -5,8 +5,10 @@
  * "Every project" is `decision_records.all_projects`, on a project record.
  *
  * Planning approvals, scope choices, known gaps and permissions keep the record
- * they have today and get no second one (FR-021). DKT-653 narrows the reach and
- * DKT-668 replaces the decision of a changed answer.
+ * they have today and get no second one (FR-021). An answer the owner limited to
+ * the epic (DKT-653) goes on the epic and sets no rule; a rule's answer
+ * supersedes the active decision its rule replaces. DKT-668 replaces the
+ * decision of a changed answer.
  *
  * Each runs in the transaction of the answer and returns what undoing restores.
  */
@@ -48,13 +50,35 @@ function placeOf(item: ItemRow, question: StoredQuestion): { kind: DecisionPlace
   }
 }
 
-/** The question, the rule it sets and the answer as stored, which says the choice and the note. */
+/**
+ * The question, the rule it sets and the answer as stored, which says the choice
+ * and the note. An answer limited to the epic sets no rule, so it has no `Rule:`.
+ */
 function textOf(question: StoredQuestion): string {
   // Plain labels: the decision pages show this text as it is, not as Markdown.
   const parts = [`Question: ${question.text}`];
-  if (question.rule) parts.push(`Rule: ${question.rule}`);
+  if (question.rule && question.answer_reach === null) parts.push(`Rule: ${question.rule}`);
   parts.push(`Answer: ${question.answer ?? ''}`);
   return clip(parts.join('\n'), LIMITS.decision_md);
+}
+
+/**
+ * The decision a rule's answer supersedes (DKT-653): the one its rule names,
+ * when it is still active now. The window told the owner "It replaces: …", so
+ * the answer's decision supersedes it in the same write, as `publish_decision`
+ * does. *Only this epic* makes no rule and supersedes nothing; a rule question
+ * it names is DKT-666's `replaces`. A decision that pauses its project is never
+ * replaced: the owner lifts a pause with Resume (decision 53), and a replacement
+ * would carry the answer's text as the pause's reason.
+ */
+function replacedDecision(w: WriteContext, question: StoredQuestion): string | undefined {
+  if (kindOf(question) !== 'rule' || question.answer_reach !== null || !question.rule_replaces)
+    return undefined;
+  const old = w.get('decision_records', question.rule_replaces) as
+    { status: string; pauses_project: number } | undefined;
+  if (old?.status !== 'active') return undefined;
+  if (old.pauses_project === 1) return undefined;
+  return question.rule_replaces;
 }
 
 /** The first answer was saved: write its decision. */
@@ -71,13 +95,16 @@ export function answered(
   )
     return [];
   const item = requireItem(w.db, question.item_id);
+  const scope = placeOf(item, question);
+  const supersedes = replacedDecision(w, question);
   const decision = deps.services().decisions.publish(
     w,
     {
       project: item.project_key,
-      scope: placeOf(item, question),
+      scope,
       title: clip(question.text.trim(), LIMITS.decision_title),
       decision: textOf(question),
+      ...(supersedes ? { supersedes } : {}),
     },
     { questionId: question.id },
   );
@@ -108,13 +135,20 @@ export function undone(w: WriteContext, deps: ServiceDeps, question: StoredQuest
 
 /**
  * The owner withdrew the answer before an agent read it: its decision is
- * withdrawn in the same event. Returns that event's inverse. An agent that
- * closes a moot answer leaves the owner's decision as it is.
+ * withdrawn in the same event, and a decision it superseded (DKT-653) is in
+ * force again, as agents still see it. Returns that event's inverse. An agent
+ * that closes a moot answer leaves the owner's decision as it is.
  */
 export function withdrawn(w: WriteContext, question: StoredQuestion): InverseOp[] {
   if (w.actor.kind !== 'owner' || !question.decision_id) return [];
   const decision = w.get('decision_records', question.decision_id) as
-    { status: string } | undefined;
+    { status: string; supersedes_id: string | null } | undefined;
   if (decision?.status !== 'active') return [];
-  return [w.update('decision_records', question.decision_id, { status: 'withdrawn' })];
+  const inverse = [w.update('decision_records', question.decision_id, { status: 'withdrawn' })];
+  const old = decision.supersedes_id
+    ? (w.get('decision_records', decision.supersedes_id) as { status: string } | undefined)
+    : undefined;
+  if (old?.status === 'superseded')
+    inverse.push(w.update('decision_records', decision.supersedes_id!, { status: 'active' }));
+  return inverse;
 }

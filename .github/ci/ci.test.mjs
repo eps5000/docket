@@ -1,8 +1,9 @@
 /** Unit tests for the CI planner and gates: `node --test .github/ci/ci.test.mjs`. */
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { checkShardCoverage, decideGate, GATE_JOBS } from './gate.mjs';
+import { DIRS, EXCLUDED, ROUTES, rerunFiles, SERVER, splitParts } from './no-egress-files.mjs';
 import { buildMatrix, classify, findPassedTree } from './plan.mjs';
 import { affectedAreas, assignShards, buildWebGraph, selectSpecs, specUrls } from './select.mjs';
 import { summarize } from './shard-report.mjs';
@@ -432,6 +433,60 @@ describe('server integration headroom', () => {
     );
     assert.match(job, /name: Canonical owner-view performance\s+if: matrix\.part == 2/);
     assert.match(routes, /ROUTE_IDS\.filter\(\(_, index\) => index % 2 === routePart - 1\)/);
+  });
+});
+
+describe('no-network contract rerun (DKT-751)', () => {
+  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const job = workflow.split(/^  contract-no-network:\s*$/m)[1]?.split(/^  [a-z][\w-]*:\s*$/m)[0];
+
+  it('runs every part with its own route half and the egress audit, within its limit', () => {
+    assert.ok(job, 'contract-no-network job exists');
+    assert.match(
+      job,
+      /name: Contract suite with no network \(part \$\{\{ matrix\.part \}\} of 2\)/,
+    );
+    assert.match(job, /timeout-minutes: 15/);
+    assert.match(job, /part: \[1, 2\]/);
+    assert.match(job, /node \.github\/ci\/no-egress-files\.mjs \$\{\{ matrix\.part \}\} 2\)\n/);
+    assert.match(job, /--network none/);
+    assert.match(job, /-e DOCKET_ROUTE_PART=\$\{\{ matrix\.part \}\}/);
+    assert.match(job, /NODE_OPTIONS=--import=\/w\/docker\/no-egress\/egress-audit\.mjs/);
+    assert.match(job, /if \[ -s egress-contract\.jsonl \]; then[\s\S]*?exit 1/);
+    const routes = readFileSync('server/tests/integration/routes.test.ts', 'utf8');
+    assert.match(routes, /ROUTE_IDS\.filter\(\(_, index\) => index % 2 === routePart - 1\)/);
+  });
+
+  it('covers every contract and integration file once, and the route matrix in every part', () => {
+    const all = DIRS.flatMap((dir) =>
+      readdirSync(`${SERVER}/${dir}`, { recursive: true })
+        .map((name) => `${dir}/${String(name).replaceAll('\\', '/')}`)
+        .filter((path) => path.endsWith('.test.ts') && !EXCLUDED.includes(path)),
+    );
+    assert.ok(all.includes(ROUTES));
+    assert.ok(all.length > 200, `${all.length} files`);
+    const parts = splitParts(rerunFiles(), (file) => statSync(`${SERVER}/${file}`).size, 2);
+    for (const file of all) {
+      const count = parts.filter((part) => part.includes(file)).length;
+      assert.equal(count, file === ROUTES ? 2 : 1, file);
+    }
+    assert.equal(parts.flat().length, all.length + 1);
+    // Vitest reads each path as a filter, so none may sit inside another path.
+    for (const file of all) {
+      assert.deepEqual(
+        all.filter((other) => other.includes(file)),
+        [file],
+      );
+    }
+  });
+
+  it('deals files largest first to the lighter part', () => {
+    const sizes = { 'a.test.ts': 50, 'b.test.ts': 40, 'c.test.ts': 30, 'd.test.ts': 20 };
+    const parts = splitParts([...Object.keys(sizes), ROUTES], (file) => sizes[file], 2);
+    assert.deepEqual(parts, [
+      ['a.test.ts', 'd.test.ts', ROUTES],
+      ['b.test.ts', 'c.test.ts', ROUTES],
+    ]);
   });
 });
 

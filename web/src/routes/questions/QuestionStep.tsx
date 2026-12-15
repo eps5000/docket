@@ -233,6 +233,8 @@ export function QuestionStep({
             replaces={question.rule.replaces}
             picked={draft.onlyEpic ? 'epic' : null}
             onPick={(reach) => onDraft({ ...draft, onlyEpic: reach === 'epic' })}
+            reach={question.reach}
+            offered={asks && question.can.only_epic}
           >
             {body}
           </RuleStep>
