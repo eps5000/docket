@@ -323,7 +323,7 @@ describe('DKT-446 producer requested workers', () => {
       .run();
     db.sqlite.prepare("INSERT INTO worker_epic_holds (item_id,held) VALUES ('RCP-1',1)").run();
     const read = { db, actor: { kind: 'owner' as const, client: null, label: null }, now };
-    expect(dispatchesService.wait(read, true).dispatch).toBeNull();
+    expect(dispatchesService.wait(read, { bindsRuns: true, runsBoxes: true }).dispatch).toBeNull();
   });
 
   it('names an already open requested dispatch instead of a slot shortage', async () => {

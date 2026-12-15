@@ -40,6 +40,7 @@ async function post(path: string, body: Record<string, unknown>, lease?: string)
     method: 'POST',
     headers: {
       'x-docket-host-capability': capability,
+      'x-docket-runner-boxes': 'yes',
       ...(lease ? { 'x-docket-dispatch-lease': lease } : {}),
       'content-type': 'application/json',
     },

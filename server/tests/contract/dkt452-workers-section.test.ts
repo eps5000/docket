@@ -8,6 +8,7 @@ import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
 
 const CAPABILITY = 'test_host_capability_1234567890123456';
+const BOX_RUNNER = { 'x-docket-host-capability': CAPABILITY, 'x-docket-runner-boxes': 'yes' };
 let s: TestServer;
 const sql = () => s.runtime.db.sqlite;
 const now = () => s.clock.now().toISOString();
@@ -83,6 +84,8 @@ beforeEach(() => {
       "INSERT INTO worker_machines (id,name,kind,slots,sort,state) VALUES ('wm_pc','This PC','local',4,0,'ready')",
     )
     .run();
+  // DKT-563: the runner runs boxes; otherwise a box's ticket waits for one that does.
+  sql().prepare(`INSERT INTO settings VALUES ('worker_runner_boxes', '{"on":true}', '', '')`).run();
 });
 afterEach(async () => s.cleanup());
 
@@ -685,7 +688,7 @@ async function reports() {
     s.clock.advance(20_000);
     const response = await s.request('/agent/workers/heartbeat', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-docket-host-capability': CAPABILITY },
+      headers: { 'content-type': 'application/json', ...BOX_RUNNER },
       body: JSON.stringify({
         idempotency_key: `report-${ended}`,
         runner_id: 'runner',
