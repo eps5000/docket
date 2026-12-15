@@ -128,6 +128,28 @@ const indexColumns = (db: Db) =>
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 const CHILDREN = ['resource_transfer_requests', 'resource_renewal_requests'];
+/** The register's own definition: its columns, foreign keys and table SQL past the table's name. */
+const definition = (db: Db) => ({
+  columns: db.sqlite.prepare('PRAGMA table_info(resource_register)').all(),
+  keys: db.sqlite.prepare('PRAGMA foreign_key_list(resource_register)').all(),
+  sql: (schemaOf(db, 'table', 'resource_register')[0]?.sql ?? '').replace(/^[^(]*\(/, '('),
+});
+/** The only changes 0088 may make to that definition. */
+function expectedAfter(was: ReturnType<typeof definition>) {
+  const kinds = "'session', 'other'))";
+  return {
+    columns: (was.columns as { name: string; notnull: number }[]).map((column) =>
+      column.name === 'run_id' ? { ...column, notnull: 0 } : column,
+    ),
+    keys: was.keys,
+    sql: was.sql
+      .replace('`run_id` text NOT NULL,', '`run_id` text,')
+      .replace(
+        kinds,
+        `'session', 'other', 'box', 'remote_worktree')),\n\tCONSTRAINT "resource_register_run_kind" CHECK(run_id IS NOT NULL OR kind IN ('box', 'remote_worktree'))`,
+      ),
+  };
+}
 
 describe('DKT-753 resource register migration', () => {
   let tmp: TempDir | undefined;
@@ -141,6 +163,7 @@ describe('DKT-753 resource register migration', () => {
       seed(db);
       const was = {
         register: rows(db, 'resource_register'),
+        definition: definition(db),
         children: CHILDREN.map((table) => rows(db, table)),
         indexes: schemaOf(db, 'index', 'resource_register'),
         columns: indexColumns(db),
@@ -162,6 +185,10 @@ describe('DKT-753 resource register migration', () => {
       migrateDb(db);
 
       expect(rows(db, 'resource_register')).toEqual(was.register);
+      // Review 1 B1: every column, foreign key and check stays, but for the run and the kinds.
+      expect(was.definition.sql).toContain('ON DELETE restrict');
+      expect(was.definition.sql).toContain('"resource_register_state"');
+      expect(definition(db)).toEqual(expectedAfter(was.definition));
       expect(CHILDREN.map((table) => rows(db, table))).toEqual(was.children);
       expect(
         CHILDREN.map((table) => [schemaOf(db, 'table', table), schemaOf(db, 'index', table)]),
