@@ -352,7 +352,7 @@ test('a requeue is the only doorway to a higher attempt, and secrets never enter
   await assert.rejects(store.begin({ ...identity('bad'), leaseToken: 'secret' }), /secret|field/i);
 });
 
-test('accepted requeue permits only a higher attempt carrying every given-up create', async (t) => {
+test('accepted requeue permits only a higher attempt carrying every given-up create of its provider', async (t) => {
   const dir = await folder(t);
   const id = identity('requeue');
   const key = 'dp_requeue:7:requeue_dispatch:9';
@@ -414,9 +414,12 @@ test('accepted requeue permits only a higher attempt carrying every given-up cre
     store.begin({ ...identity('requeue', 8), givenUpCreates: [] }),
     /given_up|identity/i,
   );
-  const next = await store.begin({ ...identity('requeue', 8), givenUpCreates: [id.boxName] });
+  // DKT-700: another provider has none of these names; state.json keeps them for the sweep.
+  const other = { ...identity('requeue', 8), provider: 'other-cloud', givenUpCreates: [] };
+  await assert.rejects(store.begin({ ...other, provider: 'namespace' }), /given_up|identity/i);
+  const next = await store.begin(other);
   assert.equal(next.claimAttempt, 8);
-  assert.deepEqual((await readBoxRecord(dir, id.dispatchId)).givenUpCreates, [id.boxName]);
+  assert.deepEqual((await readBoxRecord(dir, id.dispatchId)).givenUpCreates, []);
   await assert.rejects(
     store.begin({ ...identity('requeue', 9), givenUpCreates: [id.boxName] }),
     /open_or_lost_work/i,

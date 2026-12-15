@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, posix, win32 } from 'node:path';
 import { once } from 'node:events';
 import { startAgent } from '../acp-client.mjs';
-import { execGit, missingCommit } from '../worktree.mjs';
+import { execGit, missingCommit, ORIGIN_LACKS, unfetchedCommit } from '../worktree.mjs';
 import { renameHeld } from './box-record.mjs';
 import { createGateway } from './gateway.mjs';
 
@@ -28,7 +28,7 @@ const DOCKET_URL = 'http://127.0.0.1:7420';
 const GIT_REFUSES = {
   git_access:
     /^fatal: Authentication failed for |^fatal: could not read (Username|Password) for |Permission denied \(publickey|^(remote|ERROR): Repository not found|^fatal: repository '.*' (not found|does not exist)$/m,
-  commit_missing: /not our ref|couldn't find remote ref/,
+  commit_missing: ORIGIN_LACKS,
   branch_open: /already used by worktree|already checked out at/i,
 };
 const isBox = (machine) => machine?.kind === 'box';
@@ -572,7 +572,6 @@ export function createSshAdapter(settings) {
           throw error;
         }};
         const accessGit=asking('git_access',()=>true);
-        const commitGit=asking('commit_missing',(late)=>!late);
         const branchGit=asking('branch_open',()=>false);
         fs.mkdirSync(payload.workDir,{recursive:true,mode:0o700});
         const fresh=!fs.existsSync(payload.cwd+'/.git');
@@ -583,7 +582,11 @@ export function createSshAdapter(settings) {
         if(payload.requested){
           // The last step of the checkout writes the index, so without it there is still no code here.
           if(!fs.existsSync(payload.cwd+'/.git/index')){
-            if(payload.commit)await commitGit(['-C',payload.cwd,'fetch','origin',payload.commit]);
+            // DKT-700: only Git's own words say that origin lacks it; anything else is a failed fetch.
+            if(payload.commit)await git(['-C',payload.cwd,'fetch','origin',payload.commit]).catch((error)=>{
+              const refused=new RegExp(...refuses.commit_missing).test(error.gitStderr||'');
+              if(error.message!=='Git command timed out')process.stdout.write(refused?'commit_missing refused':'commit_fetch');
+              throw error});
             await git(['-C',payload.cwd,'checkout','--detach',payload.commit||'origin/'+payload.base]);
           }
           process.stdout.write(payload.cwd);
@@ -626,9 +629,12 @@ export function createSshAdapter(settings) {
             ? `SSH worker could not get ${repository}. Check Git access on that machine and its repository setting.`
             : what === 'commit_missing'
               ? missingCommit(commit, repository)
-              : what === 'branch_open'
-                ? `SSH worker branch ${branch} in ${repository} is already open in another folder. Resolve that Git worktree before retrying.`
-                : `SSH worker branch ${branch} in ${repository} could not be prepared. Check its Git worktree before retrying.`;
+              : what === 'commit_fetch'
+                ? unfetchedCommit(commit, repository)
+                : what === 'branch_open'
+                  ? `SSH worker branch ${branch} in ${repository} is already open in another folder. Resolve that Git worktree before retrying.`
+                  : // DKT-700: a requested worker has no branch of its own to name.
+                    `SSH worker ${requested ? 'checkout' : `branch ${branch}`} in ${repository} could not be prepared. Check its Git worktree before retrying.`;
         throw Object.assign(new Error(reason), {
           startReason: reason,
           refusedByGit: refused === 'refused',
