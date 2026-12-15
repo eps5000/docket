@@ -226,6 +226,7 @@ export function AdvisorPanel({
   const tab = tabChoice.link === focusMessageId ? tabChoice.tab : 'chat';
   const activeTab = focusMessageId && handledFocusId !== focusMessageId ? 'chat' : tab;
   const [older, setOlder] = useState<AdvisorRead['messages']>([]);
+  const [olderBefore, setOlderBefore] = useState<string | null | undefined>();
   const panel = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -266,6 +267,7 @@ export function AdvisorPanel({
         });
         if (canceled) return;
         setOlder((prior) => [...prior, ...page.messages]);
+        setOlderBefore(page.next_before);
         if (page.messages.some((m) => m.id === focusMessageId)) return;
         cursor = page.next_before;
       }
@@ -280,13 +282,14 @@ export function AdvisorPanel({
       query.data
         ? {
             ...query.data,
+            next_before: olderBefore === undefined ? query.data.next_before : olderBefore,
             messages: [
               ...query.data.messages,
               ...older.filter((m) => !query.data!.messages.some((n) => n.id === m.id)),
             ],
           }
         : null,
-    [query.data, older],
+    [query.data, older, olderBefore],
   );
   useEffect(() => {
     if (

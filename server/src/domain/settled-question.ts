@@ -1,4 +1,10 @@
-/** Bounded, read-only preflight for questions already answered by settled sources. */
+/**
+ * Bounded, read-only preflight for questions already answered by settled sources.
+ * A decision that came from the owner's answer on the same epic is left out
+ * (DKT-666): a follow-up question looks like the answer before it, and it must
+ * reach the owner. A question that names what it replaces skips this check in
+ * `questions/rules.ts`.
+ */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findInternalRef } from '@docket/shared';
@@ -60,18 +66,16 @@ function readyAt(db: Db, id: string): string | null {
   return row?.at ?? null;
 }
 
-const same = (a: string, b: string) =>
-  a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
-
-/** The question each decision that an owner's answer wrote came from (DKT-570). */
-function answeredQuestions(db: Db, decisions: readonly { id: string }[]): Map<string, string> {
+/** The decisions written by an answer to a question on the item's epic, or on the item without one. */
+function answeredHere(db: Db, item: ItemRow): Set<string> {
+  const top = item.type === 'Epic' ? item.id : (item.epic_id ?? item.id);
   const rows = db.sqlite
     .prepare(
-      `SELECT d.id, q.text FROM decision_records d JOIN questions q ON q.id = d.question_id
-       WHERE d.id IN (SELECT value FROM json_each(?))`,
+      `SELECT d.id FROM decision_records d JOIN questions q ON q.id = d.question_id
+       JOIN items i ON i.id = q.item_id WHERE i.id = ? OR i.epic_id = ?`,
     )
-    .all(JSON.stringify(decisions.map((d) => d.id))) as { id: string; text: string }[];
-  return new Map(rows.map((row) => [row.id, row.text]));
+    .all(top, top) as { id: string }[];
+  return new Set(rows.map((row) => row.id));
 }
 
 export function settledQuestion(
@@ -81,28 +85,21 @@ export function settledQuestion(
   question: string,
 ): { matches: Match[]; next: string } | null {
   const matches: Match[] = [];
+  const fromAnswers = answeredHere(db, item);
   // This preflight deliberately excludes label decisions: the producer settled
   // its source scope to project, epic and ticket records.
-  // An epic's tickets' answers apply to those tickets only (DKT-570).
-  const decisions = inScopeOf(
+  // DKT-570: an epic's tickets' answers apply to those tickets only, and an agent sees an
+  // answer's decision only once that answer was given.
+  for (const decision of inScopeOf(
     db,
     { ...item, labels: [] },
     { ticketAnswers: false, forAgent: true },
-  );
-  const asked = answeredQuestions(db, decisions);
-  for (const decision of decisions) {
+  )) {
+    if (fromAnswers.has(decision.id)) continue;
     // DKT-90: a relayed owner instruction is unconfirmed for every agent until
     // the owner confirms it, even though its record is active.
     if (decision.provenance === 'relayed' && decision.authority !== 'owner') continue;
-    // DKT-570: an answer settles the same question only. Its record repeats the question, so
-    // the loose match below would refuse every question that shares a few of its words.
-    const answered = asked.get(decision.id);
-    const passage =
-      answered === undefined
-        ? matchingPassage(question, decision.decision_md)
-        : same(answered, question)
-          ? answered
-          : null;
+    const passage = matchingPassage(question, decision.decision_md);
     if (!passage) continue;
     matches.push({
       kind: 'decision',
