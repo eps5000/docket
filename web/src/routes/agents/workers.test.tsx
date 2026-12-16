@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   'workers.message': vi.fn(),
   'workers.stop': vi.fn(),
   'workers.start': vi.fn(),
+  'workers.boxGone': vi.fn(),
   'chats.settings': vi.fn(),
 }));
 const shell = vi.hoisted(() => ({ scope: 'RCP' }));
@@ -125,6 +126,8 @@ const MACHINES: [string, Partial<Data>, string][] = [
   ['a provider at its cap', { machines: [box({ cap_wait: 'Weekly cloud cap reached ($20.00)' })] }, 'Namespace cloud boxes · $0.25 an hourWeekly cap reached · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
   ['a paused provider', { machines: [box({ health: { state: 'paused', message: 'Quota refused', until: ago(-600) } })] }, `Namespace cloud boxes · $0.25 an hourPaused until ${clock(ago(-600))} · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s agoDetails of NamespaceQuota refused`],
   ['a broken provider whose box still works', { machines: [box({ health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNew boxes fail · 1 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
+  ['a broken provider whose slots only hold boxes left behind (DKT-701)', { machines: [box({ left_slots: 1, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNot working · 1 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
+  ['a broken provider with a running box and one left behind (DKT-701)', { machines: [box({ slots: 2, used_slots: 2, left_slots: 1, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNew boxes fail · 2 of 2 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
   ['a broken provider without a box', { machines: [box({ used_slots: 0, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNot working · 0 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
   ['the runner off', { machines: [machine()], runner: { state: 'off', last_seen_at: null } }, 'This PC this computerRunner not running · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
 ];
@@ -594,5 +597,159 @@ it('starts again a worker the owner stopped, only while its ticket is In progres
       params: { id: 'RCP-4' },
       body: { idempotency_key: expect.any(String) },
     }),
+  );
+});
+
+/** DKT-701: a box that its worker left behind, as `GET /api/workers` sends it. */
+const left = (fields: object = {}) => ({
+  dispatch_id: 'dp_RCP-8',
+  item_id: 'RCP-8',
+  title: 'Print a menu',
+  project: 'RCP',
+  epic: 'RCP-1',
+  state: 'ended',
+  since: ago(3600),
+  work: 'branch eps5000/rcp-8-menu',
+  box_name: 'docket-k3q7m2xa-01kcv2x9p4t7gq0m5n8r3s6w1y',
+  provider: 'namespace',
+  provider_name: 'Namespace',
+  hourly_price_usd: 0.24,
+  finding: null,
+  notice: null,
+  ...fields,
+});
+
+it('lists each box left behind in one line, with This box is gone only once its worker ended or was lost', async () => {
+  const boxes = [
+    left(),
+    left({ dispatch_id: 'dp_RCP-9', item_id: 'RCP-9', title: 'Lost one', state: 'lost' }),
+    left({ dispatch_id: 'dp_RCP-10', item_id: 'RCP-10', title: 'Parked one', state: 'parked' }),
+  ];
+  const section = await show(data({ left_boxes: boxes } as Partial<Data>));
+  // Closed, as the epic groups are: the row says what matters.
+  const summary = section.querySelector('.wk-left-sum')!;
+  expect(summary.textContent?.trim()).toBe(
+    'Cloud boxes left behind: 3. They may still cost money, $0.72 an hour.',
+  );
+  expect(within(section).queryByRole('list', { name: 'Cloud boxes left behind' })).toBeNull();
+  const toggle = within(section).getByRole('button', { name: 'Show the cloud boxes left behind' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(toggle.getAttribute('aria-label')).toBe('Hide the cloud boxes left behind');
+  const list = within(section).getByRole('list', { name: 'Cloud boxes left behind' });
+  expect(list.id).toBe(toggle.getAttribute('aria-controls'));
+  const items = within(list).getAllByRole('listitem');
+  expect(items).toHaveLength(3);
+  // A local date and time, as everywhere in Workers.
+  expect(items[0]!.textContent?.replace(/[A-Z][a-z]{2} \d{1,2} \d\d:\d\d/, '{time}')).toBe(
+    `RCP-8 Print a menu · branch eps5000/rcp-8-menu · Its worker ended at {time}. The box isn't reported deleted. It may still cost money: $0.24 an hour. The runner deletes it once its work is on origin. If it can't reach Namespace any more, delete the box there, then press This box is gone.This box is gone`,
+  );
+  expect(within(items[0]!).getByRole('link', { name: 'RCP-8' })).toBeTruthy();
+  const button = (item: HTMLElement) =>
+    within(item).queryByRole('button', { name: /^This box is gone/ });
+  expect(button(items[0]!)?.getAttribute('aria-label')).toBe('This box is gone: RCP-8');
+  expect(button(items[1]!)).toBeTruthy();
+  expect(button(items[2]!)).toBeNull();
+});
+
+it.each([
+  ['one box', [left()], 'Cloud boxes left behind: 1. It may still cost money, $0.24 an hour.'],
+  [
+    'a box without a price',
+    [left(), left({ dispatch_id: 'dp_RCP-9', item_id: 'RCP-9', hourly_price_usd: null })],
+    'Cloud boxes left behind: 2. They may still cost money, price unknown.',
+  ],
+  [
+    'boxes kept with their work',
+    [
+      left({ finding: 'work_not_on_origin' }),
+      left({ dispatch_id: 'dp_RCP-9', item_id: 'RCP-9', state: 'parked', notice: 'kept' }),
+      left({ dispatch_id: 'dp_RCP-10', item_id: 'RCP-10', finding: 'work_unreadable' }),
+      left({ dispatch_id: 'dp_RCP-11', item_id: 'RCP-11', finding: 'delete_failed' }),
+    ],
+    'Cloud boxes left behind: 4. They may still cost money, $0.96 an hour. 3 hold work not yet on GitHub.',
+  ],
+  [
+    'one box kept with its work',
+    [left({ finding: 'work_not_on_origin' }), left({ dispatch_id: 'dp_RCP-9', item_id: 'RCP-9' })],
+    'Cloud boxes left behind: 2. They may still cost money, $0.48 an hour. 1 holds work not yet on GitHub.',
+  ],
+])('sums up the boxes left behind while closed: %s', async (_name, boxes, text) => {
+  const section = await show(data({ left_boxes: boxes } as Partial<Data>));
+  expect(section.querySelector('.wk-left-sum')!.textContent?.trim()).toBe(text);
+});
+
+/** Opens the closed list of boxes left behind. */
+const openLeft = () =>
+  fireEvent.click(screen.getByRole('button', { name: 'Show the cloud boxes left behind' }));
+
+it('keeps the boxes left behind, and This box is gone, while no project starts workers here', async () => {
+  const value = data({
+    machines: [],
+    groups: [group([]), noEpic()],
+    waiting: [],
+    docket_projects: [],
+    left_boxes: [left()],
+  } as Partial<Data>);
+  const section = await show(value, { ...S, started_by: 'orca' });
+  expect(section.querySelector('[data-workers="not-set-up"] .wk-left-sum')).toBeTruthy();
+  // One .wk container: a nested one doubles its padding and moves what follows down.
+  expect(section.querySelector('.wk .wk')).toBeNull();
+  expect(section.querySelector('.wk-left-sum')!.textContent?.trim()).toBe(
+    'Cloud boxes left behind: 1. It may still cost money, $0.24 an hour.',
+  );
+  openLeft();
+  fireEvent.click(screen.getByRole('button', { name: 'This box is gone: RCP-8' }));
+  expect(screen.getByRole('dialog', { name: 'Is the box of RCP-8 gone?' })).toBeTruthy();
+});
+
+it('names the provider by its id when the box is on another machine', async () => {
+  await show(data({ left_boxes: [left({ provider_name: null })] } as Partial<Data>));
+  openLeft();
+  expect(screen.getByRole('listitem').textContent).toContain(
+    "If it can't reach namespace any more",
+  );
+});
+
+it('shows no list when no box is left behind', async () => {
+  const section = await show(data({ left_boxes: [] } as Partial<Data>));
+  expect(within(section).queryByRole('list', { name: 'Cloud boxes left behind' })).toBeNull();
+  expect(section.querySelector('[data-left-boxes]')).toBeNull();
+});
+
+it("clears a box after a confirm that says what Docket can't check, focus on Cancel", async () => {
+  api['workers.boxGone'].mockResolvedValue({
+    mutation_id: 'mut_gone',
+    dispatch_id: 'dp_RCP-8',
+    box_state: 'deleted',
+  });
+  await show(data({ left_boxes: [left()] } as Partial<Data>));
+  openLeft();
+  fireEvent.click(screen.getByRole('button', { name: 'This box is gone: RCP-8' }));
+  const dialog = screen.getByRole('dialog', { name: 'Is the box of RCP-8 gone?' });
+  expect(dialog.textContent).toContain(
+    "Docket can't check Namespace itself. Say so only after you have deleted docket-k3q7m2xa-01kcv2x9p4t7gq0m5n8r3s6w1y there, or Namespace no longer lists it. Docket then frees its slot, counts its cost up to now and stops showing it. If the box is still there, it keeps costing money and nothing here shows it again.",
+  );
+  expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'This box is gone' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(api['workers.boxGone']).toHaveBeenCalledWith({
+    params: { id: 'dp_RCP-8' },
+    body: { idempotency_key: expect.any(String) },
+  });
+});
+
+it('keeps the box dialog open with the reason when Docket refuses it', async () => {
+  api['workers.boxGone'].mockRejectedValue(
+    new Error("RCP-8's worker still holds this box. Clear it only once its worker has ended."),
+  );
+  await show(data({ left_boxes: [left()] } as Partial<Data>));
+  openLeft();
+  fireEvent.click(screen.getByRole('button', { name: 'This box is gone: RCP-8' }));
+  const dialog = screen.getByRole('dialog', { name: 'Is the box of RCP-8 gone?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'This box is gone' }));
+  expect((await within(dialog).findByRole('alert')).textContent).toContain(
+    "RCP-8's worker still holds this box.",
   );
 });

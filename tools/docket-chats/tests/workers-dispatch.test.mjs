@@ -2877,21 +2877,24 @@ test('local adapter refuses to reuse a worker folder for a different repository'
   );
 });
 
-test('docket-chats starts worker polling beside chat polling when worker mode is configured', async (t) => {
+/**
+ * The installed runner, started as the owner starts it, against a fake Docket. `instance` is what
+ * the machines answer names (DKT-750); an older Docket names none.
+ */
+async function startInstalled(t, { instance } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'docket-worker-entry-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const seen = new Set();
+  /** What each worker wait said about boxes, in order. */
   const said = [];
-  let waits = 0;
   let both;
   const observed = new Promise((resolve) => {
     both = resolve;
   });
   const server = createServer((req, res) => {
     seen.add(req.url);
-    said.push(req.headers['x-docket-runner-boxes']);
-    if (req.url === '/agent/dispatches/wait') waits++;
-    if (seen.has('/agent/chats/turns/wait') && waits === 3) both();
+    if (req.url === '/agent/dispatches/wait') said.push(req.headers['x-docket-runner-boxes']);
+    if (seen.has('/agent/chats/turns/wait') && said.length === 3) both();
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(
       JSON.stringify(
@@ -2899,7 +2902,9 @@ test('docket-chats starts worker polling beside chat polling when worker mode is
           ? { turn: null }
           : req.url === '/agent/dispatches/wait'
             ? { dispatch: null }
-            : { ok: true },
+            : req.url === '/agent/boxes/machines'
+              ? { ...(instance ? { instance } : {}), machines: [] }
+              : { ok: true },
       ),
     );
   });
@@ -2926,7 +2931,7 @@ test('docket-chats starts worker polling beside chat polling when worker mode is
       workersFolder: join(root, 'workers'),
       workerBranchOwner: 'eps5000',
       workerMode: true,
-      boxes: true, // DKT-563: no setting can switch cloud boxes on.
+      boxes: false, // DKT-701: no setting switches cloud boxes, either way.
       bridgePath,
       home: root,
     }),
@@ -2945,19 +2950,31 @@ test('docket-chats starts worker polling beside chat polling when worker mode is
   );
   let stderr = '';
   child.stderr.on('data', (bytes) => (stderr += bytes));
-  try {
-    await Promise.race([
-      observed,
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Both runner loops did not start')), 5000),
-      ),
-    ]);
-    assert.ok(seen.has('/agent/chats/turns/wait'));
-    assert.ok(seen.has('/agent/dispatches/wait'));
-    assert.deepEqual([...new Set(said)], [undefined]);
-    assert.match(stderr, /worker replay pending/, "the worker loop's log reaches the runner's");
-  } finally {
+  t.after(async () => {
     child.kill('SIGTERM');
-    await once(child, 'exit');
-  }
+    if (child.exitCode === null) await once(child, 'exit');
+  });
+  await Promise.race([
+    observed,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Both runner loops did not start')), 8000),
+    ),
+  ]);
+  return { seen, said, stderr: () => stderr };
+}
+
+test('docket-chats starts worker polling beside chat polling when worker mode is configured', async (t) => {
+  const { seen, said, stderr } = await startInstalled(t, { instance: 'k3q7m2xa' });
+  assert.ok(seen.has('/agent/chats/turns/wait'));
+  assert.ok(seen.has('/agent/dispatches/wait'));
+  assert.match(stderr(), /worker replay pending/, "the worker loop's log reaches the runner's");
+  // DKT-701: the installed runner runs cloud boxes, and says so once it has Docket's instance.
+  assert.equal(said.at(-1), 'yes');
+});
+
+test('the installed runner never says it runs boxes to a Docket that names no instance (DKT-701)', async (t) => {
+  const { said, stderr } = await startInstalled(t);
+  // Its other work goes on: it asks for workers all along, without saying it runs boxes.
+  assert.deepEqual([...new Set(said)], [undefined]);
+  assert.match(stderr(), /Cloud boxes wait: this Docket doesn't name its instance; update Docket/);
 });

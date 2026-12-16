@@ -66,6 +66,7 @@ const B2_ROUTES: readonly RouteId[] = [
   'workers.message',
   'workers.start',
   'workers.stop',
+  'workers.boxGone',
   'workers.machines',
   'workers.createMachine',
   'workers.updateMachine',
@@ -342,6 +343,10 @@ const VALID: Record<RouteId, Req> = {
   'workers.stop': {
     params: { id: 'dp_01M9M5AYQSCZJQQGFS34W6SFNP' },
     body: { idempotency_key: 'route-matrix-worker-stop' },
+  },
+  'workers.boxGone': {
+    params: { id: 'dp_01M9M5AYQSCZJQQGFS34W6SFNP' },
+    body: { idempotency_key: 'route-matrix-box-gone' },
   },
   'workers.machines': { query: { project: 'RCP' } },
   'workers.createMachine': {
