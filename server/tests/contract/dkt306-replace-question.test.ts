@@ -8,7 +8,7 @@
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { ErrorCode } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { askForm } from '../helpers.js';
+import { askForm, readVersion } from '../helpers.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 /** In progress, with the tickets RCP-16, RCP-17 and RCP-22. */
@@ -94,7 +94,11 @@ const answerRoute = (itemId: string, question_id: string, body: Json) =>
   h.server.request(`/api/items/${itemId}/answer`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ question_id, ...body }),
+    body: JSON.stringify({
+      question_id,
+      ...readVersion(h.server.runtime.db.sqlite, question_id),
+      ...body,
+    }),
   });
 const needsYou = async () =>
   JSON.stringify(await (await h.server.request('/api/needs-you?scope=all')).json());

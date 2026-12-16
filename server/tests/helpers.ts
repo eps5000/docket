@@ -306,3 +306,16 @@ export function without0010<T>(rows: T): T {
     return out;
   }) as T;
 }
+
+/**
+ * DKT-656: the version an owner's page reads for a question, which its answer
+ * names; nothing for a question that doesn't exist.
+ */
+export function readVersion(
+  sqlite: { prepare(sql: string): { get(...params: unknown[]): unknown } },
+  questionId: string,
+): { expected_version?: number } {
+  const row = sqlite.prepare('SELECT revision FROM questions WHERE id = ?').get(questionId) as
+    { revision: number } | undefined;
+  return row ? { expected_version: row.revision } : {};
+}

@@ -10,7 +10,7 @@ import * as records from '../../src/domain/questions/records.js';
 import { kindOf, type StoredQuestion } from '../../src/domain/questions/state.js';
 import type * as StateModule from '../../src/domain/questions/state.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
-import { askForm } from '../helpers.js';
+import { askForm, readVersion } from '../helpers.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { ORIGIN, parseSetCookies } from './harness.js';
 
@@ -71,6 +71,7 @@ const pick = (id: string, note?: string, item = 'RCP-17') =>
     s.messages.answer(w, {
       id: item,
       question_id: id,
+      ...readVersion(d.server.runtime.db.sqlite, id),
       option: 'Per 100 g',
       ...(note ? { note } : {}),
     }),

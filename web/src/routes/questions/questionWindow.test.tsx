@@ -902,21 +902,32 @@ describe('opening', () => {
     expect(opener().getAttribute('aria-busy')).toBeNull();
   });
 
-  it.each([
-    ['one question is open', () => json({ set: setOf(A) })],
-    [
-      'several questions are switched off',
-      () => refusal(503, 'unavailable', 'Docket can’t do this yet.'),
-    ],
-    ['Docket can’t be reached', () => Promise.reject(new TypeError('Failed to fetch'))],
-  ])('shows today’s dialog when %s', async (_, answer) => {
-    reply = (url) => (url.endsWith('/questions') ? Promise.resolve(answer()) : undefined);
+  it('shows today’s dialog when one question is open', async () => {
+    reply = (url) =>
+      url.endsWith('/questions') ? Promise.resolve(json({ set: setOf(A) })) : undefined;
     page();
     fireEvent.click(opener());
     const dialog = await screen.findByRole('dialog', { name: A.text });
     expect(within(dialog).getByRole('radio', { name: /^Something else/ })).toBeTruthy();
     expect(within(dialog).queryByRole('radio', { name: /^None of these/ })).toBeNull();
     expect(within(dialog).getByRole('button', { name: 'Send answer' })).toBeTruthy();
+    expect(toasts.snapshot()).toEqual([]);
+  });
+
+  // DKT-656: an answer names the version read; with none read, Send waits for a read.
+  it.each([
+    ['Docket refuses the read', () => refusal(503, 'unavailable', 'Docket can’t do this yet.')],
+    ['Docket can’t be reached', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])('shows today’s dialog without Send when %s', async (_, answer) => {
+    reply = (url) => (url.endsWith('/questions') ? Promise.resolve(answer()) : undefined);
+    page();
+    fireEvent.click(opener());
+    const dialog = await screen.findByRole('dialog', { name: A.text });
+    expect(within(dialog).getByRole('radio', { name: /^Something else/ })).toBeTruthy();
+    expect(within(dialog).getByRole('alert').textContent).toContain(
+      'Couldn’t check this question with Docket',
+    );
+    expect(within(dialog).queryByRole('button', { name: 'Send answer' })).toBeNull();
     expect(toasts.snapshot()).toEqual([]);
   });
 });

@@ -19,7 +19,7 @@ import * as rules from '../../src/domain/questions/rules.js';
 import { factsOf, stateOf, type StoredQuestion } from '../../src/domain/questions/state.js';
 import { openScopeQuestion } from '../../src/domain/workflow/scope.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
-import { askForm } from '../helpers.js';
+import { askForm, readVersion } from '../helpers.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { ORIGIN, parseSetCookies } from './harness.js';
 
@@ -106,7 +106,14 @@ const owner = <T>(fn: (w: WriteContext, s: Services) => T) =>
     fn(w, d.services),
   );
 const answer = (id: string, text = 'Grams.') =>
-  owner((w, s) => s.messages.answer(w, { id: 'RCP-17', question_id: id, text })).mutation_id;
+  owner((w, s) =>
+    s.messages.answer(w, {
+      id: 'RCP-17',
+      question_id: id,
+      ...readVersion(d.server.runtime.db.sqlite, id),
+      text,
+    }),
+  ).mutation_id;
 const runState = () =>
   d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', lead.run_id).state;
 const open = () =>
