@@ -27,14 +27,22 @@ const RULE = 'Every recipe card shows amounts per serving.';
 
 let h: ContractHarness;
 const start = async (several: boolean) => {
-  h = await startHarness({ env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : {} });
+  h = await startHarness({
+    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+  });
 };
 afterEach(() => h.close());
 
 type Json = Record<string, unknown>;
 const { gap: PLAIN_GAP, ...FORM } = askForm('Should the recipe card show a tiny flag?');
 const sql = () => h.server.runtime.db.sqlite;
-const ask = (id: string, fields: Json = {}) => h.call('ask_owner', { id, ...FORM, ...fields });
+// The tool itself, not `h.call`: the harness fills in a missing reach (DKT-662),
+// and these tests check what Docket does with what the agent sends.
+const ask = async (id: string, fields: Json = {}) =>
+  (await h.a.callTool({
+    name: 'ask_owner',
+    arguments: { id, ...FORM, ...fields },
+  })) as Awaited<ReturnType<ContractHarness['call']>>;
 const row = (id: unknown) => sql().prepare('SELECT * FROM questions WHERE id = ?').get(id) as Json;
 const count = () => (sql().prepare('SELECT count(*) AS n FROM questions').get() as { n: number }).n;
 

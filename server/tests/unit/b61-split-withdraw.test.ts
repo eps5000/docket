@@ -11,6 +11,7 @@ import { applyUndo } from '../../src/domain/undo.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
+import { asRead } from '../integration/harness.js';
 
 const CO = 'orca-coordinator';
 let d: Domain;
@@ -124,7 +125,10 @@ describe('withdraw a question', () => {
     const run = claim();
     const qid = ask(as(run));
     d.write(OWNER_ACTOR, (w, s) =>
-      s.messages.answer(w, { id: 'RCP-17', question_id: qid, option: 'Per serving' }),
+      s.messages.answer(
+        w,
+        asRead(w.db.sqlite, { id: 'RCP-17', question_id: qid, option: 'Per serving' }),
+      ),
     );
     expect(refuseWithdraw(as(run), qid, 'conflict').message).toContain('already answered');
     expect(question(qid).withdrawn_at).toBeNull();
@@ -136,7 +140,8 @@ describe('withdraw a question', () => {
     withdraw(as(run), qid);
     const err = d.fails(
       OWNER_ACTOR,
-      (w, s) => s.messages.answer(w, { id: 'RCP-17', question_id: qid, text: 'Yes.' }),
+      (w, s) =>
+        s.messages.answer(w, asRead(w.db.sqlite, { id: 'RCP-17', question_id: qid, text: 'Yes.' })),
       'conflict',
     );
     expect(err.message).toContain('withdrawn');
@@ -164,7 +169,7 @@ describe('withdraw a question', () => {
     const run = claim();
     const qid = ask(as(run));
     d.write(OWNER_ACTOR, (w, s) =>
-      s.messages.answer(w, { id: 'RCP-17', question_id: qid, text: 'Yes.' }),
+      s.messages.answer(w, asRead(w.db.sqlite, { id: 'RCP-17', question_id: qid, text: 'Yes.' })),
     );
     const next = d.write(as(run), (w, s) =>
       s.messages.askOwner(w, { id: 'RCP-17', ...askForm('A different question, now?') }),

@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { GRANT_ROLE_MESSAGE } from '@docket/shared';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -80,7 +81,13 @@ describe('DKT-338 grant role gate', () => {
     const response = await h.server.request('/api/items/RCP-17/answer', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question_id, option: 'Approve one Dev apply', grant: grant(expires) }),
+      body: JSON.stringify(
+        asRead(h.server.runtime.db.sqlite, {
+          question_id,
+          option: 'Approve one Dev apply',
+          grant: grant(expires),
+        }),
+      ),
     });
     expect(response.status, await response.clone().text()).toBe(200);
     expectOk(await h.call('get_item', { id: 'RCP-17', run_id }));

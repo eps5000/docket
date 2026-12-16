@@ -18,6 +18,7 @@ import {
   tokens,
   type ContractHarness,
 } from './harness.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -84,7 +85,9 @@ describe('ask_owner (decision 47)', () => {
     const first = expectOk(await h.call('ask_owner', input, h.a));
     const again = expectOk(await h.call('ask_owner', input, h.a));
     expect(again.structured.question_id).toBe(first.structured.question_id);
-    expectValidation(await h.call('ask_owner', input, h.b));
+    // DKT-662: with several questions on, another session's question is its own (FR-001).
+    const other = expectOk(await h.call('ask_owner', input, h.b));
+    expect(other.structured.question_id).not.toBe(first.structured.question_id);
   });
 
   it('the old single-text call gets a validation error that teaches the new shape', async () => {
@@ -109,13 +112,14 @@ describe('ask_owner (decision 47)', () => {
     expect(err.message).toContain('move IDs, hashes, paths and links to details');
   });
 
-  it('keeps the one-open-question rule', async () => {
+  // DKT-662: with several questions on, a second question is asked beside the first (FR-001).
+  it('asks a second question beside the open one', async () => {
     h = await startHarness();
-    const { runId } = await ask(h);
-    const err = expectValidation(
+    const { runId, questionId } = await ask(h);
+    const second = expectOk(
       await h.call('ask_owner', { id: 'RCP-17', run_id: runId, ...askForm('And for drinks?') }),
     );
-    expect(err.message).toContain('already has an open question');
+    expect(second.structured.question_id).not.toBe(questionId);
   });
 
   it('Needs you and the item carry the form; an older question has none', async () => {
@@ -158,10 +162,14 @@ describe('the answer (decision 47)', () => {
     const owner = await ownerApi(h);
     expect(
       (
-        await owner('POST', '/api/items/RCP-17/answer', {
-          question_id: questionId,
-          text: 'Per serving.',
-        })
+        await owner(
+          'POST',
+          '/api/items/RCP-17/answer',
+          asRead(h!.server.runtime.db.sqlite, {
+            question_id: questionId,
+            text: 'Per serving.',
+          }),
+        )
       ).status,
     ).toBe(200);
     const read = await owner('GET', `/api/questions/${questionId}/successor`);
@@ -189,10 +197,14 @@ describe('the answer (decision 47)', () => {
     const owner = await ownerApi(h);
     expect(
       (
-        await owner('POST', '/api/items/RCP-17/answer', {
-          question_id: questionId,
-          text: 'Per serving.',
-        })
+        await owner(
+          'POST',
+          '/api/items/RCP-17/answer',
+          asRead(h!.server.runtime.db.sqlite, {
+            question_id: questionId,
+            text: 'Per serving.',
+          }),
+        )
       ).status,
     ).toBe(200);
     expect(
@@ -263,7 +275,11 @@ describe('the answer (decision 47)', () => {
     const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
     const questionId = String(asked.structured.question_id);
     const owner = await ownerApi(h);
-    await owner('POST', '/api/items/RCP-17/answer', { question_id: questionId, text: 'Grams.' });
+    await owner(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, { question_id: questionId, text: 'Grams.' }),
+    );
     expect(
       questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.a)).structured).answer,
     ).toBe('Grams.');
@@ -283,10 +299,14 @@ describe('the answer (decision 47)', () => {
     const owner = await ownerApi(h);
     expect(
       (
-        await owner('POST', '/api/items/RCP-17/answer', {
-          question_id: questionId,
-          text: 'Per serving.',
-        })
+        await owner(
+          'POST',
+          '/api/items/RCP-17/answer',
+          asRead(h!.server.runtime.db.sqlite, {
+            question_id: questionId,
+            text: 'Per serving.',
+          }),
+        )
       ).status,
     ).toBe(200);
     h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) => {
@@ -367,11 +387,15 @@ describe('the answer (decision 47)', () => {
     h = await startHarness();
     const { runId, questionId } = await ask(h);
     const owner = await ownerApi(h);
-    const answered = await owner('POST', '/api/items/RCP-17/answer', {
-      question_id: questionId,
-      option: 'Per serving',
-      note: 'Put 100 g in a footnote.',
-    });
+    const answered = await owner(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: questionId,
+        option: 'Per serving',
+        note: 'Put 100 g in a footnote.',
+      }),
+    );
     expect(answered.status).toBe(200);
 
     const got = expectOk(await h.call('get_item', { id: 'RCP-17', run_id: runId }));
@@ -393,11 +417,15 @@ describe('the answer (decision 47)', () => {
     h = await startHarness({ env: PRODUCT_RESULT_MODES });
     const { runId, questionId } = await ask(h);
     const owner = await ownerApi(h);
-    await owner('POST', '/api/items/RCP-17/answer', {
-      question_id: questionId,
-      option: 'Per 100 g',
-      note: 'People here compare recipes.',
-    });
+    await owner(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: questionId,
+        option: 'Per 100 g',
+        note: 'People here compare recipes.',
+      }),
+    );
     const res = await h.call('get_item', { id: 'RCP-17', run_id: runId });
     expect(res).not.toHaveProperty('structuredContent');
     expect(textOf(res)).toContain('answer: Chose: Per 100 g. Note: People here compare recipes.');
@@ -407,10 +435,14 @@ describe('the answer (decision 47)', () => {
     h = await startHarness();
     const { runId, questionId } = await ask(h);
     const owner = await ownerApi(h);
-    await owner('POST', '/api/items/RCP-17/answer', {
-      question_id: questionId,
-      text: 'Show both on the detail page.',
-    });
+    await owner(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: questionId,
+        text: 'Show both on the detail page.',
+      }),
+    );
     const q = questionOf(
       expectOk(await h.call('get_item', { id: 'RCP-17', run_id: runId })).structured,
     );
@@ -423,7 +455,11 @@ describe('the answer (decision 47)', () => {
     const { questionId } = await ask(h);
     const owner = await ownerApi(h);
     const post = (body: S) =>
-      owner('POST', '/api/items/RCP-17/answer', { question_id: questionId, ...body });
+      owner(
+        'POST',
+        '/api/items/RCP-17/answer',
+        asRead(h!.server.runtime.db.sqlite, { question_id: questionId, ...body }),
+      );
     expect((await post({ option: 'Per cup' })).status).toBe(400);
     expect((await post({ option: 'Per serving', text: 'Both' })).status).toBe(400);
     expect((await post({ text: 'Mine', note: 'And a note' })).status).toBe(400);
@@ -436,15 +472,23 @@ describe('the answer (decision 47)', () => {
     const row = (
       (await owner('GET', '/api/needs-you')).body.for_you_now as (S & { question_id: string })[]
     ).find((r) => r.item_id === 'DOC-4')!;
-    const bad = await owner('POST', '/api/items/DOC-4/answer', {
-      question_id: row.question_id,
-      option: 'Per serving',
-    });
+    const bad = await owner(
+      'POST',
+      '/api/items/DOC-4/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: row.question_id,
+        option: 'Per serving',
+      }),
+    );
     expect(bad.status).toBe(400);
-    const good = await owner('POST', '/api/items/DOC-4/answer', {
-      question_id: row.question_id,
-      text: 'Per serving.',
-    });
+    const good = await owner(
+      'POST',
+      '/api/items/DOC-4/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: row.question_id,
+        text: 'Per serving.',
+      }),
+    );
     expect(good.status).toBe(200);
   });
 
@@ -452,10 +496,14 @@ describe('the answer (decision 47)', () => {
     h = await startHarness();
     const { questionId } = await ask(h);
     const owner = await ownerApi(h);
-    const answered = await owner('POST', '/api/items/RCP-17/answer', {
-      question_id: questionId,
-      option: 'Per serving',
-    });
+    const answered = await owner(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: questionId,
+        option: 'Per serving',
+      }),
+    );
     const undo = await owner('POST', `/api/mutations/${String(answered.body.mutation_id)}/undo`);
     expect(undo.status).toBe(200);
     const row = h.server.runtime.db.sqlite

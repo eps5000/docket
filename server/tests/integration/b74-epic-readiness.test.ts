@@ -21,6 +21,7 @@ import {
   startDomain,
   type Domain,
 } from '../us1-helpers.js';
+import { asRead } from './harness.js';
 
 const OWNER: Actor = { kind: 'owner', client: null, label: null, session_id: null, run_id: null };
 const GAPS = ['Which retry limit to use', 'Wording of the empty state'];
@@ -95,12 +96,15 @@ const proposeReady = (id: string) => {
 };
 const answer = (id: string, option: string, note?: string) =>
   d.write(OWNER, (w, s) =>
-    s.messages.answer(w, {
-      id,
-      question_id: questionOf(id)!.id,
-      option,
-      ...(note ? { note } : {}),
-    }),
+    s.messages.answer(
+      w,
+      asRead(w.db.sqlite, {
+        id,
+        question_id: questionOf(id)!.id,
+        option,
+        ...(note ? { note } : {}),
+      }),
+    ),
   );
 const decisionsOn = (id: string) =>
   d.rows<{ id: string; authority: string; decision_md: string; status: string }>(
@@ -221,7 +225,11 @@ describe('known gaps', () => {
     setGaps(id, [{ gap: 'A different gap' }]);
     const err = d.fails(
       OWNER,
-      (w, s) => s.messages.answer(w, { id, question_id: asked, option: GAP_APPROVE_OPTION }),
+      (w, s) =>
+        s.messages.answer(
+          w,
+          asRead(w.db.sqlite, { id, question_id: asked, option: GAP_APPROVE_OPTION }),
+        ),
       'conflict',
     );
     expect(err.message).toContain('A different gap');

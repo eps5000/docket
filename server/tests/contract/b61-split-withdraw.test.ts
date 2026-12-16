@@ -149,13 +149,8 @@ describe('withdraw_decision with question_id', () => {
     });
     const question_id = QUESTION_ID.exec(textOf(asked))![0];
 
-    const blocked = await h.call('ask_owner', {
-      id: 'RCP-17',
-      run_id,
-      ...askForm('Should it open on today instead?'),
-    });
-    expect(blocked.isError).toBe(true);
-    expect(textOf(blocked)).toContain('withdraw_decision');
+    // DKT-662: with several questions on, a second question isn't refused while the
+    // first is open (FR-001), so no refusal points to withdraw_decision any more.
 
     const gone = okText(
       await h.call('withdraw_decision', {

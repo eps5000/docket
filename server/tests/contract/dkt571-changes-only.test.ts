@@ -19,7 +19,9 @@ type Json = Record<string, unknown>;
 let h: ContractHarness;
 afterEach(() => h.close());
 const start = async (several = true) => {
-  h = await startHarness({ env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : {} });
+  h = await startHarness({
+    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+  });
 };
 const sql = () => h.server.runtime.db.sqlite;
 const minutes = (n: number) => h.server.clock.advance(n * MIN);

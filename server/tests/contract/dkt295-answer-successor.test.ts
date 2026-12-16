@@ -4,6 +4,7 @@ import { askForm } from '../helpers.js';
 import { canDeliverAnswer, questionSuccessorCandidates } from '../../src/domain/messages.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -61,10 +62,13 @@ async function answeredEpic() {
   const owner = await ownerApi();
   expect(
     (
-      await owner(`/api/items/${id}/answer`, {
-        question_id: questionId,
-        text: 'Use the smaller scope.',
-      })
+      await owner(
+        `/api/items/${id}/answer`,
+        asRead(h.server.runtime.db.sqlite, {
+          question_id: questionId,
+          text: 'Use the smaller scope.',
+        }),
+      )
     ).status,
   ).toBe(200);
   return { id, oldRun, questionId, owner };
@@ -102,10 +106,13 @@ describe('DKT-295 owner answer successor', () => {
     const owner = await ownerApi();
     expect(
       (
-        await owner(`/api/items/${id}/answer`, {
-          question_id: questionId,
-          text: 'Use the smaller scope.',
-        })
+        await owner(
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: questionId,
+            text: 'Use the smaller scope.',
+          }),
+        )
       ).status,
     ).toBe(200);
     const binding = h.server.runtime.db.sqlite
@@ -196,7 +203,12 @@ describe('DKT-295 owner answer successor', () => {
     );
     const owner = await ownerApi();
     expect(
-      (await owner(`/api/items/${id}/answer`, { question_id: questionId, text: 'Small.' })).status,
+      (
+        await owner(
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, { question_id: questionId, text: 'Small.' }),
+        )
+      ).status,
     ).toBe(200);
     const bound = h.server.runtime.db.sqlite
       .prepare(

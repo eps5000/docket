@@ -17,6 +17,7 @@ import {
   startDomain,
   type Domain,
 } from '../us1-helpers.js';
+import { asRead } from './harness.js';
 
 const OWNER: Actor = { kind: 'owner', client: null, label: null, session_id: null, run_id: null };
 const GAPS = ['Which retry limit to use', 'Wording of the empty state'];
@@ -112,7 +113,8 @@ it('the change and the retirement are one write', () => {
   // The old answer is refused and stores nothing.
   const err = d.fails(
     OWNER,
-    (w, s) => s.messages.answer(w, { id, question_id: q, option: GAP_APPROVE_OPTION }),
+    (w, s) =>
+      s.messages.answer(w, asRead(w.db.sqlite, { id, question_id: q, option: GAP_APPROVE_OPTION })),
     'conflict',
   );
   expect(err.message).toContain('Docket withdrew this request');
@@ -137,7 +139,8 @@ it('an answer about gaps changed outside the write path is refused, never saved 
     .run(JSON.stringify({ gaps: [{ gap: 'A different gap', settled: null }], approved: null }), id);
   const err = d.fails(
     OWNER,
-    (w, s) => s.messages.answer(w, { id, question_id: q, option: GAP_APPROVE_OPTION }),
+    (w, s) =>
+      s.messages.answer(w, asRead(w.db.sqlite, { id, question_id: q, option: GAP_APPROVE_OPTION })),
     'conflict',
   );
   expect(err.message).toContain('A different gap');

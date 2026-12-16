@@ -64,7 +64,9 @@ const grant = () => ({
 const proposal = () => ({ approve_option: APPROVE, grant: grant() });
 
 async function start(several: boolean) {
-  h = await startHarness({ env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : {} });
+  h = await startHarness({
+    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+  });
   run_id = String(
     expectOk(await h.call('claim_lead', { id: TICKET, agent_label: 'cleaner' })).structured.run_id,
   );

@@ -15,6 +15,7 @@ import {
 } from '../../src/domain/owner-grants.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { askForm } from '../helpers.js';
+import { asRead } from '../integration/harness.js';
 
 let d: Domain;
 beforeEach(() => {
@@ -431,7 +432,11 @@ describe('typed owner grants', () => {
     ) as { question_id: string };
     const answered = d.server.runtime.write.run(
       { actor: OWNER_ACTOR, operation: 'test', args: {} },
-      (w) => d.services.messages.answer(w, { id: 'RCP-17', question_id, text: 'Yes.' }),
+      (w) =>
+        d.services.messages.answer(
+          w,
+          asRead(w.db.sqlite, { id: 'RCP-17', question_id, text: 'Yes.' }),
+        ),
     );
     const event = d.row<{ seq: number }>(
       "SELECT seq FROM events WHERE type = 'question.answered' AND mutation_id = ?",
@@ -446,7 +451,10 @@ describe('typed owner grants', () => {
     expect(evaluateGrant(d.read(), action).kind).toBe('covered');
     undoMutation(d.server.runtime.write, answered.mutation_id);
     d.write(OWNER_ACTOR, (w, s) =>
-      s.messages.answer(w, { id: 'RCP-17', question_id, text: 'A revised answer.' }),
+      s.messages.answer(
+        w,
+        asRead(w.db.sqlite, { id: 'RCP-17', question_id, text: 'A revised answer.' }),
+      ),
     );
     expect(evaluateGrant(d.read(), action).kind).toBe('hold_unknown');
   });
@@ -475,7 +483,10 @@ describe('typed owner grants', () => {
     grant();
     d.fails(caller, (w, s) => s.messages.askOwner(w, request), 'conflict');
     d.write(OWNER_ACTOR, (w, s) =>
-      s.messages.answer(w, { id: 'RCP-17', question_id, text: 'Use the exact grant.' }),
+      s.messages.answer(
+        w,
+        asRead(w.db.sqlite, { id: 'RCP-17', question_id, text: 'Use the exact grant.' }),
+      ),
     );
     d.fails(caller, (w, s) => s.messages.askOwner(w, request), 'conflict');
   });

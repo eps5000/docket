@@ -3,6 +3,7 @@ import { itemDetailResponse } from '@docket/shared';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -82,7 +83,9 @@ describe('answer delivery read contract', () => {
     const response = await h.server.request('/api/items/RCP-17/answer', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question_id: questionId, text: answer }),
+      body: JSON.stringify(
+        asRead(h.server.runtime.db.sqlite, { question_id: questionId, text: answer }),
+      ),
     });
     expect(response.status, await response.text()).toBe(200);
     expectOk(

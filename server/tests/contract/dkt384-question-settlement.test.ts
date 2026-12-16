@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { expectForbidden, expectOk, startHarness, type ContractHarness } from './harness.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -32,8 +33,12 @@ describe('DKT-384 owner question settlement contract', () => {
         body: JSON.stringify(body),
       });
     expect(
-      (await request('/api/items/RCP-17/answer', { question_id: questionId, text: 'Per serving.' }))
-        .status,
+      (
+        await request(
+          '/api/items/RCP-17/answer',
+          asRead(h!.server.runtime.db.sqlite, { question_id: questionId, text: 'Per serving.' }),
+        )
+      ).status,
     ).toBe(200);
     expectOk(await h.call('release_lead', { id: 'RCP-17', run_id: runId, reason: 'Handoff.' }));
     const route = await h.server.request(`/api/questions/${questionId}/successor`);
@@ -91,7 +96,9 @@ describe('DKT-384 owner question settlement contract', () => {
         await h.server.request('/api/items/RCP-17/answer', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ question_id: questionId, text: 'Per serving.' }),
+          body: JSON.stringify(
+            asRead(h!.server.runtime.db.sqlite, { question_id: questionId, text: 'Per serving.' }),
+          ),
         })
       ).status,
     ).toBe(200);

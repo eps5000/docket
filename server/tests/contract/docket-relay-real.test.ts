@@ -10,6 +10,7 @@ import { waitCheckOnce } from '../../src/jobs/sweeper.js';
 import { askForm, tempDir, type TempDir } from '../helpers.js';
 import { ORIGIN } from '../integration/harness.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
+import { asRead } from '../integration/harness.js';
 
 const TOOL = join(import.meta.dirname, '..', '..', '..', 'tools', 'docket-relay', 'lib');
 const lib = (name: string) => import(/* @vite-ignore */ pathToFileURL(join(TOOL, name)).href);
@@ -230,10 +231,14 @@ describe('docket-relay on the real server', () => {
     const oldImplementer = (expectOk(await h.call('whoami')).structured as { session_id: string })
       .session_id;
     const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     const next = await h.connect({ name: 'claude-code', version: '1.0.0' });
     const readArgs = { id: 'RCP-17', run_id: runId, agent_label: 'orca-w3' };
     const before = expectOk(await h.call('get_item', readArgs, next));
@@ -374,10 +379,14 @@ describe('docket-relay on the real server', () => {
       runId,
     );
     const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     expectOk(
       await h.call('park_run', {
         run_id: runId,
@@ -479,10 +488,14 @@ describe('docket-relay on the real server', () => {
     await step(relay);
     expect(sent).toEqual([]);
 
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     await step(relay);
 
     expect(sent).toHaveLength(1);
@@ -496,10 +509,11 @@ describe('docket-relay on the real server', () => {
       .get(asked.structured.question_id) as { attempt_count: number; state: string };
     expect(attempts).toEqual({ attempt_count: 1, state: 'pending' });
 
-    // The relay's read delivered nothing, and left the run as it was.
+    // The relay's read delivered nothing, and left the run as it was. DKT-662: with several
+    // questions on, that is live: the run went on when the answer was saved (DKT-650).
     const after = await detail('RCP-17');
     expect(after.answer_unread).toBe(true);
-    expect(after.item.runs[0]!.run_state).toBe('needs_input');
+    expect(after.item.runs[0]!.run_state).toBe('live');
 
     const read = expectOk(
       await h.call('get_item', { id: 'RCP-17', run_id: claimed.structured.run_id }),
@@ -534,10 +548,14 @@ describe('docket-relay on the real server', () => {
         ...askForm('Which unit?'),
       }),
     );
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     await step(relay);
     expect(relay.state.hold).toBeNull();
     expect(sent).toHaveLength(1);
@@ -567,10 +585,14 @@ describe('docket-relay on the real server', () => {
       const at = h.server.clock.now().toISOString();
       addEnded.run(`run_later${n}`, at, at, at);
     }
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     const shown = await detail('RCP-17');
     expect(shown.item.runs).toHaveLength(5);
     await step(relay);
@@ -592,10 +614,14 @@ describe('docket-relay on the real server', () => {
     h.server.runtime.db.sqlite
       .prepare("UPDATE runs SET state = 'finished' WHERE id = ?")
       .run(claimed.structured.run_id);
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     await step(relay);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toBe('run:run_home1');
@@ -614,10 +640,14 @@ describe('docket-relay on the real server', () => {
       .prepare("UPDATE runs SET state = 'finished' WHERE id = ?")
       .run(first.structured.run_id);
     await claim();
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     await api('POST', '/api/items/RCP-17/notes', { text: 'A second owner update.' });
     await step(relay);
     expect(sent).toHaveLength(1);
@@ -647,10 +677,14 @@ describe('docket-relay on the real server', () => {
     });
     await relay.pollOnce(undefined, 0);
     const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     await step(relay);
     expect(sent).toHaveLength(1);
     const row = h.server.runtime.db.sqlite
@@ -674,10 +708,14 @@ describe('docket-relay on the real server', () => {
     const relay = makeRelay(sent);
     await relay.pollOnce(undefined, 0);
     const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     h.server.runtime.db.sqlite
       .prepare("UPDATE runs SET state = 'parked' WHERE id = ?")
       .run(claimed.structured.run_id);
@@ -735,10 +773,14 @@ describe('docket-relay on the real server', () => {
     const relay = makeRelay(sent);
     await relay.pollOnce(undefined, 0);
     const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     await step(relay);
     expect(sent).toHaveLength(1);
     const coordinator = h.b;
@@ -832,10 +874,14 @@ describe('docket-relay on the real server', () => {
     const relay = makeRelay(sent, result);
     await relay.pollOnce(undefined, 0);
     const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     await step(relay);
     expect(sent).toHaveLength(3);
     result.ok = true;
@@ -858,10 +904,14 @@ describe('docket-relay on the real server', () => {
     const relay = makeRelay(sent);
     await relay.pollOnce(undefined, 0);
     const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     h.server.runtime.db.sqlite.prepare('UPDATE runs SET orchestrator = ? WHERE item_id = ?').run(
       JSON.stringify({
         ...ORCHESTRATOR,
@@ -887,10 +937,14 @@ describe('docket-relay on the real server', () => {
     const relay = makeRelay(sent);
     await relay.pollOnce(undefined, 0);
     const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
-    await api('POST', '/api/items/RCP-17/answer', {
-      question_id: asked.structured.question_id,
-      text: SECRET,
-    });
+    await api(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: asked.structured.question_id,
+        text: SECRET,
+      }),
+    );
     h.server.runtime.db.sqlite
       .prepare("UPDATE question_relays SET state = 'withdrawn' WHERE question_id = ?")
       .run(asked.structured.question_id);

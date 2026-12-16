@@ -18,7 +18,9 @@ const RULE = 'Anything a person deletes can be restored for 30 days.';
 
 let h: ContractHarness;
 const start = async (several = true) => {
-  h = await startHarness({ env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : {} });
+  h = await startHarness({
+    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+  });
 };
 afterEach(() => h.close());
 
