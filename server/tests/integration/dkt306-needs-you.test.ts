@@ -3,8 +3,8 @@
  * of an epic (DKT-659, epic DKT-306; FR-015, FR-031, FR-032). The number counts
  * each question needed now; what can wait and what is in discussion, questions
  * and reviews, are listed apart with the ticket each waits for, and not counted.
- * Nothing starts a discussion yet, so these tests store one directly. With
- * several questions off, everything is as before. All content is synthetic.
+ * Nothing starts a discussion yet, so these tests store one directly. All
+ * content is synthetic.
  */
 import { needsYouResponse, ownerNeedsYouCount, type NeedsYouResponse } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -18,8 +18,8 @@ let d: Domain;
 let epic: Actor;
 let lead: Actor;
 
-const start = (several: 'on' | 'off' = 'on') => {
-  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: several } });
+const start = () => {
+  d = startDomain({ env: {} });
   const claim = (client: string, id: string) => {
     const actor = d.agent(client);
     const { run_id } = d.write(actor, (w, s) => s.runs.claim(w, { id } as In<'claim_lead'>));

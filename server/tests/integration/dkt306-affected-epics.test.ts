@@ -19,7 +19,7 @@ let lead: Actor;
 
 const RULE = 'Amounts are shown per serving everywhere.';
 
-function start(env: Record<string, string> = { DOCKET_SEVERAL_QUESTIONS: 'on' }) {
+function start(env: Record<string, string> = {}) {
   d = startDomain({ env });
   const actor = d.agent('claude');
   const { run_id } = d.write(actor, (w, s) =>

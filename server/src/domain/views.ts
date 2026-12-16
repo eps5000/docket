@@ -686,7 +686,7 @@ interface OpenQuestion {
   version: number;
 }
 
-/** Unanswered questions, one per item: the last one asked, as before several questions. */
+/** The newest unanswered question per item for a single-row projection. */
 function openQuestions(db: Db, itemIds: string[]): Map<string, OpenQuestion> {
   const out = new Map<string, OpenQuestion>();
   for (const q of openQuestionRows(db, itemIds)) out.set(q.item_id, q);

@@ -440,7 +440,7 @@ export function routeNeedsYou(
   sessionGraceMs = 120_000,
   config?: Config,
   /**
-   * DKT-659 (several questions on): each needed question's entry. All questions
+   * DKT-659: each needed question's entry. All questions
    * of one entry are one owner action, `questions:<epic>`, counting each.
    */
   questionGroups?: ReadonlyMap<string, Pick<QuestionGroup, 'item_id' | 'title'>>,

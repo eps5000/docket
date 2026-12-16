@@ -30,8 +30,8 @@ const claim = (actor: Actor, id: string) => {
   );
   return { ...actor, run_id };
 };
-const start = (several: 'on' | 'off' = 'on') => {
-  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: several } });
+const start = () => {
+  d = startDomain({ env: {} });
   producer = claim(d.agent('codex', { label: 'producer' }), 'RCP-1');
   lead = claim(d.agent('claude', { label: 'implementer' }), 'RCP-17');
 };

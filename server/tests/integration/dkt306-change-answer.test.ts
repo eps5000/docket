@@ -7,8 +7,7 @@
  * given (FR-023, DKT-653's inForce). A save against an older version is
  * refused with the current one and stores nothing (FR-014). Outcomes,
  * approvals, permissions and Docket's own questions keep their own way back
- * (FR-021). Changing works with several questions off and on. All content is
- * synthetic.
+ * (FR-021). All content is synthetic.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { questionSetSchema, type QuestionSet } from '@docket/shared';
@@ -24,11 +23,6 @@ import {
   type Domain,
 } from '../us1-helpers.js';
 import { ORIGIN, parseSetCookies } from './harness.js';
-
-const SWITCHES = [
-  ['off', {}],
-  ['on', { DOCKET_SEVERAL_QUESTIONS: 'on' }],
-] as const;
 
 let d: Domain;
 let lead: Actor;
@@ -197,8 +191,8 @@ async function browser() {
   };
 }
 
-describe.each(SWITCHES)('with several questions %s', (_name, env) => {
-  beforeEach(() => start(env, true));
+describe('changing an owner answer', () => {
+  beforeEach(() => start({}, true));
 
   it('before an agent has it, the new answer simply replaces the old one', () => {
     const id = ask('Which amount does the card show?');
@@ -430,7 +424,7 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
 });
 
 describe('the decision a rule names is worked out from the answers', () => {
-  beforeEach(() => start({ DOCKET_SEVERAL_QUESTIONS: 'on' }, true));
+  beforeEach(() => start({}, true));
 
   type Reach = 'epic' | 'full';
   type Step = 'give' | 'widen' | 'narrow' | 'withdraw';
@@ -542,7 +536,7 @@ describe('the decision a rule names is worked out from the answers', () => {
 });
 
 describe('every agent path reads a changed answer still held as agents see it', () => {
-  beforeEach(() => start({ DOCKET_SEVERAL_QUESTIONS: 'on' }, true));
+  beforeEach(() => start({}, true));
 
   const RULE = 'Recipes show amounts per serving.';
   const WORDS = 'Recipes show amounts per 100 g.';
@@ -736,7 +730,7 @@ describe('every agent path reads a changed answer still held as agents see it', 
 });
 
 describe('what keeps its own way back', () => {
-  beforeEach(() => start({ DOCKET_SEVERAL_QUESTIONS: 'on' }));
+  beforeEach(() => start({}));
 
   /** What makes Docket's forms what they are, put on an answered question. */
   const FORMS = [
@@ -804,7 +798,7 @@ describe('what keeps its own way back', () => {
   });
 });
 
-describe('the owner routes work with several questions off', () => {
+describe('the owner routes for changing an answer', () => {
   beforeEach(() => start({}));
 
   it('read the set with the answered question, change the answer and take it back', async () => {

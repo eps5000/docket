@@ -256,7 +256,7 @@ describe('ask_owner with an unread answer', () => {
     });
   });
   it('keeps the newest answered question visible to the owner when another question is open', async () => {
-    h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+    h = await startHarness({ env: {} });
     const first = String(
       expectOk(
         await h.call('ask_owner', {

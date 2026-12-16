@@ -40,4 +40,4 @@ For evidence provenance, choose from the source you actually have:
 - Your run shows needs input only while a needed answer is open. **Stop only the work that depends on it**, and keep everything else moving. Other questions may be asked while one is open.
 - Ending the session? `finish_run` with a summary of what you wait for, and `exit`.
 - The answer arrives in `get_item`, once.
-- **Your open question is out of date?** Ask again with `replaces: <question_id>` to change it in one call. If the owner chose *Let's discuss*, also list what was agreed in `agreed`. Withdraw with a reason when no replacement is needed.
+- **Your open question is out of date?** Ask again with `replaces: <question_id>` to change it in one call. If the owner chose _Let's discuss_, also list what was agreed in `agreed`. Withdraw with a reason when no replacement is needed.

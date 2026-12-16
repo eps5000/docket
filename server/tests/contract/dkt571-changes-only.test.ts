@@ -18,9 +18,9 @@ type Json = Record<string, unknown>;
 
 let h: ContractHarness;
 afterEach(() => h.close());
-const start = async (several = true) => {
+const start = async () => {
   h = await startHarness({
-    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+    env: {},
   });
 };
 const sql = () => h.server.runtime.db.sqlite;

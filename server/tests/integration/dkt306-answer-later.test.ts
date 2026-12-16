@@ -43,8 +43,8 @@ const blocks = (from: string, to: string) =>
   d.write(planner, (w, s) => s.links.link(w, { from, to, type: 'blocks' }));
 
 /** An epic in Planning led by its planner, with the chain T1 → T2 → T3 and a ticket of another epic. */
-function start(several: 'on' | 'off' = 'on') {
-  d = startDomain({ seed: false, env: { DOCKET_SEVERAL_QUESTIONS: several } });
+function start() {
+  d = startDomain({ seed: false, env: {} });
   addProject(d, 'TST');
   planner = d.agent('codex', { label: 'planner' });
   epic = create({ type: 'Epic', title: 'Synthetic meal planner' });

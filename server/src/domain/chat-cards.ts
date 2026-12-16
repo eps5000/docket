@@ -84,7 +84,7 @@ function answerOf(question: Pick<StoredQuestion, 'answered_at' | 'answer' | 'ans
 }
 
 interface TurnMate {
-  /** The group stored when it was asked (DKT-660): the chat turn, only while several questions were on. */
+  /** The chat turn group stored when it was asked (DKT-660). */
   ask_group: string;
   seq: number;
   question_id: string;

@@ -49,7 +49,7 @@ let relay: Relay;
 let holds: string[];
 
 beforeEach(async () => {
-  h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+  h = await startHarness({ env: {} });
   dir = tempDir('docket-relay-650-');
   session = (expectOk(await h.call('whoami', {}, h.b)).structured as { session_id: string })
     .session_id;

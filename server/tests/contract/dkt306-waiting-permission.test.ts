@@ -95,9 +95,9 @@ const runState = () =>
   ).state;
 
 /** RCP-17 is claimed and the owner granted the action once, read by its agent. */
-async function start(several: boolean) {
+async function start() {
   h = await startHarness({
-    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+    env: {},
   });
   run_id = String(
     expectOk(await h.call('claim_lead', { id: TICKET, agent_label: 'cleaner' })).structured.run_id,
@@ -120,7 +120,7 @@ async function start(several: boolean) {
 
 describe('with several questions on', () => {
   it('a question needed now and its unread answer hold the permission; a waiting one does not', async () => {
-    await start(true);
+    await start();
     const needed = await plain('Should the copy keep its old name?');
     expectToolError(await act(), 'forbidden');
     await answer(needed, { option: 'Per serving' });
@@ -134,7 +134,7 @@ describe('with several questions on', () => {
   });
 
   it('a permission question that can wait still holds it', async () => {
-    await start(true);
+    await start();
     await ask({
       ...permissionForm(),
       question: 'May I delete the second old database?',

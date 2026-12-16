@@ -127,9 +127,8 @@ export function startPacketTalk(w: WriteContext, packetId: string, text: string 
 }
 
 /**
- * End the talk, keeping the owner's words. It clears whatever is stored, with
- * the switch off too: a decided or replaced review must not come back as
- * discussed when it is turned on again. Returns what undoing restores.
+ * End the talk, keeping the owner's words. A decided or replaced review must
+ * not come back as discussed when it is read again. Returns what undoing restores.
  */
 export function endPacketTalk(w: WriteContext, packetId: string): InverseOp[] {
   const stored = w.get('packets', packetId) as { discussion_at: string | null } | undefined;

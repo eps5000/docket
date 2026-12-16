@@ -176,8 +176,7 @@ function resolveAnswer(
 
 /**
  * A rule is answered with one of its choices: its own words go in the note or
- * in *None of these*, so nothing is saved without a choice (FR-010). With
- * several questions switched off, today's dialog keeps its *Something else*. *Only this
+ * in *None of these*, so nothing is saved without a choice (FR-010). *Only this
  * epic* is the one smaller reach the owner can pick (FR-002, FR-003): on a rule
  * of an epic or one of its tickets, never on a permission or a plain question.
  * Returns the reach to store, or null when the question's reach holds.

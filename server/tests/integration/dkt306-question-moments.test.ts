@@ -526,7 +526,7 @@ describe('each moment calls its module once', () => {
 });
 
 describe('a permission, while a question that can wait is open', () => {
-  /** Asked with the switch on, and then read with the switch as it is now. */
+  /** A waiting question remains visible while a permission is evaluated. */
   const waiting = () => {
     const gap = permission();
     const id = asked('Which unit?');
@@ -538,8 +538,8 @@ describe('a permission, while a question that can wait is open', () => {
     return () => ask('May I merge it?', { gap });
   };
 
-  it('can be used with the switch on', () => {
-    start({ DOCKET_SEVERAL_QUESTIONS: 'on' });
+  it('can be used while the waiting question is open', () => {
+    start({});
     expect(waiting()()).toHaveProperty('covered');
   });
 });
@@ -579,7 +579,7 @@ it('a smaller reach on a question that sets no rule is refused, not stored witho
 });
 
 describe('with several questions on', () => {
-  beforeEach(() => start({ DOCKET_SEVERAL_QUESTIONS: 'on' }));
+  beforeEach(() => start({}));
 
   it('a second open question is accepted and stored beside the first', () => {
     const first = asked('Which unit?');

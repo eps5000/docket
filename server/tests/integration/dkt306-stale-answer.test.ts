@@ -21,15 +21,15 @@ import { ORIGIN, parseSetCookies } from './harness.js';
 let d: Domain;
 let lead: Actor;
 
-function setUp(several: 'on' | 'off') {
-  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: several } });
+function setUp() {
+  d = startDomain({ env: {} });
   const actor = d.agent('claude');
   const { run_id } = d.write(actor, (w, s) =>
     s.runs.claim(w, { id: 'RCP-17', agent_label: 'dkt656-w1' } as In<'claim_lead'>),
   );
   lead = { ...actor, run_id };
 }
-beforeEach(() => setUp('on'));
+beforeEach(() => setUp());
 afterEach(() => d.cleanup());
 
 const ask = (text: string, more: Partial<In<'ask_owner'>> = {}) =>

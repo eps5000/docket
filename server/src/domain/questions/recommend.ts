@@ -92,7 +92,7 @@ const TOO_MANY: RecommendRefusal = {
 
 /**
  * Why *Take the recommendation* can't answer each of `questions`; null for one
- * it can: several questions are on, and it is a plain question that is open,
+ * it can: a plain question that is open,
  * needed now and has a recommended choice. Never a rule, a permission, an
  * approval or another of Docket's own questions. `questions` holds every open
  * question of the window: when more than `RECOMMEND_MAX` of them could be

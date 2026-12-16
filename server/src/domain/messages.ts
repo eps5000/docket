@@ -360,8 +360,8 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           question_id: id,
           run_id: boundRunId,
           ...(midEpicCause ? { mid_epic_cause: midEpicCause } : {}),
-          // DKT-660: questions asked in one chat turn while several questions are on
-          // are asked together. Only this stored group joins them on one card.
+          // DKT-660: questions asked in one chat turn are asked together.
+          // Only this stored group joins them on one card.
           ...(askGroup ? { ask_group: askGroup } : {}),
         },
         inverse: inverses.length > 0 ? [questionInverse, ...inverses] : undefined,

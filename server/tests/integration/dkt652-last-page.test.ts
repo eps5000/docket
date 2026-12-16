@@ -20,8 +20,8 @@ let d: Domain;
 let epic: Actor;
 let lead: Actor;
 
-const start = (several: 'on' | 'off' = 'on') => {
-  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: several } });
+const start = () => {
+  d = startDomain({ env: {} });
   const claim = (client: string, id: string) => {
     const actor = d.agent(client);
     const { run_id } = d.write(actor, (w, s) => s.runs.claim(w, { id } as In<'claim_lead'>));

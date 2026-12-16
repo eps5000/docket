@@ -126,8 +126,7 @@ export interface HeadlineReadOptions {
 export interface HeadlineFact {
   item: ItemRow;
   /**
-   * DKT-659: the epic's one entry of questions with several questions on (null
-   * when it has none); undefined while they are off, so today's counts hold.
+   * DKT-659: the epic's one entry of questions (null when it has none).
    */
   entry?: QuestionGroup | null;
   children: readonly ItemRow[];

@@ -585,8 +585,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     // ticket closed before that rule, or an undo restoring Done).
     if (item.type !== 'Epic' && !(allowDoneClose && item.status === 'done'))
       assertTicketStartAllowed(w.db, item, deps.config, w.now);
-    // DKT-650: with several questions on, only a question needed now makes it wait;
-    // DKT-654: with them off, an unread answer too, as before.
+    // DKT-650: only a question needed now makes it wait.
     const asked = resumesWaiting(w, deps, run.id);
     const since = run.parked_at ?? run.updated_at;
     const ready = parkInfo(w.db, run, w.now).resume_ready;

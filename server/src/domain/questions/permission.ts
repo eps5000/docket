@@ -29,8 +29,7 @@ export function permissionHeld(r: ReadContext, itemId: string): boolean {
 }
 
 /**
- * `permissionHeld` for a grant's use (`reserveGrant`). Without
- * services (a direct call), the stricter rule of the switch off.
+ * `permissionHeld` for a grant's use (`reserveGrant`).
  */
 export function grantHeld(
   r: ReadContext,

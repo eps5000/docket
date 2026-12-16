@@ -28,7 +28,7 @@ export function openScopeQuestion(
   if (!ticket.epic_id) throw new ToolError('conflict', 'The ticket is no longer in an epic.');
   const epic = requireItem(w.db, ticket.epic_id);
   if (epic.status !== 'progress' && epic.status !== 'review') return;
-  // DKT-654: with several questions on, only another scope question is in the way.
+  // DKT-654: only another scope question is in the way.
   const open = ownQuestionInTheWay(w, config && { config }, epic.id, 'scope');
   if (open) {
     const current = parseQuestionForm(open.form);

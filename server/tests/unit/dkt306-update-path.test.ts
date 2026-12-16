@@ -14,9 +14,7 @@ afterEach(() => d?.cleanup());
 it('keeps every open question visible after update and the newest visible when going back', () => {
   d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: 'off' } });
   const actor = d.agent('codex');
-  const { run_id } = d.write(actor, (w, s) =>
-    s.runs.claim(w, { id: 'RCP-1' } as In<'claim_lead'>),
-  );
+  const { run_id } = d.write(actor, (w, s) => s.runs.claim(w, { id: 'RCP-1' } as In<'claim_lead'>));
   const lead = { ...actor, run_id };
   const ask = (text: string) =>
     d.write(lead, (w, s) =>

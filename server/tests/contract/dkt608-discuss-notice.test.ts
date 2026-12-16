@@ -20,7 +20,7 @@ const NOTICE = `The owner wants to talk about your question “${QUESTION}” on
 let h: ContractHarness;
 let worker: string;
 beforeEach(async () => {
-  h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+  h = await startHarness({ env: {} });
   h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(TICKET);
   await silent.producerAndWorker(h);
   worker = await silent.claimBranch(h, TICKET, 'worker', h.b);

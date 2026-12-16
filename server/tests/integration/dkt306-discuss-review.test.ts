@@ -33,7 +33,7 @@ beforeEach(() => {
   d = startDomain({
     seed: false,
     now: new Date('2026-12-01T08:00:00.000Z'),
-    env: { DOCKET_SEVERAL_QUESTIONS: 'on' },
+    env: {},
   });
   addProject(d, 'TST');
   planner = d.agent('claude', { label: 'planner' });

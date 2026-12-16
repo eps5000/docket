@@ -32,8 +32,8 @@ afterEach(() => h.close());
 
 const sql = () => h.server.runtime.db.sqlite;
 
-async function start(several: 'on' | 'off' = 'on') {
-  h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: several } });
+async function start() {
+  h = await startHarness({ env: {} });
   sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(TICKET);
   await silent.producerAndWorker(h);
   worker = await silent.claimBranch(h, TICKET, 'worker', h.b);

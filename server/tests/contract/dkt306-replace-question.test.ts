@@ -2,7 +2,7 @@
  * DKT-666: an agent replaces a question in one call (FR-006, FR-029), asking
  * the same thing again returns the open question and can give it its ticket
  * (FR-005, FR-007), a rule names what it replaces (FR-003), and nothing new is
- * dropped as "already decided" (FR-001). With several questions off every call
+ * dropped as "already decided" (FR-001). Before DKT-663 every call
  * answers as before. Every agent call goes through MCP. All content is synthetic.
  */
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -29,9 +29,9 @@ const AGREED = ['Cards show grams, not ounces.'];
 let h: ContractHarness;
 /** The open questions of the sample data, left out of `open()`. */
 let seeded: Set<string>;
-const start = async (several = true) => {
+const start = async () => {
   h = await startHarness({
-    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+    env: {},
   });
   seeded = new Set(openAll());
 };
@@ -514,56 +514,48 @@ describe('a permission question', () => {
     expect(await grants()).toEqual([]);
   });
 
-  describe.each([['on', true]])(
-    'asked again for the same action in other words, several questions %s',
-    (_name, several) => {
-      it.each<[string, () => Json, string]>([
-        [
-          'another question',
-          () => ({ question: 'May I delete the old recipe database now?' }),
-          'question',
-        ],
-        ['another background', () => ({ context: 'Nothing has read it for a month.' }), 'context'],
-        [
-          'other options',
-          () => ({
-            options: permission().options.map((o, i) =>
-              i === 1 ? { ...o, description: 'It stays, read only.' } : o,
-            ),
-          }),
-          'options',
-        ],
-        [
-          'another recommendation',
-          () => ({ recommendation_reason: 'The copy was checked twice.' }),
-          'recommendation_reason',
-        ],
-      ])(
-        `with %s ${several ? 'is refused with how to replace it' : 'returns the open one, as before'}`,
-        async (_what, words, field) => {
-          await start(several);
-          const run_id = await claim(TICKET, 'cleaner');
-          const first = await asked(TICKET, 'May I delete the old database?', {
-            run_id,
-            ...permission(),
-          });
-          const stored = row(first);
-          const again = ask(TICKET, 'May I delete the old database?', {
-            run_id,
-            ...permission(),
-            ...words(),
-          });
-          if (several) {
-            const { message, details } = await refused(again, 'validation', field);
-            expect(message).toContain(`replaces: "${first}"`);
-            expect(details).toMatchObject({ question_id: first });
-          } else expect(expectOk(await again).structured.question_id).toBe(first);
-          expect(row(first)).toEqual(stored);
-          expect(await grants()).toEqual([]);
-        },
-      );
-    },
-  );
+  describe('asked again for the same action in other words', () => {
+    it.each<[string, () => Json, string]>([
+      [
+        'another question',
+        () => ({ question: 'May I delete the old recipe database now?' }),
+        'question',
+      ],
+      ['another background', () => ({ context: 'Nothing has read it for a month.' }), 'context'],
+      [
+        'other options',
+        () => ({
+          options: permission().options.map((o, i) =>
+            i === 1 ? { ...o, description: 'It stays, read only.' } : o,
+          ),
+        }),
+        'options',
+      ],
+      [
+        'another recommendation',
+        () => ({ recommendation_reason: 'The copy was checked twice.' }),
+        'recommendation_reason',
+      ],
+    ])('with %s is refused with how to replace it', async (_what, words, field) => {
+      await start();
+      const run_id = await claim(TICKET, 'cleaner');
+      const first = await asked(TICKET, 'May I delete the old database?', {
+        run_id,
+        ...permission(),
+      });
+      const stored = row(first);
+      const again = ask(TICKET, 'May I delete the old database?', {
+        run_id,
+        ...permission(),
+        ...words(),
+      });
+      const { message, details } = await refused(again, 'validation', field);
+      expect(message).toContain(`replaces: "${first}"`);
+      expect(details).toMatchObject({ question_id: first });
+      expect(row(first)).toEqual(stored);
+      expect(await grants()).toEqual([]);
+    });
+  });
 
   it('once replaced it can no longer be approved, also from a page that is still open', async () => {
     await start();

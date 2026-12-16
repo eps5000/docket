@@ -93,7 +93,7 @@ function firstReady(r: ReadContext, answers: StoredQuestion[]): number | undefin
 function itemDecision(runtime: Runtime, r: ReadContext, item: string, since: number): Decision {
   const deps = { services: () => runtime.services };
   const { ready } = itemAnswers(r, deps, item);
-  // A review's talk counts only while several questions are on (packet-talk.ts).
+  // A review's discussion also ends the item decision wait (packet-talk.ts).
   const sent = runtime.db.sqlite
     .prepare(
       `SELECT 1 FROM events WHERE item_id = ? AND seq > ?
@@ -132,7 +132,7 @@ function decision(
     if (question) {
       if (question.withdrawn_at)
         throw new ToolError('conflict', 'That question was withdrawn. Read the item again.');
-      // A named question: its answer, once it is ready (at once with the switch off), or
+      // A named question: its answer, once it is ready, or
       // the owner's wish to discuss it (DKT-608): its agent has to talk, not wait. Or the
       // owner put it off until a ticket since the wait began (DKT-655): it can go on.
       return {

@@ -17,9 +17,9 @@ const OTHER_TICKET = 'RCP-17';
 const RULE = 'Anything a person deletes can be restored for 30 days.';
 
 let h: ContractHarness;
-const start = async (several = true) => {
+const start = async () => {
   h = await startHarness({
-    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+    env: {},
   });
 };
 afterEach(() => h.close());

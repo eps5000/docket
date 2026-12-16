@@ -19,8 +19,8 @@ let epic: Actor;
 let lead: Actor;
 const later: { cleanup(): Promise<void> }[] = [];
 
-const start = (several: 'on' | 'off' = 'on') => {
-  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: several } });
+const start = () => {
+  d = startDomain({ env: {} });
   const claim = (client: string, id: string) => {
     const actor = d.agent(client);
     const { run_id } = d.write(actor, (w, s) => s.runs.claim(w, { id } as In<'claim_lead'>));
@@ -211,7 +211,7 @@ describe('a restart', () => {
     const next = createTestServer({
       clock: d.clock,
       dataDir: d.server.dataDir,
-      env: { DOCKET_SEVERAL_QUESTIONS: 'on' },
+      env: {},
     });
     later.push(next);
     d.clock.advance(minutes(2));

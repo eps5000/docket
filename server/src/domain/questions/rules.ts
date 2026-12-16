@@ -680,7 +680,7 @@ export function acceptQuestion(
     const oldForm = open.form
       ? (JSON.parse(open.form) as StoredForm & {
           gap?: { kind: 'non_action' } | ActionGap;
-          proposed_grant?: typeof proposedGrant;
+          proposed_grant?: typeof input.proposed_grant;
           grant_versions?: string[];
         })
       : null;
