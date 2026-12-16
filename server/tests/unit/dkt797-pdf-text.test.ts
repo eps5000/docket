@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { extractPdfText } from '../../src/domain/pdf-text.js';
 
 // A tiny standards-shaped PDF keeps the parser tests independent of the library's fixtures.
@@ -60,6 +61,40 @@ it('bounds pages, text bytes and extraction time with plain reasons', async () =
     reason: 'reading the PDF took too long',
   });
 });
+
+function linuxChildPids(): Set<number> {
+  const pids = new Set<number>();
+  for (const thread of readdirSync('/proc/self/task')) {
+    // The test may run on a Vitest worker thread; a child can belong to any TID.
+    let children: string;
+    try {
+      children = readFileSync(`/proc/self/task/${thread}/children`, 'utf8');
+    } catch {
+      continue; // A thread may have exited between readdir and readFile.
+    }
+    for (const pid of children.trim().split(/\s+/)) if (pid) pids.add(Number(pid));
+  }
+  return pids;
+}
+
+it.skipIf(process.platform !== 'linux')(
+  'kills and reaps the PDF child before a timeout resolves',
+  async () => {
+    const before = linuxChildPids();
+    const extraction = extractPdfText(pdf(['small']), { timeoutMs: 1 });
+    // extractPdfText queues one microtask before it forks; stay in this event-loop
+    // turn so the timeout cannot fire before we observe its direct child.
+    await Promise.resolve();
+    await Promise.resolve();
+    const spawned = [...linuxChildPids()].filter((pid) => !before.has(pid));
+    expect(spawned).toHaveLength(1);
+    expect(await extraction).toEqual({ text: null, reason: 'reading the PDF took too long' });
+    const pid = spawned[0]!;
+    const deadline = Date.now() + 500;
+    while (existsSync(`/proc/${pid}`) && Date.now() < deadline) await delay(10);
+    expect(existsSync(`/proc/${pid}`)).toBe(false);
+  },
+);
 
 it('stops a small compressed PDF before its decoded stream consumes server memory', async () => {
   const compressed = deflateSync(Buffer.alloc(320 * 1024 * 1024, 0x20));
