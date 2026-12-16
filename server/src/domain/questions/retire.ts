@@ -15,10 +15,10 @@
  *   (`planning-approval.outdatedPlanningRequests`).
  *
  * Retiring is a withdrawal by Docket with what changed (`withdrawQuestion`,
- * DKT-650/DKT-665), in the same write as the change, so Undo takes both back.
+ * DKT-650/DKT-665), in the same write as the change, so both happen or neither.
  * The form keeps `retired.changed`, from which the lead is told once on its
  * next mutating call (`discuss.tellDiscussions`, DKT-608's notice path), and
- * an answer to it is refused with what changed (`answers.withdrawnRefusal`).
+ * an answer to it is refused with what changed (`answers.retiredRefusal`).
  * Outcomes to confirm are never retired here: DKT-648 shows a changed outcome
  * and suggests Request changes. It works with several questions off and on.
  */
