@@ -209,12 +209,12 @@ test('a changed rule since the outcomes were asked: Confirm is unavailable, Requ
   // The owner changes the rule's answer after the outcomes were asked.
   await ownerChangeAnswer(epic, ruleId, 'In this browser');
 
-  // The changed answer waits to go with the rest, so Needs you continues the questions;
-  // with one left, that is the answer dialog.
+  // The changed answer waits to go with the rest, so Needs you continues the questions
+  // in the window, on the outcomes.
   await page.goto('/');
   await page.getByRole('button', { name: `Continue the questions on ${epic}` }).click();
-  const answers = page.getByRole('dialog', { name: OUTCOMES_QUESTION });
-  await expect(answers).toBeVisible();
+  const answers = page.getByRole('dialog', { name: new RegExp(`^Questions on ${epic} `) });
+  await expect(answers.getByRole('heading', { level: 3, name: OUTCOMES_QUESTION })).toBeVisible();
   const changed = 'You changed your answer to its rule question after these outcomes were asked.';
   await expect(answers.locator('ul.q-agreed-rules > li')).toContainText(
     `Changed since you were asked: ${changed}`,
