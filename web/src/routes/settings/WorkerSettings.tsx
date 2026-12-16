@@ -19,6 +19,7 @@ import { MachineEditor } from './MachineEditor';
 import {
   ESTIMATES,
   agentLabel,
+  boxPresets,
   OTHER_ROLES,
   ROLES,
   SIGN_OUT_WARNING,
@@ -476,6 +477,7 @@ function ProjectWorkers({ project }: { project: Project }) {
                 project={key}
                 machine={editing === 'new' ? null : editing}
                 sort={Math.max(machines.length, ...machines.map((m) => m.sort + 1))}
+                presets={boxPresets(machines)}
                 onClose={() => setEditing(null)}
                 onSaved={() => {
                   setEditing(null);

@@ -361,3 +361,194 @@ export function createBoxCommands(
     Object.keys(BOX_LIMITS).map((kind) => [kind, (name, options) => call(kind, name, options)]),
   );
 }
+
+// DKT-787: the box presets of providers.json, for Settings > Workers' "Fill from a preset". The
+// same list, bounds and header as shared/src/api/agent-workers.ts (a contract test compares them;
+// the installed runner doesn't load @docket/shared). Docket checks and masks them again.
+export const BOX_PRESET_HEADER = 'x-docket-runner-box-presets';
+export const BOX_PRESET_KEYS = Object.freeze([
+  'name',
+  'provider',
+  'create',
+  'reach',
+  'list',
+  'delete',
+  'setup',
+  'stop',
+  'stop_keeps_files',
+  'target',
+  'work_dir',
+  'slots',
+  'hourly_price_usd',
+  'weekly_cap_usd',
+]);
+/** Half of Node's 16 KB for all of a request's headers: the rest stays free (DKT-787.md). */
+export const BOX_PRESET_LIMITS = Object.freeze({ count: 10, header_chars: 8192 });
+const bounded = (max) => (value) =>
+  typeof value === 'string' && value.length >= 1 && value.length <= max;
+const commandOk = (value) =>
+  Array.isArray(value) && value.length >= 1 && value.length <= 30 && value.every(bounded(500));
+const amount = (value) =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100_000;
+const PRESET_RULES = {
+  name: bounded(60),
+  provider: bounded(100),
+  create: commandOk,
+  reach: commandOk,
+  list: commandOk,
+  delete: commandOk,
+  setup: commandOk,
+  stop: commandOk,
+  stop_keeps_files: (value) => typeof value === 'boolean',
+  target: bounded(200),
+  work_dir: bounded(1000),
+  slots: (value) => Number.isInteger(value) && value >= 1 && value <= 100,
+  hourly_price_usd: amount,
+  weekly_cap_usd: amount,
+};
+const PRESET_REQUIRED = ['name', 'provider', 'create', 'reach', 'list', 'delete'];
+const plainObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
+/** A value within its key's bounds: the same rules as Docket's boxPresetSchema (a test compares). */
+export const presetValueOk = (key, value) => Boolean(PRESET_RULES[key]?.(value));
+
+const MASKED = '[masked secret]';
+/**
+ * Values shaped like a credential, beyond the usual secret shapes that maskText knows. A name is a
+ * credential's when one of its word parts (split at -, _, . and camelCase) is token, secret,
+ * password, pass, auth, key and the like, unless it names a file, path or folder. Such a name set
+ * anywhere in a value (`--token=…`, `--env=GITHUB_TOKEN=…`, `?access_token=…`, `NSC_AUTH=…`) or as a
+ * header (`X-Api-Key: …`, `Authorization: …`), Bearer and a token, and user:pass@ make the whole
+ * value go. A flag such as --token or a bare Bearer makes the next argument one. Settings then
+ * shows the preset as one it can't fill. A credential behind a flag or encoding not listed here
+ * (-p, --pass or --auth with a separate value, base64) still travels: README and DKT-787.md.
+ */
+const CREDENTIAL_WORDS = new Set([
+  'token',
+  'tokens',
+  'secret',
+  'secrets',
+  'password',
+  'passwd',
+  'pass',
+  'pwd',
+  'auth',
+  'authorization',
+  'key',
+  'apikey',
+  'credential',
+  'credentials',
+]);
+const NOT_THE_VALUE = new Set(['file', 'path', 'dir']);
+const credentialName = (name) => {
+  const parts = name
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return (
+    !parts.some((part) => NOT_THE_VALUE.has(part)) &&
+    parts.some((part) => CREDENTIAL_WORDS.has(part))
+  );
+};
+/** Each NAME= in a value: at its start, or after a space, =, ?, &, ;, , or /, with any dashes. */
+const ASSIGNMENT = /(?<=^|[\s=?&;,/])-{0,2}([A-Za-z][\w.-]*)=/g;
+const HEADER = /^\s*([A-Za-z][\w-]*)\s*:\s*\S/;
+const credentialShaped = (value) =>
+  [...value.matchAll(ASSIGNMENT)].some((match) => credentialName(match[1])) ||
+  (HEADER.test(value) && credentialName(HEADER.exec(value)[1])) ||
+  /\bbearer\s+\S/i.test(value) ||
+  /[^\s/@:]+:[^\s/@]+@/.test(value);
+const NEXT_IS_CREDENTIAL =
+  /^(?:--?[\w-]*(?:token|password|passwd|secret|api[-_]?key)|(?:authorization:\s*)?bearer)$/i;
+const dropCredentials = (value) =>
+  Array.isArray(value)
+    ? value.map((part, i) =>
+        credentialShaped(part) || (i > 0 && NEXT_IS_CREDENTIAL.test(value[i - 1])) ? MASKED : part,
+      )
+    : typeof value === 'string' && credentialShaped(value)
+      ? MASKED
+      : value;
+
+/**
+ * The presets of a providers.json, as Docket gets them: allow-listed keys only, each value within
+ * a saved box's bounds (a preset with one outside is left out whole), every string masked, at most
+ * BOX_PRESET_LIMITS.count. `name` is the file's key; slots and prices sit beside `config`.
+ */
+export function boxPresets(file, { mask = (value) => maskText(value) } = {}) {
+  if (!plainObject(file)) return [];
+  const presets = [];
+  for (const [name, entry] of Object.entries(file)) {
+    if (presets.length >= BOX_PRESET_LIMITS.count) break;
+    if (!plainObject(entry)) continue;
+    const config = plainObject(entry.config) ? entry.config : {};
+    const source = { ...config, name, slots: entry.slots };
+    source.hourly_price_usd = entry.hourly_price_usd;
+    source.weekly_cap_usd = entry.weekly_cap_usd;
+    const preset = {};
+    for (const key of BOX_PRESET_KEYS) if (source[key] !== undefined) preset[key] = source[key];
+    if (PRESET_REQUIRED.some((key) => preset[key] === undefined)) continue;
+    if (!Object.entries(preset).every(([key, value]) => PRESET_RULES[key](value))) continue;
+    for (const [key, raw] of Object.entries(preset)) {
+      const value = dropCredentials(raw);
+      if (typeof value === 'string') preset[key] = mask(value);
+      else if (Array.isArray(value)) preset[key] = value.map((part) => mask(part));
+    }
+    presets.push(preset);
+  }
+  return presets;
+}
+
+/** The header's value: base64url JSON, the presets in order while they fit its bound. */
+export function boxPresetsHeader(presets, log = () => {}) {
+  const sent = [];
+  for (const preset of presets) {
+    const next = Buffer.from(JSON.stringify([...sent, preset])).toString('base64url');
+    if (next.length <= BOX_PRESET_LIMITS.header_chars) sent.push(preset);
+    else log(`Box preset ${preset.name} left out: the presets are too long for one heartbeat`);
+  }
+  return Buffer.from(JSON.stringify(sent)).toString('base64url');
+}
+
+/**
+ * Reads providers.json in the background, at most once a minute: `now()` never waits for the disk.
+ * A file that can't be read or isn't JSON gives undefined, so no header is sent and Docket keeps
+ * what it had.
+ */
+export function createPresetReader({ path, mask, log = () => {}, everyMs = MINUTE }) {
+  let value;
+  let readAt = -Infinity;
+  let reading = null;
+  let logged = '';
+  /** Each line once, until what it says changes. */
+  const report = (lines) => {
+    const now = lines.join('\n');
+    if (now !== logged) for (const line of lines) log(line);
+    logged = now;
+  };
+  const read = () => {
+    const lines = [];
+    return import('node:fs/promises')
+      .then(({ readFile }) => readFile(path, 'utf8'))
+      .then(
+        (body) =>
+          (value = boxPresetsHeader(boxPresets(JSON.parse(body), { mask }), (line) =>
+            lines.push(line),
+          )),
+      )
+      .catch(() => {
+        value = undefined;
+        lines.push("Box presets not sent: providers.json can't be read or isn't JSON");
+      })
+      .finally(() => {
+        report(lines);
+        readAt = Date.now();
+        reading = null;
+      });
+  };
+  return {
+    now() {
+      if (!reading && Date.now() - readAt >= everyMs) reading = read();
+      return value;
+    },
+  };
+}

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-787 adds the runner's box presets to the worker heartbeat as one header, x-docket-runner-box-presets (base64url JSON, at most 8,192 characters), and exports the allow-list, bounds and preset schema from shared/src/api/agent-workers.ts. No request body, route or response schema changes: Docket keeps the presets in the local machine's facts, which GET /api/workers already returns as a record. An older runner sends no header, so no box_presets fact is stored and Settings offers no preset. A newer runner sends the same strict heartbeat body as before; an older Docket never reads the header, so it accepts the heartbeat. A header that is too long or not JSON is ignored, never refused.",
+  "sources": ["api/agent-workers.ts"]
+}
