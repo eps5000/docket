@@ -280,31 +280,52 @@ describe('when its ticket is next by the epic’s graph', () => {
     expect(group()?.waiting).toEqual([]);
   });
 
-  // Review of 2caafde8: needed again, it must not be put off a second time, or a
-  // later ticket would take the hold and the first one would go on unanswered.
-  it('is not offered Answer later again, and the server refuses to put it off again and stores nothing', () => {
-    const [first, second, third] = chain;
-    const fourth = create({ type: 'Implementation', title: 'Fourth synthetic step', epic });
-    declareNone(d, fourth);
-    forceStatus(d, fourth, 'ready');
-    blocks(third, fourth);
-    const q = ask(planner, epic, 'Should the third step show amounts per serving?');
-    putOff(q, third);
+  // Review of 2caafde8: needed again, a question that waits for a ticket, whoever
+  // tied it, must not be put off again, or a later ticket would take the hold and
+  // the first one would go on unanswered.
+  for (const by of ['the owner', 'the agent with can_wait'] as const)
+    it(`is not offered Answer later again once its ticket is next, tied by ${by}, and the server refuses it and stores nothing`, () => {
+      const [first, second, third] = chain;
+      const fourth = create({ type: 'Implementation', title: 'Fourth synthetic step', epic });
+      declareNone(d, fourth);
+      forceStatus(d, fourth, 'ready');
+      blocks(third, fourth);
+      const text = 'Should the third step show amounts per serving?';
+      const q =
+        by === 'the owner'
+          ? ask(planner, epic, text)
+          : ask(planner, epic, text, { can_wait: third });
+      if (by === 'the owner') putOff(q, third);
+      forceStatus(d, epic, 'ready');
+      claim(first);
+      forceStatus(d, first, 'done');
+      claim(second);
+      expect(entry(q)).toMatchObject({ state: 'needed', needed_reason: 'ticket_next' });
+      // The fourth ticket could still wait, so the offer is gone for this question only.
+      expect(set().tickets.map((t) => t.item_id)).toContain(fourth);
+      expect(entry(q).can).toMatchObject({ later: false });
+      const before = written();
+      expect(refusedPutOff(q, fourth).message).toBe(
+        `This waits for ${third}, which is next now. Answer it now. Nothing was changed.`,
+      );
+      expect(written()).toEqual(before);
+      expect(question(q).waits_for).toBe(third);
+      expect(holding(d.read(), third).map((h) => h.question.id)).toEqual([q]);
+    });
+
+  it('can put off a question the agent let wait until "later" once planning is over', () => {
+    const third = chain[2];
+    const q = ask(planner, epic, 'Should the third step show amounts per serving?', {
+      can_wait: 'later',
+    });
+    expect(entry(q).state).toBe('waiting');
     forceStatus(d, epic, 'ready');
-    claim(first);
-    forceStatus(d, first, 'done');
-    claim(second);
-    expect(entry(q).state).toBe('needed');
-    // The fourth ticket could still wait, so the offer is gone for this question only.
-    expect(set().tickets.map((t) => t.item_id)).toContain(fourth);
-    expect(entry(q).can).toMatchObject({ later: false });
-    const before = written();
-    expect(refusedPutOff(q, fourth).message).toBe(
-      `This was already put off until ${third}. Answer it now. Nothing was changed.`,
-    );
-    expect(written()).toEqual(before);
+    expect(entry(q)).toMatchObject({ state: 'needed', needed_reason: 'no_ticket' });
+    expect(set().tickets.map((t) => t.item_id)).toContain(third);
+    expect(entry(q).can).toMatchObject({ later: true });
+    putOff(q, third);
     expect(question(q).waits_for).toBe(third);
-    expect(holding(d.read(), third).map((h) => h.question.id)).toEqual([q]);
+    expect(entry(q).state).toBe('waiting');
   });
 });
 
