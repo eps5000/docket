@@ -1,5 +1,11 @@
-/** What the questions window shows and where the owner is in it. */
+/**
+ * What the questions window shows and where the owner is in it. Every read and
+ * every save only updates the stored entries; what the step shows is worked
+ * out from the entry the owner is on and its proof (DKT-652), never drawn by
+ * the read that brought it.
+ */
 import type { QuestionEntryItem, QuestionSet } from '@docket/shared';
+import type { StepError } from './QuestionStep';
 import { keptStepDraft } from './drafts';
 import { mayShow, type FreshAnswer } from './openQuestions';
 import { draftAfterChange, initialDraft, type StepDraft } from './stepDraft';
@@ -8,10 +14,16 @@ export interface WindowEntry {
   question: QuestionEntryItem;
   /** Listed under "Can wait". It stays where it was when the owner opened the window. */
   wait: boolean;
+  /** The read or save it was last updated from: a later one wins over an earlier one landing late. */
+  seq: number;
+  /** Why a save of it didn't go: shown on its step until the owner has seen it there. */
+  notice: StepError | null;
 }
 
 export interface WindowState {
   set: QuestionSet;
+  /** The read or save `set` came from. */
+  setSeq: number;
   /** Needed now first, then those that can wait. */
   entries: WindowEntry[];
   /** The question the owner is on; null on the last page. */
@@ -21,22 +33,37 @@ export interface WindowState {
   skipped: ReadonlySet<string>;
   /** What the owner picked and wrote and didn't save, for each question (kept by `drafts.ts`). */
   drafts: Readonly<Record<string, StepDraft>>;
-  /** The proof that the answered question on screen was just read again (DKT-652). */
+  /** The proof that the answered question on screen was read again (`readAnswered`). */
   fresh: FreshAnswer | null;
+  /** The owner came to this step from the last page. */
+  fromLast: boolean;
   /** The window opened on an answered question without that read: it reads it first. */
   wants: string | null;
 }
 
 export type WindowAction =
-  /** To an answered question only with `fresh`, its proof (`readAnswered`); else nothing moves. */
+  /** To an answered question only with `fresh`, its proof; else nothing moves. */
   | { type: 'go'; to: string | null; fresh?: FreshAnswer }
   | { type: 'next' }
   | { type: 'skip' }
   | { type: 'draft'; id: string; draft: StepDraft }
-  /** The questions as Docket has them now; `about` is the one it was read for. */
-  | { type: 'set'; set: QuestionSet; about: string }
+  /**
+   * What Docket has now, from the read or save numbered `seq`. `about`: the
+   * questions it was read for, the only ones whose step on screen it updates.
+   * `fresh`: the proof it brought; `notice`: why a save of one didn't go.
+   */
+  | {
+      type: 'set';
+      set: QuestionSet;
+      about: readonly string[];
+      seq: number;
+      fresh?: FreshAnswer;
+      notice?: { id: string; notice: StepError };
+    }
   /** The same, after the owner finished `about`: go on, unless they already did. */
-  | { type: 'done'; set: QuestionSet; about: string };
+  | { type: 'done'; set: QuestionSet; about: string; seq: number }
+  /** Why a save of `id` didn't go, or null as a new one starts. */
+  | { type: 'notice'; id: string; notice: StepError | null };
 
 const isOpen = (q: QuestionEntryItem) => !q.answer && !q.closed;
 
@@ -56,6 +83,14 @@ function nextOf(state: WindowState): string | null {
   );
 }
 
+const withNotice = (
+  entries: WindowEntry[],
+  id: string | null,
+  notice: StepError | null,
+): WindowEntry[] =>
+  entries.map((entry) => (entry.question.id === id ? { ...entry, notice } : entry));
+
+/** The owner leaves the step they are on: a notice they have seen there is done. */
 const go = (
   state: WindowState,
   to: string | null,
@@ -63,24 +98,39 @@ const go = (
 ): WindowState => {
   const question = state.entries.find((e) => e.question.id === to)?.question;
   if (question && !mayShow(question, fresh)) return state;
-  return { ...state, current: to, visit: state.visit + 1, fresh, wants: null };
+  return {
+    ...state,
+    entries: state.current !== to ? withNotice(state.entries, state.current, null) : state.entries,
+    current: to,
+    visit: state.visit + 1,
+    fresh: question?.answer ? fresh : null,
+    fromLast: to !== null && (state.current === null || (state.current === to && state.fromLast)),
+    wants: null,
+  };
 };
 
 /**
- * Nothing moves under the owner: known questions keep their place, new ones go
- * to the end of their group. The question on screen only changes when the set
- * was read for it, so an answer always names the version the owner read.
+ * The entries as Docket has them in `set`, read or saved as `seq`. A read that
+ * lands after a later one leaves what that one stored. Nothing moves under the
+ * owner: known questions keep their place, new ones go to the end of their
+ * group, and the question on screen only changes from a read for it, so an
+ * answer always names the version the owner read.
  */
-function merge(state: WindowState, set: QuestionSet, about: string): WindowState {
+function merge(
+  state: WindowState,
+  set: QuestionSet,
+  about: readonly string[],
+  seq: number,
+): WindowState {
   const now = new Map(set.questions.map((q) => [q.id, q]));
   const drafts = { ...state.drafts };
   const entries = state.entries.map((entry) => {
     const before = entry.question;
     const next = now.get(before.id);
     now.delete(before.id);
-    if (!next) return entry;
+    if (!next || seq < entry.seq) return entry;
     if (next.version !== before.version) {
-      if (before.id === state.current && before.id !== about) return entry;
+      if (before.id === state.current && !about.includes(before.id)) return entry;
       const draft = drafts[before.id];
       // An answer saved elsewhere can still be changed (DKT-668): it keeps what was written.
       const takes = isOpen(next) || (!!next.answer && next.can?.answer === true);
@@ -89,15 +139,38 @@ function merge(state: WindowState, set: QuestionSet, about: string): WindowState
       else if (takes && draft) drafts[before.id] = draftAfterChange(next, draft);
       else if (!takes) delete drafts[before.id];
     }
-    return { ...entry, question: next };
+    return { ...entry, question: next, seq };
   });
   for (const question of now.values()) {
     const wait = question.state === 'waiting';
+    const entry = { question, wait, seq, notice: null };
     const firstWaiting = entries.findIndex((e) => e.wait);
-    if (wait || firstWaiting < 0) entries.push({ question, wait });
-    else entries.splice(firstWaiting, 0, { question, wait });
+    if (wait || firstWaiting < 0) entries.push(entry);
+    else entries.splice(firstWaiting, 0, entry);
   }
-  return { ...state, set, entries, drafts };
+  return {
+    ...state,
+    ...(seq >= state.setSeq ? { set, setSeq: seq } : {}),
+    entries,
+    drafts,
+  };
+}
+
+/**
+ * The step follows the stored entry of the question it is on. An answered one
+ * shows with a proof of that version; when its answer is gone it shows the
+ * question unanswered, or the owner goes back to the last page they came
+ * from; an answer that changed without a proof sends them to the last page.
+ */
+function settle(before: WindowState, state: WindowState, fresh?: FreshAnswer): WindowState {
+  const id = state.current;
+  const was = before.entries.find((e) => e.question.id === id)?.question;
+  const now = state.entries.find((e) => e.question.id === id)?.question;
+  if (!id || !now || now === was) return state;
+  const back = { ...state, current: null, fresh: null, fromLast: false, visit: state.visit + 1 };
+  if (!now.answer) return was?.answer && state.fromLast ? back : { ...state, fresh: null };
+  const proof = fresh?.id === id ? fresh : state.fresh;
+  return mayShow(now, proof) ? { ...state, fresh: proof } : back;
 }
 
 export function windowReducer(state: WindowState, action: WindowAction): WindowState {
@@ -114,8 +187,18 @@ export function windowReducer(state: WindowState, action: WindowAction): WindowS
     }
     case 'draft':
       return { ...state, drafts: { ...state.drafts, [action.id]: action.draft } };
-    case 'set':
-      return merge(state, action.set, action.about);
+    case 'set': {
+      let next = settle(state, merge(state, action.set, action.about, action.seq), action.fresh);
+      const { notice } = action;
+      if (notice) {
+        next = { ...next, entries: withNotice(next.entries, notice.id, notice.notice) };
+        // On screen now: the step starts at its question again, as it is now.
+        if (next.current === notice.id) next = { ...next, visit: next.visit + 1 };
+      }
+      return next;
+    }
+    case 'notice':
+      return { ...state, entries: withNotice(state.entries, action.id, action.notice) };
     case 'done': {
       const drafts = { ...state.drafts };
       // Put off or being discussed, it is still open and keeps what was written.
@@ -123,8 +206,9 @@ export function windowReducer(state: WindowState, action: WindowAction): WindowS
         delete drafts[action.about];
       const skipped = new Set(state.skipped);
       skipped.delete(action.about);
-      const next = merge({ ...state, drafts, skipped }, action.set, action.about);
-      return state.current === action.about ? go(next, nextOf(next)) : next;
+      const next = merge({ ...state, drafts, skipped }, action.set, [action.about], action.seq);
+      // Finished where the owner still is: on to the next question.
+      return state.current === action.about ? go(next, nextOf(next)) : settle(state, next);
     }
   }
 }
@@ -145,6 +229,8 @@ export function openWindow({
   const entries = set.questions.map((question) => ({
     question,
     wait: question.state === 'waiting',
+    seq: 0,
+    notice: null,
   }));
   const drafts: Record<string, StepDraft> = {};
   for (const question of set.questions) {
@@ -160,12 +246,14 @@ export function openWindow({
   const shows = !first || mayShow(first.question, fresh ?? null);
   return {
     set,
+    setSeq: 0,
     entries: [...entries.filter((e) => !e.wait), ...entries.filter((e) => e.wait)],
     current: shows ? (first?.question.id ?? null) : null,
     visit: 0,
     skipped: new Set(),
     drafts,
-    fresh: (shows && fresh) || null,
+    fresh: (shows && first?.question.answer && fresh) || null,
+    fromLast: false,
     wants: shows ? null : first.question.id,
   };
 }

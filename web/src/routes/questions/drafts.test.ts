@@ -211,6 +211,7 @@ it('a question that is put off or discussed keeps its text; a saved or closed on
     windowReducer(state, {
       type: 'done',
       about: 'q_a',
+      seq: 1,
       set: setOf('RCP-1', { ...A, version: 2, ...now }, question('q_b')),
     }).drafts.q_a;
   expect(done({ state: 'waiting' })).toMatchObject({ picked: null, note: 'Ask the others.' });

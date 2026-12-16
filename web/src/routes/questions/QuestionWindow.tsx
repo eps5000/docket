@@ -80,27 +80,28 @@ export function QuestionWindow({
   const [openedAt] = useState(() => Date.now());
   /** The question whose save runs. Its fields can't be changed until it ends. */
   const [saving, setSaving] = useState<string | null>(null);
-  const [error, setError] = useState<(StepError & { id: string }) | null>(null);
   const [editingGrant, setEditingGrant] = useState<string | null>(null);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const inFlight = useRef(false);
   /** DKT-652: an answered step couldn't be read again, so the owner stays where they are. */
   const [notRead, setNotRead] = useState<{ id: string; busy: boolean } | null>(null);
   /**
-   * One sequence for every move and every read that can move or redraw the
-   * step: only the latest goes ahead. `move` starts one (*Change*, *Back*, the
-   * list, the menu, *Next*, *Skip*, a save); `since` lets a read that doesn't
-   * move (Undo) redraw the step only while nothing moved meanwhile.
+   * Moves (*Change*, *Back*, the list, the menu, *Next*, *Skip*, a save): only
+   * the latest one asked for goes ahead, so a read for an earlier one that
+   * lands late moves nothing.
    */
   const moves = useRef(0);
   const move = () => {
     const mine = ++moves.current;
     return () => !closed.current && mine === moves.current;
   };
-  const since = () => {
-    const at = moves.current;
-    return () => !closed.current && at === moves.current;
-  };
+  /**
+   * Reads and saves are numbered as they start (a save's reply as it lands):
+   * an entry keeps what a later one stored (`windowState.ts`). No read draws
+   * the step: it only updates entries, and the step is worked out from them.
+   */
+  const reads = useRef(0);
+  const readSeq = () => ++reads.current;
   const closed = useRef(false);
   const sent = useRef(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -111,6 +112,8 @@ export function QuestionWindow({
   const shown = entries[index]?.question ?? null;
   // An answered step shows only once it was read again (`goTo`); else the last page.
   const question = shown && mayShow(shown, state.fresh) ? shown : null;
+  /** Why the last save of the question on screen didn't go, stored on its entry. */
+  const notice = (question && entries[index]?.notice) ?? null;
   const one = entries.length === 1;
   const needed = entries.filter((e) => !e.wait && !e.question.closed);
   const answered = entries.filter((e) => e.question.answer && !e.question.closed).length;
@@ -148,8 +151,8 @@ export function QuestionWindow({
   }, [set.item_id, entries, drafts]);
   // What went wrong stands above the question.
   useEffect(() => {
-    if (error && pageRef.current) pageRef.current.scrollTop = 0;
-  }, [error]);
+    if (notice && pageRef.current) pageRef.current.scrollTop = 0;
+  }, [notice]);
   useEffect(() => {
     closed.current = false;
     return () => {
@@ -180,41 +183,39 @@ export function QuestionWindow({
     if (!(await undoMutation(mutationId))) return;
     sent.current = Math.max(0, sent.current - 1);
     if (closed.current) return;
-    const latest = since();
+    const seq = readSeq();
     const now = await readAnswered(set.item_id, id);
-    if (now && !closed.current) {
-      // After a move meanwhile it updates the list, not the step on screen.
-      const mine = latest();
-      dispatch({ type: 'set', set: now.set, about: mine ? id : '' });
-      if (mine && latestQuestion.current === id) dispatch({ type: 'go', to: id, fresh: now.fresh });
-    }
+    if (now && !closed.current)
+      dispatch({ type: 'set', set: now.set, about: [id], seq, fresh: now.fresh });
     // The toast took the focus with it; without one in the window, Esc and Tab do nothing.
     if (document.activeElement === document.body) headingRef.current?.focus();
   };
 
-  /** An older version, or no longer open: show the question as it is now. */
-  const showAsItIsNow = async (
-    before: QuestionEntryItem,
-    refusal: string,
-    /** The save's place in the sequence: a move since then wins. */
-    latest: () => boolean,
-  ) => {
+  /**
+   * An older version, or no longer open: the question's entry as it is now,
+   * with why the save didn't go. Wherever the owner is meanwhile, the notice
+   * waits on that question until they have seen it there.
+   */
+  const recover = async (before: QuestionEntryItem, refusal: string) => {
+    const seq = readSeq();
     const now = await readAnswered(set.item_id, before.id);
     if (closed.current) return;
-    if (!latest()) {
-      if (now) dispatch({ type: 'set', set: now.set, about: '' });
-      return;
-    }
     const after = now?.set.questions.find((q) => q.id === before.id);
     if (!now || !after || after.version === before.version) {
-      setError({ id: before.id, title: refusal });
+      dispatch({ type: 'notice', id: before.id, notice: { title: refusal } });
       return;
     }
-    dispatch({ type: 'set', set: now.set, about: before.id });
-    // Start at the question again: the button that had the focus may be gone.
-    dispatch({ type: 'go', to: before.id, fresh: now.fresh });
     const answerMoved = after.answer?.answered_at !== before.answer?.answered_at;
-    if (after.can.answer) setError({ id: before.id, ...(answerMoved ? ANSWER_CHANGED : CHANGED) });
+    dispatch({
+      type: 'set',
+      set: now.set,
+      about: [before.id],
+      seq,
+      fresh: now.fresh,
+      ...(after.can.answer
+        ? { notice: { id: before.id, notice: answerMoved ? ANSWER_CHANGED : CHANGED } }
+        : {}),
+    });
   };
 
   /** Run one save about `about`. What fails stays on screen, with what was picked and written. */
@@ -226,10 +227,10 @@ export function QuestionWindow({
   ) => {
     inFlight.current = true;
     setSaving(about.id);
-    // The owner asks to stay here: a move after it wins over what it reads.
-    const latest = move();
+    // The owner asks to stay here: a move asked for before it goes no further.
+    move();
     const asOf = textSoFar();
-    setError(null);
+    dispatch({ type: 'notice', id: about.id, notice: null });
     try {
       const result = await save();
       if (counts) {
@@ -242,24 +243,31 @@ export function QuestionWindow({
       if (closed.current) return;
       if (one) onClose();
       else {
-        dispatch({ type: 'done', set: result.set, about: about.id });
+        dispatch({ type: 'done', set: result.set, about: about.id, seq: readSeq() });
         // A changed answer goes back to the page with every answer (DKT-652).
         if (counts && about.answer && latestQuestion.current === about.id)
           dispatch({ type: 'go', to: null });
       }
     } catch (err) {
-      if (closed.current || latestQuestion.current !== about.id) {
+      const away = closed.current || latestQuestion.current !== about.id;
+      if (away) {
         if (err instanceof TypeError) showToast(`${OFFLINE.title}.`, { tone: 'error' });
         else showErrorToast(err, 'Couldn’t save your answer. Try again.');
-        return;
       }
+      if (closed.current) return;
+      // A refusal for an older version is stored on its question, wherever the owner is.
+      if (isConflict(err)) await recover(about, err.message);
+      else if (away) return;
       // `fetch` throws a TypeError when there is no reply at all.
-      if (err instanceof TypeError) setError({ id: about.id, ...OFFLINE });
-      else if (isConflict(err)) await showAsItIsNow(about, err.message, latest);
+      else if (err instanceof TypeError)
+        dispatch({ type: 'notice', id: about.id, notice: OFFLINE });
       else
-        setError({
+        dispatch({
+          type: 'notice',
           id: about.id,
-          title: err instanceof Error && err.message ? err.message : 'Couldn’t save. Try again.',
+          notice: {
+            title: err instanceof Error && err.message ? err.message : 'Couldn’t save. Try again.',
+          },
         });
     } finally {
       inFlight.current = false;
@@ -283,11 +291,12 @@ export function QuestionWindow({
       } catch (err) {
         if (err instanceof TypeError) showToast(`${OFFLINE.title}.`, { tone: 'error' });
         else showErrorToast(err, 'Couldn’t save. Try again.');
-        // Something changed under the page: show it as it is now. Read for no question
-        // (`about: ''`), it never moves or redraws a step, so it needs no place in `moves`.
+        // Something changed under the page: every entry as it is now.
         if (isConflict(err) && !closed.current) {
+          const seq = readSeq();
           const now = await readQuestionSet(set.item_id);
-          if (now && !closed.current) dispatch({ type: 'set', set: now, about: '' });
+          if (now && !closed.current)
+            dispatch({ type: 'set', set: now, about: now.questions.map((q) => q.id), seq });
         }
       } finally {
         inFlight.current = false;
@@ -319,13 +328,22 @@ export function QuestionWindow({
               if (!(await undoMutation(result.mutation_id))) return;
               sent.current = Math.max(0, sent.current - questions.length);
               if (closed.current) return;
+              // Each of those answers is gone: their entries, also of the step on screen.
+              const seq = readSeq();
               const now = await readQuestionSet(set.item_id);
-              if (now && !closed.current) dispatch({ type: 'set', set: now, about: '' });
+              if (now && !closed.current)
+                dispatch({ type: 'set', set: now, about: questions.map((q) => q.id), seq });
               if (document.activeElement === document.body) headingRef.current?.focus();
             })(),
         },
       );
-      if (!closed.current) dispatch({ type: 'set', set: result.set, about: '' });
+      if (!closed.current)
+        dispatch({
+          type: 'set',
+          set: result.set,
+          about: questions.map((q) => q.id),
+          seq: readSeq(),
+        });
     });
 
   /** *Send* and *Send these now*: the agent gets every saved answer at once (FR-015). */
@@ -390,12 +408,14 @@ export function QuestionWindow({
       return;
     }
     setNotRead((was) => (was?.id === to ? { id: to, busy: true } : was));
+    const seq = readSeq();
     void readAnswered(set.item_id, to).then((now) => {
+      if (closed.current) return;
+      if (now) dispatch({ type: 'set', set: now.set, about: [to], seq, fresh: now.fresh });
       if (!latest()) return;
       if (!now) return setNotRead({ id: to, busy: false });
       setNotRead(null);
       browsing.current = stay;
-      dispatch({ type: 'set', set: now.set, about: to });
       dispatch({ type: 'go', to, fresh: now.fresh });
     });
   };
@@ -438,7 +458,9 @@ export function QuestionWindow({
           key={`discuss-${question.id}`}
           request={{ kind: 'question', id: question.id, version: question.version }}
           onDone={(now) =>
-            one ? onClose() : dispatch({ type: 'done', set: now, about: question.id })
+            one
+              ? onClose()
+              : dispatch({ type: 'done', set: now, about: question.id, seq: readSeq() })
           }
         />
       )}
@@ -561,7 +583,7 @@ export function QuestionWindow({
                     dispatch({ type: 'draft', id: question.id, draft: value });
                 }}
                 locked={saving === question.id}
-                error={error?.id === question.id ? error : null}
+                error={notice}
                 change={null}
                 onNext={next}
                 openedAt={openedAt}
