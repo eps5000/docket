@@ -26,7 +26,9 @@ import {
 } from '../question-form.js';
 import { affectedEpics, replacedBy } from './affected.js';
 import { answerRefusal } from './answers.js';
+import { nextReadyAt, unsent } from './delivery.js';
 import { discussRefusal } from './discuss.js';
+import { recommendRefusals } from './recommend.js';
 import { several } from './rules.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
 
@@ -160,11 +162,8 @@ function entry(
       answer_refusal: refusal,
       // A rule can be limited to its epic; a permission never sets a rule (DKT-647).
       only_epic: refusal === null && kind === 'rule' && inEpic,
-      recommendation:
-        refusal === null &&
-        q.answered_at === null &&
-        kind === 'plain' &&
-        !!form?.options.some((o) => o.recommended),
+      // DKT-652: set for the whole window at once, in `questionSet`.
+      recommendation: false,
       later: false, // DKT-655
       discuss: on && discussRefusal(q) === null,
     },
@@ -172,9 +171,11 @@ function entry(
 }
 
 /**
- * The set of `itemId`'s epic, or of the ticket itself without one. `openOn`:
- * also this question of it, when it is answered (with its answer) or closed
- * (with why).
+ * The set of `itemId`'s epic, or of the ticket itself without one: its open
+ * questions and, with several questions on, the saved answers that still wait
+ * to be sent, so the last page lists every answer (DKT-652). `openOn`: also
+ * this question of it, when it is answered (with its answer) or closed (with
+ * why).
  */
 export function questionSet(
   r: ReadContext,
@@ -185,15 +186,20 @@ export function questionSet(
   const sql = r.db.sqlite;
   const item = requireItem(r.db, itemId);
   const top = item.type !== 'Epic' && item.epic_id ? requireItem(r.db, item.epic_id) : item;
+  const on = several(deps);
+  // A held answer is one `delivery.unsent` would send; Needs you counts the same ones.
   const rows = sql
     .prepare(
       `SELECT q.*, i.title AS item_title FROM questions q JOIN items i ON i.id = q.item_id
        WHERE (i.id = @top OR i.epic_id = @top)
-         AND ((q.answered_at IS NULL AND q.withdrawn_at IS NULL) OR q.id = @openOn)
+         AND ((q.answered_at IS NULL AND q.withdrawn_at IS NULL) OR q.id = @openOn
+           OR (@on = 1 AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL
+             AND q.read_by_agent_at IS NULL AND q.answer_ready_at IS NULL))
        ORDER BY q.created_at, q.id`,
     )
-    .all({ top: top.id, openOn: openOn ?? null }) as (StoredQuestion & { item_title: string })[];
-  const on = several(deps);
+    .all({ top: top.id, openOn: openOn ?? null, on: on ? 1 : 0 }) as (StoredQuestion & {
+    item_title: string;
+  })[];
   const documents = planningDocumentLinks(
     r.db,
     rows.map((q) => ({ itemId: q.item_id, questionId: q.id })),
@@ -204,18 +210,14 @@ export function questionSet(
     const links = documents.get(q.id);
     return entry(r, q, links && [...links], top.type === 'Epic', top.project_key, on, chat);
   });
-  const unsent = sql
-    .prepare(
-      `SELECT q.* FROM questions q JOIN items i ON i.id = q.item_id
-       WHERE (i.id = @top OR i.epic_id = @top) AND q.answered_at IS NOT NULL
-         AND q.withdrawn_at IS NULL AND q.read_by_agent_at IS NULL`,
-    )
-    .all({ top: top.id }) as StoredQuestion[];
-  const nextReadyAt = unsent
-    .map((q) => stateOf(q, factsOf(r, q), r.now))
-    .filter((status) => !status.ready)
-    .map((status) => status.ready_at!)
-    .sort()[0];
+  // DKT-652: the same test as the route that takes it, over the same questions.
+  recommendRefusals(
+    r,
+    deps,
+    rows.map((q, i) => ({ q, state: questions[i]!.state })),
+  ).forEach((refusal, i) => {
+    questions[i]!.can.recommendation = refusal === null;
+  });
   const waiting = (q: QuestionEntryItem) => Number(q.state === 'waiting');
   return {
     item_id: top.id,
@@ -230,7 +232,8 @@ export function questionSet(
       )
       .all(top.id) as QuestionSet['tickets'],
     can: { several: on, later: false, discuss: on },
-    unsent: unsent.length,
-    next_ready_at: nextReadyAt ?? null,
+    // What *Send* would send; Needs you's *Send these now* counts the same.
+    unsent: on ? unsent(r, top.id).length : 0,
+    next_ready_at: nextReadyAt(r, deps, top.id),
   };
 }

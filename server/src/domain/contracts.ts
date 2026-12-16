@@ -124,6 +124,7 @@ import {
   type RouteParams,
   type RouteQuery,
   type RouteResult,
+  type RecommendInput,
   type SaveAnswerInput,
   type SearchResponse,
   type SettingsResponse,
@@ -1261,6 +1262,12 @@ export interface QuestionsService {
   undo(w: WriteContext, input: { question_id: string; expected_version: number }): QuestionSet;
   /** `item_id`: the epic, or a ticket without one. */
   sendNow(w: WriteContext, input: { item_id: string }): QuestionSet;
+  /**
+   * *Take the recommendation* (DKT-652): answers exactly the named plain
+   * questions of `item_id`'s set with their recommended choice, or refuses
+   * them all and writes nothing.
+   */
+  recommend(w: WriteContext, input: { item_id: string } & RecommendInput): QuestionSet;
   /**
    * DKT-650, Docket's own clock: whether answers are due to go by themselves
    * (a read), and sending them, as the owner. Returns how many items were told.

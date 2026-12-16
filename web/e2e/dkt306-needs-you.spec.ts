@@ -203,10 +203,11 @@ test('partly answered: the entry says how many are left and offers Send these no
   await expectAxeClean(page, 'a partly answered entry', { include: '[data-card="for-you"]' });
   await shoot(page, 'partly-answered');
 
-  // Continue opens the question that is left; with one left, that is today's form (DKT-651).
+  // Continue opens the question that is left. Beside an answer that waits to be sent that
+  // is the window, whose last page lists the answer and sends it (DKT-652).
   await entry.getByRole('button', { name: 'Continue the questions on RCP-1' }).click();
-  dialog = page.getByRole('dialog', { name: SECOND });
-  await expect(dialog.getByRole('radio', { name: /In the URL/ })).toBeFocused();
+  dialog = windowOf(page);
+  await expect(question(dialog, SECOND)).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 

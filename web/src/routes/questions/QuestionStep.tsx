@@ -7,6 +7,7 @@ import { QuestionFields } from '../shared/QuestionFields';
 import { ChangedNotice, type QuestionChange } from './ChangedNotice';
 import { Agreed } from './Discuss';
 import { ReachLine } from './ReachLine';
+import { mayShow, type FreshAnswer } from './openQuestions';
 import { RuleStep } from './RuleStep';
 import { NONE, formDraft, hasOwnStep, type StepDraft } from './stepDraft';
 
@@ -54,7 +55,18 @@ function StateChip({ question }: { question: QuestionEntryItem }) {
 }
 
 /** One question of the window, with everything the owner needs to answer it. */
-export function QuestionStep({
+type StepProps = Parameters<typeof Step>[0];
+
+/**
+ * One question of the window. An answered one shows only with the proof that
+ * it was just read again (`readAnswered`, DKT-652): whatever opens it, never
+ * from what the window had.
+ */
+export function QuestionStep({ fresh, ...props }: StepProps & { fresh: FreshAnswer | null }) {
+  return mayShow(props.question, fresh) ? <Step {...props} /> : null;
+}
+
+function Step({
   question,
   draft,
   onDraft,
