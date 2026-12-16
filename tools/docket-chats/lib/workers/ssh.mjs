@@ -58,6 +58,15 @@ const gitAuth = (folder, path, token) => ({
   ...(token ? { DOCKET_GIT_PASSWORD: token } : {}),
 });
 
+/** DKT-775: the origin that prepare gives an SSH worker's clone, as the runner records it. */
+export const sshCloneUrl = (repository) =>
+  githubRepository.test(repository) ? `https://github.com/${repository}.git` : repository;
+/** DKT-775: why a worktree is kept, as Docket takes it; anything else is unreadable. */
+const KEPT = new Set([
+  ...['uncommitted', 'not_on_origin', 'stash', 'unfinished', 'submodule', 'worktree_missing'],
+  ...['origin_changed', 'origin_unreachable', 'agent_running', 'unreadable'],
+]);
+
 export function placement(machine) {
   const target = machine?.config?.target;
   const workDir = machine?.config?.work_dir;
@@ -191,14 +200,17 @@ async function removePrivate(config, machine, dispatch) {
   );
 }
 
-async function installFiles(config, machine, dispatch, files) {
+async function installFiles(config, machine, dispatch, files, existingWorkDir = false) {
   const folder = privateDir(machine, dispatch);
+  // DKT-775: a removal never makes the work folder (a disk not mounted stays unreadable).
+  const root = existingWorkDir ? placement(machine).workDir : null;
   await remoteCommand(
     config,
     machine,
     `
     const fs=require('node:fs');const path=require('node:path');
     if(process.platform==='win32')throw Error('Remote Windows ACLs are unavailable');
+    if(payload.root&&!fs.statSync(payload.root,{throwIfNoEntry:false})?.isDirectory())throw Error('no work folder');
     let current=path.parse(payload.folder).root;
     for(const segment of path.relative(current,payload.folder).split(/[\\/]/).filter(Boolean)){
       current=path.join(current,segment);
@@ -219,7 +231,7 @@ async function installFiles(config, machine, dispatch, files) {
     }
     process.stdout.write('ok');
   `,
-    { folder, files },
+    { folder, files, root },
   );
   return folder;
 }
@@ -467,8 +479,9 @@ async function onBox(config, machine, dispatch, call, payload = {}, timeout) {
       { ...payload, folder: privateDir(machine, dispatch), source: source.replace(/^#!.*/, '') },
       timeout,
     );
-  } catch {
-    throw new Error('The box gave no readable answer');
+  } catch (error) {
+    // DKT-775: an SSH machine that can't be reached is tried again later, never judged.
+    throw Object.assign(new Error('The box gave no readable answer'), { code: error.code });
   }
 }
 
@@ -617,7 +630,7 @@ export function createSshAdapter(settings) {
         /[\r\n\0]/.test(repository)
       )
         throw new Error('SSH worker repository or branch is invalid');
-      const cloneUrl = repositoryName ? `https://github.com/${repository}.git` : repository;
+      const cloneUrl = sshCloneUrl(repository);
       const cwd = remotePath.join(workDir, dispatch.id);
       const folder = privateDir(machine, dispatch);
       // DKT-451: the token reaches only these Git processes, through stdin and their environment.
@@ -1172,6 +1185,49 @@ export function createSshAdapter(settings) {
       } finally {
         // The sweep, after the end: no sign-in or token of the launch stays on a kept box.
         if (after) await onBox(settings, machine, dispatch, 'wipeSecrets').catch(() => {});
+      }
+    },
+    /**
+     * DKT-775: at an SSH dispatch's end, the one call that checks its worktree and removes it once
+     * all its work is on origin and nothing runs in it. Only <workDir>/<dispatch id> is asked for.
+     */
+    async removeWorktree({ dispatch, machine, folder, repository, start, token, signal }) {
+      const { workDir, path: remotePath } = placement(machine);
+      if (
+        isBox(machine) ||
+        !safeId.test(dispatch?.id || '') ||
+        folder !== remotePath.join(workDir, dispatch.id)
+      )
+        return { result: 'kept', reason: 'unreadable' };
+      const config = { ...settings, signal };
+      const gitTimeoutMs = config.finishGitTimeoutMs || 120_000;
+      const asked = {
+        workDir,
+        dispatchId: dispatch.id,
+        origin: repository,
+        start,
+        gitTimeoutMs,
+        ...(token && { auth: gitAuth(privateDir(machine, dispatch), remotePath, token) }),
+      };
+      try {
+        if (token) await installFiles(config, machine, dispatch, { askpass: ASKPASS }, true);
+        const answer = await onBox(
+          config,
+          machine,
+          dispatch,
+          'removeWorktree',
+          asked,
+          2 * gitTimeoutMs + 90_000,
+        );
+        if (answer?.removed) return { result: 'removed' };
+        if (answer?.gone) return { result: 'gone' };
+        return { result: 'kept', reason: KEPT.has(answer?.reason) ? answer.reason : 'unreadable' };
+      } catch (error) {
+        if (error.code === 'ssh_unavailable') return { result: 'unreachable' };
+        return { result: 'kept', reason: 'unreadable' };
+      } finally {
+        const cleanup = { ...settings, signal: AbortSignal.timeout(30_000) };
+        if (token) await removePrivate(cleanup, machine, dispatch).catch(() => {});
       }
     },
     /** Where this PC can use a box worker's run while no launch runs: options for the Docket client. */

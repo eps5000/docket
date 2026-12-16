@@ -268,13 +268,14 @@ const UNFINISHED =
  * DKT-527: readOnly stops nothing and removes nothing, so it may run while the agent still works
  * (the push turn) and after the end (the sweep).
  */
-async function workState({ folder, launchId, gitTimeoutMs, readOnly = false }, execGit) {
+async function workState({ folder, launchId, gitTimeoutMs, readOnly = false, worktree }, execGit) {
   // This PC has the valid copy now. A late call leaves the copy of a newer launch alone.
   if (!readOnly && readJson(copyFile(folder))?.launch_id === launchId) {
     fs.rmSync(copyFile(folder));
     fs.rmSync(copyFolder(folder), { recursive: true, force: true });
   }
-  const { cwd, origin, start } = readJson(boxFile(folder));
+  // DKT-775: an SSH machine has no box.json; the runner gives what it recorded at prepare.
+  const { cwd, origin, start } = worktree || readJson(boxFile(folder));
   // The worker could write the clone's settings and hooks. None of them runs here.
   const fixed = [
     'core.hooksPath=/dev/null',
@@ -300,7 +301,14 @@ async function workState({ folder, launchId, gitTimeoutMs, readOnly = false }, e
   // An older finish whose link broke may still be at work, or a killed command left it half done.
   if (locked(path.resolve(cwd, await git(cwd, 'rev-parse', '--git-common-dir'))))
     return { unclear: true };
-  if ((await git(cwd, 'config', '--get', 'remote.origin.url')) !== origin)
+  // Fetch takes the first of several URLs: exactly one, the recorded one (DKT-775).
+  if ((await git(cwd, 'config', '--get-all', 'remote.origin.url')) !== origin)
+    return no('origin_changed');
+  // DKT-775: a clone's own insteadOf or pushInsteadOf sends Git elsewhere than that origin.
+  const scoped = await git(cwd, 'config', '--list', '--show-scope', '--includes');
+  if (
+    scoped.split('\n').some((line) => /^(local|worktree)\turl\..*\.(push)?insteadof=/i.test(line))
+  )
     return no('origin_changed');
   const trees = (await git(cwd, 'worktree', 'list', '--porcelain')).split(/\n\n+/).map((block) =>
     Object.fromEntries(
@@ -380,6 +388,79 @@ async function workState({ folder, launchId, gitTimeoutMs, readOnly = false }, e
   for (const tip of commits)
     if (!onPulls.has(tip) && (await missingOf(tip))) return no('not_on_origin');
   return { clean: true };
+}
+
+// ---- DKT-775: an SSH worker's worktree, <workDir>/<dispatch id>, at its dispatch's end.
+
+/** The processes whose current folder or an open file is inside target. Null without /proc. */
+function usersOf(target) {
+  if (!fs.existsSync('/proc/self/fd')) return null;
+  const inside = (link) => link === target || link.startsWith(target + path.sep);
+  const found = [];
+  for (const entry of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue;
+    const links = [];
+    try {
+      links.push(fs.readlinkSync(`/proc/${entry}/cwd`));
+      for (const fd of fs.readdirSync(`/proc/${entry}/fd`))
+        links.push(fs.readlinkSync(`/proc/${entry}/fd/${fd}`));
+    } catch {
+      /* Ended meanwhile, or another user's: what could be read counts. */
+    }
+    if (links.some(inside)) found.push(Number(entry));
+  }
+  return found;
+}
+
+/**
+ * Checks and removes the worktree in one call, never signalling a process: its path must be
+ * exactly <workDir>/<dispatch id> and no link, nothing may run in it (two empty scans in a row),
+ * and all its work must be on the recorded origin. A folder that isn't there is gone.
+ */
+async function removeWorktree(
+  { workDir, dispatchId, origin, start, gitTimeoutMs, settleMs = 10_000 },
+  execGit,
+) {
+  if (!/^dp_[A-Za-z0-9_]{1,96}$/.test(dispatchId || '')) throw new Error('Invalid dispatch');
+  const folder = path.join(workDir, dispatchId);
+  const kept = (reason) => ({ clean: false, reason });
+  let target;
+  const ours = () => {
+    const stat = fs.lstatSync(folder);
+    return !stat.isSymbolicLink() && stat.isDirectory() && fs.realpathSync(folder) === target;
+  };
+  try {
+    target = path.join(fs.realpathSync(workDir), dispatchId);
+  } catch {
+    // An unmounted disk or an unreadable work folder says nothing about the worktree in it.
+    return kept('unreadable');
+  }
+  try {
+    if (!ours()) return kept('unreadable');
+  } catch (error) {
+    if (missing(error)) return { gone: true };
+    throw error;
+  }
+  if (!fs.existsSync(path.join(target, '.git'))) return kept('unreadable');
+  for (let empty = 0, started = Date.now(); empty < 2; await pause(100)) {
+    const users = usersOf(target);
+    if (users === null) return kept('unreadable');
+    empty = users.length ? 0 : empty + 1;
+    if (users.length && Date.now() - started > settleMs) return kept('agent_running');
+  }
+  const work = await workState(
+    { gitTimeoutMs, readOnly: true, worktree: { cwd: target, origin, start } },
+    execGit,
+  );
+  if (!work || work.unclear) return kept('unreadable');
+  if (!work.clean) return kept(work.reason);
+  // Whatever started in it during the Git checks keeps it too.
+  const late = usersOf(target);
+  if (late === null) return kept('unreadable');
+  if (late.length) return kept('agent_running');
+  if (!ours()) return kept('unreadable');
+  fs.rmSync(target, { recursive: true, force: true });
+  return { removed: true };
 }
 
 function eachLine(stream, onLine) {
@@ -478,6 +559,7 @@ module.exports = {
   putCopies,
   finishLaunch,
   workState,
+  removeWorktree,
   wipeSecrets,
   agentEnv,
   launchSecrets,
