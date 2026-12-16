@@ -41,6 +41,7 @@ import {
  */
 const SWITCHED_OFF: readonly RouteId[] = [
   'questions.sendNow',
+  'questions.recommend',
   'questions.later',
   'questions.discuss',
 ];
@@ -572,6 +573,15 @@ const VALID: Record<RouteId, Req> = {
   },
   'questions.undo': { params: { id: 'q_1' }, body: { expected_version: 1 } },
   'questions.sendNow': { params: { id: 'RCP-14' }, body: {} },
+  'questions.recommend': {
+    params: { id: 'RCP-14' },
+    body: {
+      questions: [
+        { id: 'q_1', expected_version: 1 },
+        { id: 'q_2', expected_version: 1 },
+      ],
+    },
+  },
   'questions.later': {
     params: { id: 'q_1' },
     body: { expected_version: 1, ticket_id: 'RCP-15' },

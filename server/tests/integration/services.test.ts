@@ -349,6 +349,8 @@ describe('the service stubs', () => {
       'discuss',
       // DKT-608: the discussion notice of a mutating call.
       'tellDiscussions',
+      // DKT-652: Take the recommendation.
+      'recommend',
     ],
     // US11 (B10, T100).
     recovery: [

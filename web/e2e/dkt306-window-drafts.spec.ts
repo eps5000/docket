@@ -238,8 +238,15 @@ test('going back, skipping, closing and a reload halfway keep what was picked an
   await expect(question(dialog, SECOND)).toBeFocused();
   expect(await kept(page)).toEqual([`docket.question-answer.${asked[SECOND]}`]);
 
-  // One question is left, so today's form opens, with the same text.
+  // One question is left. Once the saved answer is sent, nothing else waits, so today's
+  // form opens, with the same text (beside a held answer the window opens, DKT-652).
   await page.keyboard.press('Escape');
+  const csrf = (await page.context().cookies()).find((c) => c.name.startsWith('docket_csrf'));
+  const sent = await page.request.post('/api/items/RCP-1/questions/send', {
+    headers: { 'X-Docket-CSRF': csrf?.value ?? '' },
+    data: {},
+  });
+  expect(sent.ok(), await sent.text()).toBe(true);
   await open(page, SECOND);
   const form = page.getByRole('dialog', { name: SECOND });
   await expect(form.getByLabel('Your answer', { exact: true })).toHaveValue('Ask the others.');

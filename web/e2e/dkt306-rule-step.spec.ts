@@ -183,7 +183,7 @@ test('each reach in the window, a rule for the project and for every project, an
   await expectAxeClean(page, 'Only this epic', { include: '.dlg' });
   await shoot(page, 'only-this-epic');
   await dialog.getByRole('button', { name: 'Save and next' }).click();
-  await expect(question(dialog, 'All answered')).toBeFocused();
+  await expect(question(dialog, 'You answered everything that is needed now')).toBeFocused();
 
   const read = await page.request.get(`/api/items/RCP-1/questions?open=${all}`);
   const { set } = (await read.json()) as {

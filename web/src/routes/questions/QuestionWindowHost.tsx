@@ -18,6 +18,7 @@ export function QuestionWindowHost() {
       key={open.key}
       set={open.set}
       openOn={open.openOn}
+      fresh={open.fresh}
       onClose={() => {
         closeQuestionWindow();
         // The focus goes back to the button that opened the window (`Dialog`). When its
