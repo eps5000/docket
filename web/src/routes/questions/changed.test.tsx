@@ -135,6 +135,12 @@ const A2 = entry('q_a2', 'Who may change a shared list, and who takes over?', {
 });
 /** A replaced by A2, as Docket has it after the agent asked again. */
 const replacedA = withdrawn(A, 'codex', `Asked again as: ${A2.text}`, A2.id);
+/** A2 asked again in turn: A to A2 to A3. */
+const A3 = entry('q_a3', 'Who may change a shared list, who takes over, and by when?', {
+  replaces: A2.id,
+  form: A2.form,
+});
+const replacedA2 = withdrawn(A2, 'codex', `Asked again as: ${A3.text}`, A3.id);
 
 /** What Docket holds; the reads and saves below work on it. */
 let stored: QuestionEntryItem[] = [];
@@ -335,6 +341,39 @@ describe('the window, while the owner reads a question', () => {
         body: { expected_version: 1, option: 'Ask the others', note: 'Tell people by email too.' },
       },
     ]);
+  });
+
+  it('shows the newest question at once when it was asked again twice: A to A2 to A3', async () => {
+    await openWindow();
+    fireEvent.click(radio(/^Only the maker/));
+    type('Tell people by email.');
+    stored = [replacedA, replacedA2, A3, B, C, D];
+    await docketSays('question.asked');
+    await heading(A3.text);
+    expect(dialog().textContent).toContain(
+      'The agent changed this question while you were reading',
+    );
+    expect(box().value).toBe('Tell people by email.');
+    expect(picked()).toEqual([]);
+    expect(listed()[0]).toContain(A3.text);
+    expect(listed().some((text) => text?.includes(A.text) || text?.includes(A2.text))).toBe(false);
+    expect(listed()).toHaveLength(4);
+    fireEvent.click(radio(/^Ask the others/));
+    press('Save and next');
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0]!.id).toBe(A3.id);
+  });
+
+  it('says the question that replaced it was withdrawn, when the agent withdraws that one too', async () => {
+    await openWindow();
+    stored = [replacedA, A2, B, C, D];
+    await docketSays('question.asked');
+    await heading(A2.text);
+    stored = [replacedA, withdrawn(A2, 'codex', 'Lists stay with their maker.'), B, C, D];
+    await docketSays();
+    expect(await screen.findByText('The agent withdrew this question')).toBeTruthy();
+    expect(dialog().textContent).toContain('Lists stay with their maker.');
+    expect(document.querySelector('h3.qw-question')?.textContent).toBe(A2.text);
   });
 
   it('keeps the new question when an older read that still has the old one lands late', async () => {
@@ -592,6 +631,21 @@ describe('today’s single answer dialog, while the owner reads its question (DK
       option: 'Ask the others',
       note: 'Tell people.',
     });
+    expect(shown).toBeTruthy();
+  });
+
+  it('shows the newest question at once when it was asked again twice', async () => {
+    const shown = await openDialog();
+    type('Tell people.');
+    stored = [replacedA, replacedA2, A3];
+    await docketSays('question.asked');
+    expect(await screen.findByRole('dialog', { name: A3.text })).toBeTruthy();
+    expect(box().value).toBe('Tell people.');
+    expect(picked()).toEqual([]);
+    fireEvent.click(radio(/^Ask the others/));
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Send answer' }));
+    await waitFor(() => expect(oldSaves).toHaveLength(1));
+    expect(oldSaves[0]).toMatchObject({ question_id: A3.id, expected_version: 1 });
     expect(shown).toBeTruthy();
   });
 
