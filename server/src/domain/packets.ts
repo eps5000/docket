@@ -1063,11 +1063,13 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         .get(item.id, packet.id) as { replaces_round: number | null } | undefined;
       const withdrawnEvent = db.sqlite
         .prepare(
-          `SELECT json_extract(data, '$.reason') AS reason, json_extract(data, '$.text') AS text
+          `SELECT json_extract(data, '$.reason') AS reason, json_extract(data, '$.text') AS text,
+                  json_extract(data, '$.replaced_by') AS replaced_by
            FROM events WHERE item_id = ? AND type = 'packet.withdrawn'
              AND json_extract(data, '$.packet_id') = ? ORDER BY seq DESC LIMIT 1`,
         )
-        .get(item.id, packet.id) as { reason: string | null; text: string | null } | undefined;
+        .get(item.id, packet.id) as
+        { reason: string | null; text: string | null; replaced_by: string | null } | undefined;
       const agreed = several ? json<string[]>(packet.agreed ?? null, []) : [];
       const index = new BlockIndex(db);
       return {
@@ -1104,7 +1106,13 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
             ? {}
             : { replaces_round: submittedEvent.replaces_round }),
           ...(withdrawnEvent?.reason === 'replaced' || withdrawnEvent?.reason === 'fresh_packet'
-            ? { withdrawn_reason: withdrawnEvent.reason }
+            ? {
+                // DKT-657: only a round sent again after a talk names the round that replaced it.
+                withdrawn_reason:
+                  withdrawnEvent.reason === 'replaced' && withdrawnEvent.replaced_by
+                    ? ('after_talk' as const)
+                    : withdrawnEvent.reason,
+              }
             : {}),
           // DKT-657: its agent withdrew it after a talk, saying why.
           ...(withdrawnEvent?.reason === 'withdrawn' && packet.state === 'withdrawn'

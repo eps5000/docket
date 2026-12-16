@@ -187,6 +187,21 @@ describe('Let’s discuss on a review', () => {
 });
 
 describe('after the talk', () => {
+  it('reads a round sent again after the talk as such, not as replaced because Build changed', async () => {
+    body = review({ state: 'withdrawn', withdrawn_reason: 'after_talk' });
+    body.rounds = [
+      { round: 1, state: 'withdrawn', outcome: null },
+      { round: 2, state: 'open', outcome: null },
+    ];
+    renderPacket();
+    expect(
+      await screen.findByText(
+        'Sent again after your talk, with what you agreed, in the next round.',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/because Build changed/)).toBeNull();
+  });
+
   it('shows what was agreed first, above the items', async () => {
     body = review({
       round: 2,

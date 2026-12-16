@@ -155,7 +155,7 @@ function PacketQueue({
               to={paths.review(q.item_id)}
               aria-current={q.item_id === id ? 'page' : undefined}
             >
-              <span className="row">
+              <span className="row wrap">
                 <span className="mono">{q.item_id}</span>
                 <Chip kind="warn">Round {q.round}</Chip>
                 {q.discussed && <Chip kind="info">In discussion</Chip>}
@@ -837,9 +837,11 @@ function DecisionPanel({
             {data.packet.state === 'withdrawn'
               ? data.packet.withdrawn_reason === 'replaced'
                 ? 'Replaced by the producer because Build changed.'
-                : data.packet.withdrawn_reason === 'withdrawn'
-                  ? `Withdrawn by the agent after your talk: “${data.packet.withdrawn_text ?? ''}”`
-                  : 'Withdrawn: you asked for a fresh packet.'
+                : data.packet.withdrawn_reason === 'after_talk'
+                  ? 'Sent again after your talk, with what you agreed, in the next round.'
+                  : data.packet.withdrawn_reason === 'withdrawn'
+                    ? `Withdrawn by the agent after your talk: “${data.packet.withdrawn_text ?? ''}”`
+                    : 'Withdrawn: you asked for a fresh packet.'
               : decidedAt
                 ? `Decided ${formatStamp(decidedAt)}`
                 : 'Not decided'}

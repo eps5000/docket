@@ -261,6 +261,9 @@ describe('after the talk', () => {
     expect(view.packet.agreed).toEqual(AGREED);
     expect(view.packet.discussion).toBeUndefined();
     expect(view.queue.find((q) => q.item_id === TICKET)?.discussed).toBeFalsy();
+    // Round 1 reads as sent again after the talk, not as replaced because Build changed.
+    expect(view.packet.replaces_round).toBeUndefined();
+    expect((await review(1)).packet.withdrawn_reason).toBe('after_talk');
   });
 
   it('agreed goes only with a packet after a talk, in plain words', async () => {

@@ -80,8 +80,11 @@ export const packetViewSchema = z.object({
   created_at: z.string(),
   /** DKT-551: the producer replaced an open round after Build changed. */
   replaces_round: z.number().int().optional(),
-  /** `withdrawn` (DKT-657): its agent withdrew it after a talk, saying why (`withdrawn_text`). */
-  withdrawn_reason: z.enum(['replaced', 'fresh_packet', 'withdrawn']).optional(),
+  /**
+   * DKT-657: `withdrawn`, its agent withdrew it after a talk, saying why
+   * (`withdrawn_text`); `after_talk`, its agent sent the next round with what was agreed.
+   */
+  withdrawn_reason: z.enum(['replaced', 'fresh_packet', 'withdrawn', 'after_talk']).optional(),
   withdrawn_text: z.string().optional(),
   /**
    * DKT-657: the version the owner read, for *Let's discuss*. Only while several
