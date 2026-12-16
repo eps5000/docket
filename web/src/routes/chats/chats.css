@@ -751,11 +751,14 @@
 }
 .tl .chat-questions-list li {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 2px 8px;
   min-width: 0;
 }
+/* On a narrow chat the text goes under its chip rather than into a thin column. */
 .tl .chat-questions-list li > span:last-child {
+  flex: 1 1 12em;
   min-width: 0;
   overflow-wrap: anywhere;
 }
