@@ -89,8 +89,9 @@ console.log(JSON.stringify({instance,boxes:boxes.map((one)=>one.name)}));`;
 
 /**
  * DKT-750: each staging gives dev a new instance id, so a box that the current dev copy still has
- * would belong to no Docket and never be deleted. Refuses, saying what to do, unless told to leave
- * them; returns the boxes left. No dev container: none.
+ * would belong to no Docket and never be deleted. `stage` refuses, saying what to do, unless told
+ * to leave them; the owner's Update (`deploy`) always leaves them, since owner actions are never
+ * limited without the owner's say. Returns the boxes left. No dev container: none.
  */
 async function devBoxesLeft(sys, cfg, leaveBoxes) {
   if (!(await names(sys, ['ps', '-a', '--format', '{{.Names}}'])).includes(cfg.devContainer))
@@ -100,7 +101,7 @@ async function devBoxesLeft(sys, cfg, leaveBoxes) {
   try {
     ({ boxes } = await dbQuery(sys, dev, OPEN_DEV_BOXES_JS, ['/data']));
   } catch (error) {
-    if (leaveBoxes) return [`(${dev}'s boxes could not be read)`];
+    if (leaveBoxes) return [`any box (${dev}'s boxes could not be read)`];
     throw new Error(
       `can't read ${dev}'s cloud boxes (${error.message.trim().slice(-200)}). Start ${dev} so they can be read and stage again, or stage with --leave-boxes to leave any of them with no owner`,
     );

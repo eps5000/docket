@@ -1235,6 +1235,21 @@ describe('the offer', () => {
     expect(w.of('claim')[0]!.body.machine_id).toBe('wm_pc');
     expect(w.row().state).toBe('working');
   });
+
+  it('asks Docket for its instance again until it has one, and only then runs boxes (DKT-750)', async () => {
+    let asked = 0;
+    const once = (answer: object) => (++asked <= 2 ? { ...answer, instance: undefined } : answer);
+    const w = await world({ pc: true, edit: { machines: once } });
+    const said = () =>
+      w.sent
+        .filter((one) => ['wait', 'heartbeat'].includes(one.name))
+        .map((one) => one.headers.get('x-docket-runner-boxes'));
+    expect(said()).toEqual(said().map(() => null));
+    for (let minute = 0; minute < 3; minute++) await w.pass(1);
+    expect(asked).toBe(3);
+    expect(said().at(-1)).toBe('yes');
+    expect(w.logs.filter((line) => line.includes("doesn't name its instance"))).toHaveLength(1);
+  });
 });
 
 describe('the worker at work (G43)', () => {

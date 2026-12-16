@@ -938,7 +938,6 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     /** Takes an offered dispatch, and returns after the answer to its claim. False: not this one. */
     async take(dispatch, machine) {
       const { id } = dispatch;
-      if (!instance) return false;
       const identity = { dispatchId: id, claimAttempt: 1, boxName: boxName(id, instance) };
       const earlier = [];
       try {

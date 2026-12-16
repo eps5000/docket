@@ -211,12 +211,16 @@ export async function runDeploy(sys, cfg, opts = {}) {
             archive: backup.archive,
             archiveHostDir: stageTemp,
             expected,
-            // DKT-750: the boxes of the dev copy that staging replaces, left by --leave-boxes.
-            leaveBoxes: !!opts.leaveBoxes,
+            // DKT-750: the boxes of the dev copy that staging replaces. Only `stage` refuses for
+            // them; the owner's Update goes on as --leave-boxes would.
+            leaveBoxes: !!opts.leaveBoxes || !stageOnly,
             onLeftBoxes: (boxes) =>
-              line('dev', 'warn', `left with no owner (--leave-boxes): ${boxes.join(', ')}`, {
-                left_boxes: boxes,
-              }),
+              line(
+                'dev',
+                'warn',
+                `${cfg.devContainer}'s cloud boxes are left running with no owner, and no sweep can reach them: ${boxes.join(', ')}. Delete each in the provider's console`,
+                { left_boxes: boxes },
+              ),
           }),
         (e) => hold('dev', `${msg(e)}; production untouched`),
       );

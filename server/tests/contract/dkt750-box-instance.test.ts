@@ -147,6 +147,9 @@ describe('two Docket instances from one copied database (DKT-750)', () => {
       (await call(prod, '/agent/boxes/deleted', { ...report, box_name: 'docket-dp--box' })).status,
     ).toBe(403);
     expect(boxRow(prod, 'dp_box')).toMatchObject({ box_state: 'created' });
+    // The provider's 63 characters hold for every name the routes take.
+    const long = { runner_id: 'runner', names: [`docket-${'a'.repeat(57)}`] };
+    expect((await call(prod, '/agent/boxes/lookup', long)).status).toBe(400);
   });
 
   it('keeps its id when it restores its own backup, so it still owns its boxes', async () => {

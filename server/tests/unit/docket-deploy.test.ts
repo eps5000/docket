@@ -1199,10 +1199,25 @@ describe('deploy: the dev-copy stage', () => {
     const { h, sys } = fakeHost({ devBoxes: { instance: 'bbbbbbbb', boxes: OPEN } });
     expect(await main(['stage', '--sha', SHA, '--leave-boxes'], sys)).toBe(0);
     const left = lines(h).find((l) => l.stage === 'dev' && l.result === 'warn')!;
-    expect(left.detail).toContain('left with no owner');
+    expect(left.detail).toContain('left running with no owner');
+    expect(left.detail).toContain("Delete each in the provider's console");
     for (const name of OPEN) expect(left.detail).toContain(name);
     expect(left.data).toEqual({ left_boxes: OPEN });
     expect(last(h).result).toBe('staged');
+  });
+  it("the owner's Update never holds for dev's boxes: it leaves them and names each", async () => {
+    const { code, h } = await deploy({ devBoxes: { instance: 'bbbbbbbb', boxes: OPEN } });
+    expect(code).toBe(0);
+    expect(swapped(h)).toBe(true);
+    const left = lines(h).filter((l) => l.stage === 'dev' && l.result === 'warn');
+    expect(left).toHaveLength(1);
+    for (const name of OPEN) expect(left[0]!.detail).toContain(name);
+    expect(left[0]!.detail).toContain("Delete each in the provider's console");
+    const unread = await deploy({ devBoxes: null });
+    expect(unread.code).toBe(0);
+    expect(lines(unread.h).find((l) => l.result === 'warn')!.detail).toContain(
+      "docket-dev's boxes could not be read",
+    );
   });
   it("refuses, and says so, when dev's boxes can't be read", async () => {
     const { h, sys } = fakeHost({ devBoxes: null });
