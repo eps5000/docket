@@ -304,7 +304,8 @@ describe('the run', () => {
         onItemClosed(w, d.server.runtime.config, 'RCP-17', 'done');
       }),
     );
-    expect(runState(lead)).toBe('open');
+    // It no longer waits; since DKT-783 the close also ends a closed ticket's lead.
+    expect(runState(lead)).toBe('finished');
   });
 
   it('waits until its agent reads, with the switch off, when the question is withdrawn', () => {
