@@ -69,13 +69,18 @@ export const outcomeEntryInput = z.strictObject({
 });
 export type OutcomeEntryInput = z.infer<typeof outcomeEntryInput>;
 
-/** An outcome as it is stored and shown; a rule agreed on the way says when it was decided. */
+/**
+ * An outcome as it is stored and shown; a rule agreed on the way says when it was
+ * decided. `changed` is never stored: reads add it, in the owner's words, when the
+ * outcome's reach is no longer what it was when asked, and then it can't be confirmed.
+ */
 export const outcomeEntrySchema = z.object({
   text: z.string(),
   reach: z.enum(QUESTION_REACHES),
   ticket: z.string().optional(),
   question: z.string().optional(),
   decided_at: z.string().optional(),
+  changed: z.string().optional(),
 });
 export type OutcomeEntry = z.infer<typeof outcomeEntrySchema>;
 

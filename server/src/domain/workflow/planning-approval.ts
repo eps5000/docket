@@ -13,7 +13,7 @@ import { DECISION_MD_MAX } from '../../db/schema.js';
 import type { ServiceDeps } from '../contracts.js';
 import { newId } from '../ids.js';
 import { ms, requireItem } from '../model.js';
-import { outcomesToConfirm } from '../questions/rules.js';
+import { outcomesNow, outcomesToConfirm } from '../questions/rules.js';
 import type { InverseOp, WriteContext } from '../write.js';
 
 export interface PinnedDocument {
@@ -627,6 +627,16 @@ export function onPlanningAnswer(
       );
   }
   const item = requireItem(w.db, epicId);
+  if (form.kind === 'confirm_outcomes' && typeof form.outcomes !== 'string') {
+    // DKT-648: the owner confirms only the reach they were shown; each is worked out again.
+    const now = outcomesNow(w, item, form.outcomes);
+    const i = now.findIndex((entry) => entry.changed !== undefined);
+    if (i >= 0)
+      throw new ToolError(
+        'conflict',
+        `Outcome ${i + 1} changed since you were asked: ${now[i]!.changed} Nothing was saved. Choose Request changes, so the agent asks again with the outcomes as they are now.`,
+      );
+  }
   const decision = deps.services().decisions.publish(w, {
     project: item.project_key,
     scope: { kind: 'epic', id: epicId },

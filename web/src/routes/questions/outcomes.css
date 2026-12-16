@@ -26,6 +26,12 @@
   display: block;
   color: var(--ink-2);
 }
+.tl .q-outcome-changed {
+  color: var(--ink);
+  border-left: 3px solid var(--warn);
+  padding-left: 6px;
+  margin-top: 2px;
+}
 .tl p.q-head-plain {
   margin-top: 8px;
 }

@@ -31,6 +31,16 @@ export function OutcomeReach({
   return <Chip>Applies to this epic only</Chip>;
 }
 
+/** What changed at an outcome since it was asked: it can't be confirmed as it is. */
+function Changed({ entry }: { entry: OutcomeEntry }) {
+  if (!entry.changed) return null;
+  return (
+    <span className="q-outcome-note q-outcome-changed">
+      <strong>Changed since you were asked:</strong> {entry.changed}
+    </span>
+  );
+}
+
 const reachOf = (entry: OutcomeEntry) => ({
   text: entry.text,
   reach: entry.reach,
@@ -40,7 +50,8 @@ const reachOf = (entry: OutcomeEntry) => ({
 /**
  * The outcomes the owner confirms, each with where it applies, and below them, apart,
  * the rules already agreed to on the way (FR-004). The old form is one text for the
- * epic, shown as it was written.
+ * epic, shown as it was written. An outcome whose reach changed since it was asked
+ * says what changed, with its reach now.
  */
 export function OutcomesToConfirm({
   outcomes,
@@ -74,6 +85,7 @@ export function OutcomesToConfirm({
           .map((entry, i) => (
             <li key={i}>
               {entry.text} <OutcomeReach entry={reachOf(entry)} itemId={itemId} />
+              <Changed entry={entry} />
             </li>
           ))}
       </ol>
@@ -97,6 +109,7 @@ export function OutcomesToConfirm({
                   )}
                   . Confirming the outcomes doesn’t change it.
                 </span>
+                <Changed entry={entry} />
               </li>
             ))}
           </ul>

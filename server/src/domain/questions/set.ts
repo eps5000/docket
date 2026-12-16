@@ -18,16 +18,11 @@ import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { epicChatHosted } from '../epic-chat.js';
 import { requireItem } from '../model.js';
 import { planningDocumentLinks } from '../planning-document-links.js';
-import {
-  formatNone,
-  isNoneAnswer,
-  parseQuestionChoice,
-  parseQuestionForm,
-} from '../question-form.js';
+import { formatNone, isNoneAnswer, parseQuestionChoice } from '../question-form.js';
 import { affectedEpics, replacedBy } from './affected.js';
 import { answerRefusal } from './answers.js';
 import { discussRefusal } from './discuss.js';
-import { several } from './rules.js';
+import { questionFormNow, several } from './rules.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
 
 /** A run in one of these states can still get its answer itself. */
@@ -96,7 +91,8 @@ function entry(
   chat: () => boolean,
 ): QuestionEntryItem {
   const sql = r.db.sqlite;
-  const form = parseQuestionForm(q.form);
+  // DKT-648: outcomes to confirm as they stand now.
+  const form = questionFormNow(r, q);
   const kind = kindOf(q);
   const { state, reason } = stateOf(q, factsOf(r, q), r.now);
   const titleOf = (id: string) =>

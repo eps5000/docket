@@ -149,6 +149,9 @@ export function QuestionWindow({
     const now = await readQuestionSet(set.item_id, before.id);
     const after = now?.questions.find((q) => q.id === before.id);
     if (!now || !after || after.version === before.version) {
+      // DKT-648: the same version reads differently when an outcome's reach changed since.
+      if (after && JSON.stringify(after.form) !== JSON.stringify(before.form))
+        dispatch({ type: 'set', set: now!, about: before.id });
       setError({ id: before.id, title: refusal });
       return;
     }
