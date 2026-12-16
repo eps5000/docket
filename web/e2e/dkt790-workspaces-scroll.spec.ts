@@ -82,12 +82,16 @@ test('it never pulls the page back after the owner scrolls', async ({ ownerPage:
   await expect(page.locator('#workspaces')).toBeVisible();
 
   // The owner scrolls before the lists arrive: their place wins. Two frames first, so
-  // the page has painted and listens before the owner's wheel.
-  await page.evaluate(
-    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-  );
+  // the page has painted and listens; mouse.wheel returns before Chrome delivers the
+  // wheel, so the lists are released only once the page has had it.
+  await page.evaluate(() => {
+    const w = window as unknown as { dkt790Wheel: Promise<void> };
+    w.dkt790Wheel = new Promise((done) => addEventListener('wheel', () => done(), { once: true }));
+    return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  });
   await page.mouse.move(700, 400);
   await page.mouse.wheel(0, -200);
+  await page.evaluate(() => (window as unknown as { dkt790Wheel: Promise<void> }).dkt790Wheel);
   release();
   const active = page.locator('[data-section="agents-active"]');
   await expect(active.locator('tbody tr').filter({ hasText: 'dkt790-filler-29' })).toHaveCount(1);
