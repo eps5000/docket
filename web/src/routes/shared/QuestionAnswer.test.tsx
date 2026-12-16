@@ -662,6 +662,32 @@ describe('the answer dialog', () => {
     expect(rule.textContent).toContain('Confirming the outcomes doesn’t change it.');
     expect(rule.querySelector('time')?.getAttribute('dateTime')).toBe('2026-12-14T14:06:00.000Z');
   });
+  it('shows what changed at an outcome since it was asked, with its reach now', async () => {
+    const user = setup(
+      outcomesForm({
+        kind: 'confirm_outcomes',
+        outcomes: [
+          { text: 'You can send a list to anyone.', reach: 'epic' },
+          {
+            text: 'Deleted things are kept for 30 days.',
+            reach: 'epic',
+            question: 'q_9',
+            changed:
+              'You answered its rule question for this epic only, so it applies to this epic now.',
+          },
+        ],
+      }),
+    );
+    const dialog = within(await open(user));
+    const items = within(dialog.getByRole('list')).getAllByRole('listitem');
+    expect(items[1]!.textContent).toContain(
+      'Deleted things are kept for 30 days. Applies to this epic only',
+    );
+    expect(items[1]!.textContent).toContain(
+      'Changed since you were asked: You answered its rule question for this epic only, so it applies to this epic now.',
+    );
+    expect(dialog.queryByText('Rules you already agreed to on the way')).toBeNull();
+  });
   it('shows outcomes in the old form, one text, as applying to the epic (FR-034)', async () => {
     const user = setup(
       outcomesForm({
