@@ -1250,6 +1250,19 @@ describe('the offer', () => {
     expect(said().at(-1)).toBe('yes');
     expect(w.logs.filter((line) => line.includes("doesn't name its instance"))).toHaveLength(1);
   });
+
+  it('makes no box when the claim names it with another instance, and asks for the instance again (DKT-750)', async () => {
+    const w = await world();
+    const asked = () => w.sent.filter((one) => one.name === 'machines').length;
+    const before = asked();
+    w.edit.claim = (answer) => ({ ...answer, box_name: 'docket-cccccccc-01k' });
+    await w.beat();
+    expect([w.steps, w.cloud(), w.did()]).toEqual([[], [], []]);
+    expect(w.logs.some((line) => line.includes('Docket names it docket-cccccccc-01k'))).toBe(true);
+    delete w.edit.claim;
+    await w.pass(1);
+    expect(asked()).toBeGreaterThan(before);
+  });
 });
 
 describe('the worker at work (G43)', () => {

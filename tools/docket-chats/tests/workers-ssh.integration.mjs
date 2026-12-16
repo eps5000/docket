@@ -1483,7 +1483,7 @@ async function wholeRun(t, { host, on }) {
       offered = false;
       const branch_hint = 'eps5000/dkt-563-loop';
       const workspace = { repository: 'eps5000/docket', base_ref: 'origin/main', branch_hint };
-      return { dispatch, machine, workspace, lease_token: 'b'.repeat(64) };
+      return { dispatch, machine, workspace, lease_token: 'b'.repeat(64), box_name: name };
     },
     brief: () => ({ brief: 'Do the work' }),
     machines: () => ({ instance: 'aaaaaaaa', machines: [] }),

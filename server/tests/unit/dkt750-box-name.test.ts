@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOX_INSTANCE, BOX_NAME, boxName, dispatchOfBox } from '@docket/shared';
 import { describe, expect, it } from 'vitest';
@@ -87,8 +87,12 @@ describe('the instance id (DKT-750)', () => {
     const tmp = tempDir('dkt750-bad-');
     try {
       mkdirSync(join(tmp.dir, 'secrets'), { recursive: true });
-      writeFileSync(join(tmp.dir, 'secrets', 'instance-id'), 'NOT-AN-ID\n');
-      expect(() => store(tmp.dir)).toThrow(/instance-id/);
+      const file = join(tmp.dir, 'secrets', 'instance-id');
+      for (const held of ['NOT-AN-ID\n', '', '\n']) {
+        writeFileSync(file, held);
+        expect(() => store(tmp.dir)).toThrow(/instance-id/);
+        expect(readFileSync(file, 'utf8')).toBe(held);
+      }
     } finally {
       tmp.cleanup();
     }

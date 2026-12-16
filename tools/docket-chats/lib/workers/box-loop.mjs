@@ -299,6 +299,17 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     entry.runId = entry.dispatch.run_id || null;
     ownMachine(entry, answer.machine);
     persist(entry);
+    // DKT-750 review: Docket's instance changed under this runner. A box under the name it knows
+    // would belong to no Docket, so none is made, and the runner asks for the instance again.
+    if (answer.box_name !== entry.name) {
+      log(
+        `Box ${entry.name} is not started: Docket names it ${answer.box_name ?? 'nothing'}, so its instance changed; the runner asks for it again`,
+      );
+      instance = null;
+      instanceAt = -Infinity;
+      wantEnd(entry, "Not started: Docket's instance changed under the runner");
+      return { result: 'done' };
+    }
     const refused = refusal(entry);
     if (refused) {
       if (!entry.workspace.repository && !refused[1]) blameTicket(entry);

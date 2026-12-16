@@ -1264,6 +1264,34 @@ describe('deploy: the dev-copy stage', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  // Review 1: a dev copy from before DKT-750 has no instance id, so it never made a box.
+  it('a dev copy with no instance id has no box of its own: the query answers none', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dkt750-dev-'));
+    try {
+      const db = new Database(join(dir, 'docket.db'));
+      db.exec('CREATE TABLE dispatches (id TEXT, box_name TEXT, box_state TEXT)');
+      db.prepare('INSERT INTO dispatches VALUES (?,?,?)').run('dp_a', 'docket-dp--a', 'created');
+      db.close();
+      const out = spawnSync(process.execPath, ['-e', OPEN_DEV_BOXES_JS, dir], {
+        cwd: join(ROOT, 'server'),
+        encoding: 'utf8',
+      });
+      expect(out.stderr).toBe('');
+      expect(JSON.parse(out.stdout)).toEqual({ instance: null, boxes: [] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('stage and the owner’s Update go on, with no warning, over a dev copy with no instance id', async () => {
+    const before = { instance: null, boxes: [] };
+    const stage = fakeHost({ devBoxes: before });
+    expect(await main(['stage', '--sha', SHA], stage.sys)).toBe(0);
+    expect(lines(stage.h).some((l) => l.result === 'warn' || l.result === 'hold')).toBe(false);
+    const update = await deploy({ devBoxes: before });
+    expect(update.code).toBe(0);
+    expect(swapped(update.h)).toBe(true);
+    expect(lines(update.h).some((l) => l.stage === 'dev' && l.result === 'warn')).toBe(false);
+  });
   it('skipping is a host setting only, and the report records it', async () => {
     const { code, h } = await deploy({
       files: {

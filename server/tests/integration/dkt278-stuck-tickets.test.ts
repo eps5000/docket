@@ -94,7 +94,14 @@ function start(): { id: string; token: string } {
     .get() as { id: string } | undefined;
   expect(queued, 'the dispatcher queued a worker for RCP-2').toBeDefined();
   const claimed = system((w) =>
-    dispatchesService.claim(w, queued!.id, 'runner', `claim-${queued!.id}`, KEY),
+    dispatchesService.claim(
+      w,
+      queued!.id,
+      'runner',
+      `claim-${queued!.id}`,
+      KEY,
+      s.runtime.secrets.instanceId(),
+    ),
   ) as { lease_token: string };
   return { id: queued!.id, token: claimed.lease_token };
 }
@@ -373,12 +380,11 @@ describe('DKT-711 unsaved work of an ended or lost worker', () => {
           'runner',
           'claim-here',
           KEY,
+          s.runtime.secrets.instanceId(),
           {
             bindsRuns: true,
             runsBoxes: true,
           },
-          undefined,
-          s.runtime.secrets.instanceId(),
         ),
       ) as { lease_token: string };
       const agent = worker();

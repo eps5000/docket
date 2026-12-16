@@ -492,8 +492,15 @@ export class SecretStore {
     // DKT-750: the instance in this Docket's box names. Backups leave the secrets folder out, so a
     // restore into another volume never copies it, and a restore into this one keeps it.
     const instanceFile = join(config.paths.secrets, 'instance-id');
-    this.instance = readOrCreate(instanceFile, () => base32(randomBytes(5)).toLowerCase());
-    // Never replaced: a new id would leave every box of this instance with no owner.
+    // Made only when the file is missing, never replaced (an empty file too): a new id would leave
+    // every box of this instance with no owner.
+    if (existsSync(instanceFile)) {
+      chmodSync(instanceFile, 0o600);
+      this.instance = readFileSync(instanceFile, 'utf8').trim();
+    } else {
+      this.instance = base32(randomBytes(5)).toLowerCase();
+      writeSecretFile(instanceFile, this.instance);
+    }
     if (!BOX_INSTANCE.test(this.instance))
       throw new Error(`${instanceFile} does not hold a Docket instance id; restore the file`);
   }

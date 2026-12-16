@@ -76,16 +76,19 @@ async function restoreAsRuntimeUser(sys, cfg, ref, archive, tmp) {
 /**
  * DKT-750: dev's instance id and the boxes of that instance that its runner hasn't reported
  * deleted (an earlier provider's box of a dispatch counts too). Production's boxes, restored into
- * dev with production's instance in their names, are not dev's. `node -e` with the data folder.
+ * dev with production's instance in their names, are not dev's. A dev copy from before DKT-750
+ * has no instance id and so never made a box: none. `node -e` with the data folder.
  */
 export const OPEN_DEV_BOXES_JS = `
-const fs=require('fs');const path=require('path');const dir=process.argv[1];
-const instance=fs.readFileSync(path.join(dir,'secrets','instance-id'),'utf8').trim();
+const fs=require('fs');const path=require('path');const dir=process.argv[1];let instance=null;
+try{instance=fs.readFileSync(path.join(dir,'secrets','instance-id'),'utf8').trim();}
+catch(error){if(error.code!=='ENOENT')throw error;}
+if(instance===null){console.log(JSON.stringify({instance,boxes:[]}));}else{
 const D=require('better-sqlite3');const d=new D(path.join(dir,'docket.db'),{readonly:true});
 const boxes=d.prepare("SELECT x.box_name AS name FROM dispatches x WHERE substr(x.box_name,1,16)=? "+
 "AND (COALESCE(x.box_state,'')<>'deleted' OR EXISTS (SELECT 1 FROM worker_boxes w "+
 "WHERE w.dispatch_id=x.id AND w.ended_at IS NULL)) ORDER BY x.box_name").all('docket-'+instance+'-');
-console.log(JSON.stringify({instance,boxes:boxes.map((one)=>one.name)}));`;
+console.log(JSON.stringify({instance,boxes:boxes.map((one)=>one.name)}));}`;
 
 /**
  * DKT-750: each staging gives dev a new instance id, so a box that the current dev copy still has

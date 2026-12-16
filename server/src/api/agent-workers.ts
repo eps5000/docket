@@ -249,9 +249,9 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
             input.runner_id,
             input.idempotency_key,
             runtime.config.hostReceiptKey!,
+            runtime.secrets.instanceId(),
             runnerCan(c),
             input.machine_id,
-            runtime.secrets.instanceId(),
           ),
       );
     }),

@@ -689,10 +689,10 @@ export const dispatchesService = {
     runner: string,
     request: string,
     hostKey: string,
+    /** DKT-750: this Docket's instance, for the name of a box. */
+    instance: string,
     can?: RunnerCan,
     machineId?: string,
-    /** DKT-750: this Docket's instance, for the name of a box. */
-    instance?: string,
   ) {
     const before = dispatch(read(w), id);
     if (before.requested_by === 'producer' && !can?.bindsRuns)
@@ -718,6 +718,7 @@ export const dispatchesService = {
         return {
           dispatch: view(current),
           lease_token: token,
+          box_name: current.box_name,
           machine: this.machineConfig(read(w), current.machine_id),
           workspace: workspace(read(w), current),
         };
@@ -806,15 +807,15 @@ export const dispatchesService = {
       lease_token_hash: hash(token),
       lease_until: new Date(Date.parse(w.now) + LEASE_MS).toISOString(),
       start_open: true,
-      ...(box?.kind === 'box'
-        ? { box_name: boxName(id, instance ?? ''), box_state: 'reserved' }
-        : {}),
+      ...(box?.kind === 'box' ? { box_name: boxName(id, instance), box_state: 'reserved' } : {}),
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner claimed dispatch');
     return {
       dispatch: view(after),
       lease_token: token,
+      // DKT-750 review: the runner makes the box only under this name, so a changed instance shows.
+      box_name: after.box_name,
       machine: selected,
       workspace: workspace(read(w), after),
     };

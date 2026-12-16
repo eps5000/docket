@@ -141,7 +141,7 @@ function lost(restarts: number) {
 /** The runner claims RCP-2's queued worker; its agent claims the ticket and works. */
 function working(id = queued()[0]!.id as string) {
   const { lease_token: token } = system((w) =>
-    dispatchesService.claim(w, id, 'runner', `claim-${id}`, KEY, {
+    dispatchesService.claim(w, id, 'runner', `claim-${id}`, KEY, 'aaaaaaaa', {
       bindsRuns: true,
       runsBoxes: true,
     }),
@@ -350,7 +350,7 @@ describe('DKT-738 Start after the owner stopped a worker', () => {
     expect(row(first).stopped_by_owner_at).not.toBeNull();
     // Its start fails; Docket starts it again by itself: the old stop is history.
     const { lease_token } = system((w) =>
-      dispatchesService.claim(w, again, 'runner', `claim-${again}`, KEY, {
+      dispatchesService.claim(w, again, 'runner', `claim-${again}`, KEY, 'aaaaaaaa', {
         bindsRuns: true,
         runsBoxes: true,
       }),
@@ -500,7 +500,7 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
       });
       expect(offer.dispatch?.id).toBe(next.id);
       const { lease_token, workspace } = system((w) =>
-        dispatchesService.claim(w, next.id as string, 'runner', 'claim-next', KEY, {
+        dispatchesService.claim(w, next.id as string, 'runner', 'claim-next', KEY, 'aaaaaaaa', {
           bindsRuns: true,
           runsBoxes: true,
         }),
@@ -540,7 +540,7 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
     const { run_id } = await stranded();
     const first = (await start()).body.dispatch_id as string;
     const { lease_token } = system((w) =>
-      dispatchesService.claim(w, first, 'runner', 'claim-first', KEY, {
+      dispatchesService.claim(w, first, 'runner', 'claim-first', KEY, 'aaaaaaaa', {
         bindsRuns: true,
         runsBoxes: true,
       }),
@@ -593,7 +593,7 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
     for (const at of [1, 2, 3]) {
       const id = (await start()).body.dispatch_id as string;
       const { lease_token } = system((w) =>
-        dispatchesService.claim(w, id, 'runner', `claim-${at}`, KEY, {
+        dispatchesService.claim(w, id, 'runner', `claim-${at}`, KEY, 'aaaaaaaa', {
           bindsRuns: true,
           runsBoxes: true,
         }),
@@ -638,7 +638,7 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
     const offer = dispatchesService.wait(readContext(s.runtime.db, SYSTEM_ACTOR, now()), can);
     expect(offer.dispatch?.id).not.toBe(id);
     expect(() =>
-      system((w) => dispatchesService.claim(w, id, 'runner', 'claim-stale', KEY, can)),
+      system((w) => dispatchesService.claim(w, id, 'runner', 'claim-stale', KEY, 'aaaaaaaa', can)),
     ).toThrow('This ticket is no longer ready to start.');
   });
 

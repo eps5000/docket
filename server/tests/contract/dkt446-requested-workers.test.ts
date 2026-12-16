@@ -74,7 +74,7 @@ describe('DKT-446 producer requested workers', () => {
     const { id } = db.sqlite.prepare('SELECT id FROM dispatches').get() as { id: string };
     if (at === 'starting')
       runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.claim', args: {} }, (w) =>
-        dispatchesService.claim(w, id, 'runner', 'key', 'host-key', {
+        dispatchesService.claim(w, id, 'runner', 'key', 'host-key', 'aaaaaaaa', {
           bindsRuns: true,
           runsBoxes: true,
         }),

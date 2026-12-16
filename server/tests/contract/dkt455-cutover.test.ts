@@ -34,6 +34,8 @@ const rows = () =>
     run_id: string | null;
   }[];
 const branch = 'eps5000/rcp-2-original';
+/** A runner's claim carries the host key and, since DKT-750, Docket's instance. */
+const HOST = ['host-secret', 'aaaaaaaa'] as const;
 
 beforeEach(() => {
   server = createTestServer();
@@ -409,7 +411,7 @@ describe('DKT-455 cutover', () => {
     expect(queued).toBeDefined();
     const claim = server.runtime.write.run(
       { actor: SYSTEM_ACTOR, operation: 'test.claim-takeover-branch', args: {} },
-      (w) => dispatchesService.claim(w, rows().at(-1)!.id, 'runner', 'branch-claim', 'host-secret'),
+      (w) => dispatchesService.claim(w, rows().at(-1)!.id, 'runner', 'branch-claim', ...HOST),
     ).result;
     expect(claim.workspace.branch_hint).toBe(branch);
     expect(claim.dispatch.restarts).toBe(1);
@@ -593,7 +595,7 @@ describe('DKT-455 cutover', () => {
   function endBeforeRun(id: string, outcome: 'failed' | 'ended') {
     const claim = server.runtime.write.run(
       { actor: SYSTEM_ACTOR, operation: 'test.claim-before-run', args: { id } },
-      (w) => dispatchesService.claim(w, id, 'runner', `start-${id}`, 'host-secret'),
+      (w) => dispatchesService.claim(w, id, 'runner', `start-${id}`, ...HOST),
     ).result;
     server.runtime.write.run(
       { actor: SYSTEM_ACTOR, operation: 'test.end-before-run', args: { id, outcome } },
@@ -677,7 +679,7 @@ describe('DKT-455 cutover', () => {
     expect(
       server.runtime.write.run(
         { actor: SYSTEM_ACTOR, operation: 'test.claim-reviewer', args: {} },
-        (w) => dispatchesService.claim(w, 'dp_review', 'runner', 'review-wait', 'host-secret'),
+        (w) => dispatchesService.claim(w, 'dp_review', 'runner', 'review-wait', ...HOST),
       ).result.dispatch.state,
     ).toBe('starting');
     sql().prepare("UPDATE runs SET is_lead=0 WHERE id='run_impl'").run();
@@ -690,7 +692,7 @@ describe('DKT-455 cutover', () => {
     expect(
       server.runtime.write.run(
         { actor: SYSTEM_ACTOR, operation: 'test.claim-beside-child', args: {} },
-        (w) => dispatchesService.claim(w, 'dp_impl', 'runner', 'impl-wait', 'host-secret'),
+        (w) => dispatchesService.claim(w, 'dp_impl', 'runner', 'impl-wait', ...HOST),
       ).result.dispatch.state,
     ).toBe('starting');
   });
@@ -717,7 +719,7 @@ describe('DKT-455 cutover', () => {
     expect(() =>
       server.runtime.write.run(
         { actor: SYSTEM_ACTOR, operation: 'test.claim-over-orca-run', args: {} },
-        (w) => dispatchesService.claim(w, queued.id, 'runner', 'stale-wait', 'host-secret'),
+        (w) => dispatchesService.claim(w, queued.id, 'runner', 'stale-wait', ...HOST),
       ),
     ).toThrow('open run');
     sql().prepare("UPDATE runs SET state='finished' WHERE id=?").run(claim.run_id);
@@ -725,7 +727,7 @@ describe('DKT-455 cutover', () => {
     expect(() =>
       server.runtime.write.run(
         { actor: SYSTEM_ACTOR, operation: 'test.claim-no-longer-ready', args: {} },
-        (w) => dispatchesService.claim(w, queued.id, 'runner', 'stale-ready', 'host-secret'),
+        (w) => dispatchesService.claim(w, queued.id, 'runner', 'stale-ready', ...HOST),
       ),
     ).toThrow('ready');
     pass();
@@ -749,7 +751,7 @@ describe('DKT-455 cutover', () => {
       expect(() =>
         server.runtime.write.run(
           { actor: SYSTEM_ACTOR, operation: 'test.stale-claim', args: {} },
-          (w) => dispatchesService.claim(w, queued.id, 'runner', 'stale-wait', 'host-secret'),
+          (w) => dispatchesService.claim(w, queued.id, 'runner', 'stale-wait', ...HOST),
         ),
       ).toThrow('Orca starts workers for this project');
       expect(sql().prepare('SELECT state FROM dispatches WHERE id=?').get(queued.id)).toEqual({
@@ -779,7 +781,7 @@ describe('DKT-455 cutover', () => {
       expect(
         server.runtime.write.run(
           { actor: SYSTEM_ACTOR, operation: 'test.reenabled-claim', args: {} },
-          (w) => dispatchesService.claim(w, queued.id, 'runner', 'new-wait', 'host-secret'),
+          (w) => dispatchesService.claim(w, queued.id, 'runner', 'new-wait', ...HOST),
         ).result.dispatch.state,
       ).toBe('starting');
     },
@@ -791,14 +793,14 @@ describe('DKT-455 cutover', () => {
     const id = rows().at(-1)!.id;
     const claim = server.runtime.write.run(
       { actor: SYSTEM_ACTOR, operation: 'test.claim-before-switch', args: {} },
-      (w) => dispatchesService.claim(w, id, 'runner', 'first', 'host-secret'),
+      (w) => dispatchesService.claim(w, id, 'runner', 'first', ...HOST),
     ).result;
     const token = claim.lease_token;
     sql().prepare("UPDATE worker_settings SET started_by='orca' WHERE project_key='RCP'").run();
     expect(
       server.runtime.write.run(
         { actor: SYSTEM_ACTOR, operation: 'test.replay-after-switch', args: {} },
-        (w) => dispatchesService.claim(w, id, 'runner', 'first', 'host-secret'),
+        (w) => dispatchesService.claim(w, id, 'runner', 'first', ...HOST),
       ).result.dispatch.state,
     ).toBe('starting');
     server.runtime.write.run(
@@ -1073,7 +1075,7 @@ describe('DKT-455 cutover', () => {
     expect(() =>
       server.runtime.write.run(
         { actor: SYSTEM_ACTOR, operation: 'test.blocked-claim', args: {} },
-        (w) => dispatchesService.claim(w, id, 'runner', 'blocked', 'host-secret'),
+        (w) => dispatchesService.claim(w, id, 'runner', 'blocked', ...HOST),
       ),
     ).toThrow('ready');
     pass();
