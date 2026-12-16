@@ -431,6 +431,59 @@ describe('what goes wrong', () => {
     });
   });
 
+  describe('a recovery read that lands after the owner moved on leaves them where they moved', () => {
+    /** A's save is refused; the read that would show A as it is now waits until released. */
+    const refusedWithReadHeld = async () => {
+      await openWindow();
+      stored = [{ ...A, version: 2, text: 'Who may change or delete a shared list?' }, B, C, D];
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let reading = false;
+      reply = (url) => {
+        if (url.endsWith('/answer'))
+          return Promise.resolve(refusal(409, 'conflict', 'This question changed.'));
+        if (url !== '/api/items/RCP-12/questions') return undefined;
+        reading = true;
+        return held.then(() => json({ set: openSet('q_a') }));
+      };
+      press('Save and next');
+      await waitFor(() => expect(reading).toBe(true));
+      return release;
+    };
+    const stayedOn = async (text: string) => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(screen.getByRole('heading', { level: 3, name: text })).toBeTruthy();
+      expect(screen.queryByRole('heading', { level: 3, name: /delete a shared list/ })).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+    };
+
+    it('with the list', async () => {
+      const release = await refusedWithReadHeld();
+      fireEvent.click(
+        list()
+          .getAllByRole('button')
+          .find((b) => b.textContent?.includes(C.text))!,
+      );
+      await heading(C.text);
+      release();
+      await stayedOn(C.text);
+    });
+
+    it('with the menu', async () => {
+      const release = await refusedWithReadHeld();
+      const menu = screen.getByRole('combobox', { name: 'Go to' });
+      fireEvent.keyDown(menu, { key: 'ArrowDown' });
+      fireEvent.change(menu, { target: { value: C.id } });
+      await heading(C.text);
+      release();
+      await stayedOn(C.text);
+    });
+  });
+
   it('shows why a question that was withdrawn has nothing to answer', async () => {
     await openWindow();
     stored = [

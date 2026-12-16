@@ -603,5 +603,27 @@ describe('an answered step opens only after a fresh read', () => {
     const other = await readAnswered('RCP-12', A.id);
     rerender(step(other!.fresh));
     expect(container.textContent).toBe('');
+    // Nor does a read of an older version of it, or of an older answer.
+    const newer = { ...given, version: given.version + 1 };
+    rerender(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <QuestionStep {...props} question={newer} fresh={read!.fresh} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(container.textContent).toBe('');
+    const reanswered = {
+      ...given,
+      answer: { ...given.answer, answered_at: '2026-12-14T10:09:00.000Z' },
+    };
+    rerender(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <QuestionStep {...props} question={reanswered} fresh={read!.fresh} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(container.textContent).toBe('');
   });
 });
