@@ -29,6 +29,7 @@ import {
   readAnswered,
   useQuestionWindow,
 } from './openQuestions';
+import { PICK_DROPPED } from './outcomesChanged';
 import { initialDraft } from './stepDraft';
 import { openWindow, unseenFailures, windowReducer } from './windowState';
 
@@ -862,5 +863,59 @@ describe('what a later save and a choice change', () => {
       true,
     );
     expect(screen.getByRole('alert').textContent).toContain('still here');
+  });
+});
+
+/** DKT-648: outcomes that change while the window is open; what the owner picked wins (DKT-652). */
+describe('outcomes that changed since the owner picked', () => {
+  const lead = 'These outcomes changed since the agent asked.';
+  const narrowed =
+    'You answered its rule question for this epic only, so it applies to this epic now.';
+  const outcomes = (changed?: string): QuestionForm => ({
+    ...form,
+    options: [
+      { ...form.options[0]!, label: 'Confirm outcomes' },
+      { ...form.options[1]!, label: 'Request changes' },
+    ],
+    form: {
+      kind: 'confirm_outcomes',
+      outcomes: [
+        changed
+          ? { text: 'Deleted lists are kept for 30 days.', reach: 'epic', question: 'q_9', changed }
+          : {
+              text: 'Deleted lists are kept for 30 days.',
+              reach: 'project',
+              question: 'q_9',
+              decided_at: '2026-12-14T09:00:00.000Z',
+            },
+      ],
+    },
+  });
+  const O = entry('q_o', 'Do these outcomes say what you want?', {
+    kind: 'outcomes',
+    form: outcomes(),
+  });
+  /** The owner picked and wrote on O, moved on, and a read brought O with an outcome changed. */
+  const readAfter = (picked: string) => {
+    stored = [O, B];
+    let state = openWindow({ set: setNow() });
+    const draft = { ...initialDraft(O), picked, note: 'Say who may restore them.' };
+    state = windowReducer(state, { type: 'draft', id: O.id, draft });
+    state = windowReducer(state, { type: 'go', to: B.id });
+    stored = [{ ...O, form: outcomes(narrowed) }, B];
+    return windowReducer(state, { type: 'set', set: setNow(), about: [], seq: 1 });
+  };
+  const written = `${lead}\nOutcome 1: ${narrowed}\n\nSay who may restore them.`;
+
+  it('keeps a pick that is still available, with what changed before the words', () => {
+    const state = readAfter('Request changes');
+    expect(state.drafts[O.id]).toMatchObject({ picked: 'Request changes', note: written });
+    expect(state.entries.find((e) => e.question.id === O.id)?.notice).toBeNull();
+  });
+
+  it('drops only a pick that is no longer available, and its step says why', () => {
+    const state = readAfter('Confirm outcomes');
+    expect(state.drafts[O.id]).toMatchObject({ picked: null, note: written });
+    expect(state.entries.find((e) => e.question.id === O.id)?.notice).toEqual(PICK_DROPPED);
   });
 });
