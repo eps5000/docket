@@ -113,6 +113,19 @@ async function preparedWorker() {
 }
 
 describe('DKT-775 SSH remote worktrees in the resource register', () => {
+  it('returns an SSH dispatch to the queue only before its worktree is registered', async () => {
+    const requeue = (lease: string) =>
+      post('/agent/dispatches/dp_ssh/requeue', { reason: 'No room' }, lease);
+    expect((await requeue(await claim())).status).toBe(200);
+    const lease = await claim();
+    expect((await prepared(lease)).status).toBe(200);
+    const refused = await requeue(lease);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+    expect(sql().prepare("SELECT state FROM dispatches WHERE id='dp_ssh'").pluck().get()).toBe(
+      'starting',
+    );
+    expect(rows()).toHaveLength(1);
+  });
   it('registers one row at "prepared" under the lease, over repeats and a second claim, and binds the run at the session', async () => {
     const lease = await claim();
     expect((await prepared('f'.repeat(64))).status).toBe(403);

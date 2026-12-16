@@ -64,6 +64,22 @@ test('the read-only work check leaves the run credential where it is and still s
   assert.equal(existsSync(join(folder, 'run-copy.json')), false);
 });
 
+test('a clone-local insteadOf that sends the fetch elsewhere keeps the box (DKT-775 N1)', async (t) => {
+  const { folder, cwd } = boxFolder(t);
+  const asked = { folder, launchId: 'launch_1', gitTimeoutMs: 20_000, readOnly: true };
+  const origin = git(cwd, 'config', '--get', 'remote.origin.url').trim();
+  const side = join(folder, '..', 'side.git');
+  git(join(folder, '..'), 'clone', '-q', '--bare', origin, side);
+  writeFileSync(join(cwd, 'b.txt'), 'two\n');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-q', '-m', 'only on the side');
+  git(cwd, 'push', '-q', side, 'HEAD:main');
+  git(cwd, 'config', '--local', `url.${side}.insteadOf`, origin);
+  assert.deepEqual(await box.workState(asked, execGit), { clean: false, reason: 'origin_changed' });
+  git(cwd, 'config', '--local', '--unset', `url.${side}.insteadOf`);
+  assert.deepEqual(await box.workState(asked, execGit), { clean: false, reason: 'not_on_origin' });
+});
+
 test('a box name gives back its dispatch, and nothing else is read as one', () => {
   // DKT-750: only for its own Docket instance.
   for (const id of ['dp_box', 'dp_01K9AbC_d', 'dp_A_B', 'dp_x9']) {

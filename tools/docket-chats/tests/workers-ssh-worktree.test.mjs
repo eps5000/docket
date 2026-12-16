@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -133,6 +133,7 @@ async function runner(t, options = {}) {
   };
   const ssh = {
     async prepare() {
+      if (options.prepare) await options.prepare(calls);
       return '/srv/docket/dp_ssh';
     },
     async openBridge() {
@@ -232,6 +233,23 @@ test('reports a prepared SSH worktree once, under the lease, and again until Doc
   await r.beat();
   await r.beat();
   assert.equal(r.reports('prepared').length, 2);
+});
+
+test('registers the worktree before the clone starts, so a failed clone is checked and removed too', async (t) => {
+  const r = await runner(t, {
+    prepare: (calls) => {
+      assert.equal(
+        calls.filter((one) => one.body?.event === 'prepared').length,
+        1,
+        'prepared before the clone',
+      );
+      throw new Error('clone failed');
+    },
+  });
+  await r.start().catch(() => {});
+  await waitFor(() => r.removals.length === 1, 'the removal after the failed start');
+  assert.equal(r.removals[0].folder, '/srv/docket/dp_ssh');
+  await waitFor(() => r.reports('removed').length === 1, 'removed');
 });
 
 test('a local worker reports no remote worktree', async (t) => {
@@ -411,12 +429,24 @@ async function clones(t) {
       '-m',
       message,
     );
-  const remove = (fields = {}) =>
+  const remove = (fields = {}, exec = execGit) =>
     remote.removeWorktree(
       { workDir, dispatchId: 'dp_ssh', origin, gitTimeoutMs: 30_000, settleMs: 500, ...fields },
-      execGit,
+      exec,
     );
-  return { root, origin, workDir, folder, git, commit, remove };
+  const push = () => git(folder, 'push', '-q', 'origin', 'HEAD:refs/heads/eps5000/rcp-1-meals');
+  /** Runs Git as given, and once, before the first fetch, the change that a test makes meanwhile. */
+  const duringFetch = (change) => {
+    let done = false;
+    return async (cwd, args, timeout) => {
+      if (!done && args.includes('fetch')) {
+        done = true;
+        await change();
+      }
+      return execGit(cwd, args, timeout);
+    };
+  };
+  return { root, origin, workDir, folder, git, commit, remove, push, duringFetch };
 }
 
 test('a folder already gone is reported gone', async (t) => {
@@ -443,6 +473,100 @@ test(
     await writeFile(join(c.folder, '.git', 'index.lock'), '');
     assert.deepEqual(await c.remove(), { clean: false, reason: 'unreadable' });
     assert.ok(existsSync(join(c.folder, '.git')));
+  },
+);
+
+test('a work folder that cannot be resolved (a disk not mounted) is kept, never reported gone', async (t) => {
+  const c = await clones(t);
+  assert.deepEqual(await c.remove({ workDir: join(c.root, 'not-mounted') }), {
+    clean: false,
+    reason: 'unreadable',
+  });
+  assert.ok(existsSync(join(c.folder, '.git')));
+});
+
+/** A process started in cwd and left running until the test ends. */
+async function running(t, command, args, cwd) {
+  const child = spawn(command, args, { cwd, stdio: 'ignore' });
+  t.after(() => child.kill());
+  await new Promise((resolve) => child.once('spawn', resolve));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  return child;
+}
+
+test(
+  'a process that only holds a file open in the worktree counts as running in it',
+  { skip: !linux },
+  async (t) => {
+    const c = await clones(t);
+    await c.push();
+    const reader = await running(t, 'tail', ['-f', join(c.folder, '.git', 'HEAD')], c.root);
+    assert.deepEqual(await c.remove(), { clean: false, reason: 'agent_running' });
+    assert.equal(reader.exitCode, null);
+    assert.ok(existsSync(c.folder));
+  },
+);
+
+test(
+  'a process whose current folder is a subfolder of the worktree counts as running in it',
+  { skip: !linux },
+  async (t) => {
+    const c = await clones(t);
+    await c.push();
+    await mkdir(join(c.folder, 'sub'));
+    await running(t, 'sleep', ['30'], join(c.folder, 'sub'));
+    assert.deepEqual(await c.remove(), { clean: false, reason: 'agent_running' });
+    assert.ok(existsSync(c.folder));
+  },
+);
+
+test(
+  'a process that starts in the worktree during the Git checks keeps it',
+  { skip: !linux },
+  async (t) => {
+    const c = await clones(t);
+    await c.push();
+    const late = c.duringFetch(() => running(t, 'sleep', ['30'], c.folder));
+    assert.deepEqual(await c.remove({}, late), { clean: false, reason: 'agent_running' });
+    assert.ok(existsSync(join(c.folder, '.git')));
+  },
+);
+
+test(
+  'a folder swapped for a link during the Git checks is never removed',
+  { skip: !linux },
+  async (t) => {
+    const c = await clones(t);
+    await c.push();
+    const elsewhere = join(c.root, 'elsewhere');
+    await c.git(c.root, 'clone', '-q', c.origin, elsewhere);
+    const moved = join(c.root, 'moved');
+    const swap = c.duringFetch(async () => {
+      await rename(c.folder, moved);
+      await symlink(elsewhere, c.folder);
+    });
+    assert.deepEqual(await c.remove({}, swap), { clean: false, reason: 'unreadable' });
+    assert.ok(existsSync(join(elsewhere, '.git')));
+    assert.ok(existsSync(join(moved, '.git')));
+  },
+);
+
+test(
+  'a clone-local insteadOf or pushInsteadOf that redirects origin keeps the worktree',
+  { skip: !linux },
+  async (t) => {
+    const c = await clones(t);
+    const side = join(c.root, 'side.git');
+    await c.git(c.root, 'clone', '-q', '--bare', c.origin, side);
+    await c.commit('only on the side');
+    await c.git(c.folder, 'push', '-q', side, 'HEAD:refs/heads/eps5000/rcp-1-meals');
+    for (const key of [`url.${side}.insteadOf`, `url.${side}.pushInsteadOf`]) {
+      await c.git(c.folder, 'config', '--local', key, c.origin);
+      assert.deepEqual(await c.remove(), { clean: false, reason: 'origin_changed' }, key);
+      await c.git(c.folder, 'config', '--local', '--unset', key);
+    }
+    assert.ok(existsSync(join(c.folder, '.git')));
+    assert.deepEqual(await c.remove(), { clean: false, reason: 'not_on_origin' });
   },
 );
 
