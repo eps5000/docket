@@ -26,6 +26,7 @@ import { superviseWorkers, verifiedWorkerWorkspace } from './worker-supervision.
 import { workerLossSql } from './dispatches.js';
 import { claimedRunSql } from './requested-workers.js';
 import { OWNER_STOP_WAITS, OWNER_STOPPED } from './owner-stop.js';
+import { parkedLeft } from './left-boxes.js';
 import {
   BOXES_OFF,
   boxProviders,
@@ -1207,6 +1208,11 @@ const ROUTINE = new Set([
 const RECENT_WORKERS = 6;
 
 /** The owner view shares the planner's wait reasons and exposes hold versions for owner writes. */
+const LEFT_SLOTS_SQL = `SELECT d.machine_id, d.state, d.reason,
+    coalesce(r.parked_at, d.updated_at) AS since
+  FROM dispatches d LEFT JOIN runs r ON r.id = d.run_id
+  WHERE d.state IN ('ended','lost','parked') AND d.box_name IS NOT NULL
+    AND coalesce(d.box_state,'') <> 'deleted' AND d.machine_id IS NOT NULL`;
 export function readWorkers(db: Db, config: Config, now: string, project?: string) {
   const state = dispatchState(db, config, now);
   const plan = planDispatch(state);
@@ -1236,6 +1242,18 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       !(active.state === 'queued' && orcaProjects.has(active.project))
     )
       occupied.set(active.machine_id, (occupied.get(active.machine_id) ?? 0) + 1);
+  // DKT-701: a box whose worker ended or was lost holds its slot until it is reported deleted, as
+  // the planner counts it (BOX_PROVIDERS_SQL).
+  const left = new Map<string, number>();
+  // A parked worker's kept box already fills its slot above; it counts as left behind once the
+  // line shows it (DKT-701), so that its provider doesn't read as still running a box.
+  type LeftSlot = { machine_id: string; state: string; reason: string | null; since: string };
+  for (const box of sql.prepare(LEFT_SLOTS_SQL).all() as LeftSlot[]) {
+    const parked = box.state === 'parked';
+    if (parked && !parkedLeft(box.reason, box.since, now)) continue;
+    if (!parked) occupied.set(box.machine_id, (occupied.get(box.machine_id) ?? 0) + 1);
+    left.set(box.machine_id, (left.get(box.machine_id) ?? 0) + 1);
+  }
   const machines = workerMachinesService
     .machines({ db, actor: SYSTEM_ACTOR, now }, project)
     .machines.map((m) => {
@@ -1243,6 +1261,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       return {
         ...m,
         used_slots: occupied.get(m.id) ?? 0,
+        left_slots: left.get(m.id) ?? 0,
         cap_wait: state.cloud ? nextBoxReason(state.cloud, m.id) : null,
         ...(box ? { health: { state: box.state, message: box.message, until: box.until } } : {}),
       };

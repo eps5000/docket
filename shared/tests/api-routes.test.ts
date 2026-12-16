@@ -87,6 +87,7 @@ const EXPECTED = [
   'PUT /api/items/:id/hold',
   'POST /api/dispatches/:id/messages',
   'POST /api/dispatches/:id/stop',
+  'POST /api/dispatches/:id/box-gone',
   'POST /api/session/unlock',
   'POST /api/session/lock',
   'POST /api/session/rotate-key',
@@ -305,7 +306,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(212);
+    expect(labels).toHaveLength(213);
   });
 
   it('puts each route in a known group, and every group has a route', () => {

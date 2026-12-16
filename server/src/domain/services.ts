@@ -16,6 +16,7 @@ import { workerMachinesService } from './worker-machines.js';
 import { dispatchesService } from './dispatches.js';
 import { ownerStart } from './owner-start.js';
 import { readWorkers } from './dispatcher.js';
+import { leftBoxes, ownerBoxGone } from './left-boxes.js';
 import { workerStops } from './stuck-tickets.js';
 import type { ServiceDeps, Services } from './contracts.js';
 import { createDecisionsService } from './decisions.js';
@@ -85,7 +86,10 @@ export function createServices(
       ...workerMachinesService,
       workers: (read, project) => ({
         ...readWorkers(read.db, deps.config, read.now, project),
+        // DKT-701: the boxes left behind, this Docket's only.
+        left_boxes: leftBoxes(read.db, read.now, deps.secrets.instanceId(), project),
       }),
+      boxGone: (w, id) => ownerBoxGone(w, id, deps.secrets.instanceId()),
       start: (w, itemId, overCap) => ownerStart(w, deps.config, itemId, overCap),
     },
     dispatches: dispatchesService,
