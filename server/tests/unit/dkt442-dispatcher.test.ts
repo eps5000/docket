@@ -227,7 +227,9 @@ describe('DKT-442 pure dispatcher', () => {
       tickets: [ticket('DKT-1')],
       facts: [{ kind: 'agent_limit', key: 'codex', reset_at: '2026-12-12T17:00:00Z' }],
     });
-    expect(planDispatch(limited).waits[0]?.reason).toBe('No working agent for implementers');
+    expect(planDispatch(limited).waits[0]?.reason).toBe(
+      'No working agent for implementers until 17:00 UTC',
+    );
     expect(
       planDispatch({ ...limited, projects: [{ ...limited.projects[0]!, fallback: ['claude'] }] })
         .starts[0]?.agent,

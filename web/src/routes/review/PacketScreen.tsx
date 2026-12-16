@@ -41,6 +41,7 @@ import {
 import '../screens.css';
 import { HelpLink } from '../../help/HelpLink';
 import { MoveForm } from './MoveForm';
+import { Discuss } from '../questions/Discuss';
 
 type Packet = ReviewResponse['packet'];
 /** DKT-60 FR-115: a document version a commitless packet was built from. */
@@ -135,9 +136,11 @@ function PacketQueue({
 }) {
   const queue = data?.queue ?? [];
   const viewing = data && !queue.some((q) => q.item_id === id);
+  // A review the owner is discussing (DKT-657) is listed but not counted.
+  const ready = queue.filter((q) => !q.discussed).length;
   return (
     <Card className="rvq" data-column="queue">
-      <CardHeader title={`Ready for you · ${queue.length}`} />
+      <CardHeader title={`Ready for you · ${ready}`} />
       {loading ? (
         <div className="pad">
           <Skeleton lines={2} label="Loading the queue" />
@@ -152,9 +155,10 @@ function PacketQueue({
               to={paths.review(q.item_id)}
               aria-current={q.item_id === id ? 'page' : undefined}
             >
-              <span className="row">
+              <span className="row wrap">
                 <span className="mono">{q.item_id}</span>
                 <Chip kind="warn">Round {q.round}</Chip>
+                {q.discussed && <Chip kind="info">In discussion</Chip>}
               </span>
               <span style={{ fontWeight: 600 }}>{q.title}</span>
               <span className="src">
@@ -192,7 +196,14 @@ function ViewingChip({ data }: { data: ReviewResponse }) {
   const latest = data.rounds.at(-1);
   if (data.item.status === 'done') return <Chip kind="ok">Closed</Chip>;
   if (latest?.outcome === 'sent_back') return <Chip kind="neutral">Sent back</Chip>;
-  if (latest?.state === 'withdrawn') return <Chip kind="neutral">Fresh packet asked</Chip>;
+  if (latest?.state === 'withdrawn')
+    return (
+      <Chip kind="neutral">
+        {data.packet.round === latest.round && data.packet.withdrawn_reason === 'withdrawn'
+          ? 'Withdrawn by the agent'
+          : 'Fresh packet asked'}
+      </Chip>
+    );
   return <Chip kind="neutral">{data.item.status === 'review' ? 'In review' : 'In progress'}</Chip>;
 }
 
@@ -287,6 +298,19 @@ function PacketBody({
         </Callout>
       )}
       {live && p.stale && <StaleCallout data={data} />}
+      {live && p.discussion && <DiscussionCallout data={data} />}
+      {live && p.agreed && p.agreed.length > 0 && (
+        <Callout className="pkt-callout discuss-agreed pkt-agreed">
+          <b>Sent again after your talk</b>
+          <p>What you agreed on:</p>
+          <ul>
+            {p.agreed.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+          <p>Your decision here is what counts, not the talk.</p>
+        </Callout>
+      )}
       <div className="doc" data-round-kind={live ? 'live' : 'past'}>
         {documents && documents.length > 0 && (
           <section data-section="built-from">
@@ -415,6 +439,27 @@ function PacketBody({
         />
       )}
     </>
+  );
+}
+
+/**
+ * In discussion (DKT-657; UI_SPEC §6.4): the review is held, not decided. The
+ * owner's words, where the talk is, and the ways it ends.
+ */
+function DiscussionCallout({ data }: { data: ReviewResponse }) {
+  const talk = data.packet.discussion!;
+  const agent = agentOf(data.packet.created_by);
+  return (
+    <Callout tone="info" className="pkt-callout pkt-discussion">
+      <b>In discussion.</b> You asked to talk about this review{' '}
+      <span title={isoTitle(talk.started_at)}>{formatStamp(talk.started_at)}</span>
+      {talk.text ? <> and wrote: “{talk.text}”</> : '.'}{' '}
+      {talk.chat
+        ? 'The talk is in the epic’s chat. '
+        : `${agent} sees your words with the review. `}
+      It isn’t a decision: {data.item.id} stays in Review until {agent} sends the review again with
+      what you agreed, or withdraws it. You can still decide it here.
+    </Callout>
   );
 }
 
@@ -792,7 +837,11 @@ function DecisionPanel({
             {data.packet.state === 'withdrawn'
               ? data.packet.withdrawn_reason === 'replaced'
                 ? 'Replaced by the producer because Build changed.'
-                : 'Withdrawn: you asked for a fresh packet.'
+                : data.packet.withdrawn_reason === 'after_talk'
+                  ? 'Sent again after your talk, with what you agreed, in the next round.'
+                  : data.packet.withdrawn_reason === 'withdrawn'
+                    ? `Withdrawn by the agent after your talk: “${data.packet.withdrawn_text ?? ''}”`
+                    : 'Withdrawn: you asked for a fresh packet.'
               : decidedAt
                 ? `Decided ${formatStamp(decidedAt)}`
                 : 'Not decided'}
@@ -884,6 +933,15 @@ function DecisionPanel({
           <Callout tone="bad" role="alert" className="decide-callout">
             {error}
           </Callout>
+        )}
+        {/* DKT-657: only while several questions are on (the read then carries the version). */}
+        {data && data.packet.version !== undefined && !data.packet.discussion && (
+          <div className="decide-discuss" style={{ marginTop: 10 }}>
+            <Discuss
+              request={{ kind: 'packet', id: data.packet.packet_id, version: data.packet.version }}
+              onDone={() => undefined}
+            />
+          </div>
         )}
       </Card>
     </div>

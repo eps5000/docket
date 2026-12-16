@@ -238,12 +238,26 @@ export const githubQueueInventoryRecord = z.strictObject({
 });
 export type GithubQueueInventoryRecord = z.infer<typeof githubQueueInventoryRecord>;
 
+/**
+ * DKT-779: the newest GraphQL quota (`rateLimit { remaining resetAt }`) the
+ * collector saw in its pass. A reading without a reset is not stored.
+ */
+export const githubRateLimitRecord = z.strictObject({
+  key: z.literal('rate:graphql'),
+  kind: z.literal('rate_limit'),
+  remaining: z.number().int().min(0).max(1_000_000),
+  reset_at: isoTime,
+  observed_at: isoTime,
+});
+export type GithubRateLimitRecord = z.infer<typeof githubRateLimitRecord>;
+
 export const githubRecord = z.discriminatedUnion('kind', [
   githubPrRecord,
   githubRepoRecord,
   githubDeploymentRecord,
   githubQueueRecord,
   githubQueueInventoryRecord,
+  githubRateLimitRecord,
 ]);
 export type GithubRecord = z.infer<typeof githubRecord>;
 

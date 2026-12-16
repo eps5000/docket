@@ -10,7 +10,7 @@ import { boxName, createBoxCommands } from '../lib/workers/boxes.mjs';
 
 // No test here uses a real box or a cloud account.
 const FAKE = fileURLToPath(new URL('./fake-provider.mjs', import.meta.url));
-const NAME = 'docket-dp--01k-a';
+const NAME = 'docket-aaaaaaaa-01k-a';
 const COMMANDS = ['create', 'reach', 'setup', 'list', 'stop', 'delete'];
 const EMPTY = 'No devbox available yet. Try running `devbox create`.';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -551,17 +551,18 @@ test('the box name is the one the server gives a dispatch', async () => {
     new URL('../../../server/src/domain/dispatches.ts', import.meta.url),
     'utf8',
   );
-  const body = /const boxName = \(id: string\) => \{\r?\n([\s\S]*?)\r?\n\};/.exec(source)?.[1];
-  assert.ok(body, 'the name formula moved in dispatches.ts');
-  const server = new Function('id', 'ToolError', body);
-  for (const id of [
-    'dp_01M9T8JMC0XB5GW4QTRFYQKY7T',
-    'dp_ABCDEFGHJKMNPQRSTVWXYZ9876',
-    'dp_test',
-    'dp_a_B',
-  ])
-    assert.equal(boxName(id), server(id, Error));
-  assert.equal(boxName('dp_01K'), 'docket-dp--01-k');
-  for (const id of ['', 'dp_', 'x_1', 'dp_a b', 'dp_a-b', `dp_${'A'.repeat(40)}`, null])
-    assert.throws(() => boxName(id), /dispatch/i);
+  // DKT-750: Docket's formula is in shared; server/tests/unit/dkt750-box-name.test.ts compares
+  // the two on many IDs. This checks the runner's copy reads the same source rule.
+  const shared = /export function boxName\(dispatchId: string, instance: string\): string \{/;
+  assert.match(source.replace(/\r/g, ''), /instanceBoxName\(id, instance\)/);
+  const api = await readFile(
+    new URL('../../../shared/src/api/agent-workers.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(api, shared, 'the name formula moved in shared/src/api/agent-workers.ts');
+  assert.equal(boxName('dp_01K', 'aaaaaaaa'), 'docket-aaaaaaaa-01k');
+  assert.equal(boxName('dp_a_B', 'aaaaaaaa'), 'docket-aaaaaaaa--a--b');
+  for (const id of ['', 'dp_', 'x_1', 'dp_a b', 'dp_a-b', `dp_${'A'.repeat(48)}`, null])
+    assert.throws(() => boxName(id, 'aaaaaaaa'), /dispatch/i);
+  assert.throws(() => boxName('dp_01K', 'AAAAAAAA'), /instance/i);
 });

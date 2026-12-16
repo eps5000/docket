@@ -14,6 +14,7 @@ import { createSshAdapter } from '../lib/workers/ssh.mjs';
 import { readPresets } from '../lib/agent-checks.mjs';
 import { bridgeServerForAgent } from '../lib/bridge.mjs';
 import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
+import { boxName } from '../lib/workers/boxes.mjs';
 
 const exec = promisify(execFile);
 const fixture = resolve('tools/docket-chats/tests/fixtures/sshd');
@@ -1334,6 +1335,7 @@ const WORK = [
 /** The MCP side of a Docket, which accepts only the last of its tokens for the run. */
 async function madeUpDocket(t) {
   const tokens = [];
+  const calls = []; // DKT-447: each tool call, with its arguments.
   const docket = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': randomUUID() });
     if (req.method !== 'POST') return res.end('data: {}\n\n');
@@ -1341,6 +1343,7 @@ async function madeUpDocket(t) {
     for await (const chunk of req) body += chunk;
     const { id, method, params } = JSON.parse(body);
     const args = params?.arguments;
+    if (params?.name) calls.push({ name: params.name, args });
     let result = { structuredContent: { ok: true, session_id: 'made-up' } };
     if (method === 'initialize') result = { protocolVersion: '2025-03-26' };
     if (params?.name === 'claim_lead') {
@@ -1358,7 +1361,7 @@ async function madeUpDocket(t) {
   docket.listen(0, '127.0.0.1');
   await once(docket, 'listening');
   t.after(() => docket.close());
-  return { tokens, baseUrl: `http://127.0.0.1:${docket.address().port}` };
+  return { tokens, calls, baseUrl: `http://127.0.0.1:${docket.address().port}` };
 }
 const GITHUB = 'url./srv/origin.git.insteadOf https://github.com/eps5000/docket.git';
 
@@ -1456,23 +1459,29 @@ async function journey(t, { host, on }) {
   for (const secret of tokens) assert.equal(text.includes(secret), false);
 }
 
-/** DKT-563: the loop of the runner takes one worker through a box that a made-up provider makes. */
-async function wholeRun(t, { host, on }) {
-  const { baseUrl } = await madeUpDocket(t);
-  const name = 'docket-dp--loop';
-  const sshConfigPath = join(host.root, 'loop-config');
+/**
+ * DKT-563: the loop of the runner takes one worker through a box that a made-up provider makes.
+ * DKT-447 `limited`: its agent hits its usage limit, the run parks until the reset and the box goes.
+ */
+async function wholeRun(t, { host, on }, { limited = false } = {}) {
+  const { baseUrl, calls: tools } = await madeUpDocket(t);
+  const id = limited ? 'dp_limit' : 'dp_loop';
+  // DKT-750: the made-up Docket's instance is in the name.
+  const name = boxName(id, 'aaaaaaaa');
+  const sshConfigPath = join(host.root, limited ? 'loop-config-limit' : 'loop-config');
   const known = await readFile(host.config, 'utf8');
   await writeFile(sshConfigPath, known.replace('Host docket-worker', `Host ${name}`));
-  const cloud = join(host.root, 'cloud');
+  const cloud = join(host.root, limited ? 'cloud-limit' : 'cloud');
   const fake = [process.execPath, resolve('tools/docket-chats/tests/fake-cloud.mjs'), cloud];
   const config = { provider: 'made-up', target: '{name}', work_dir: '/home/worker/workers' };
   for (const kind of ['create', 'reach', 'setup', 'delete'])
     config[kind] = [...fake, kind, '{name}'];
   config.list = [...fake, 'list'];
   await on(({ sh }, text) => sh(text, 'worker'), `git config --global ${GITHUB}`);
-  const dispatch = { id: 'dp_loop', item_id: 'DKT-563', project_key: 'DKT', agent: 'fake' };
+  const dispatch = { id, item_id: 'DKT-563', project_key: 'DKT', agent: 'fake' };
   const machine = { id: 'wm_box', kind: 'box', name: 'Box', provider: 'made-up', config };
   const heard = [];
+  const ends = [];
   let offered = true;
   let worked = false;
   const answers = {
@@ -1481,9 +1490,10 @@ async function wholeRun(t, { host, on }) {
       offered = false;
       const branch_hint = 'eps5000/dkt-563-loop';
       const workspace = { repository: 'eps5000/docket', base_ref: 'origin/main', branch_hint };
-      return { dispatch, machine, workspace, lease_token: 'b'.repeat(64) };
+      return { dispatch, machine, workspace, lease_token: 'b'.repeat(64), box_name: name };
     },
     brief: () => ({ brief: 'Do the work' }),
+    machines: () => ({ instance: 'aaaaaaaa', machines: [] }),
     messages: () => ({ messages: [] }),
     heartbeat: () => ({
       workers: [{ dispatch_id: dispatch.id, accepted: true }],
@@ -1491,14 +1501,21 @@ async function wholeRun(t, { host, on }) {
     }),
   };
   let passed = 0;
-  const agentEvents = '/home/worker/loop-agent.jsonl';
+  const agentEvents = `/home/worker/${id}-agent.jsonl`;
   const agent = { name: 'fake', command: 'node' };
   agent.args = ['/repo/tools/docket-chats/tests/fake-agent.mjs'];
   agent.env = { FAKE_ACP_CONNECT_MCP: '1', FAKE_AGENT_EVENTS: agentEvents };
+  if (limited) {
+    agent.env.FAKE_ACP_MODE = 'limit';
+    agent.env.FAKE_ACP_LIMIT_FIXTURE = '/repo/tools/docket-chats/tests/fixtures/limits/claude.json';
+  }
+  const parked = () => tools.some((call) => call.name === 'park_run');
+  const logs = [];
   const loop = createDispatchLoop({
+    log: (text) => logs.push(text),
     baseUrl,
     sshConfigPath,
-    home: join(host.root, 'loop-home'),
+    home: join(host.root, limited ? 'loop-home-limit' : 'loop-home'),
     hostCapability: 'made-up',
     workerBranchOwner: 'eps5000',
     bridgePath: await installClient(host.root),
@@ -1507,7 +1524,8 @@ async function wholeRun(t, { host, on }) {
     clock: { now: () => Date.now() + passed },
     mcp: {
       call() {
-        const runs = [{ run_id: RUN, state: worked ? 'finished' : 'open' }];
+        const state = limited && parked() ? 'parked' : worked ? 'finished' : 'open';
+        const runs = [{ run_id: RUN, state }];
         return { structuredContent: { item: { status: 'progress', runs } } };
       },
       close() {},
@@ -1517,6 +1535,7 @@ async function wholeRun(t, { host, on }) {
       const body = init.body && JSON.parse(init.body);
       if (!answers[last] || last === 'claim')
         heard.push(body.event ?? body.state ?? body.outcome ?? last);
+      if (last === 'end') ends.push(body);
       return new Response(JSON.stringify(answers[last]?.() ?? {}));
     },
   });
@@ -1524,16 +1543,36 @@ async function wholeRun(t, { host, on }) {
   await loop.waitForBoxes();
   await loop.dispatchOnce();
   await loop.waitForBoxes();
-  assert.deepEqual(heard.toSorted(), ['claim', 'created', 'prepared', 'session', 'working']);
+  // A limited agent's fact may follow at once; it comes after these five.
+  assert.deepEqual((limited ? heard.slice(0, 5) : heard).toSorted(), [
+    'claim',
+    'created',
+    'prepared',
+    'session',
+    'working',
+  ]);
   const prompted = ({ fs }, file) => fs.readFileSync(file, 'utf8').includes('"prompt"');
   await until(() => on(prompted, agentEvents), 'the first prompt');
-  worked = true;
-  for (let minute = 0; minute < 8; minute++) {
+  if (limited) {
+    await until(parked, 'the park until the reset');
+    const park = tools.find((call) => call.name === 'park_run');
+    assert.deepEqual(park.args.waiting_on, { until: '2030-01-01T01:00:00.000Z' });
+  } else worked = true;
+  // A parked box is listed again 5 minutes after its delete before it counts as gone.
+  for (let minute = 0; minute < (limited ? 16 : 8); minute++) {
     passed += 60_000;
     await loop.heartbeat();
     await loop.waitForBoxes();
   }
-  assert.deepEqual(heard.slice(5), ['ended', 'deleted']);
+  if (limited) {
+    // The fact first, then the box loop's own park: parked, the box deleted, the dispatch kept.
+    assert.deepEqual(heard.slice(5), ['limit', 'parked', 'deleted'], logs.join('\n'));
+    assert.deepEqual(ends, []);
+  } else {
+    assert.deepEqual(heard.slice(5), ['ended', 'deleted']);
+    // DKT-447: the agent's usage_update of $0.02, and no token count.
+    assert.deepEqual(ends[0].usage, { cost_usd: 0.02 });
+  }
   assert.deepEqual(await readdir(join(cloud, 'boxes')), []);
   const calls = (await readFile(join(cloud, 'calls'), 'utf8')).trim().split('\n');
   const made = ['list', `create ${name}`, `reach ${name}`, `setup ${name}`];
@@ -1887,6 +1926,10 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
 
   await t.test('the loop takes one worker through a box, and the box is deleted', () =>
     wholeRun(t, { host, on }),
+  );
+
+  await t.test('a box worker at its usage limit parks until the reset, and its box goes', () =>
+    wholeRun(t, { host, on }, { limited: true }),
   );
 
   await t.test('prepare says whether Git refused, or only the machine', async () => {

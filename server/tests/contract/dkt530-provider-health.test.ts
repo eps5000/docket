@@ -1,4 +1,5 @@
 /** DKT-530: provider health, next-machine placement, fair waits and $0 refusals through the host API. */
+import { boxName as instanceBoxName } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   lostDispatches,
@@ -37,8 +38,7 @@ const sql = () => s.runtime.db.sqlite;
 const now = () => s.clock.now().toISOString();
 const pass = () => runDispatcherPass(s.runtime.write, s.runtime.config);
 const id = (ticket: string | number) => `RCP-${ticket}`;
-const boxName = (dispatch: string) =>
-  `docket-${dispatch.replaceAll('_', '--').replaceAll(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+const boxName = (dispatch: string) => instanceBoxName(dispatch, s.runtime.secrets.instanceId());
 
 function boxConfig(provider = 'fake') {
   return { provider, create: ['x'], reach: ['x'], list: ['x'], delete: ['x'] };

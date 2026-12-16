@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HOST_DISPATCH_ROUTES } from '@docket/shared';
+import { HOST_DISPATCH_ROUTES, boxName } from '@docket/shared';
 import { insertItem, insertProject } from '../helpers.js';
 import {
   createTestServer,
@@ -318,7 +318,7 @@ describe('DKT-443 host dispatch API', () => {
       dispatch_id: 'dp_test',
       lease_token: lease,
       event: 'created',
-      box_name: 'docket-dp--test',
+      box_name: boxName('dp_test', server.runtime.secrets.instanceId()),
       provider: 'fake',
     };
     expect(
@@ -342,7 +342,10 @@ describe('DKT-443 host dispatch API', () => {
       server.runtime.db.sqlite
         .prepare("SELECT box_name, box_state FROM dispatches WHERE id = 'dp_test'")
         .get(),
-    ).toEqual({ box_name: 'docket-dp--test', box_state: 'deleted' });
+    ).toEqual({
+      box_name: boxName('dp_test', server.runtime.secrets.instanceId()),
+      box_state: 'deleted',
+    });
   });
 
   it('keeps a queued dispatch unclaimable while its project is held', async () => {
@@ -541,7 +544,7 @@ describe('DKT-443 host dispatch API', () => {
       dispatch_id: 'dp_test',
       lease_token: token,
       event: 'failed',
-      box_name: 'docket-dp--test',
+      box_name: boxName('dp_test', server.runtime.secrets.instanceId()),
       provider: 'fake',
     });
     expect(failed.status).toBe(200);
@@ -550,6 +553,9 @@ describe('DKT-443 host dispatch API', () => {
       server.runtime.db.sqlite
         .prepare("SELECT box_name,box_state FROM dispatches WHERE id='dp_test'")
         .get(),
-    ).toEqual({ box_name: 'docket-dp--test', box_state: 'failed' });
+    ).toEqual({
+      box_name: boxName('dp_test', server.runtime.secrets.instanceId()),
+      box_state: 'failed',
+    });
   });
 });

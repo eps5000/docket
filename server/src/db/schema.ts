@@ -1142,6 +1142,8 @@ export const packets = sqliteTable(
     /** DKT-306: *Let's discuss* on this review: when, and what the owner wrote. */
     discussion_at: text('discussion_at'),
     discussion_text: text('discussion_text'),
+    /** DKT-657: when its agent was told of the discussion (once); cleared when the talk ends. */
+    discussion_told_at: text('discussion_told_at'),
     /** DKT-306: what was agreed in the talk about the packet before: a JSON array of sentences. */
     agreed: text('agreed'),
     version: version(),

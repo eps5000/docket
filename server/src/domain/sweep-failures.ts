@@ -1,9 +1,11 @@
 /** Bounded, restart-safe bookkeeping for repeated per-item cleanup failures. */
 import { maskSecretLikeText } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { CLOSED_TICKET_RUNS_SQL } from './closed-ticket-runs.js';
 
 const PREFIX = 'sweep.failure:';
-export type SweepPhase = 'parks' | 'leases' | 'children' | 'holds' | 'parts' | 'chat-turns';
+export type SweepPhase =
+  'closed' | 'parks' | 'leases' | 'children' | 'holds' | 'parts' | 'chat-turns';
 
 export interface SweepFailure {
   phase: SweepPhase;
@@ -105,19 +107,21 @@ export function pruneRecoveredSweepFailures(db: Db, now: string): void {
       continue;
     }
     const query =
-      failure.phase === 'leases'
-        ? "SELECT 1 FROM runs WHERE id = ? AND is_lead = 1 AND state IN ('open','needs_input') AND lease_expires_at <= ?"
-        : failure.phase === 'children'
-          ? "SELECT 1 FROM runs WHERE id = ? AND is_lead = 0 AND state IN ('open','needs_input') AND restart_deadline_at <= ?"
-          : failure.phase === 'holds'
-            ? 'SELECT 1 FROM runs WHERE id = ? AND producer_hold_until <= ?'
-            : failure.phase === 'parks'
-              ? `SELECT 1 FROM runs r JOIN items i ON i.id = r.item_id WHERE r.id = ?
+      failure.phase === 'closed'
+        ? `${CLOSED_TICKET_RUNS_SQL} AND r.id = ? AND ? IS NOT NULL`
+        : failure.phase === 'leases'
+          ? "SELECT 1 FROM runs WHERE id = ? AND is_lead = 1 AND state IN ('open','needs_input') AND lease_expires_at <= ?"
+          : failure.phase === 'children'
+            ? "SELECT 1 FROM runs WHERE id = ? AND is_lead = 0 AND state IN ('open','needs_input') AND restart_deadline_at <= ?"
+            : failure.phase === 'holds'
+              ? 'SELECT 1 FROM runs WHERE id = ? AND producer_hold_until <= ?'
+              : failure.phase === 'parks'
+                ? `SELECT 1 FROM runs r JOIN items i ON i.id = r.item_id WHERE r.id = ?
                  AND r.state = 'parked' AND json_extract(r.coordinator_park,'$.until') <= ?
                  AND i.project_key NOT IN (SELECT project_key FROM decision_records WHERE pauses_project = 1 AND status = 'active')`
-              : failure.phase === 'parts'
-                ? 'SELECT 1 FROM part_leases WHERE id = ? AND ended_at IS NULL AND expires_at <= ?'
-                : "SELECT 1 FROM chat_turns WHERE id = ? AND state = 'running' AND lease_until <= ?";
+                : failure.phase === 'parts'
+                  ? 'SELECT 1 FROM part_leases WHERE id = ? AND ended_at IS NULL AND expires_at <= ?'
+                  : "SELECT 1 FROM chat_turns WHERE id = ? AND state = 'running' AND lease_until <= ?";
     if (!db.sqlite.prepare(query).get(failure.id, now))
       clearSweepFailure(db, failure.phase, failure.id);
   }

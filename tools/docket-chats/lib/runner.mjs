@@ -4,7 +4,7 @@ import { startAgent } from './acp-client.mjs';
 import { checkAgents, signInStep } from './agent-checks.mjs';
 import { allowsPermission, readOnlyMode } from './permissions.mjs';
 import { createBridge, bridgeServerForAgent } from './bridge.mjs';
-import { earliestReset, nextAgent, usageLimit } from './fallback.mjs';
+import { earliestReset, nextAgent, turnTokenCounts, usageLimit } from './fallback.mjs';
 import { validateAgentCommand } from './config.mjs';
 import { publishMentionFiles, trackedMentionFiles } from './mention-files.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -29,24 +29,6 @@ const defaultClock = {
 };
 const advisorBrief =
   "You are this project's Docket advisor. Read the current Docket records before answering. Record work and decisions through Docket tools.";
-
-function turnTokenCounts(result) {
-  const reported = result?._meta?.usage ?? result?.usage;
-  if (!reported || typeof reported !== 'object') return null;
-  const input = reported.input_tokens ?? reported.inputTokens;
-  const cachedRead = reported.cached_read_tokens ?? reported.cachedReadTokens;
-  const cachedWrite = reported.cached_write_tokens ?? reported.cachedWriteTokens;
-  const output = reported.output_tokens ?? reported.outputTokens;
-  const counts = {};
-  const valid = (value) => Number.isSafeInteger(value) && value >= 0;
-  if (valid(input)) {
-    const total =
-      input + (valid(cachedRead) ? cachedRead : 0) + (valid(cachedWrite) ? cachedWrite : 0);
-    if (Number.isSafeInteger(total)) counts.input_tokens = total;
-  }
-  if (valid(output)) counts.output_tokens = output;
-  return Object.keys(counts).length ? counts : null;
-}
 
 export function ownerPrompt(messages) {
   if (!Array.isArray(messages)) return '';

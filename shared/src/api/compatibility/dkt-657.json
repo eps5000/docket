@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-657 lets the owner discuss a review packet through the existing questions.discuss route, which answered unavailable for packets before. The review read gains optional version, discussion, agreed, withdrawn_text and queue discussed fields, and withdrawn_reason gains the values withdrawn and after_talk. Existing requests keep their meaning; an old tab shows a discussed packet as an ordinary open one and offers no Let's discuss. MCP: submit_packet takes optional agreed, withdraw_decision takes packet_id and may return packet, and get_review rounds gain optional discussion and agreed; existing calls are unchanged.",
+  "sources": ["api/review.ts", "mcp/review.ts"]
+}

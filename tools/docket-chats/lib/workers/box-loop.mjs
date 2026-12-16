@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { boxName, createBoxCommands } from './boxes.mjs';
+import { BOX_INSTANCE, boxName, createBoxCommands } from './boxes.mjs';
 import { maskText, openBoxStore } from './box-record.mjs';
 import { createBoxSweep } from './box-sweep.mjs';
 import { placement } from './ssh.mjs';
@@ -53,6 +53,12 @@ export function queueRefused(queue, event) {
   queue.push(event);
 }
 
+/** DKT-447: what a box worker's agents reported, taken once, so that a repeated end is the same. */
+export function endUsage(box, read) {
+  if (!('endUsage' in box)) box.endUsage = read();
+  return box.endUsage;
+}
+
 export function createBoxLoop({ options, adapter, clock, state, host }) {
   const { path, persist, steps } = host;
   const times = { ...TIMES, ...options.boxTimes };
@@ -75,6 +81,27 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   /** Gap 8: when another process holds the records, they are opened again from this time on. */
   let reopenAt = 0;
   let openingNow = false;
+  /**
+   * DKT-750: the Docket instance in this runner's box names, from Docket's machines answer. Until
+   * it is known, the runner doesn't say it runs boxes (G39), so it never names a box without it.
+   */
+  let instance = null;
+  let instanceAt = 0;
+  let toldNoInstance = false;
+  let learning = null;
+  async function learnInstance() {
+    instanceAt = clock.now();
+    try {
+      const answer = await request('/agent/boxes/machines');
+      if (BOX_INSTANCE.test(String(answer?.instance))) instance = answer.instance;
+      else if (!toldNoInstance) {
+        toldNoInstance = true;
+        log("Cloud boxes wait: this Docket doesn't name its instance; update Docket");
+      }
+    } catch {
+      // Unclear: asked again after AGAIN.
+    }
+  }
   /**
    * Gap 9: offered dispatches whose record can't be used, with when. Docket passes them over for
    * this runner. After SKIP_FOR one is offered again, so that one that ended elsewhere drops out.
@@ -278,6 +305,21 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     entry.runId = entry.dispatch.run_id || null;
     ownMachine(entry, answer.machine);
     persist(entry);
+    // DKT-750 review: Docket's instance changed under this runner. A box under the name it knows
+    // would belong to no Docket, so none is made, and the runner asks for the instance again.
+    // Review 2: the reservation is released under Docket's own name (none was made), and the end
+    // is an interruption, which counts against neither the provider nor the ticket.
+    if (answer.box_name !== entry.name) {
+      entry.box.reservedAs = answer.box_name ?? entry.name;
+      persist(entry);
+      log(
+        `Box ${entry.name} is not started: Docket names it ${answer.box_name ?? 'nothing'}, so its instance changed; the runner asks for it again`,
+      );
+      instance = null;
+      instanceAt = -Infinity;
+      wantEnd(entry, "Not started: Docket's instance changed under the runner");
+      return { result: 'done' };
+    }
     const refused = refusal(entry);
     if (refused) {
       if (!entry.workspace.repository && !refused[1]) blameTicket(entry);
@@ -620,7 +662,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     },
     async report_deleted(entry, { body }) {
       if (!entry.record.ended) await runNow(entry);
-      return report(entry, '/agent/boxes/events', { ...body, lease_token: entry.lease });
+      const box_name = entry.box.reservedAs ?? body.box_name;
+      return report(entry, '/agent/boxes/events', { ...body, box_name, lease_token: entry.lease });
     },
     tell: (entry, { key, body }) =>
       report(entry, path(entry.id, 'state'), {
@@ -654,10 +697,16 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   }
   for (const [kind, operation] of Object.entries(REPORTS))
     ACTIONS[kind] = async (entry, { body }) => {
-      if (kind === 'end_dispatch') await bindBeforeEnd(entry);
+      let usage = {};
+      if (kind === 'end_dispatch') {
+        await bindBeforeEnd(entry);
+        usage = { usage: endUsage(entry.box, () => host.usageReport(entry)) };
+        persist(entry);
+      }
       const { countsFor } = entry.box;
       const blame = body.outcome === 'failed' && countsFor && { counts_for: countsFor };
-      return report(entry, path(entry.id, operation), { ...body, ...blame });
+      const renamed = kind === 'end_dispatch' && entry.box.reservedAs && { outcome: 'interrupted' };
+      return report(entry, path(entry.id, operation), { ...body, ...(renamed || blame), ...usage });
     };
 
   function forget(entry) {
@@ -855,7 +904,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         await opened?.close().catch(() => {});
         // Gap 8: the boxes of state.json are named once; their records are tried every 30 seconds.
         if (!reopenAt) {
-          const names = saved.map((one) => boxName(one.id)).join(', ') || 'none';
+          const names = saved.map((one) => one.box.name || one.id).join(', ') || 'none';
           const why = error.code || 'their records could not be opened';
           log(`Cloud boxes wait for their records (${why}). Boxes in state.json: ${names}`);
         }
@@ -878,6 +927,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       }
       if (entry.record.closed) drop(entry);
     }
+    // DKT-750: before the runner says it runs boxes. Saved boxes go on meanwhile, by their records.
+    await learnInstance();
     const first = held;
     held = null;
     openingNow = false;
@@ -888,7 +939,10 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   function enter(fields) {
     const entry = {
       ...fields,
-      name: boxName(fields.id),
+      /** DKT-750: the name made with Docket's instance when it was taken; its record holds it too. */
+      get name() {
+        return this.record?.boxName ?? this.box?.name ?? fields.id;
+      },
       record: null,
       adapter,
       lastOutput: '',
@@ -907,12 +961,12 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   let opening = track(open());
   return {
     /** Only then may Docket offer a box. */
-    on: () => !!store && !closing.signal.aborted,
+    on: () => !!store && !!instance && !closing.signal.aborted,
     count: () => entries.size,
     /** Takes an offered dispatch, and returns after the answer to its claim. False: not this one. */
     async take(dispatch, machine) {
       const { id } = dispatch;
-      const identity = { dispatchId: id, claimAttempt: 1, boxName: boxName(id) };
+      const identity = { dispatchId: id, claimAttempt: 1, boxName: boxName(id, instance) };
       const earlier = [];
       try {
         const before = store.read(id);
@@ -936,7 +990,13 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       skipped.delete(id);
       // Review N4: at this provider the name is the core's again; what the sweep kept of it goes.
       sweep?.forget(machine.provider, identity.boxName);
-      const entry = enter({ id, dispatch, offered: machine, status: 'box', box: { earlier } });
+      const entry = enter({
+        id,
+        dispatch,
+        offered: machine,
+        status: 'box',
+        box: { earlier, name: identity.boxName },
+      });
       entry.record = store.read(id);
       try {
         persist(entry);
@@ -956,6 +1016,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         if (reopenAt && clock.now() >= reopenAt) opening = track(open());
         return;
       }
+      if (!instance && !learning && clock.now() - instanceAt >= AGAIN)
+        learning = track(learnInstance().finally(() => (learning = null)));
       for (const entry of entries.values()) {
         if (entry.stuck) {
           if (!entry.retrying && clock.now() - entry.triedAt >= AGAIN)

@@ -15,11 +15,26 @@ import { ToolError, type DiscussRequest } from '@docket/shared';
 import type { Db } from '../../db/client.js';
 import type { ReadContext, ServiceDeps } from '../contracts.js';
 import type { InverseOp, WriteContext } from '../write.js';
-import { getRun } from '../model.js';
+import { getRun, requireItem } from '../model.js';
 import { waitsForOwner } from './delivery.js';
-import { askedBy, leadsAskingItem, mayRead, type QuestionCaller } from './rights.js';
+import {
+  askedBy,
+  leadsAskingItem,
+  leadsReviewedItem,
+  mayRead,
+  type QuestionCaller,
+} from './rights.js';
 import { DISCUSSION_QUIET_MS, kindOf, type StoredQuestion } from './state.js';
 import { severalOn } from './switch.js';
+import {
+  endPacketTalk,
+  markPacketTalkTold,
+  packetForTalk,
+  packetTalkRefusal,
+  startPacketTalk,
+  untoldPacketTalks,
+  type PacketTalk,
+} from '../packet-talk.js';
 
 /** How a discussion ends. A talk by itself never ends it. */
 export type DiscussionEnd =
@@ -62,11 +77,7 @@ export function start(
       'unavailable',
       'Discussing a question is not available yet. Nothing was changed.',
     );
-  if (request.kind === 'packet')
-    throw new ToolError(
-      'unavailable',
-      'Discussing a review is not available yet. Nothing was changed.',
-    );
+  if (request.kind === 'packet') return startPacket(w, request.id, text);
   const q = w.require('questions', request.id) as StoredQuestion;
   const refusal = discussRefusal(q);
   if (refusal) throw new ToolError('conflict', `${refusal} Nothing was changed.`);
@@ -99,23 +110,39 @@ export function start(
 }
 
 /**
+ * *Let's discuss* on a review (DKT-657): the packet stays open, so it still holds
+ * its ticket or release and its items stay undecided; it only stops counting.
+ * Nothing about the item moves. As on a question, it can't be undone.
+ */
+function startPacket(w: WriteContext, id: string, text: string | null): void {
+  const p = packetForTalk(w, id);
+  const refusal = packetTalkRefusal(w.db, p);
+  if (refusal) throw new ToolError('conflict', `${refusal} Nothing was changed.`);
+  // `version` rises with the write, so a page that read the review before sees that it changed.
+  startPacketTalk(w, p.id, text);
+  const item = requireItem(w.db, p.item_id);
+  w.event({
+    type: 'packet.discussion_started',
+    // No words of the owner here: an event is read more widely than the review.
+    summary: `You asked to discuss the review of ${item.id} (round ${p.round}): “${item.title.length > 200 ? `${item.title.slice(0, 199)}…` : item.title}”`,
+    item_id: item.id,
+    project_key: item.project_key,
+    data: { packet_id: p.id, round: p.round, with_text: text !== null },
+    objects: [{ kind: 'packet', id: p.id }],
+    inverse: null,
+  });
+}
+
+/**
  * Does nothing when the request isn't being discussed. Returns what undoing
  * restores, so Undo of an answer brings the discussion back. Takes no `deps`:
  * closing an item has none to give. What the owner wrote stays stored.
  */
 export function end(w: WriteContext, request: DiscussRequest, _how: DiscussionEnd): InverseOp[] {
-  const table = request.kind === 'question' ? 'questions' : 'packets';
-  const row = w.get(table, request.id) as { discussion_at: string | null } | undefined;
-  if (!row || row.discussion_at === null) return [];
-  return [
-    w.update(
-      table,
-      request.id,
-      request.kind === 'question'
-        ? { discussion_at: null, discussion_told_at: null }
-        : { discussion_at: null },
-    ),
-  ];
+  if (request.kind === 'packet') return endPacketTalk(w, request.id);
+  const question = w.get('questions', request.id) as { discussion_at: string | null } | undefined;
+  if (!question || question.discussion_at === null) return [];
+  return [w.update('questions', request.id, { discussion_at: null, discussion_told_at: null })];
 }
 
 const clip = (text: string, max: number) =>
@@ -185,9 +212,39 @@ export function markTold(
   }
 }
 
+/** What a mutating call tells the agent when the owner chose *Let's discuss* on its review (DKT-657). */
+export function packetDiscussionNotice(talk: PacketTalk): string {
+  const words = talk.text ? ` They wrote: “${talk.text}”.` : '';
+  return (
+    `The owner wants to talk about the review of ${talk.item_id} (round ${talk.round}) before deciding it.${words}` +
+    ` Talk in the epic's chat if you have one, then submit a new packet with agreed, or withdraw this one with withdraw_decision (packet_id ${talk.packet_id}, reason).`
+  );
+}
+
 /**
- * The notices for the discussions this caller wasn't told of, marked told. A
- * mutating call adds them to its `warnings`, so a heartbeat is enough.
+ * The open reviews under discussion that this caller answers for
+ * (`rights.leadsReviewedItem`) and wasn't told of: of its run's item and that
+ * item's tickets.
+ */
+function untoldPackets(r: ReadContext, caller: QuestionCaller): PacketTalk[] {
+  const run = caller.run;
+  if (!run) return [];
+  return untoldPacketTalks(r.db, run.item_id).filter((talk) =>
+    leadsReviewedItem(r.db, r.actor, talk.item_id, r.now),
+  );
+}
+
+/** Mark these reviews' discussions as told, each once, to the run that answers for them. */
+export function markPacketsTold(r: ReadContext, talks: readonly PacketTalk[]): void {
+  for (const talk of talks)
+    if (leadsReviewedItem(r.db, r.actor, talk.item_id, r.now))
+      markPacketTalkTold(r.db, talk.packet_id, r.now);
+}
+
+/**
+ * The notices for the discussions this caller wasn't told of, questions and
+ * reviews, marked told. A mutating call adds them to its `warnings`, so a
+ * heartbeat is enough.
  */
 export function tellDiscussions(
   r: ReadContext,
@@ -195,14 +252,16 @@ export function tellDiscussions(
   caller: QuestionCaller,
 ): string[] {
   const due = untold(r, deps, caller);
-  if (due.length === 0) return [];
-  markTold(
-    r,
-    deps,
-    due.map((q) => q.id),
-    caller,
-  );
-  return due.map(discussionNotice);
+  const reviews = untoldPackets(r, caller);
+  if (due.length > 0)
+    markTold(
+      r,
+      deps,
+      due.map((q) => q.id),
+      caller,
+    );
+  if (reviews.length > 0) markPacketsTold(r, reviews);
+  return [...due.map(discussionNotice), ...reviews.map(packetDiscussionNotice)];
 }
 
 /** A discussion nothing ended for a day (FR-029). */

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-779 adds an optional github_rate_facts flag to bootstrap sync_capabilities and a rate_limit record kind to the GitHub sync contract. An older helper sends no rate_limit record and Docket behaves as before; a newer helper sends it only to a server advertising the flag, so an older server never receives it. Existing records, fields and responses keep their meaning.",
+  "sources": ["api/read.ts", "api/sync.ts"]
+}

@@ -29,11 +29,13 @@ export function runAdmission(
     .get(project) as { total_workers: number | null } | undefined;
   const global = saved?.total_workers ?? config.runAdmission;
   const global_source = saved?.total_workers == null ? 'config' : 'settings';
+  // DKT-783: a lead run on a Done or Canceled ticket never counts, whatever it stored.
   const active_global = (
     sql
       .prepare(
         `SELECT count(*) AS n FROM runs r JOIN items i ON i.id = r.item_id
          WHERE r.is_lead = 1 AND r.state IN ('open', 'needs_input') AND i.type != 'Epic'
+           AND i.status NOT IN ('done', 'canceled')
            AND json_extract(r.orchestrator, '$.dispatch_id') IS NOT NULL
            AND (? = 'config' OR i.project_key = ?)`,
       )
@@ -45,7 +47,7 @@ export function runAdmission(
           .prepare(
             `SELECT count(*) AS n FROM runs r JOIN items i ON i.id = r.item_id
              WHERE r.is_lead = 1 AND r.state IN ('open', 'needs_input')
-               AND i.type != 'Epic' AND i.epic_id = ?`,
+               AND i.type != 'Epic' AND i.status NOT IN ('done', 'canceled') AND i.epic_id = ?`,
           )
           .get(epic) as { n: number }
       ).n

@@ -1,4 +1,5 @@
 /** DKT-686: a lost requested worker starts again by itself, through the real services. */
+import { boxName as instanceBoxName } from '@docket/shared';
 import { describe, expect, it } from 'vitest';
 import { runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
@@ -354,8 +355,7 @@ describe('DKT-686 a lost requested worker', () => {
 });
 
 describe('DKT-686 a start on a box', () => {
-  const boxName = (id: string) =>
-    `docket-${id.replaceAll('_', '--').replaceAll(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+  const boxName = (id: string) => instanceBoxName(id, runtime().secrets.instanceId());
   const box = (id: string, lease: string, event: string) =>
     host('/agent/boxes/events', {
       dispatch_id: id,
@@ -480,7 +480,7 @@ describe('DKT-686 a Docket restart', () => {
         dispatch_id: id,
         lease_token: lease,
         event,
-        box_name: `docket-${id.replaceAll('_', '--').replaceAll(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`,
+        box_name: instanceBoxName(id, runtime().secrets.instanceId()),
         provider: 'cloud',
       });
     expect((await report('created')).status).toBe(200);
