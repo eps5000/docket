@@ -14,6 +14,8 @@ import type { ServiceDeps } from '../contracts.js';
 import { newId } from '../ids.js';
 import { ms, requireItem } from '../model.js';
 import { CONFIRM_OUTCOMES, outcomesNow, outcomesToConfirm } from '../questions/rules.js';
+import type { OutdatedRequest } from '../questions/retire.js';
+import type { StoredQuestion } from '../questions/state.js';
 import type { InverseOp, WriteContext } from '../write.js';
 
 export interface PinnedDocument {
@@ -34,6 +36,8 @@ interface ApprovalRow {
   decision_scope_kind: string | null;
   decision_scope_id: string | null;
   answered_question: number;
+  /** DKT-658: its request was withdrawn before an answer (retired or withdrawn by its agent). */
+  withdrawn_question: number;
 }
 
 export interface PlanningApprovalFacts {
@@ -107,7 +111,9 @@ function latestApprovalRow(
               p.invalidated_at, p.invalidated_reason, d.authority, d.status AS decision_status,
               d.scope_kind AS decision_scope_kind, d.scope_id AS decision_scope_id,
               EXISTS (SELECT 1 FROM questions q WHERE q.id = p.question_id AND q.item_id = p.epic_id
-                AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL) AS answered_question
+                AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL) AS answered_question,
+              EXISTS (SELECT 1 FROM questions q WHERE q.id = p.question_id AND q.item_id = p.epic_id
+                AND q.answered_at IS NULL AND q.withdrawn_at IS NOT NULL) AS withdrawn_question
        FROM planning_approvals p INDEXED BY planning_approvals_latest_kind
        LEFT JOIN decision_records d ON d.id = p.decision_id
        WHERE p.epic_id = ? AND p.kind = ? ORDER BY p.created_at DESC, p.id DESC LIMIT 1`,
@@ -144,7 +150,9 @@ function approvalFactsFromRows(
   return {
     has_rows: !!outcome || !!set,
     owner_outcomes_confirmed: ownerApproved(outcome),
-    planning_set_submitted: !!set && set.invalidated_reason !== 'changes_requested',
+    // DKT-658: a request that was withdrawn, retired or not, leaves nothing to approve.
+    planning_set_submitted:
+      !!set && set.invalidated_reason !== 'changes_requested' && set.withdrawn_question !== 1,
     planning_set_approved: approved,
     approval_current: current,
     documents,
@@ -208,7 +216,9 @@ export function primePlanningApprovalPage(db: Db, visibleIds: readonly string[])
             d.authority, d.status AS decision_status, d.scope_kind AS decision_scope_kind,
             d.scope_id AS decision_scope_id,
             EXISTS (SELECT 1 FROM questions q WHERE q.id = p.question_id AND q.item_id = p.epic_id
-              AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL) AS answered_question
+              AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL) AS answered_question,
+            EXISTS (SELECT 1 FROM questions q WHERE q.id = p.question_id AND q.item_id = p.epic_id
+              AND q.answered_at IS NULL AND q.withdrawn_at IS NOT NULL) AS withdrawn_question
      FROM wanted w CROSS JOIN kinds k
      LEFT JOIN planning_approvals p ON p.id = (
        SELECT x.id FROM planning_approvals x INDEXED BY planning_approvals_latest_kind WHERE x.epic_id = w.epic_id AND x.kind = k.kind
@@ -427,6 +437,48 @@ export function preparePlanningForm(
   };
 }
 
+/** DKT-658: what changed between the versions a request pins and the current ones. */
+function documentsChange(pinned: readonly PinnedDocument[], current: readonly PinnedDocument[]) {
+  const was = new Map(pinned.map((doc) => [doc.name, doc.document_version_id]));
+  const now = new Map(current.map((doc) => [doc.name, doc.document_version_id]));
+  const parts = [
+    ...current
+      .filter((doc) => was.has(doc.name) && was.get(doc.name) !== doc.document_version_id)
+      .map((doc) => `${doc.name} has a new version`),
+    ...current.filter((doc) => !was.has(doc.name)).map((doc) => `${doc.name} was added`),
+    ...pinned.filter((doc) => !now.has(doc.name)).map((doc) => `${doc.name} was removed`),
+  ];
+  return parts.length === 0
+    ? null
+    : parts.length === 1
+      ? parts[0]!
+      : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)!}`;
+}
+
+/**
+ * DKT-658: the open requests to approve `epicId`'s planning set whose pinned
+ * spec, plan or prototype versions are no longer the current ones, with what
+ * changed (`questions/retire.ts` retires them). The same set `onPlanningAnswer`
+ * checks, so an approval never meets other versions than it names.
+ */
+export function outdatedPlanningRequests(w: WriteContext, epicId: string): OutdatedRequest[] {
+  const open = w.db.sqlite
+    .prepare(
+      `SELECT q.*, p.documents_json FROM questions q
+       JOIN planning_approvals p ON p.question_id = q.id AND p.epic_id = q.item_id
+       WHERE q.item_id = ? AND q.answered_at IS NULL AND q.withdrawn_at IS NULL
+         AND p.kind = 'set' AND p.approved_at IS NULL AND p.invalidated_at IS NULL
+       ORDER BY q.created_at, q.id`,
+    )
+    .all(epicId) as (StoredQuestion & { documents_json: string })[];
+  if (open.length === 0) return [];
+  const current = currentPlanningDocuments(w.db, epicId);
+  return open.flatMap(({ documents_json, ...question }) => {
+    const changed = documentsChange(pins(documents_json), current);
+    return changed ? [{ question: question as StoredQuestion, changed }] : [];
+  });
+}
+
 /** Called by put_document in its transaction; approval history remains visible. */
 export function invalidateOnDocumentChange(
   w: WriteContext,
@@ -619,11 +671,15 @@ export function onPlanningAnswer(
     return [inverse];
   }
   if (form.kind === 'approve_planning_set') {
-    const current = currentPlanningDocuments(w.db, epicId);
-    if (JSON.stringify(current) !== row.documents_json)
+    // DKT-658: a changed set is retired when it changes; should it differ anyway, nothing is saved.
+    const changed = documentsChange(
+      pins(row.documents_json),
+      currentPlanningDocuments(w.db, epicId),
+    );
+    if (changed)
       throw new ToolError(
         'conflict',
-        'The planning documents changed while the owner was answering. Ask for approval of the current versions.',
+        `Docket can’t approve this planning set: ${changed} after you were asked. Nothing was saved. The agent asks again with the current versions.`,
       );
   }
   const item = requireItem(w.db, epicId);

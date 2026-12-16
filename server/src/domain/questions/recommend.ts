@@ -20,7 +20,8 @@ import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { requireItem } from '../model.js';
 import { parseQuestionForm } from '../question-form.js';
 import type { WriteContext } from '../write.js';
-import { assertCurrent, questionView, save } from './answers.js';
+import { assertCurrent, questionView, retiredRefusal, save } from './answers.js';
+import { isRetired } from './retire.js';
 import { several } from './rules.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
 
@@ -60,7 +61,10 @@ function refusalOf(
   if (q.withdrawn_at !== null)
     return {
       code: 'conflict',
-      message: 'This question was withdrawn while you read it. Nothing was saved.',
+      // DKT-658: a retired request says what changed.
+      message: isRetired(q)
+        ? retiredRefusal(q)
+        : 'This question was withdrawn while you read it. Nothing was saved.',
     };
   if (q.answered_at !== null)
     return {

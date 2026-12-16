@@ -18,6 +18,7 @@ import { SYSTEM_ACTOR, WritePath } from './domain/write.js';
 import { projectWakeEvent, startChatWakes } from './domain/chat-wakes.js';
 import { startDispatcher } from './domain/dispatcher.js';
 import { retireScopeQuestionOnItemExit } from './domain/workflow/scope.js';
+import { retireOutdated } from './domain/questions/retire.js';
 import { CallLog } from './jobs/logs.js';
 import { registerPrompts } from './mcp/prompts.js';
 import { registerTools, type ToolHandlers } from './mcp/register.js';
@@ -87,6 +88,8 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
     onCommit: (seqs) => bus.emit('change', seqs),
     onEvent: projectWakeEvent,
     onItemUpdate: (w, before, set) => retireScopeQuestionOnItemExit(w, config, before, set),
+    // DKT-658: every write that changes known gaps or adds a document version retires what it outdates.
+    onRowChange: (w, change) => retireOutdated(w, config, change),
   });
   let stopChatWakes = () => {};
   let stopDispatcher = () => {};

@@ -539,7 +539,12 @@ function QuestionDialog({
     );
     setBusy(false);
     if (res) forgetDraft(entry?.id ?? questionId);
-    else ended.current = false;
+    else {
+      ended.current = false;
+      // Refused: read the question again, so the dialog says what happened to it,
+      // such as Docket withdrawing a request whose subject changed (DKT-658).
+      if (follows) void follow();
+    }
     onSent(res !== null);
   };
 
