@@ -1,9 +1,7 @@
 /** Owner chat HTTP routes. All writes use the shared domain and one write path. */
 import type { Env, Hono } from 'hono';
-import { createReadStream, readFileSync } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
-import { CHAT_FILE_MAX_BYTES } from '@docket/shared';
-import { extractPdfText } from '../../domain/pdf-text.js';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 const withFiles = <T extends { messages: { id: string }[] }>(
@@ -69,12 +67,7 @@ export function chatsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
     ),
   );
   defineRoute(api, 'chats.uploadAttachment', deps, async ({ mutate, params, staged, services }) => {
-    const bytes =
-      staged!.size <= CHAT_FILE_MAX_BYTES && staged!.original_name.toLowerCase().endsWith('.pdf')
-        ? readFileSync(staged!.path)
-        : null;
-    const pdfRendition =
-      bytes?.subarray(0, 5).toString() === '%PDF-' ? await extractPdfText(bytes) : null;
+    const pdfRendition = await services.chatAttachments.pdfRendition(staged!);
     const { result, mutation_id } = mutate((w) =>
       services.chatAttachments.upload(w, params.id, staged!, pdfRendition),
     );

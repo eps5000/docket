@@ -114,6 +114,7 @@ describe('the service stubs', () => {
   const IMPLEMENTED: Record<string, readonly string[]> = {
     advisorMemory: ['read', 'save', 'seed'],
     chatAttachments: [
+      'pdfRendition',
       'upload',
       'attach',
       'release',

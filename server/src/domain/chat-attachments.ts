@@ -13,7 +13,7 @@ import type { ReadContext, ServiceDeps, StagedFile } from './contracts.js';
 import type { WriteContext } from './write.js';
 import { newId } from './ids.js';
 import { chatsService } from './chats.js';
-import type { PdfTextRendition } from './pdf-text.js';
+import { extractPdfText, type PdfTextRendition } from './pdf-text.js';
 
 const LIMIT = CHAT_FILE_MAX_BYTES;
 const MAX = CHAT_FILE_MAX_COUNT;
@@ -137,6 +137,11 @@ export function createChatAttachmentsService(deps: ServiceDeps) {
     return full;
   };
   return {
+    async pdfRendition(staged: StagedFile): Promise<PdfTextRendition | null> {
+      if (staged.size > LIMIT || !staged.original_name.toLowerCase().endsWith('.pdf')) return null;
+      const bytes = readFileSync(staged.path);
+      return bytes.subarray(0, 5).toString() === '%PDF-' ? extractPdfText(bytes) : null;
+    },
     upload(
       w: WriteContext,
       chatId: string,
