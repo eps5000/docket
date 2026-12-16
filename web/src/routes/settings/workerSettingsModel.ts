@@ -280,8 +280,8 @@ export type MachineForm = {
   /** DKT-787: the preset the form was filled from, and the box fields it carries unseen. */
   filled?: { preset: string; carried: Partial<Record<CarriedKey, unknown>> };
 } & Partial<Record<(typeof BOX_COMMANDS)[number], string>>;
-/** DKT-787: what Fill carries into the saved config without a field of its own (DKT-794). */
-const CARRIED = ['stop', 'stop_keeps_files', 'target', 'work_dir'] as const;
+/** DKT-787: what Fill carries into the saved config without a field of its own. */
+const CARRIED = ['stop', 'stop_keeps_files'] as const;
 type CarriedKey = (typeof CARRIED)[number];
 
 const number = (text: string | undefined) => {
@@ -311,6 +311,9 @@ export function machineBody(
       weekly_cap_usd: null,
     };
   const kept: Record<string, unknown> = stored?.kind === 'box' ? { ...stored.config } : {};
+  // DKT-794: where the runner reaches a box and works on it.
+  kept.target = form.target?.trim() ?? '';
+  kept.work_dir = form.work_dir?.trim() ?? '';
   for (const key of BOX_COMMANDS) {
     const args = parseCommand(form[key] ?? '');
     if (args) kept[key] = args;
@@ -363,6 +366,11 @@ export function formProblem(form: MachineForm): string | null {
     return 'An SSH machine needs its target and working folder.';
   if (form.kind === 'box') {
     if (!form.provider?.trim()) return 'Name the provider.';
+    const missing = placementGap(form);
+    if (missing.length)
+      return `A box provider needs its ${listed(missing)}: without ${missing.length > 1 ? 'them' : 'it'} no worker can start on its boxes.`;
+    if (!boxTargetOk(form.target!.trim())) return BOX_TARGET_WORDS;
+    if (!workDirOk(form.work_dir!.trim())) return WORK_DIR_WORDS;
     for (const key of BOX_COMMANDS) {
       const line = form[key]?.trim() ?? '';
       if ((key !== 'setup' || line) && !parseCommand(line))
@@ -394,15 +402,20 @@ export function presetProblem(preset: BoxPreset): string | null {
   // command; target and work_dir get the runner's placement rules (ssh.mjs placement).
   if (preset.stop && !preset.stop.every(safeAcpCommand))
     return "providers.json has a value in stop that a box can't use (a shell or a credential): change it there.";
-  if (preset.target !== undefined && !SAFE_ALIAS.test(preset.target.replaceAll('{name}', 'box')))
+  if (preset.target !== undefined && !boxTargetOk(preset.target))
     return "providers.json has a target that a box can't use: change it there.";
-  if (preset.work_dir !== undefined && !safeWorkDir(preset.work_dir))
+  if (preset.work_dir !== undefined && !workDirOk(preset.work_dir))
     return "providers.json has a work_dir that a box can't use: change it there.";
   return null;
 }
-/** As the runner's placement() (tools/docket-chats/lib/workers/ssh.mjs) takes them. */
-const SAFE_ALIAS = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-function safeWorkDir(dir: string): boolean {
+/**
+ * As the runner's placement() (tools/docket-chats/lib/workers/ssh.mjs) takes a box's target, once
+ * box-loop has put the box's name for {name}. The one copy of the rule: presets and the editor use it.
+ */
+export const boxTargetOk = (target: string) =>
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(target.replaceAll('{name}', 'box'));
+/** As placement() takes a work_dir: absolute, not a root, no `..`, nothing that breaks a line. */
+export function workDirOk(dir: string): boolean {
   const windows = /^[A-Za-z]:[\\/]/.test(dir);
   const root = windows ? /^[A-Za-z]:[\\/]+$/ : /^\/+$/;
   return (
@@ -422,6 +435,9 @@ export function fillFromPreset(form: MachineForm, preset: BoxPreset): MachineFor
     slots: preset.slots === undefined ? form.slots : String(preset.slots),
     price: preset.hourly_price_usd === undefined ? form.price : String(preset.hourly_price_usd),
     cap: preset.weekly_cap_usd === undefined ? form.cap : String(preset.weekly_cap_usd),
+    // DKT-794: target and working folder have fields, so Fill fills them like the commands.
+    target: preset.target ?? form.target,
+    work_dir: preset.work_dir ?? form.work_dir,
     filled: {
       preset: preset.name,
       carried: Object.fromEntries(CARRIED.map((key) => [key, preset[key]])),
@@ -432,8 +448,6 @@ export function fillFromPreset(form: MachineForm, preset: BoxPreset): MachineFor
 }
 
 const CARRIED_WORDS: Record<CarriedKey, string> = {
-  target: 'SSH target',
-  work_dir: 'working folder',
   stop: 'stop command',
   stop_keeps_files: 'keep-files-on-stop setting',
 };
@@ -443,10 +457,8 @@ const listed = (words: string[]) =>
 export function carriedWords(form: MachineForm, stored: Machine | null): string | null {
   if (!form.filled) return null;
   const had = stored?.kind === 'box' ? (stored.config as Record<string, unknown>) : {};
-  const order: CarriedKey[] = ['target', 'work_dir', 'stop', 'stop_keeps_files'];
-  const words = (keep: (key: CarriedKey) => boolean) => [
-    ...new Set(order.filter(keep).map((key) => CARRIED_WORDS[key])),
-  ];
+  const words = (keep: (key: CarriedKey) => boolean) =>
+    CARRIED.filter(keep).map((key) => CARRIED_WORDS[key]);
   const sets = words((key) => form.filled!.carried[key] !== undefined);
   const removes = words((key) => form.filled!.carried[key] === undefined && had[key] !== undefined);
   const parts = [
@@ -457,4 +469,21 @@ export function carriedWords(form: MachineForm, stored: Machine | null): string 
     ? ` It ${parts.length === 2 ? `also ${parts[0]}, and ${parts[1]}` : sets.length ? `also ${parts[0]}` : parts[0]}.`
     : '';
   return `Filled from ${form.filled.preset}.${also} Nothing is saved until ${stored ? 'Save machine' : 'Add machine'}.`;
+}
+
+export const BOX_TARGET_WORDS =
+  "The SSH target is a host alias: letters, digits, dots, dashes and underscores, starting with a letter or digit, with {name} where the box's name goes.";
+export const WORK_DIR_WORDS =
+  "The working folder is a full path on the box, such as /workspaces/workers: not a drive or / alone, and with no '..'.";
+/** DKT-794: which of a box's SSH target and working folder the form lacks, in words. */
+const placementGap = (form: MachineForm) =>
+  [form.target?.trim() ? '' : 'SSH target', form.work_dir?.trim() ? '' : 'working folder'].filter(
+    Boolean,
+  );
+/** DKT-794: for a stored box provider still without them, why no worker can start, or null. */
+export function storedBoxGap(form: MachineForm, stored: Machine | null): string | null {
+  if (stored?.kind !== 'box' || form.kind !== 'box') return null;
+  const missing = placementGap(form);
+  if (!missing.length) return null;
+  return `This box provider has ${missing.map((word) => `no ${word}`).join(' and ')}, so no worker can start on it. Set ${missing.length > 1 ? 'them' : 'it'} and save.`;
 }

@@ -11,6 +11,7 @@ import {
   machineBody,
   machineForm,
   presetProblem,
+  storedBoxGap,
   type MachineForm,
 } from './workerSettingsModel';
 
@@ -45,6 +46,7 @@ export function MachineEditor({
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<MachineForm>) => setForm((current) => ({ ...current, ...patch }));
   const title = machine ? `Edit ${machine.name}` : 'Add a machine';
+  const gap = storedBoxGap(form, machine);
   const id = useId();
   const field = (key: keyof MachineForm, label: string, hint?: string, type = 'text') => (
     <div className="ws-field" key={key}>
@@ -163,6 +165,17 @@ export function MachineEditor({
               </p>
             )}
             {field('provider', 'Provider', 'One name for every machine of this provider.')}
+            {field(
+              'target',
+              'SSH target',
+              "The host alias the reach command sets up for each box. Write {name} where the box's name goes: Docket puts in each box's own name, so for a box named docket-7, {name}.devbox.namespace becomes docket-7.devbox.namespace.",
+            )}
+            {field(
+              'work_dir',
+              'Working folder',
+              'Where workers clone and work on each box: a full path such as /workspaces/workers.',
+            )}
+            {gap && <p className="src">{gap}</p>}
             {COMMANDS.map(([key, label, hint]) => field(key, label, hint))}
             <p className="src">
               A program and its arguments, as you would type them; no shell and no credential.
