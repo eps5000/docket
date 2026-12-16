@@ -436,7 +436,7 @@ describe('box presets (DKT-787)', () => {
     // The saved config is the preset's: a Namespace box passes box-loop's target and work_dir check.
     expect(body.config).toEqual(shipped.namespace!.config);
     expect(carriedWords(form, null)).toBe(
-      "Filled from namespace. It also sets the box's SSH target, working folder and stop command. Nothing is saved until Add machine.",
+      "Filled from namespace. It also sets the box's SSH target, working folder, stop command and keep-files-on-stop setting. Nothing is saved until Add machine.",
     );
   });
 
@@ -463,7 +463,20 @@ describe('box presets (DKT-787)', () => {
     expect('stop' in body.config).toBe(false);
     expect('stop_keeps_files' in body.config).toBe(false);
     expect(carriedWords(form, stored)).toBe(
-      "Filled from namespace. It also sets the box's SSH target and working folder, and removes the stop command this box had. Nothing is saved until Save machine.",
+      "Filled from namespace. It also sets the box's SSH target and working folder, and removes the stop command and keep-files-on-stop setting this box had. Nothing is saved until Save machine.",
+    );
+    // A stop without its flag keeps the stop and drops only the flag, and says just that.
+    const noFlag = Object.fromEntries(
+      Object.entries(NAMESPACE).filter(([key]) => key !== 'stop_keeps_files'),
+    );
+    const flagless = fillFromPreset(
+      machineForm(stored, 1),
+      boxPresets([withPresets([noFlag])])[0]!,
+    );
+    expect(machineBody(flagless, stored).config).toMatchObject({ stop: NAMESPACE.stop });
+    expect('stop_keeps_files' in machineBody(flagless, stored).config).toBe(false);
+    expect(carriedWords(flagless, stored)).toBe(
+      "Filled from namespace. It also sets the box's SSH target, working folder and stop command, and removes the keep-files-on-stop setting this box had. Nothing is saved until Save machine.",
     );
     // Without a fill, what the form doesn't show stays as stored.
     expect(machineBody(machineForm(stored, 1), stored).config).toMatchObject({
@@ -478,6 +491,19 @@ describe('box presets (DKT-787)', () => {
       'providers.json has a secret-shaped value in create: remove it there.',
     );
     expect(presetProblem(fine!)).toBeNull();
+  });
+
+  it('never fill a carried value the save would refuse in a command it shows', () => {
+    const one = (over: object) => boxPresets([withPresets([{ ...NAMESPACE, ...over }])])[0]!;
+    for (const [key, over] of [
+      ['stop', { stop: ['devbox', 'stop', '{name}', '--token=made-up-value'] }],
+      ['stop', { stop: ['bash', '-c', 'devbox stop {name}'] }],
+      ['target', { target: 'api_key=made-up-value' }],
+      ['work_dir', { work_dir: 'line\nbreak' }],
+    ] as const)
+      expect(presetProblem(one(over)), key).toBe(
+        `providers.json has a value in ${key} that a box can't use (a shell or a credential): change it there.`,
+      );
   });
 });
 
@@ -929,6 +955,34 @@ describe('the screen', () => {
       weekly_cap_usd: 20,
       config: shipped.namespace!.config,
     });
+  });
+
+  it('moves through the preset menu by key, and Escape and Tab close it but not the dialog (DKT-787)', async () => {
+    api.workers.mockResolvedValue(fx.data({ machines: [withPresets([NAMESPACE, MASKED])] }));
+    show();
+    const dialog = await openBoxEditor();
+    const fill = within(dialog).getByRole('button', { name: 'Fill from a preset' });
+    fireEvent.click(fill);
+    const menu = within(dialog).getByRole('menu', { name: 'Presets' });
+    const [first, last] = within(menu).getAllByRole('menuitem');
+    expect(document.activeElement).toBe(first);
+    for (const [key, to] of [
+      ['ArrowDown', last],
+      ['ArrowDown', first],
+      ['ArrowUp', last],
+      ['Home', first],
+      ['End', last],
+    ] as const) {
+      fireEvent.keyDown(document.activeElement!, { key });
+      expect(document.activeElement, key).toBe(to);
+    }
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(within(dialog).queryByRole('menu')).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Add a machine' })).toBeTruthy();
+    expect(document.activeElement).toBe(fill);
+    fireEvent.click(fill);
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(within(dialog).queryByRole('menu')).toBeNull();
   });
 
   it('lists a preset with a masked value as one it cannot fill, with the reason (DKT-787)', async () => {

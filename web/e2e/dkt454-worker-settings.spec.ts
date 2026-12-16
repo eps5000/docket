@@ -462,11 +462,14 @@ test('Settings > Workers: Fill from a preset (DKT-787)', async ({ ownerPage: pag
     string,
     { slots: number; hourly_price_usd: number; weekly_cap_usd: number; config: object }
   >;
-  const presets = Object.entries(file).map(([name, { config, ...rest }]) => ({
+  const shipped = Object.entries(file).map(([name, { config, ...rest }]) => ({
     name,
     ...config,
     ...rest,
   }));
+  // As the runner sends a preset whose providers.json held a --token=… argument.
+  const masked = { ...shipped[0]!, name: 'leaky', create: ['devbox', 'create', '[masked secret]'] };
+  const presets = [...shipped, masked];
   const sent = await page.request.post('/agent/workers/heartbeat', {
     maxRetries,
     data: { idempotency_key: randomUUID(), runner_id: 'dkt787', machines: [], workers: [] },
@@ -484,6 +487,12 @@ test('Settings > Workers: Fill from a preset (DKT-787)', async ({ ownerPage: pag
   await dialog.getByRole('button', { name: 'Fill from a preset' }).click();
   const menu = dialog.getByRole('menu', { name: 'Presets' });
   await expect(menu.getByRole('menuitem', { name: /namespace/ })).toBeFocused();
+  // A preset whose value the runner masked is listed with its reason, and can't be filled.
+  const leaky = menu.getByRole('menuitem', { name: /leaky/ });
+  await expect(leaky).toHaveAttribute('aria-disabled', 'true');
+  await expect(leaky).toContainText(
+    'providers.json has a secret-shaped value in create: remove it there.',
+  );
   await expectAxeClean(page, 'DKT-787 preset menu open');
   await shoot(page, 'dkt787-preset-menu');
   await menu.getByRole('menuitem', { name: /namespace/ }).click();

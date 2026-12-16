@@ -408,6 +408,36 @@ const PRESET_RULES = {
 };
 const PRESET_REQUIRED = ['name', 'provider', 'create', 'reach', 'list', 'delete'];
 const plainObject = (value) => value && typeof value === 'object' && !Array.isArray(value);
+/** A value within its key's bounds: the same rules as Docket's boxPresetSchema (a test compares). */
+export const presetValueOk = (key, value) => Boolean(PRESET_RULES[key]?.(value));
+
+const MASKED = '[masked secret]';
+/**
+ * Values shaped like a credential, beyond the usual secret shapes that maskText knows: a
+ * --token=… style flag, a NAME_TOKEN=… assignment, user:pass@ in a target or URL. A flag such as
+ * --token or a bare Bearer makes the next argument one. The whole value goes, so Settings shows
+ * the preset as one it can't fill. A secret encoded some other way (base64) isn't found here.
+ */
+const CREDENTIAL = [
+  /^--?[\w-]*(?:token|password|passwd|secret|api[-_]?key|key)[\w-]*=/i,
+  /^[A-Za-z_]\w*=/,
+  /[^\s/@:]+:[^\s/@]+@/,
+];
+const ASSIGNED = /^(?:\w*_)?(?:token|key|secret|password|passwd|apikey)$/i;
+const NEXT_IS_CREDENTIAL =
+  /^(?:--?[\w-]*(?:token|password|passwd|secret|api[-_]?key)|(?:authorization:\s*)?bearer)$/i;
+const credentialShaped = (value) =>
+  CREDENTIAL[0].test(value) ||
+  (CREDENTIAL[1].test(value) && ASSIGNED.test(value.slice(0, value.indexOf('=')))) ||
+  CREDENTIAL[2].test(value);
+const dropCredentials = (value) =>
+  Array.isArray(value)
+    ? value.map((part, i) =>
+        credentialShaped(part) || (i > 0 && NEXT_IS_CREDENTIAL.test(value[i - 1])) ? MASKED : part,
+      )
+    : typeof value === 'string' && credentialShaped(value)
+      ? MASKED
+      : value;
 
 /**
  * The presets of a providers.json, as Docket gets them: allow-listed keys only, each value within
@@ -428,9 +458,11 @@ export function boxPresets(file, { mask = (value) => maskText(value) } = {}) {
     for (const key of BOX_PRESET_KEYS) if (source[key] !== undefined) preset[key] = source[key];
     if (PRESET_REQUIRED.some((key) => preset[key] === undefined)) continue;
     if (!Object.entries(preset).every(([key, value]) => PRESET_RULES[key](value))) continue;
-    for (const [key, value] of Object.entries(preset))
+    for (const [key, raw] of Object.entries(preset)) {
+      const value = dropCredentials(raw);
       if (typeof value === 'string') preset[key] = mask(value);
       else if (Array.isArray(value)) preset[key] = value.map((part) => mask(part));
+    }
     presets.push(preset);
   }
   return presets;
@@ -456,15 +488,33 @@ export function createPresetReader({ path, mask, log = () => {}, everyMs = MINUT
   let value;
   let readAt = -Infinity;
   let reading = null;
-  const read = () =>
-    import('node:fs/promises')
+  let logged = '';
+  /** Each line once, until what it says changes. */
+  const report = (lines) => {
+    const now = lines.join('\n');
+    if (now !== logged) for (const line of lines) log(line);
+    logged = now;
+  };
+  const read = () => {
+    const lines = [];
+    return import('node:fs/promises')
       .then(({ readFile }) => readFile(path, 'utf8'))
-      .then((body) => (value = boxPresetsHeader(boxPresets(JSON.parse(body), { mask }), log)))
-      .catch(() => (value = undefined))
+      .then(
+        (body) =>
+          (value = boxPresetsHeader(boxPresets(JSON.parse(body), { mask }), (line) =>
+            lines.push(line),
+          )),
+      )
+      .catch(() => {
+        value = undefined;
+        lines.push("Box presets not sent: providers.json can't be read or isn't JSON");
+      })
       .finally(() => {
+        report(lines);
         readAt = Date.now();
         reading = null;
       });
+  };
   return {
     now() {
       if (!reading && Date.now() - readAt >= everyMs) reading = read();

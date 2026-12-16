@@ -1,7 +1,12 @@
 // DKT-757: the runner's machine list for idle checks, and a machine report's reason on its row.
 // DKT-787: the runner's box presets, in a heartbeat header, kept as the local machine's fact.
 import { pathToFileURL } from 'node:url';
-import { BOX_PRESET_HEADER, BOX_PRESET_KEYS } from '@docket/shared';
+import {
+  BOX_PRESET_HEADER,
+  BOX_PRESET_KEYS,
+  BOX_PRESET_LIMITS,
+  boxPresetSchema,
+} from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
@@ -313,7 +318,12 @@ describe('the runner’s box presets (DKT-787)', () => {
       { ...namespace, setup: ['s'.repeat(400), ...Array(29).fill('x'.repeat(200))] },
     ]);
     expect(tooLong.length).toBeGreaterThan(8192);
-    for (const value of ['not base64 json!', encode({ not: 'a list' }), tooLong]) {
+    // Plain base64 (+, / or = padding) is not base64url: ignored, though Node would decode it.
+    let plain = '';
+    for (let i = 0; !/[+/=]/.test(plain); i++)
+      plain = Buffer.from(JSON.stringify([{ ...namespace, name: `p${i}` }])).toString('base64');
+    expect(Buffer.from(plain, 'base64url').toString('utf8')).toContain('"name":"p');
+    for (const value of ['not base64 json!', encode({ not: 'a list' }), tooLong, plain]) {
       const sent = await heartbeat([], { [BOX_PRESET_HEADER]: value });
       expect(sent.status).toBe(200);
       expect((await listed()).local.facts.box_presets).toEqual([namespace]);
@@ -325,8 +335,31 @@ describe('the runner’s box presets (DKT-787)', () => {
       pathToFileURL(
         `${process.cwd().replace(/[\\/]server$/, '')}/tools/docket-chats/lib/workers/boxes.mjs`,
       ).href
-    )) as { BOX_PRESET_KEYS: string[]; BOX_PRESET_HEADER: string };
+    )) as {
+      BOX_PRESET_KEYS: string[];
+      BOX_PRESET_HEADER: string;
+      BOX_PRESET_LIMITS: object;
+      presetValueOk: (key: string, value: unknown) => boolean;
+    };
     expect([...runner.BOX_PRESET_KEYS]).toEqual([...BOX_PRESET_KEYS]);
     expect(runner.BOX_PRESET_HEADER).toBe(BOX_PRESET_HEADER);
+    expect(runner.BOX_PRESET_LIMITS).toEqual(BOX_PRESET_LIMITS);
+    // Each key's bounds: the runner keeps a value exactly when Docket's schema takes it.
+    const text = (n: number) => 'a'.repeat(n);
+    const probes: unknown[] = [
+      ...[0, 1, 60, 61, 100, 101, 200, 201, 1000, 1001].map(text),
+      ...[[], [''], ['a'], Array(30).fill('a'), Array(31).fill('a'), [text(500)], [text(501)]],
+      ...[true, false, 'yes', null, -1, 0, 0.24, 1, 1.5, 100, 101, 100000, 100001, Infinity],
+    ];
+    const shape = boxPresetSchema.shape as Record<
+      string,
+      { safeParse(v: unknown): { success: boolean } }
+    >;
+    for (const key of BOX_PRESET_KEYS)
+      for (const value of probes)
+        expect(
+          runner.presetValueOk(key, value),
+          `${key} ${JSON.stringify(value)?.slice(0, 40)}`,
+        ).toBe(shape[key]!.safeParse(value).success);
   });
 });

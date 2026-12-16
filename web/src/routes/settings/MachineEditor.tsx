@@ -221,28 +221,32 @@ function PresetMenu({
           role="menu"
           aria-label="Presets"
           onKeyDown={(event) => {
+            // The kit menu pattern (Header's Advisor menu): arrows, Home and End move; Tab closes.
+            const items = [
+              ...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+            ];
+            const at = items.indexOf(document.activeElement as HTMLElement);
+            const move = (to: number) => {
+              event.preventDefault();
+              items[(to + items.length) % items.length]?.focus();
+            };
             if (event.key === 'Escape') {
               // The menu closes; the dialog stays open.
               event.preventDefault();
               event.stopPropagation();
               close();
-              return;
-            }
-            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-            event.preventDefault();
-            const items = [
-              ...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-            ];
-            const at = items.indexOf(document.activeElement as HTMLElement);
-            const step = event.key === 'ArrowDown' ? 1 : -1;
-            items[(at + step + items.length) % items.length]?.focus();
+            } else if (event.key === 'ArrowDown') move(at + 1);
+            else if (event.key === 'ArrowUp') move(at - 1);
+            else if (event.key === 'Home') move(0);
+            else if (event.key === 'End') move(items.length - 1);
+            else if (event.key === 'Tab') setOpen(false);
           }}
         >
-          {presets.map((preset) => {
+          {presets.map((preset, index) => {
             const problem = presetProblem(preset);
             return (
               <button
-                key={preset.name}
+                key={index}
                 type="button"
                 role="menuitem"
                 aria-disabled={problem ? true : undefined}

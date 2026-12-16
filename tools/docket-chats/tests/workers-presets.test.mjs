@@ -15,6 +15,7 @@ import {
   BOX_PRESET_LIMITS,
   boxPresets,
   boxPresetsHeader,
+  createPresetReader,
 } from '../lib/workers/boxes.mjs';
 import { maskText } from '../lib/workers/box-record.mjs';
 
@@ -104,6 +105,87 @@ test('only allow-listed keys leave the runner, and a secret-shaped value is mask
   ]);
 });
 
+test('a secret-shaped name, target or working folder is masked as well as a command', () => {
+  const [preset] = boxPresets(
+    {
+      [`n-${SECRET}`]: {
+        config: { ...fakeConfig(), target: `${SECRET}.example`, work_dir: `/w/${SECRET}` },
+      },
+    },
+    { mask },
+  );
+  assert.equal(preset.name, 'n-[masked secret]');
+  assert.equal(preset.target, '[masked secret].example');
+  assert.equal(preset.work_dir, '/w/[masked secret]');
+});
+
+test('a credential-shaped value is dropped whole, so Settings shows the preset as unusable', () => {
+  const [preset] = boxPresets(
+    {
+      shapes: {
+        config: {
+          ...fakeConfig(),
+          create: ['fakecloud', 'create', '{name}', '--token=made-up-value', '--password=x1'],
+          reach: ['fakecloud', 'reach', '{name}', '--secret', 'made-up-value'],
+          list: ['fakecloud', 'list', '-H', 'Authorization: Bearer', 'made-up'],
+          delete: ['NSC_TOKEN=made-up', 'API_KEY=x', 'fakecloud', 'delete', '{name}'],
+          setup: ['curl', 'https://user:made-up-pass@example.com/x', 'Bearer', 'abc'],
+          target: 'user:made-up-pass@box.example',
+        },
+      },
+    },
+    { mask },
+  );
+  const M = '[masked secret]';
+  assert.deepEqual(preset.create, ['fakecloud', 'create', '{name}', M, M]);
+  assert.deepEqual(preset.reach, ['fakecloud', 'reach', '{name}', '--secret', M]);
+  assert.deepEqual(preset.list, ['fakecloud', 'list', '-H', 'Authorization: Bearer', M]);
+  assert.deepEqual(preset.delete, [M, M, 'fakecloud', 'delete', '{name}']);
+  assert.deepEqual(preset.setup, ['curl', M, 'Bearer', M]);
+  assert.equal(preset.target, M);
+  assert.ok(!JSON.stringify(preset).includes('made-up'));
+  // Ordinary flags and assignments stay.
+  const [plain] = boxPresets(
+    {
+      ok: {
+        config: {
+          ...fakeConfig(),
+          setup: ['env', 'PATH=/usr/bin', '--no_checkout', '--size', 's'],
+        },
+      },
+    },
+    { mask },
+  );
+  assert.deepEqual(plain.setup, ['env', 'PATH=/usr/bin', '--no_checkout', '--size', 's']);
+});
+
+test('a broken providers.json and a left-out preset are logged once each, until that changes', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'docket-787-log-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, 'providers.json');
+  const logged = [];
+  const reader = createPresetReader({ path, mask, log: (line) => logged.push(line), everyMs: 0 });
+  const read = async () => {
+    reader.now();
+    await settle();
+  };
+  await writeFile(path, '{ not json');
+  await read();
+  await read();
+  assert.deepEqual(logged, ["Box presets not sent: providers.json can't be read or isn't JSON"]);
+  const big = (i) => ({
+    config: { ...fakeConfig(`big${i}`), setup: Array.from({ length: 30 }, () => 's'.repeat(120)) },
+  });
+  await writeFile(path, JSON.stringify({ a: big(0), b: big(1) }));
+  await read();
+  await read();
+  assert.equal(logged.length, 2);
+  assert.match(logged[1], /^Box preset b left out/);
+  await writeFile(path, '{ not json');
+  await read();
+  assert.equal(logged.length, 3);
+});
+
 test('a secret the runner knows is masked too, not only the usual shapes', () => {
   const known = 'made-up-sign-in-secret-0123456789';
   const presets = boxPresets(
@@ -167,7 +249,7 @@ test('presets are bounded in count, in each value and in the header’s length',
 });
 
 /** A runner with a fake Docket that records each request's headers and body. */
-async function runner(t, providersPath) {
+async function runner(t, providersPath, credentials) {
   const root = await mkdtemp(join(tmpdir(), 'docket-787-'));
   const requests = [];
   const fetchImpl = async (url, init) => {
@@ -190,6 +272,7 @@ async function runner(t, providersPath) {
     agents: [],
     machines: { local: {}, ssh: {}, box: {} },
     providersPath,
+    ...(credentials && { credentials }),
     log: () => {},
   });
   t.after(async () => {
@@ -239,4 +322,26 @@ test('a missing or broken providers.json sends no header, so Docket keeps what i
     const beat = x.requests.filter((one) => one.path === '/agent/workers/heartbeat').at(-1);
     assert.equal(beat.headers[BOX_PRESET_HEADER], undefined, path);
   }
+});
+
+test('the heartbeat masks a secret only the runner knows (its credentials’ mask)', async (t) => {
+  const known = 'made-up-sign-in-secret-0123456789';
+  const folder = await mkdtemp(join(tmpdir(), 'docket-787-known-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, 'providers.json');
+  await writeFile(
+    path,
+    JSON.stringify({ mine: { config: { ...fakeConfig(), setup: ['fakecloud', 'login', known] } } }),
+  );
+  const credentials = {
+    savedProjectsNow: () => undefined,
+    mask: (text) => maskText(String(text), [known]),
+  };
+  const x = await runner(t, path, credentials);
+  await x.loop.heartbeat();
+  await settle();
+  await x.loop.heartbeat();
+  const beat = x.requests.filter((one) => one.path === '/agent/workers/heartbeat').at(-1);
+  const [sent] = decode(beat.headers[BOX_PRESET_HEADER]);
+  assert.deepEqual(sent.setup, ['fakecloud', 'login', '[masked secret]']);
 });

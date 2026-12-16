@@ -389,7 +389,15 @@ export function presetProblem(preset: BoxPreset): string | null {
       ? value.some((part) => String(part).includes(MASKED))
       : typeof value === 'string' && value.includes(MASKED);
   });
-  return key ? `providers.json has a secret-shaped value in ${key}: remove it there.` : null;
+  if (key) return `providers.json has a secret-shaped value in ${key}: remove it there.`;
+  // Carried values have no field, so the save's command check never sees them: checked here.
+  const unusable = (['stop', 'target', 'work_dir'] as const).find((one) => {
+    const value = preset[one];
+    return value !== undefined && ![value].flat().every(safeAcpCommand);
+  });
+  return unusable
+    ? `providers.json has a value in ${unusable} that a box can't use (a shell or a credential): change it there.`
+    : null;
 }
 
 /** The form filled from a preset: provider, commands, slots, price and cap; nothing is saved. */
@@ -414,7 +422,7 @@ const CARRIED_WORDS: Record<CarriedKey, string> = {
   target: 'SSH target',
   work_dir: 'working folder',
   stop: 'stop command',
-  stop_keeps_files: 'stop command',
+  stop_keeps_files: 'keep-files-on-stop setting',
 };
 const listed = (words: string[]) =>
   words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
