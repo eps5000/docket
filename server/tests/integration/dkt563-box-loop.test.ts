@@ -378,6 +378,8 @@ async function world(
       boxes: true,
       // DKT-527: the sweep lists every provider; the tests of the sweep switch it on.
       sweep: false,
+      // DKT-757: an idle check lists the provider too; these tests count every provider call.
+      machineChecks: false,
       ...options.loop,
       boxTimes: { pause: 20, ...options.loop?.boxTimes },
     });

@@ -77,6 +77,8 @@ const end = z.strictObject({
 const machine = z.strictObject({
   id: z.string().min(1).max(100),
   state: z.enum(['ready', 'unavailable', 'unknown']),
+  /** DKT-757: why its check found the machine not working, stored on the machine row. */
+  reason: z.string().trim().min(1).max(300).optional(),
   facts: z.strictObject({
     free_memory_mb: z.number().nonnegative().optional(),
     load: z.number().nonnegative().optional(),
@@ -95,7 +97,14 @@ const worker = z.strictObject({
 const heartbeat = z.strictObject({
   idempotency_key: replayKey,
   runner_id: z.string().min(1).max(100),
-  machines: z.array(machine).max(100),
+  machines: z
+    .array(
+      machine.refine((m) => m.reason === undefined || m.state !== 'ready', {
+        message: 'A machine that works has no reason.',
+        path: ['reason'],
+      }),
+    )
+    .max(100),
   workers: z.array(worker).max(100),
 });
 const box = z.strictObject({
@@ -399,6 +408,10 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
         input.idempotency_key,
       );
     }),
+  );
+  // DKT-757: the machines to check while no worker runs there. It reads; it writes nothing.
+  app.get('/agent/workers/machines', (c) =>
+    handle(runtime, c, () => dispatchesService.checkMachines(r())),
   );
   app.get('/agent/dispatches/:id/messages', (c) =>
     handle(runtime, c, () => {

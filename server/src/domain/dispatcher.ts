@@ -296,9 +296,11 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
         m.provider.used + inUse(providerQueue, m.provider.provider) >= m.provider.slots
       )
         continue;
+      // DKT-757: only a machine known to be low is held; unknown memory never holds a start.
       if (
         p.memory_threshold_mb !== null &&
-        (m.free_memory_mb === null || m.free_memory_mb < p.memory_threshold_mb)
+        m.free_memory_mb !== null &&
+        m.free_memory_mb < p.memory_threshold_mb
       ) {
         memory ??= `Waits for free memory on ${m.name}`;
         continue;
