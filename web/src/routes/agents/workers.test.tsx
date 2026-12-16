@@ -233,6 +233,21 @@ it('says what holds new starts, once, and keeps each waiting ticket in one place
   expect(section.textContent).toContain('1 worker · 7 waiting to start');
 });
 
+it('says which agent a worker switched to and until when, and an agent limit by its local time (DKT-447)', async () => {
+  const until = '2026-12-16T08:59:00.000Z';
+  const section = await show(
+    data({
+      groups: [group([row({ agent: 'claude', switched: { agent: 'claude', until } })]), noEpic()],
+      waiting: [{ ...wait('RCP-11', 'No working agent for implementers until 08:59 UTC'), until }],
+    }),
+  );
+  expand(/Show the workers of RCP-1/);
+  expect(section.textContent).toContain(`Switched to Claude until ${clock(until)}`);
+  expect(within(section).getByRole('status').textContent).toBe(
+    `Some new starts wait. No working agent for implementers until ${clock(until)}.`,
+  );
+});
+
 it('says the runner is off, how to start it, and what waits for it', async () => {
   const section = await show(
     data({

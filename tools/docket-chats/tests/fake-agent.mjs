@@ -19,6 +19,7 @@ const mode = process.env.FAKE_ACP_MODE || 'ok';
 let session = 'fake-session';
 let loaded = false;
 let cancelled = false;
+let prompts = 0;
 const app = agent({ name: 'fake-agent' });
 app.onNotification(methods.agent.session.cancel, () => {
   cancelled = true;
@@ -318,7 +319,9 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
       record({ event: 'tool', name });
     }
   }
-  if (mode === 'limit') {
+  prompts += 1;
+  // DKT-447: FAKE_ACP_LIMIT_FROM=n lets the first n-1 prompts of this process work.
+  if (mode === 'limit' && prompts >= Number(process.env.FAKE_ACP_LIMIT_FROM || 1)) {
     const marker = process.env.FAKE_ACP_LIMIT_ONCE_FILE;
     if (!marker || !existsSync(marker)) {
       if (marker) writeFileSync(marker, 'limited');
