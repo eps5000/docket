@@ -21,7 +21,15 @@ import {
 import { createAppQueryClient } from '../../app/queryClient';
 import { toasts } from '../../lib/undo';
 import { QuestionWindowHost } from './QuestionWindowHost';
-import { closeQuestionWindow, openQuestionWindow, useQuestionWindow } from './openQuestions';
+import { QuestionStep } from './QuestionStep';
+import {
+  closeQuestionWindow,
+  openQuestionWindow,
+  openToChange,
+  readAnswered,
+  useQuestionWindow,
+} from './openQuestions';
+import { initialDraft } from './stepDraft';
 
 const form: QuestionForm = {
   context: 'Lists can be sent to someone else.',
@@ -441,5 +449,159 @@ describe('Send', () => {
     await toLastPage();
     expect(screen.queryByRole('list', { name: 'Your answers' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+  });
+});
+
+/**
+ * The review's guard: one function (`readAnswered`) is the only way into an
+ * answered step, whatever opens it, and it reads the answer again first. When
+ * the read fails the owner stays where they were, told so with *Try again*;
+ * when it succeeds the step says the agent already has the answer.
+ */
+describe('an answered step opens only after a fresh read', () => {
+  /** On C's step, with B answered and since read by the agent, and Docket unreachable. */
+  const onCWithBGiven = async () => {
+    show();
+    await heading(A.text);
+    press('Skip for now');
+    await heading(B.text);
+    press('Save and next');
+    await heading(C.text);
+    stored = stored.map((q) =>
+      q.id === B.id ? { ...q, sent: true, answer: { ...q.answer!, given: true } } : q,
+    );
+    readsFail = true;
+  };
+  const stayedWithAlert = async (where: string) => {
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(`Couldn’t check your answer to “${B.text}” with Docket`);
+    expect(screen.getByRole('heading', { level: 3, name: where })).toBeTruthy();
+    expect(screen.queryByRole('heading', { level: 3, name: B.text })).toBeNull();
+  };
+  const opensWithWarning = async () => {
+    readsFail = false;
+    press('Try again');
+    await focused(B.text);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('dialog').textContent).toContain('The agent already has this answer');
+  };
+  const listButton = (text: string) =>
+    within(screen.getByRole('navigation', { name: 'Questions' }))
+      .getAllByRole('button')
+      .find((b) => b.textContent?.includes(text))!;
+
+  it('Back', async () => {
+    await onCWithBGiven();
+    press('Back');
+    await stayedWithAlert(C.text);
+    await opensWithWarning();
+  });
+
+  it('the question list', async () => {
+    await onCWithBGiven();
+    fireEvent.click(listButton(B.text));
+    await stayedWithAlert(C.text);
+    await opensWithWarning();
+  });
+
+  it('the keyboard menu', async () => {
+    await onCWithBGiven();
+    const menu = screen.getByRole('combobox', { name: 'Go to' });
+    fireEvent.keyDown(menu, { key: 'ArrowUp' });
+    fireEvent.change(menu, { target: { value: B.id } });
+    await stayedWithAlert(C.text);
+    expect((menu as HTMLSelectElement).value).toBe(C.id);
+    await opensWithWarning();
+  });
+
+  it('Change on the last page', async () => {
+    await onCWithBGiven();
+    await toLastPage();
+    press(`Change: ${B.text}`);
+    await stayedWithAlert('Your answers so far');
+    await opensWithWarning();
+  });
+
+  it('a window opened on an answered question without the read', async () => {
+    stored = stored.map((q) =>
+      q.id === B.id
+        ? {
+            ...answer(q, 'Everyone'),
+            sent: false,
+            answer: { ...answer(q, 'Everyone').answer!, given: true },
+          }
+        : q,
+    );
+    readsFail = true;
+    show(B.id);
+    await stayedWithAlert('Your answers so far');
+    await opensWithWarning();
+  });
+
+  it('a link that opens it to change (openToChange)', async () => {
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter>
+          <QuestionWindowHost />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    stored = stored.map((q) =>
+      q.id === B.id
+        ? {
+            ...answer(q, 'Everyone'),
+            sent: true,
+            answer: { ...answer(q, 'Everyone').answer!, given: true },
+          }
+        : q,
+    );
+    readsFail = true;
+    expect(await act(() => openToChange('RCP-12', B.id))).toBe(false);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    readsFail = false;
+    expect(await act(() => openToChange('RCP-12', B.id))).toBe(true);
+    await focused(B.text);
+    expect(screen.getByRole('dialog').textContent).toContain('The agent already has this answer');
+  });
+
+  it('the step itself shows an answered question only with that read', async () => {
+    const given = {
+      ...answer(B, 'Everyone'),
+      answer: { ...answer(B, 'Everyone').answer!, given: true },
+    };
+    stored = stored.map((q) => (q.id === B.id ? { ...given, sent: true } : q));
+    const props = {
+      question: given,
+      draft: initialDraft(given),
+      onDraft: () => {},
+      locked: false,
+      error: null,
+      change: null,
+      onNext: () => {},
+      openedAt: 0,
+      formId: 'f',
+      onSubmit: () => {},
+      editingGrant: false,
+      onEditingGrant: () => {},
+      headingRef: { current: null },
+      panelRef: () => {},
+    };
+    const client = createAppQueryClient();
+    const step = (fresh: Parameters<typeof QuestionStep>[0]['fresh']) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <QuestionStep {...props} fresh={fresh} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { container, rerender } = render(step(null));
+    expect(container.textContent).toBe('');
+    const read = await readAnswered('RCP-12', B.id);
+    rerender(step(read!.fresh));
+    expect(container.textContent).toContain(B.text);
+    // A read of another question doesn't open this one.
+    const other = await readAnswered('RCP-12', A.id);
+    rerender(step(other!.fresh));
+    expect(container.textContent).toBe('');
   });
 });
