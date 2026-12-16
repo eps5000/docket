@@ -14,6 +14,7 @@ import { paths } from '../../lib/paths';
 import { formatClock, isoTitle } from '../../lib/format';
 import { HelpLink } from '../../help/HelpLink';
 import { OutcomesToConfirm } from '../questions/OutcomeReach';
+import { OUTCOMES_CHANGED, unavailableOption } from '../questions/outcomesChanged';
 import { ReachLine } from '../questions/ReachLine';
 import { PlanningDocumentLinks } from './PlanningDocumentLinks';
 import './question-answer.css';
@@ -44,7 +45,9 @@ export function answerFields(
     const text = draft.other.trim();
     return text ? { fields: { text } } : { missing: 'answer' };
   }
-  if (draft.picked === null) return { missing: 'choice' };
+  // DKT-648: outcomes that changed since they were asked can't be confirmed.
+  if (draft.picked === null || draft.picked === unavailableOption(form))
+    return { missing: 'choice' };
   const approving = !!form.proposed_grant && draft.picked === form.proposed_grant.approve_option;
   if (approving && !grantProposalFields.safeParse(grant).success) return { missing: 'grant' };
   const note = draft.note.trim();
@@ -120,6 +123,7 @@ export function QuestionFields({
   const grantDetailsId = useId();
   const isOther = draft.picked === OTHER;
   const approving = !!form?.proposed_grant && draft.picked === form.proposed_grant.approve_option;
+  const unavailable = unavailableOption(form);
   const grantWarningLines = approving && grant ? grantWarnings(grant, itemId, openedAt) : [];
   return (
     <>
@@ -233,14 +237,19 @@ export function QuestionFields({
         <fieldset className="q-options">
           <legend className="q-head">Your choice</legend>
           {form.options.map((o) => {
-            const checked = draft.picked === o.label;
+            const off = o.label === unavailable;
+            const checked = !off && draft.picked === o.label;
             return (
-              <label key={o.label} className={checked ? 'q-option on' : 'q-option'}>
+              <label
+                key={o.label}
+                className={checked ? 'q-option on' : off ? 'q-option q-option-off' : 'q-option'}
+              >
                 <input
                   ref={checked ? checkedRef : undefined}
                   type="radio"
                   name={groupName}
                   checked={checked}
+                  disabled={off}
                   aria-disabled={locked || undefined}
                   onChange={() => onDraft({ ...draft, picked: o.label })}
                 />
@@ -256,6 +265,11 @@ export function QuestionFields({
                   {o.recommended && (
                     <span className="q-option-line">
                       <b>Why it’s recommended:</b> {form.recommendation_reason}
+                    </span>
+                  )}
+                  {off && (
+                    <span className="q-option-line">
+                      <b>Not available:</b> {OUTCOMES_CHANGED}
                     </span>
                   )}
                 </span>

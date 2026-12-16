@@ -78,6 +78,13 @@ function merge(state: WindowState, set: QuestionSet, about: string): WindowState
       if (isOpen(next) && before.answer) drafts[before.id] = initialDraft(before);
       else if (takes && draft) drafts[before.id] = draftAfterChange(next, draft);
       else if (!takes) delete drafts[before.id];
+    } else if (
+      drafts[before.id] &&
+      (before.id !== state.current || before.id === about) &&
+      JSON.stringify(next.form) !== JSON.stringify(before.form)
+    ) {
+      // DKT-648: the same version reads differently when an outcome changed since.
+      drafts[before.id] = draftAfterChange(next, drafts[before.id]!);
     }
     return { ...entry, question: next };
   });

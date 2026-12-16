@@ -487,16 +487,27 @@ export function outcomesNow(
             'You answered its rule question for this epic only, so it applies to this epic now.',
         };
       if (question && kindOf(question) === 'rule') return { ...asked, changed: CHANGED_ANSWER };
-      return { ...asked, changed: 'Its rule question no longer sets this rule.' };
+      return {
+        ...asked,
+        reach: 'epic',
+        changed: 'Its rule question no longer sets a rule, so it applies to this epic now.',
+      };
     }
   });
 }
+/** The choice that confirms the outcomes (`onPlanningAnswer`). */
+export const CONFIRM_OUTCOMES = 'Confirm outcomes';
 const CHANGED_ANSWER =
   'You changed your answer to its rule question after these outcomes were asked.';
 
+/** Why a changed outcomes form recommends asking again. */
+const ASK_AGAIN =
+  'These outcomes changed since the agent asked. Request changes so the agent asks again.';
+
 /**
  * The form the owner reads for `question`: an outcomes form still to answer shows
- * its outcomes as they stand now (`outcomesNow`).
+ * its outcomes as they stand now (`outcomesNow`). When one changed, confirming them
+ * is refused, so the recommendation is the other choice (Request changes), and says why.
  */
 export function questionFormNow(
   r: ReadContext,
@@ -512,7 +523,18 @@ export function questionFormNow(
   )
     return form;
   const epic = requireItem(r.db, question.item_id);
-  return { ...form, form: { ...planning, outcomes: outcomesNow(r, epic, planning.outcomes) } };
+  const outcomes = outcomesNow(r, epic, planning.outcomes);
+  const now = { ...form, form: { ...planning, outcomes } };
+  if (!outcomes.some((entry) => entry.changed !== undefined)) return now;
+  const instead =
+    form.options.find((o) => o.label === 'Request changes') ??
+    form.options.find((o) => o.label !== CONFIRM_OUTCOMES);
+  if (!instead) return now;
+  return {
+    ...now,
+    options: form.options.map((o) => ({ ...o, recommended: o === instead })),
+    recommendation_reason: ASK_AGAIN,
+  };
 }
 
 /** What DKT-306 adds to the question, or a refusal that says what to change. */

@@ -13,7 +13,7 @@ import { DECISION_MD_MAX } from '../../db/schema.js';
 import type { ServiceDeps } from '../contracts.js';
 import { newId } from '../ids.js';
 import { ms, requireItem } from '../model.js';
-import { outcomesNow, outcomesToConfirm } from '../questions/rules.js';
+import { CONFIRM_OUTCOMES, outcomesNow, outcomesToConfirm } from '../questions/rules.js';
 import type { InverseOp, WriteContext } from '../write.js';
 
 export interface PinnedDocument {
@@ -610,7 +610,7 @@ export function onPlanningAnswer(
     );
   const accepted =
     choice?.option ===
-    (form.kind === 'confirm_outcomes' ? 'Confirm outcomes' : 'Approve planning set');
+    (form.kind === 'confirm_outcomes' ? CONFIRM_OUTCOMES : 'Approve planning set');
   if (!accepted) {
     const inverse = w.update('planning_approvals', row.id, {
       invalidated_at: w.now,

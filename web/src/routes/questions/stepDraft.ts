@@ -7,6 +7,7 @@ import {
   type Draft,
   type Picked,
 } from '../shared/QuestionFields';
+import { changedOutcomes } from './outcomesChanged';
 
 /** "None of these": never a choice's label, because it isn't text. */
 export const NONE = Symbol('none of these');
@@ -51,7 +52,12 @@ export function initialDraft(q: QuestionEntryItem): StepDraft {
       : { ...blank, picked: OTHER, other: text };
   }
   if (!q.form) return { ...blank, picked: OTHER };
-  return { ...blank, picked: q.kind === 'plain' ? recommendedOption(q.form).label : null };
+  return {
+    ...blank,
+    // DKT-648: outcomes that changed since they were asked start with what changed.
+    note: changedOutcomes(q.form),
+    picked: q.kind === 'plain' ? recommendedOption(q.form).label : null,
+  };
 }
 
 /** The question changed: the owner chooses again, and keeps what they wrote. */
@@ -59,7 +65,7 @@ export const draftAfterChange = (q: QuestionEntryItem, draft: StepDraft): StepDr
   ...initialDraft(q),
   ...(q.form ? { picked: null } : {}),
   // Own words are out of sight while nothing is picked; the note isn't.
-  note: draft.note || draft.other,
+  note: draft.note || draft.other || changedOutcomes(q.form),
   other: draft.other,
 });
 

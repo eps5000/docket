@@ -15,6 +15,7 @@ import {
   type QuestionSet,
 } from '@docket/shared';
 import { OTHER, recommendedOption, type Draft } from '../shared/QuestionFields';
+import { changedOutcomes } from './outcomesChanged';
 import { NONE, draftAfterChange, hasOwnStep, initialDraft, type StepDraft } from './stepDraft';
 
 const PREFIX = 'docket.question-answer.';
@@ -252,14 +253,24 @@ export interface FormQuestion {
 }
 
 const startOfForm = (form: QuestionForm | null): FormDraft => ({
-  draft: { picked: form ? recommendedOption(form).label : OTHER, note: '', other: '' },
+  // DKT-648: a changed outcomes form recommends Request changes, and says what changed.
+  draft: {
+    picked: form ? recommendedOption(form).label : OTHER,
+    note: changedOutcomes(form),
+    other: '',
+  },
   grant: form?.proposed_grant?.grant,
 });
 
 export function keepFormDraft(q: FormQuestion, { draft, grant }: FormDraft): void {
   const start = startOfForm(q.form);
   const edited = !sameGrant(grant, start.grant);
-  if (!edited && !draft.note && !draft.other && draft.picked === start.draft.picked)
+  if (
+    !edited &&
+    draft.note === start.draft.note &&
+    !draft.other &&
+    draft.picked === start.draft.picked
+  )
     return forgetDraft(q.id);
   write(q.id, {
     version: q.version,

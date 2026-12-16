@@ -2,7 +2,8 @@
  * Outcomes to confirm say where each applies (DKT-648, epic DKT-306; UI_SPEC §6.3):
  * each outcome with "Applies to this epic only" or "Applies to RCP-… only", a rule the
  * owner answered in its own question apart below them, and the old form, one text,
- * for the epic. Axe in both themes at 1440 x 900. All content is synthetic.
+ * for the epic. When an outcome changed since it was asked, Confirm isn't a choice and
+ * Request changes is recommended. Axe in both themes at 1440 x 900. All content is synthetic.
  *
  * Set DOCKET_E2E_SCREENSHOTS to a folder to capture the PR's evidence.
  */
@@ -18,7 +19,7 @@ import {
   useSeededContainer,
 } from './fixtures/index';
 import type { McpAgent } from './fixtures/mcp';
-import { ownerAnswer } from './fixtures/owner';
+import { ownerAnswer, ownerChangeAnswer } from './fixtures/owner';
 
 useSeededContainer();
 // Each test resets the sample data first, which takes a few seconds.
@@ -182,6 +183,53 @@ test('each outcome says where it applies, and a rule agreed on the way is apart 
   expect(record?.decision_md).toContain(
     `Deleted things are kept for 30 days. (a rule for all of RCP, question ${ruleId})`,
   );
+});
+
+test('a changed rule since the outcomes were asked: Confirm is unavailable, Request changes says why', async ({
+  ownerPage: page,
+  agent,
+}) => {
+  const { epic, run } = await plannedEpic(page, agent);
+  const rule = await agent.call('ask_owner', {
+    id: epic,
+    run_id: run,
+    ...askForm('Should deleted things be kept for 30 days?'),
+    reach: 'project',
+    rule: { text: RULE },
+  });
+  expect(rule.isError, rule.text).toBe(false);
+  const ruleId = rule.structured.question_id as string;
+  await ownerAnswer(epic, ruleId, 'In the URL');
+  expect((await agent.call('get_item', { id: epic, run_id: run })).isError).toBe(false);
+  const asked = await askOutcomes(agent, epic, run, [
+    { text: 'You can send a list to anyone.', reach: 'epic' },
+    { text: 'Deleted things are kept for 30 days.', reach: 'project', question: ruleId },
+  ]);
+  expect(asked.isError, asked.text).toBe(false);
+  // The owner changes the rule's answer after the outcomes were asked.
+  await ownerChangeAnswer(epic, ruleId, 'In this browser');
+
+  const dialog = await openDialog(page, epic);
+  const changed = 'You changed your answer to its rule question after these outcomes were asked.';
+  await expect(dialog.locator('ul.q-agreed-rules > li')).toContainText(
+    `Changed since you were asked: ${changed}`,
+  );
+  const confirm = dialog.getByRole('radio', { name: /^Confirm outcomes/ });
+  await expect(confirm).toBeDisabled();
+  await expect(dialog.locator('.q-option-off')).toContainText(
+    'Not available: These outcomes changed since the agent asked. Request changes so the agent asks again.',
+  );
+  await expect(dialog.getByRole('radio', { name: /^Request changes/ })).toBeChecked();
+  await expect(dialog.getByRole('textbox', { name: 'Add a note (optional)' })).toHaveValue(
+    `Outcome 2: ${changed}`,
+  );
+  await expectAxeClean(page, 'outcomes that changed', { include: '.dlg' });
+  await shoot(page, 'changed');
+
+  await dialog.getByRole('button', { name: 'Send answer' }).click();
+  await expect(dialog).toHaveCount(0);
+  const read = await agent.call('get_item', { id: epic, run_id: run });
+  expect(read.text).toContain('Request changes');
 });
 
 test('outcomes in the old form, one text, show as applying to the epic', async ({
