@@ -7,18 +7,10 @@
  * them, the item's own winning a tie — moves into the set, a newest clear
  * leaves it empty, and every other column is unchanged.
  */
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  migrateDb,
-  migrationsFolder,
-  migrationStatus,
-  openDb,
-  type Db,
-} from '../../src/db/client.js';
+import { migrateDb, migrationStatus, openDb, type Db } from '../../src/db/client.js';
 import {
   expectedMigrationCount,
   before0032,
@@ -27,26 +19,11 @@ import {
   tempDir,
   type TempDir,
 } from '../helpers.js';
+import { migrateBefore, migrateThrough } from '../migration-baseline.js';
 
 const T1 = '2026-11-19T10:00:00.000Z';
 const T2 = '2026-11-19T11:00:00.000Z';
 const T3 = '2026-11-19T12:00:00.000Z';
-
-/** A migrations folder holding only 0000–0011 (`main` after B40). */
-function beforeB41(dir: string): string {
-  const src = migrationsFolder();
-  const out = join(dir, 'migrations-b40');
-  mkdirSync(join(out, 'meta'), { recursive: true });
-  const journal = JSON.parse(readFileSync(join(src, 'meta', '_journal.json'), 'utf8')) as {
-    entries: { idx: number; tag: string }[];
-  };
-  journal.entries = journal.entries.filter((e) => e.idx <= 11);
-  for (const { tag } of journal.entries) {
-    copyFileSync(join(src, `${tag}.sql`), join(out, `${tag}.sql`));
-  }
-  writeFileSync(join(out, 'meta', '_journal.json'), JSON.stringify(journal));
-  return out;
-}
 
 const run = (db: Db, sql: string, ...params: unknown[]) => db.sqlite.prepare(sql).run(...params);
 
@@ -137,7 +114,7 @@ describe('0012_item_branches', () => {
     const db = openDb(file);
     let before: Record<string, unknown>[];
     try {
-      migrate(drizzle(db.sqlite), { migrationsFolder: beforeB41(tmp.dir) });
+      migrateBefore(db, tmp.dir, '0012_item_branches');
       populate(db);
       before = db.sqlite.prepare('SELECT * FROM items ORDER BY id').all() as Record<
         string,
@@ -151,6 +128,7 @@ describe('0012_item_branches', () => {
     copyFileSync(file, copy);
     const migrated = openDb(copy);
     try {
+      migrateThrough(migrated, tmp.dir, '0012_item_branches');
       migrateDb(migrated);
       expect(migrationStatus(migrated)).toEqual({
         current: true,

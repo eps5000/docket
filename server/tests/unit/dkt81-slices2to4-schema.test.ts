@@ -8,10 +8,8 @@
  * with rows in place: every agent file keeps its ID and versions, and only a
  * notes version whose title line is "Workflow (Docket default X)" gets X.
  */
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   migrateDb,
@@ -35,6 +33,7 @@ import {
   type TempDir,
   type TestDb,
 } from '../helpers.js';
+import { migrateBefore, migrateThrough } from '../migration-baseline.js';
 
 const ts = '2026-11-29T00:00:00.000Z';
 const SHA = 'a'.repeat(64);
@@ -44,21 +43,6 @@ const run = (db: Db, sql: string, ...params: unknown[]) => db.sqlite.prepare(sql
 const all = (db: Db, sql: string) => db.sqlite.prepare(sql).all();
 const columns = (db: Db, table: string) =>
   (all(db, `PRAGMA table_info(${table})`) as { name: string }[]).map((c) => c.name);
-
-/** A migrations folder holding every migration before 0038 (main after DKT-63). */
-function before0038(dir: string): string {
-  const src = migrationsFolder();
-  const out = join(dir, 'migrations-0037');
-  mkdirSync(join(out, 'meta'), { recursive: true });
-  const journal = JSON.parse(readFileSync(join(src, 'meta', '_journal.json'), 'utf8')) as {
-    entries: { idx: number; tag: string }[];
-  };
-  journal.entries = journal.entries.filter((e) => e.idx < 38);
-  for (const e of journal.entries)
-    copyFileSync(join(src, `${e.tag}.sql`), join(out, `${e.tag}.sql`));
-  writeFileSync(join(out, 'meta', '_journal.json'), JSON.stringify(journal));
-  return out;
-}
 
 function notes(db: Db, id: string, project: string, no: number, content: string) {
   run(
@@ -116,7 +100,7 @@ describe('migration 0038 on a database from 0037 (DKT-60 slices 2-4)', () => {
   beforeEach(() => {
     tmp = tempDir('docket-0038-');
     db = openDb(join(tmp.dir, 'docket.db'));
-    migrate(drizzle(db.sqlite), { migrationsFolder: before0038(tmp.dir) });
+    migrateBefore(db, tmp.dir, '0038_dkt60_slices2to4');
     expect(migrationStatus(db)).toMatchObject({ current: false, applied: 38 });
     for (const key of ['DKT', 'GF', 'RCP', 'EMP', 'TRL']) insertProject(db, key);
     insertItem(db, { id: 'DKT-1', project: 'DKT' });
@@ -142,6 +126,7 @@ describe('migration 0038 on a database from 0037 (DKT-60 slices 2-4)', () => {
     );
     agentFilesBefore = all(db, 'SELECT * FROM agent_files ORDER BY id');
     counts = countAll();
+    migrateThrough(db, tmp.dir, '0038_dkt60_slices2to4');
     migrateDb(db);
   });
   afterEach(() => {

@@ -1,31 +1,15 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { describe, expect, it } from 'vitest';
-import { migrateDb, migrationsFolder, openDb } from '../../src/db/client.js';
+import { migrateDb, openDb } from '../../src/db/client.js';
 import { insertItem, insertProject, tempDir } from '../helpers.js';
-
-function beforeDkt752(folder: string): string {
-  const source = migrationsFolder();
-  const prior = join(folder, 'prior');
-  mkdirSync(join(prior, 'meta'), { recursive: true });
-  const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
-    entries: { tag: string }[];
-  };
-  journal.entries = journal.entries.filter(({ tag }) => tag < '0085_dkt752_shared_file_aliases');
-  for (const { tag } of journal.entries)
-    copyFileSync(join(source, `${tag}.sql`), join(prior, `${tag}.sql`));
-  writeFileSync(join(prior, 'meta', '_journal.json'), JSON.stringify(journal));
-  return prior;
-}
+import { migrateBefore, migrateThrough } from '../migration-baseline.js';
 
 describe('DKT-752 upgrade from the prior schema', () => {
   it('adds the alias marker and preserves two in-flight declarations', () => {
     const tmp = tempDir('dkt752-upgrade-');
     const db = openDb(join(tmp.dir, 'docket.db'));
     try {
-      migrate(drizzle(db.sqlite), { migrationsFolder: beforeDkt752(tmp.dir) });
+      migrateBefore(db, tmp.dir, '0085_dkt752_shared_file_aliases');
       insertProject(db, 'RCP');
       insertItem(db, { id: 'RCP-752A', status: 'ready' });
       insertItem(db, { id: 'RCP-752B', status: 'ready' });
@@ -72,6 +56,7 @@ describe('DKT-752 upgrade from the prior schema', () => {
                    'fixture', ?, NULL, 'none', NULL, 0, ?, ?)`,
         )
         .run(ts, ts, ts);
+      migrateThrough(db, tmp.dir, '0085_dkt752_shared_file_aliases');
       migrateDb(db);
       const active = db.sqlite
         .prepare("SELECT key FROM shared_parts WHERE project_key = 'RCP' AND archived_at IS NULL")
@@ -106,7 +91,7 @@ describe('DKT-752 upgrade from the prior schema', () => {
     const tmp = tempDir('dkt752-unique-');
     const db = openDb(join(tmp.dir, 'docket.db'));
     try {
-      migrate(drizzle(db.sqlite), { migrationsFolder: beforeDkt752(tmp.dir) });
+      migrateBefore(db, tmp.dir, '0085_dkt752_shared_file_aliases');
       insertProject(db, 'RCP');
       db.sqlite
         .prepare(
@@ -118,6 +103,7 @@ describe('DKT-752 upgrade from the prior schema', () => {
                  '2026-11-06T00:00:00.000Z', '2026-11-06T00:00:00.000Z')`,
         )
         .run();
+      migrateThrough(db, tmp.dir, '0085_dkt752_shared_file_aliases');
       migrateDb(db);
       expect(
         db.sqlite

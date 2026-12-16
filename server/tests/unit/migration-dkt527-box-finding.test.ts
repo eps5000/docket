@@ -1,25 +1,8 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, describe, expect, it } from 'vitest';
-import { migrateDb, migrationsFolder, openDb } from '../../src/db/client.js';
+import { migrateDb, openDb } from '../../src/db/client.js';
 import { insertItem, insertProject, tempDir, type TempDir } from '../helpers.js';
-
-/** The migrations before DKT-527's box finding (0087). */
-function before(dir: string): string {
-  const source = migrationsFolder();
-  const target = join(dir, 'before-dkt527');
-  mkdirSync(join(target, 'meta'), { recursive: true });
-  const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
-    entries: { idx: number; tag: string }[];
-  };
-  journal.entries = journal.entries.filter(({ idx }) => idx < 87);
-  for (const { tag } of journal.entries)
-    copyFileSync(join(source, `${tag}.sql`), join(target, `${tag}.sql`));
-  writeFileSync(join(target, 'meta', '_journal.json'), JSON.stringify(journal));
-  return target;
-}
+import { migrateBefore, migrateThrough } from '../migration-baseline.js';
 
 describe('DKT-527 box finding migration', () => {
   let tmp: TempDir | undefined;
@@ -29,7 +12,7 @@ describe('DKT-527 box finding migration', () => {
     tmp = tempDir('docket-dkt527-migrate-');
     const db = openDb(join(tmp.dir, 'docket.db'));
     try {
-      migrate(drizzle(db.sqlite), { migrationsFolder: before(tmp.dir) });
+      migrateBefore(db, tmp.dir, '0087_dkt527_box_finding');
       const sql = db.sqlite;
       insertProject(db, 'RCP');
       const at = '2026-12-15T10:00:00.000Z';
@@ -69,6 +52,7 @@ describe('DKT-527 box finding migration', () => {
       const indexed = indexes();
       expect(indexed.length).toBeGreaterThan(2);
 
+      migrateThrough(db, tmp.dir, '0087_dkt527_box_finding');
       migrateDb(db);
       expect(rows()).toEqual(
         was.map((row) => ({ ...row, box_finding: null, box_finding_at: null })),

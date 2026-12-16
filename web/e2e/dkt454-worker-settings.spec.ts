@@ -1,0 +1,412 @@
+/**
+ * DKT-454: Settings > Workers. Every state is made through the routes that the owner, the agents
+ * and the runner use (as dkt452-workers does); the owner's own changes are made on the screen.
+ * Docket's minute pass runs in this instance, so what it decides is polled until it settles.
+ */
+import { randomUUID } from 'node:crypto';
+import type { Locator, Page } from '@playwright/test';
+import type { RouteResult } from '@docket/shared';
+import {
+  connectAgent,
+  expect,
+  expectAxeClean,
+  resetSeededContainer,
+  test,
+  useSeededContainer,
+} from './fixtures';
+import { ownerReady, ownerStatus } from './fixtures/owner';
+
+useSeededContainer();
+test.use({ viewport: { width: 1440, height: 900 } });
+test.afterAll(() => resetSeededContainer());
+
+const HOST_KEY = 'docket-e2e-host-capability-only-435';
+const KEY = 'RCP';
+const maxRetries = 2;
+type Workers = RouteResult<'workers.list'>;
+type Json = { id: string; item: Json };
+/** The shipped presets, as the runner reports their sign-in step; Gemini is no preset. */
+const preset = (name: string, adapter: string) => ({
+  name,
+  state: 'ready',
+  signed_in: true,
+  sign_in: `In a terminal, run: npx -y @agentclientprotocol/${adapter} login`,
+});
+const AGENTS = [
+  preset('Codex', 'codex-acp@2.12.0 cli'),
+  preset('Claude', 'claude-agent-acp@0.117.1 --cli auth'),
+  { name: 'Gemini', state: 'ready', signed_in: true },
+];
+const WARNING =
+  "A remote worker that refreshes the sign-in can sign this PC's agent out; then sign in again here.";
+
+const read = async (page: Page) =>
+  (await (await page.request.get(`/api/workers?project=${KEY}`, { maxRetries })).json()) as Workers;
+const region = (page: Page, name: string | RegExp) => page.getByRole('region', { name });
+const machineRow = (page: Page, name: string) =>
+  region(page, 'Machines').getByRole('row').filter({ hasText: name });
+
+/** The runner's side: chats' agent checks, machine reports, and box starts that fail. */
+function runner(page: Page) {
+  const post = async (path: string, data: object, header: Record<string, string> = {}) => {
+    const response = await page.request.post(path, {
+      maxRetries,
+      data: { idempotency_key: randomUUID(), ...data },
+      headers: { 'x-docket-host-capability': HOST_KEY, 'x-docket-runner-boxes': 'yes', ...header },
+    });
+    expect(response.status(), `${path}: ${await response.text()}`).toBe(200);
+    return response.json();
+  };
+  return {
+    /** What the runner sends every few seconds; `states` by machine name, `tokens` as its header. */
+    async beat(states: Record<string, string> = {}, tokens?: string) {
+      await page.request.post('/agent/chats/runner-heartbeat', {
+        maxRetries,
+        data: { version: 'dkt454-e2e', agents: AGENTS },
+        headers: { 'x-docket-host-capability': HOST_KEY },
+      });
+      const { machines } = await read(page);
+      await post(
+        '/agent/workers/heartbeat',
+        {
+          runner_id: 'dkt454',
+          machines: machines
+            .filter((m) => m.kind === 'local' || states[m.name])
+            .map((m) => ({
+              id: m.id,
+              state: states[m.name] ?? 'ready',
+              facts: { free_memory_mb: 9318, load: 20 },
+            })),
+          workers: [],
+        },
+        tokens === undefined ? {} : { 'x-docket-runner-github-tokens': tokens },
+      );
+    },
+    /** Claims each ticket's queued start, then reports that each box failed (as dkt452 does). */
+    async fail(tickets: string[], reason: string) {
+      const queued = async (ticket: string) =>
+        (await read(page)).groups
+          .flatMap((g) => g.rows)
+          .find((r) => r.item_id === ticket && r.state === 'queued')?.dispatch_id;
+      const ids: { id: string; lease: string }[] = [];
+      for (const ticket of tickets) {
+        // Polls for the start, and says why the ticket waits while it does.
+        const state = async () =>
+          (await queued(ticket))
+            ? 'queued'
+            : ((await read(page)).waiting.find((w) => w.item_id === ticket)?.reason ?? 'no wait');
+        await expect.poll(state, { timeout: 90_000 }).toBe('queued');
+        const id = (await queued(ticket))!;
+        const { lease_token } = await post(`/agent/dispatches/${id}/claim`, {
+          runner_id: 'dkt454',
+        });
+        ids.push({ id, lease: lease_token });
+      }
+      for (const { id, lease } of ids)
+        await post(
+          `/agent/dispatches/${id}/end`,
+          { outcome: 'failed', reason },
+          { 'x-docket-dispatch-lease': lease },
+        );
+    },
+  };
+}
+
+/** Puts a machine after the others, through the owner's route (as dkt452-workers does). */
+async function moveLast(page: Page, name: string) {
+  const { machines } = await read(page);
+  const m = machines.find((one) => one.name === name)!;
+  const sort = Math.max(...machines.map((one) => one.sort)) + 1;
+  const body = {
+    project_key: m.project_key,
+    name: m.name,
+    kind: m.kind,
+    config: m.config,
+    slots: m.slots,
+    sort,
+    hourly_price_usd: m.hourly_price_usd,
+    weekly_cap_usd: m.weekly_cap_usd,
+    expected_version: m.version,
+    idempotency_key: randomUUID(),
+  };
+  const answer = await page.evaluate(
+    async ([path, body]) => {
+      const response = await fetch(path, {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          'x-docket-csrf': /docket_csrf[^=]*=([^;]+)/.exec(document.cookie)![1]!,
+        },
+        body,
+      });
+      return { ok: response.ok, text: await response.text() };
+    },
+    [`/api/worker-machines/${m.id}`, JSON.stringify(body)] as const,
+  );
+  expect(answer.ok, answer.text).toBe(true);
+}
+
+/** No sideways scroll, no clipped button, axe clean in both themes. */
+async function fits(page: Page, name: string) {
+  for (const [width, size] of [
+    [1440, 1],
+    [1440, 1.25],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    const found = await page.evaluate((size) => {
+      const root = document.querySelector<HTMLElement>('[data-worker-settings]')!;
+      root.style.fontSize = size === 1 ? '' : `${size}em`;
+      const cut = [...root.querySelectorAll('button, select, input')].filter((el) => {
+        const own = el.getBoundingClientRect();
+        const box = (el.closest('[data-ws-section]') ?? root).getBoundingClientRect();
+        return own.right > box.right + 1 || el.scrollWidth > el.clientWidth + 1;
+      });
+      return {
+        page: Math.max(0, document.documentElement.scrollWidth - innerWidth),
+        cut: cut.map((el) => el.getAttribute('aria-label') ?? el.textContent),
+      };
+    }, size);
+    expect(found, `${name} at ${width} px, text ${size}`).toEqual({ page: 0, cut: [] });
+  }
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>('[data-worker-settings]')!.style.fontSize = '';
+  });
+  await expectAxeClean(page, `DKT-454 ${name}`);
+}
+
+async function openSettings(page: Page) {
+  await page.goto('/settings#workers');
+  await expect(page.getByRole('tab', { name: 'Workers' })).toHaveAttribute('aria-selected', 'true');
+  await expect(region(page, /^Workers for /)).toBeVisible();
+}
+async function save(page: Page) {
+  await page.getByRole('button', { name: 'Save worker settings' }).click();
+  await expect(page.getByText('Worker settings saved.')).toBeVisible();
+}
+const choose = (field: Locator, value: string) => field.selectOption(value);
+
+test('Settings > Workers: settings, machines, agents, cost and sign-ins', async ({
+  ownerPage: page,
+}) => {
+  test.setTimeout(600_000);
+  const agent = await connectAgent('codex');
+  const host = runner(page);
+  const call = async (tool: string, args: object) => {
+    const answer = await agent.call(tool, args as Record<string, unknown>);
+    expect(answer.isError, `${tool}: ${answer.text}`).toBe(false);
+    return answer.structured as unknown as Json;
+  };
+  const ticket = async (title: string) => {
+    const made = await call('create_item', {
+      project: KEY,
+      type: 'Task',
+      title,
+      status: 'planning',
+      outcome_md: `${title} works.`,
+      acceptance: [`${title} is tested.`],
+    });
+    await call('declare_shared_changes', { id: made.item.id, none: true });
+    return made.item.id;
+  };
+
+  try {
+    await page.context().addInitScript((key) => sessionStorage.setItem('docket.scope', key), KEY);
+    await page.goto('/agents');
+    // Only this test's tickets are Ready.
+    const seeded = (await read(page)).waiting.map((wait) => wait.item_id);
+    if (seeded.length) await ownerStatus('planning', ...seeded);
+    await host.beat();
+
+    await test.step('who starts workers, how many, own starts and memory save and show on Agents', async () => {
+      await expect(region(page, 'Workers')).toContainText(`Who starts workers for ${KEY}: Orca`);
+      await page.getByRole('link', { name: 'Open Settings' }).click();
+      await expect(page).toHaveURL(/\/settings#workers$/);
+      await openSettings(page);
+      await fits(page, 'before any change');
+      const first = region(page, /^Workers for /);
+      await choose(first.getByLabel('Who starts workers'), 'docket');
+      // The sample's open runs count too, so the total leaves room for this test's starts.
+      await first.getByLabel('Workers at once').fill('20');
+      await choose(first.getByLabel('Your own starts'), 'within_caps');
+      await choose(first.getByLabel('Wait when free memory is under'), '2048');
+      await expect(first).toContainText('4 per epic');
+      await choose(region(page, 'Agents by role').getByLabel('Implementer agent'), 'Codex');
+      await save(page);
+      await page.reload();
+      await openSettings(page);
+      await expect(first.getByLabel('Who starts workers')).toHaveValue('docket');
+      await expect(first.getByLabel('Workers at once')).toHaveValue('20');
+      await expect(first.getByLabel('Your own starts')).toHaveValue('within_caps');
+      await expect(first.getByLabel('Wait when free memory is under')).toHaveValue('2048');
+      // Agents shows the switch: Docket starts this project's workers, so its Hold is offered.
+      await page.goto('/agents');
+      await expect(region(page, 'Workers')).not.toContainText('Who starts workers for');
+      await expect(
+        page.getByRole('checkbox', { name: `Hold new starts for ${KEY}` }),
+      ).toBeVisible();
+      // A hold set on Agents stays through a save here.
+      await page.getByRole('checkbox', { name: `Hold new starts for ${KEY}` }).check();
+      await expect
+        .poll(
+          async () =>
+            (await (await page.request.get(`/api/projects/${KEY}/worker-settings`)).json()).settings
+              .held,
+        )
+        .toBe(true);
+      await openSettings(page);
+      await expect(first).toContainText('New starts are held. Release them on Agents.');
+      await choose(first.getByLabel('Wait when free memory is under'), '');
+      await save(page);
+      const after = await (await page.request.get(`/api/projects/${KEY}/worker-settings`)).json();
+      expect(after.settings).toMatchObject({ held: true, memory_threshold_mb: null });
+      await page.goto('/agents');
+      await page.getByRole('checkbox', { name: `Hold new starts for ${KEY}` }).uncheck();
+      await expect
+        .poll(
+          async () =>
+            (await (await page.request.get(`/api/projects/${KEY}/worker-settings`)).json()).settings
+              .held,
+        )
+        .toBe(false);
+    });
+
+    await test.step('add and edit an SSH machine and a box provider, each with its state', async () => {
+      await openSettings(page);
+      await page.getByRole('button', { name: 'Add a machine…' }).click();
+      let dialog = page.getByRole('dialog', { name: 'Add a machine' });
+      await choose(dialog.getByLabel('Kind'), 'ssh');
+      await dialog.getByLabel('Name').fill('Home server');
+      await dialog.getByLabel('SSH target').fill('homebox');
+      await dialog.getByLabel('Working folder').fill('/srv/work');
+      await dialog.getByLabel('Slots').fill('1');
+      await dialog.getByRole('button', { name: 'Add machine' }).click();
+      await expect(dialog).toBeHidden();
+      await expect(machineRow(page, 'Home server')).toContainText('SSH · homebox · /srv/work');
+      await expect(machineRow(page, 'Home server')).toContainText('Not checked yet');
+
+      await machineRow(page, 'Home server')
+        .getByRole('button', { name: 'Edit Home server' })
+        .click();
+      dialog = page.getByRole('dialog', { name: 'Edit Home server' });
+      await dialog.getByLabel('Working folder').fill('/srv/docket');
+      await dialog.getByLabel('Slots').fill('2');
+      await dialog.getByRole('button', { name: 'Save machine' }).click();
+      await expect(dialog).toBeHidden();
+      await expect(machineRow(page, 'Home server')).toContainText('SSH · homebox · /srv/docket');
+
+      await page.getByRole('button', { name: 'Add a machine…' }).click();
+      dialog = page.getByRole('dialog', { name: 'Add a machine' });
+      await choose(dialog.getByLabel('Kind'), 'box');
+      await dialog.getByLabel('Name').fill('Namespace');
+      await dialog.getByLabel('Provider').fill('namespace');
+      await dialog.getByLabel('Create command').fill('nsc create --bare');
+      await dialog.getByLabel('Reach command').fill('nsc ssh');
+      await dialog.getByLabel('List command').fill('nsc list -o json');
+      await dialog.getByLabel('Delete command').fill('nsc destroy');
+      await dialog.getByLabel('Slots').fill('2');
+      await dialog.getByLabel('Hourly price in dollars').fill('0.25');
+      await dialog.getByLabel('Weekly cap in dollars').fill('20');
+      await dialog.getByRole('button', { name: 'Add machine' }).click();
+      await expect(dialog).toBeHidden();
+      await expect(machineRow(page, 'Namespace')).toContainText(
+        'Cloud boxes · namespace · $0.25 an hour',
+      );
+      await expect(machineRow(page, 'Namespace')).toContainText('Not checked yet');
+      await machineRow(page, 'Namespace').getByRole('button', { name: 'Edit Namespace' }).click();
+      dialog = page.getByRole('dialog', { name: 'Edit Namespace' });
+      await expect(dialog.getByLabel('List command')).toHaveValue('nsc list -o json');
+      await dialog.getByLabel('Slots').fill('3');
+      await dialog.getByRole('button', { name: 'Save machine' }).click();
+      await expect(dialog).toBeHidden();
+      // Cells after the row header: kind, slots, state, actions.
+      await expect(machineRow(page, 'Namespace').getByRole('cell').nth(1)).toHaveText('3');
+
+      // The runner reports the SSH machine working, then not working with no reason.
+      await host.beat({ 'Home server': 'ready' });
+      await expect(machineRow(page, 'Home server')).toContainText('Working', { timeout: 30_000 });
+      await host.beat({ 'Home server': 'unavailable' });
+      await expect(machineRow(page, 'Home server')).toContainText(
+        'Not working: the runner gave no reason.',
+        { timeout: 30_000 },
+      );
+      // With the boxes first in the order (the screen has no reorder: known gap 5), starts go
+      // there, and three of them fail.
+      for (const name of ['This PC', 'Home server']) await moveLast(page, name);
+      const tickets = [
+        await ticket('First box'),
+        await ticket('Second box'),
+        await ticket('Third box'),
+      ];
+      await ownerReady(...tickets);
+      await host.fail(tickets, 'Agent could not start');
+      await expect
+        .poll(
+          async () =>
+            (await read(page)).machines.find((m) => m.name === 'Namespace')?.health?.state,
+        )
+        .toBe('not_working');
+      await openSettings(page);
+      await expect(machineRow(page, 'Namespace')).toContainText(
+        'Not working: agent could not start',
+      );
+      await fits(page, 'machines with each state');
+    });
+
+    await test.step('agents by role, the cloud cap, cost this week and sign-ins save and show', async () => {
+      await openSettings(page);
+      const roles = region(page, 'Agents by role');
+      await choose(roles.getByLabel('Exact-head reviewer agent'), 'Claude');
+      await roles.getByText('Readiness verifier, planner, investigator').click();
+      await choose(roles.getByLabel('Planner agent'), 'Gemini');
+      await expect(roles).toContainText('Then, on a usage limit');
+      const signIns = region(page, 'Sign-ins for other machines');
+      await expect(signIns.getByLabel('Codex sign-in on other machines')).toBeVisible();
+      await choose(signIns.getByLabel('Claude sign-in on other machines'), 'copy_from_this_pc');
+      await expect(signIns.getByText(WARNING)).toBeVisible();
+      await expect(signIns.getByLabel('Gemini sign-in on other machines')).toHaveCount(0);
+      await expect(signIns.locator('[data-sign-in="Gemini"]')).toContainText(
+        'Signed in on that machine',
+      );
+      await save(page);
+      const saved = (await (await page.request.get(`/api/projects/${KEY}/worker-settings`)).json())
+        .settings;
+      expect(saved.role_agents).toMatchObject({
+        implementer: 'Codex',
+        reviewer: 'Claude',
+        planner: 'Gemini',
+      });
+      expect(saved.remote_sign_in).toMatchObject({ Claude: 'copy_from_this_pc' });
+
+      const spending = region(page, 'Cloud spending');
+      await expect(spending).toContainText('of $20.00 a week');
+      await spending.getByLabel('Namespace weekly cap in dollars').fill('25');
+      await spending.getByRole('button', { name: 'Save cap for Namespace' }).click();
+      await expect(spending).toContainText('of $25.00 a week');
+      await expect
+        .poll(
+          async () =>
+            (await read(page)).machines.find((m) => m.name === 'Namespace')?.weekly_cap_usd,
+        )
+        .toBe(25);
+      // The failed boxes reported no tokens: their cost says so, and estimates are not bills.
+      await expect(spending).toContainText('No epic');
+      await expect(spending).toContainText('Tokens not reported');
+      await expect(spending).toContainText('Estimates are not bills.');
+
+      // The GitHub token: not known before the runner says, then not saved, then saved.
+      const github = signIns.locator('[data-github-token]');
+      await expect(github).toContainText('Not known yet');
+      await host.beat({}, 'DKT');
+      await page.reload();
+      await expect(github).toContainText('No token saved', { timeout: 30_000 });
+      await expect(github).toContainText(`-Action GitHubToken -Project ${KEY}`);
+      await host.beat({}, `DKT,${KEY}`);
+      await page.reload();
+      await expect(github).toContainText('Token saved on this PC', { timeout: 30_000 });
+      await expect(page.locator('body')).not.toContainText('ghp_');
+      await fits(page, 'saved, with sign-ins and cost');
+    });
+  } finally {
+    await agent.close();
+  }
+});

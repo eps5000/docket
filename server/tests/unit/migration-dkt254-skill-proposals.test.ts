@@ -1,29 +1,15 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { expect, it } from 'vitest';
-import { migrateDb, migrationsFolder, openDb } from '../../src/db/client.js';
+import { migrateDb, openDb } from '../../src/db/client.js';
 import { insertProject, tempDir } from '../helpers.js';
+import { migrateBefore, migrateThrough } from '../migration-baseline.js';
 
 it('migrates an existing pending proposal and permits an explicit withdrawal', () => {
   const tmp = tempDir('dkt254-migration-');
   const db = openDb(join(tmp.dir, 'docket.db'));
   try {
-    const source = migrationsFolder();
-    const old = join(tmp.dir, 'old-migrations');
-    mkdirSync(join(old, 'meta'), { recursive: true });
-    const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
-      entries: { tag: string; idx: number }[];
-    };
-    // Everything before 0061, so later migrations (DKT-365's 0062) run after it.
-    journal.entries = journal.entries.filter((e) => e.idx < 61);
-    for (const entry of journal.entries) {
-      copyFileSync(join(source, `${entry.tag}.sql`), join(old, `${entry.tag}.sql`));
-    }
-    writeFileSync(join(old, 'meta', '_journal.json'), JSON.stringify(journal));
     db.sqlite.pragma('foreign_keys = OFF');
-    migrate(drizzle(db.sqlite), { migrationsFolder: old });
+    migrateBefore(db, tmp.dir, '0061_dkt254_skill_proposals');
     db.sqlite.pragma('foreign_keys = ON');
     insertProject(db, 'RCP');
     const now = '2026-12-09T00:00:00.000Z';
@@ -35,6 +21,7 @@ it('migrates an existing pending proposal and permits an explicit withdrawal', (
       )
       .run('afp_old', now, now);
 
+    migrateThrough(db, tmp.dir, '0061_dkt254_skill_proposals');
     migrateDb(db);
     const row = db.sqlite
       .prepare(

@@ -34,7 +34,7 @@ import {
   heldEpicPlanningChildAction,
   routinePlanningPin,
 } from './epic-ready.js';
-import { holding } from '../questions/state.js';
+import { holding, type QuestionFactsCache } from '../questions/state.js';
 import { lastBuildClose } from './last-build-close.js';
 import { reviewWorkOf, type ReviewWork } from './review-work.js';
 
@@ -85,6 +85,8 @@ export interface EvaluateOptions {
   allow_release_reset?: boolean;
   /** A Progress epic previously entered Review and cannot return to planning. */
   review_history?: boolean;
+  /** The read's question facts (DKT-756): each question's are worked out once per read. */
+  question_facts?: QuestionFactsCache;
 }
 
 /** Pure definition evaluator. It never alters stored status. */
@@ -204,7 +206,13 @@ export function evaluate(
   now: string,
   opts: Pick<
     EvaluateOptions,
-    'config' | 'snapshot' | 'definition' | 'owner_cache' | 'token_seq' | 'allow_release_reset'
+    | 'config'
+    | 'snapshot'
+    | 'definition'
+    | 'owner_cache'
+    | 'token_seq'
+    | 'allow_release_reset'
+    | 'question_facts'
   > = {},
 ): WorkflowState {
   const item = opts.snapshot?.item ?? requireItem(db, itemId);
@@ -225,11 +233,13 @@ export function evaluate(
       review_work: reviewWorkResult,
       review_history: reviewHistory,
       open_build: openBuild,
+      question_facts: opts.question_facts,
     });
+  const questions = { db, now, questionFacts: opts.question_facts };
   const closed = item.status === 'done' || item.status === 'canceled';
   const question_waits = closed
     ? 0
-    : (opts.snapshot?.owner_waits ?? holding({ db, now }, itemId).length);
+    : (opts.snapshot?.owner_waits ?? holding(questions, itemId).length);
   const owner_waits = closed
     ? 0
     : item.type === 'Epic'
@@ -446,7 +456,7 @@ export function evaluate(
   }
   if (item.type === 'Epic' && !closed && facts.owner_question_open) {
     // DKT-654: the first question that holds the epic, needed before discussed.
-    const question = holding({ db, now }, itemId)[0]?.question;
+    const question = holding(questions, itemId)[0]?.question;
     if (question) {
       if (
         !state.next_action ||
@@ -489,7 +499,10 @@ export function evaluate(
           epic.id,
           epic.type,
           epic.status,
-          computeFacts(db, epic.id, now, { config: opts.config }),
+          computeFacts(db, epic.id, now, {
+            config: opts.config,
+            question_facts: opts.question_facts,
+          }),
           { definition: definitionFor(db, epic.project_key) },
         ).next_owner;
         opts.owner_cache?.set(item.epic_id, dynamic_owner);
@@ -504,7 +517,10 @@ export function evaluate(
           const blocker = opts.snapshot?.blocker_snapshot?.item ?? requireItem(db, blockerId);
           const blockerFacts =
             opts.snapshot?.blocker_snapshot?.facts ??
-            computeFacts(db, blockerId, now, { config: opts.config });
+            computeFacts(db, blockerId, now, {
+              config: opts.config,
+              question_facts: opts.question_facts,
+            });
           dynamic_owner = evaluateFacts(blocker.id, blocker.type, blocker.status, blockerFacts, {
             definition:
               blocker.project_key === item.project_key

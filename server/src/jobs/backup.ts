@@ -146,7 +146,7 @@ export function dataChecksums(
               a.chat_id, a.message_id, a.name, a.kind FROM chat_attachments a`
            : ''
        }
-       ORDER BY id`,
+       ORDER BY 1`,
     )
     .iterate() as Iterable<{ path: string; size: number }>) {
     docs.count += 1;
