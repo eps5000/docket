@@ -119,6 +119,7 @@ import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
 import { endChildrenForParent } from './run-children.js';
 import { runAdmission } from './run-admission.js';
+import { finishOnClosedTicket } from './closed-ticket-runs.js';
 import { matchesRunResumeDigest, runResumeDigest } from '../run-resume.js';
 import { renderTaskHandoff, taskHandoffOf } from './task-handoff.js';
 import { pilotPairingRecorded, taskDecisionRecorded } from './task-budget-stop.js';
@@ -2123,6 +2124,9 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     finish(w, input) {
       const run = requireRun(w.db, input.run_id);
       assertOwnRun(w, run);
+      // DKT-783: its ticket closed and the run ended with it: accepted, nothing recorded.
+      const closed = finishOnClosedTicket(w, run);
+      if (closed) return closed;
       // DKT-687: as release_lead, finish_run can't end a run the owner stopped.
       if (w.actor.kind !== 'owner' && ownerStopped(w.db, run.id))
         throw new ToolError(

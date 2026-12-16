@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { dispatchState } from '../../src/domain/dispatcher.js';
 import { runAdmission } from '../../src/domain/run-admission.js';
+import { workflowProblems } from '../../src/domain/problems.js';
 import { onItemClosed } from '../../src/domain/shared-changes.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { sweepOnce } from '../../src/jobs/sweeper.js';
@@ -159,12 +160,15 @@ describe('a ticket that closes ends its leftover lead runs', () => {
     const label = 'rcp-t-implementer';
     const lead = claim(t, label);
     const child = dom().write(worker(label, lead), (w, s) =>
-      s.runs.startRun(w, { id: t, parent_run_id: lead, label: 'rcp-t-verifier' }),
+      s.runs.startRun(w, { id: t, parent_run_id: lead, agent_label: 'rcp-t-verifier' }),
     ).run_id;
     dom().write(worker(label, lead), (w, s) =>
       s.checklist.setChecks(w, {
         id: t,
-        checks: [{ text: 'Merged build', state: 'pass', evidence: 'Build verified' }],
+        mode: 'patch',
+        checks: [
+          { provenance: 'agent', text: 'Merged build', state: 'pass', evidence: 'Build verified' },
+        ],
         run_id: lead,
       }),
     );
@@ -184,15 +188,15 @@ describe('a ticket that closes ends its leftover lead runs', () => {
     expect(run(lead).summary).toBe(`Ended: ${t} is done; Docket ended its run`);
     expect(endedEvents(lead)).toEqual([
       {
-        summary: `Lead run of codex·${label} ended: ${t} is done`,
-        data: {
+        summary: `Lead run of codex · ${label} ended: ${t} is done`,
+        data: expect.objectContaining({
           run_id: lead,
           end_reason: 'finished',
           reason: 'ticket_closed',
           item_status: 'done',
           is_lead: true,
           from: 'open',
-        },
+        }),
       },
     ]);
     expect(run(child).state).toBe('interrupted');
@@ -385,5 +389,49 @@ describe('existing rows, on a copy: DKT-758, DKT-450 and DKT-634', () => {
     expect(run(parkedOnOpen).state).toBe('parked');
     expect(run(parkedOnReady).state).toBe('parked');
     expect(run(doneEpicLead).state).toBe('open');
+  });
+});
+
+describe('limits of the rule', () => {
+  it('a live lead on a ticket closed the old way still finishes as itself', () => {
+    start();
+    const t = ticket(epic());
+    const lead = claim(t, 'rcp-t-implementer');
+    closeOldWay(t);
+    const out = finish(lead, 'rcp-t-implementer');
+    expect(out).toMatchObject({ run_state: 'finished' });
+    expect(out.warnings ?? []).not.toContainEqual(expect.stringMatching(/had already ended/));
+    expect(run(lead).summary).toContain('Merged and closed');
+    expect(endedEvents(lead).map((e) => e.data.reason)).toEqual([undefined]);
+  });
+
+  it("a closed ticket's run that can't be ended is a cleanup Problem, cleared when it no longer applies", () => {
+    start();
+    const e = epic();
+    const [good, bad] = [ticket(e), ticket(e)];
+    const goodRun = claim(good, 'rcp-good-implementer');
+    const badRun = claim(bad, 'rcp-bad-implementer');
+    closeOldWay(good);
+    closeOldWay(bad);
+    dom()
+      .sql.prepare(
+        `CREATE TRIGGER block_bad BEFORE UPDATE ON runs WHEN OLD.id = '${badRun}'
+         BEGIN SELECT RAISE(ABORT, 'controlled failure'); END`,
+      )
+      .run();
+    const problems = () =>
+      workflowProblems(dom().server.runtime.db, () => true).filter(
+        (p) => p.kind === 'cleanup_failed',
+      );
+    expect(sweepOnce(dom().server.runtime).closed).toEqual([goodRun]);
+    sweepOnce(dom().server.runtime);
+    expect(problems()).toHaveLength(1);
+    expect(problems()[0]).toMatchObject({ item_id: bad, run_id: badRun });
+    expect(problems()[0]!.reason).toContain("could not end its closed ticket's leftover lead run");
+    // The owner reopens the ticket: the run is no longer the sweep's, so the Problem goes.
+    forceStatus(dom(), bad, 'progress');
+    sweepOnce(dom().server.runtime);
+    expect(problems()).toEqual([]);
+    expect(run(badRun).state).toBe('open');
   });
 });
