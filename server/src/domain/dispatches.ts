@@ -859,6 +859,13 @@ export const dispatchesService = {
       (box?.kind === 'box' ? before.box_state !== 'deleted' : !!before.box_name)
     )
       throw new ToolError('conflict', 'Only an unstarted dispatch can return to the queue.');
+    // DKT-775: its row names this machine; the runner that prepared the worktree ends it instead.
+    const tree = box?.kind === 'ssh' ? sshWorktree(read(w), id) : undefined;
+    if (tree && tree.state !== 'released')
+      throw new ToolError(
+        'conflict',
+        'This dispatch has a registered SSH worktree. End it instead.',
+      );
     const masked = w.maskAgentText(reason);
     w.update('dispatches', id, {
       state: 'queued',

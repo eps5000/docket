@@ -10,7 +10,7 @@ import { createMachineReport, createMachines, workerPermission } from './machine
 import { createWorkerState } from './state.mjs';
 import { createBoxLoop } from './box-loop.mjs';
 import { createCredentials, signInMethod } from './credentials.mjs';
-import { sshCloneUrl } from './ssh.mjs';
+import { placement, sshCloneUrl } from './ssh.mjs';
 import { earliestReset, nextAgent, turnTokenCounts, usageLimit } from '../fallback.mjs';
 
 const NEVER = new AbortController().signal;
@@ -996,23 +996,33 @@ export function createDispatchLoop(options) {
     if (!agentConfig) throw new Error('Selected worker agent is not configured');
     entry.adapter = entry.machine.kind === 'box' ? null : machines[entry.machine.kind];
     if (!entry.adapter) throw new Error('Selected worker machine is unavailable');
+    // DKT-775: registered before the clone starts, so a clone that fails half way has a row too.
+    if (entry.machine.kind === 'ssh' && !entry.worktree) {
+      let folder = null;
+      try {
+        const { workDir, path } = placement(entry.machine);
+        folder = path.join(workDir, entry.dispatch.id);
+      } catch {
+        /* A machine without a safe work folder: prepare refuses it and makes no folder. */
+      }
+      if (folder) {
+        const commit = requested(entry) ? entry.workspace.commit : undefined;
+        entry.worktree = {
+          folder,
+          repository: sshCloneUrl(entry.workspace.repository),
+          ...(commit && { commit }),
+          reported: false,
+        };
+        persist(entry);
+      }
+    }
+    await reportPrepared(entry);
     entry.cwd = await entry.adapter.prepare({
       dispatch: entry.dispatch,
       workspace: entry.workspace,
       machine: entry.machine,
       token: await credentials.token(entry.dispatch.project_key),
     });
-    if (entry.machine.kind === 'ssh' && !entry.worktree) {
-      const commit = requested(entry) ? entry.workspace.commit : undefined;
-      entry.worktree = {
-        folder: entry.cwd,
-        repository: sshCloneUrl(entry.workspace.repository),
-        ...(commit && { commit }),
-        reported: false,
-      };
-      persist(entry);
-    }
-    void reportPrepared(entry);
     if (await cancelStoppedStart()) return;
     chooseBranch(entry);
     // The bind stores a requested worker's brief, so its prompt is read back after that.

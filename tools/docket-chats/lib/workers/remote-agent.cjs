@@ -303,6 +303,12 @@ async function workState({ folder, launchId, gitTimeoutMs, readOnly = false, wor
     return { unclear: true };
   if ((await git(cwd, 'config', '--get', 'remote.origin.url')) !== origin)
     return no('origin_changed');
+  // DKT-775: a clone's own insteadOf or pushInsteadOf sends Git elsewhere than that origin.
+  const scoped = await git(cwd, 'config', '--list', '--show-scope', '--includes');
+  if (
+    scoped.split('\n').some((line) => /^(local|worktree)\turl\..*\.(push)?insteadof=/i.test(line))
+  )
+    return no('origin_changed');
   const trees = (await git(cwd, 'worktree', 'list', '--porcelain')).split(/\n\n+/).map((block) =>
     Object.fromEntries(
       block.split('\n').map((line) => {
@@ -424,6 +430,11 @@ async function removeWorktree(
   };
   try {
     target = path.join(fs.realpathSync(workDir), dispatchId);
+  } catch {
+    // An unmounted disk or an unreadable work folder says nothing about the worktree in it.
+    return kept('unreadable');
+  }
+  try {
     if (!ours()) return kept('unreadable');
   } catch (error) {
     if (missing(error)) return { gone: true };
@@ -442,6 +453,10 @@ async function removeWorktree(
   );
   if (!work || work.unclear) return kept('unreadable');
   if (!work.clean) return kept(work.reason);
+  // Whatever started in it during the Git checks keeps it too.
+  const late = usersOf(target);
+  if (late === null) return kept('unreadable');
+  if (late.length) return kept('agent_running');
   if (!ours()) return kept('unreadable');
   fs.rmSync(target, { recursive: true, force: true });
   return { removed: true };

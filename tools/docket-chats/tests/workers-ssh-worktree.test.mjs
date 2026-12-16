@@ -236,18 +236,16 @@ test('reports a prepared SSH worktree once, under the lease, and again until Doc
 });
 
 test('registers the worktree before the clone starts, so a failed clone is checked and removed too', async (t) => {
+  let before = null;
   const r = await runner(t, {
     prepare: (calls) => {
-      assert.equal(
-        calls.filter((one) => one.body?.event === 'prepared').length,
-        1,
-        'prepared before the clone',
-      );
+      before = calls.filter((one) => one.body?.event === 'prepared').length;
       throw new Error('clone failed');
     },
   });
   await r.start().catch(() => {});
   await waitFor(() => r.removals.length === 1, 'the removal after the failed start');
+  assert.equal(before, 1, 'prepared was reported before the clone');
   assert.equal(r.removals[0].folder, '/srv/docket/dp_ssh');
   await waitFor(() => r.reports('removed').length === 1, 'removed');
 });
