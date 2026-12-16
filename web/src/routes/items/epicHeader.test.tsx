@@ -560,9 +560,35 @@ describe('the question changes while its dialog is open', () => {
     await screen.findByText(next.item.open_question!.id);
   };
   const note = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: /Add a note/ });
+  /** Docket's read with several questions off: both questions are open, at version 1. */
+  const off = () => ({
+    set: {
+      item_id: record.id,
+      can: { several: false, later: false, discuss: false },
+      questions: ['q-61', 'q-62'].map((id) => ({
+        id,
+        version: 1,
+        item_id: record.id,
+        state: 'needed',
+        reach: 'epic',
+        replaces: null,
+        answer: null,
+        closed: null,
+        agreed: [],
+        can: {
+          answer: true,
+          answer_refusal: null,
+          only_epic: false,
+          recommendation: true,
+          later: false,
+          discuss: false,
+        },
+      })),
+    },
+  });
 
   it('shows nothing until the new one is read, then starts it with its own text', async () => {
-    mocks.set.mockRejectedValue(new Error('switched off'));
+    mocks.set.mockResolvedValue(off());
     mocks.answer.mockResolvedValue({ mutation_id: 'mut_2' });
     await start();
     await userEvent.click(screen.getByRole('radio', { name: /^No to q-61/ }));
@@ -570,8 +596,8 @@ describe('the question changes while its dialog is open', () => {
 
     let read = () => {};
     mocks.set.mockReturnValue(
-      new Promise((_, reject) => {
-        read = () => reject(new Error('switched off'));
+      new Promise((resolve) => {
+        read = () => resolve(off());
       }),
     );
     await ask(SECOND);
@@ -597,12 +623,12 @@ describe('the question changes while its dialog is open', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Send answer' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(mocks.answer.mock.calls.map(([call]) => call.body)).toEqual([
-      { question_id: 'q-62', option: 'Yes to q-62', note: 'Not in June.' },
+      { question_id: 'q-62', expected_version: 1, option: 'Yes to q-62', note: 'Not in June.' },
     ]);
 
     // The old text is still with its own question.
     await ask(FIRST);
-    mocks.set.mockRejectedValue(new Error('switched off'));
+    mocks.set.mockResolvedValue(off());
     await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
     await screen.findByRole('dialog', { name: 'Which loading window?' });
     expect(note().value).toBe('Only on Mondays.');
@@ -610,7 +636,7 @@ describe('the question changes while its dialog is open', () => {
   });
 
   it('an answer that fails after the change stays with its question', async () => {
-    mocks.set.mockRejectedValue(new Error('switched off'));
+    mocks.set.mockResolvedValue(off());
     let fail = () => {};
     mocks.answer.mockReturnValueOnce(
       new Promise((_, reject) => {
@@ -635,7 +661,7 @@ describe('the question changes while its dialog is open', () => {
   });
 
   it('an answer saved after closing leaves the next question open', async () => {
-    mocks.set.mockRejectedValue(new Error('switched off'));
+    mocks.set.mockResolvedValue(off());
     let save = () => {};
     mocks.answer.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -656,7 +682,7 @@ describe('the question changes while its dialog is open', () => {
   });
 
   it('an answer closes the dialog before the next question is there, and opens nothing', async () => {
-    mocks.set.mockRejectedValueOnce(new Error('switched off'));
+    mocks.set.mockResolvedValueOnce(off());
     mocks.answer.mockImplementation(async () => {
       now = SECOND;
       return { mutation_id: 'mut_1' };

@@ -6,8 +6,15 @@ import type { ItemType, RouteResult } from '@docket/shared';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
-import { BlockIndex } from './model.js';
+import { BlockIndex, requireItem } from './model.js';
 import { readyStates, transitiveUnlocks } from './next-work.js';
+import {
+  CLAIM_REFUSED,
+  claimRetry,
+  ticketStartRefusal,
+  type TicketStartRefusal,
+} from './epic-readiness.js';
+import { workflowPageDb } from './workflow/engine.js';
 import { projectPauses } from './project-pause.js';
 import { resolveSwitches } from './workflow-switches.js';
 import { SYSTEM_ACTOR, type WritePath } from './write.js';
@@ -66,6 +73,8 @@ export interface DispatchState {
     parts: string[];
     machine_ids?: string[];
     blocked_reason?: string;
+    /** DKT-791: claim_lead's workflow gate refuses it now; the wait says why and who acts. */
+    unclaimable?: string;
     /** DKT-687: its newest worker was stopped by the owner; only the owner's Start lifts it. */
     stopped?: boolean;
     /** DKT-530: the ticket's last box start failed. */
@@ -421,6 +430,7 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
     else if (p.held) reason = 'Project held';
     else if (e?.paused && t.role === 'implementer') reason = 'Epic paused';
     else if (e?.held) reason = 'Epic held';
+    else if (t.unclaimable) reason = t.unclaimable;
     else if (t.stopped && !owner) reason = OWNER_STOPPED;
     else if (t.blocked_reason) reason = t.blocked_reason;
     else if (state.invalid_capacity) reason = 'Capacity facts need repair';
@@ -688,6 +698,42 @@ export function lostDispatches(db: Db): Map<string, RetryHistory> {
 }
 const savedWorkspace = (row: LostDispatch) => verifiedWorkerWorkspace(row.workspace);
 
+/** DKT-791: a ticket state that holds a start, in plain words; any other as the ticket page shows it. */
+const HELD_AT: Partial<Record<string, string>> = {
+  triage: 'added mid-flight, waiting for triage',
+  scope_check: 'added mid-flight, waiting for its scope check',
+  readiness_check: 'added mid-flight, waiting for its readiness check',
+  owner_scope_decision: "added mid-flight, waiting for the owner's scope decision",
+  drafting: 'still being written up',
+  shaped: "waiting for its epic's Ready move",
+};
+const ACTOR: Record<string, string> = {
+  owner: 'Owner',
+  producer: 'Producer',
+  planner: 'Planner',
+  verifier: 'Verifier',
+  implementer: 'Implementer',
+  coordinator: 'Coordinator',
+  promote_runner: 'Promotion runner',
+};
+/** A next step that already starts with who acts. */
+const NAMED = new RegExp(`^(?:${Object.values(ACTOR).join('|')}): `);
+/** DKT-791: the wait for a ticket claim_lead refuses, from the refusal itself: where, then who does what. */
+export function unclaimableWait(refusal: TicketStartRefusal): string {
+  const { substatus, next_owner } = refusal.state;
+  const next = refusal.next_action ?? 'Open the ticket to see what it waits for';
+  const who = next_owner && !NAMED.test(next) ? `${ACTOR[next_owner] ?? next_owner}: ` : '';
+  return `Can't start yet: ${HELD_AT[substatus] ?? substatus}. ${who}${next}`.replace(/\.?$/, '.');
+}
+/** DKT-791: claim_lead's own workflow gate, as a wait; null when the claim would pass it. */
+function startGate(db: Db, config: Config, now: string) {
+  const page = workflowPageDb(db);
+  return (ticket: { id: string; epic_id: string | null; type: ItemType }) => {
+    const refusal = ticketStartRefusal(page, ticket, config, now);
+    return refusal && unclaimableWait(refusal);
+  };
+}
+
 /** One bounded snapshot; no event-history scan. Ready eligibility reuses Work's rule. */
 export function dispatchState(db: Db, config: Config, now: string): DispatchState {
   const sql = db.sqlite;
@@ -775,6 +821,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
     { ignorePause: true },
   );
   const eligible = raw.filter((r) => ready.get(r.id)?.startable);
+  const gate = startGate(db, config, now);
   const lost = lostDispatches(db);
   const active = sql
     .prepare(
@@ -868,6 +915,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       unlocks: transitiveUnlocks(index, r.id, (id) => index.type(id) !== 'Epic'),
       created_at: r.created_at,
       parts: parts.get(r.id) ?? [],
+      unclaimable: gate({ id: r.id, epic_id: r.epic_id, type: r.type as ItemType }) ?? undefined,
       blocked_reason: (() => {
         const history = lost.get(lostKey(r.id, 'implementer'));
         if (!history) return undefined;
@@ -1099,6 +1147,8 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
           .map((row) => row.item_id),
         { ignorePause: true },
       );
+      // DKT-791: one that claim_lead's workflow gate now refuses ends too, before a worker starts.
+      const gate = startGate(w.db, config, w.now);
       for (const row of queued) {
         // DKT-738: the owner's Start of a run the stop parked waits while that run can go on.
         if (row.resume && row.status === 'progress' && !row.archived_at && row.live) continue;
@@ -1106,7 +1156,8 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
           !row.resume &&
           row.status === 'ready' &&
           !row.archived_at &&
-          ready.get(row.item_id)?.startable
+          ready.get(row.item_id)?.startable &&
+          !gate(requireItem(w.db, row.item_id))
         )
           continue;
         const reason = STALE_QUEUE_REASON;
@@ -1618,14 +1669,29 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       role: d.role,
       ...queueReason(d),
     }));
-  const waitReason = (w: DispatchPlan['waits'][number]): Reason =>
-    w.reason === OWNER_STOPPED
-      ? { reason: OWNER_STOP_WAITS }
-      : STUCK[w.reason]
-        ? {
-            reason: `${STUCK[w.reason]}: Docket won't start it again until somebody claims it, or moves it to Planning and back to Ready`,
-          }
-        : (boxWaits.get(w.reason) ?? { reason: w.reason });
+  /** DKT-791: the last failed start, when Docket refused its claim: its words say what to do. */
+  const lastEnd = sql.prepare(
+    `SELECT end_reason FROM dispatches WHERE item_id = ? AND role = ? AND requested_by = 'docket'
+       AND state IN ('ended','lost') ORDER BY coalesce(ended_at, created_at) DESC, rowid DESC LIMIT 1`,
+  );
+  const refusedClaim = (w: DispatchPlan['waits'][number]) => {
+    if (w.reason !== FAILED_START_WAIT) return null;
+    const said = lastEnd.pluck().get(w.item_id, w.role);
+    return typeof said === 'string' && said.startsWith(CLAIM_REFUSED) ? said : null;
+  };
+  const waitReason = (w: DispatchPlan['waits'][number]): Reason => {
+    if (w.reason === OWNER_STOPPED) return { reason: OWNER_STOP_WAITS };
+    if (!STUCK[w.reason]) return boxWaits.get(w.reason) ?? { reason: w.reason };
+    const refused = refusedClaim(w);
+    return refused
+      ? {
+          reason: `${STUCK[w.reason]}: ${refused.replace(/\.?$/, '.')} ${claimRetry(w.item_id)}`,
+          failure: refused,
+        }
+      : {
+          reason: `${STUCK[w.reason]}: Docket won't start it again until somebody claims it, or moves it to Planning and back to Ready`,
+        };
+  };
   const providerCosts = state.cloud?.providers ?? [];
   const limits = new Map(
     state.facts.filter((f) => validLimit(f, now)).map((f) => [`${f.kind}\0${f.key}`, f]),

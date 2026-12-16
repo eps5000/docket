@@ -8,7 +8,7 @@
  */
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { askForm } from '../helpers.js';
+import { askForm, readVersion } from '../helpers.js';
 import { expectOk, startHarness, tokens, type ContractHarness } from './harness.js';
 
 /** A ticket in progress under RCP-1. */
@@ -51,7 +51,7 @@ async function owner(path: string, body: Json) {
   minutes(2);
 }
 const answer = (question_id: string, text: string) =>
-  owner(`/api/items/${TICKET}/answer`, { question_id, text });
+  owner(`/api/items/${TICKET}/answer`, { question_id, ...readVersion(sql(), question_id), text });
 const revision = (id: string) =>
   (sql().prepare('SELECT revision FROM questions WHERE id = ?').get(id) as { revision: number })
     .revision;
@@ -351,7 +351,11 @@ describe('a rule answer that replaces a decision', () => {
     const large = tool === 'get_context' ? { budget: 'large' } : {};
     const before = await read(tool, { run_id, ...large });
     expect(decisionIds(before, tool)).toContain(named);
-    await owner(`/api/items/${TICKET}/answer`, { question_id: q, option: 'Per serving' });
+    await owner(`/api/items/${TICKET}/answer`, {
+      question_id: q,
+      ...readVersion(sql(), q),
+      option: 'Per serving',
+    });
 
     const reply = await read(tool, {
       run_id,
@@ -583,7 +587,11 @@ describe('the decisions part follows the decisions agents see', () => {
       });
       // Another agent: the answer is never given to it, only to the one that asked.
       const before = await read(tool, { ...large(tool) }, h.b);
-      await owner(`/api/items/${TICKET}/answer`, { question_id: q, option: 'Per serving' });
+      await owner(`/api/items/${TICKET}/answer`, {
+        question_id: q,
+        ...readVersion(sql(), q),
+        option: 'Per serving',
+      });
       const held = await read(tool, { ...large(tool), known: tokenOf(before) }, h.b);
       expect(given(q)).toBe(false);
       expect(printOf(tokenOf(held))).toBe(printOf(tokenOf(before)));

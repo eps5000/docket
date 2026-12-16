@@ -39,5 +39,20 @@ export default tseslint.config(
     plugins: { 'react-hooks': reactHooks },
     rules: reactHooks.configs.recommended.rules,
   },
+  {
+    // DKT-656: every answer names the version its page read.
+    files: ['web/src/**/*.{ts,tsx}'],
+    ignores: ['web/src/routes/shared/answerQuestion.ts', 'web/src/**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "MemberExpression[property.value='items.answer']",
+          message:
+            'Answer through answerQuestion, which names the version the page read (DKT-656).',
+        },
+      ],
+    },
+  },
   prettier,
 );

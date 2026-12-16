@@ -60,6 +60,7 @@ function show(approval = true, change?: (data: ItemDetailResponse) => void) {
       steps,
       tickets: { ready: 0, total: 0 },
     },
+    question_version: approval ? { question_id: 'q_approval', version: 3 } : null,
     question_form: approval
       ? {
           context: 'Approve the exact planning versions.',
@@ -106,7 +107,8 @@ describe('epic Planning workflow', () => {
     await waitFor(() =>
       expect(api.answer).toHaveBeenCalledWith({
         params: { id: 'TST-5' },
-        body: { question_id: 'q_approval', option: 'Approve planning set' },
+        // DKT-656: it names the version it read, so an older one is refused.
+        body: { question_id: 'q_approval', expected_version: 3, option: 'Approve planning set' },
       }),
     );
   });

@@ -8,7 +8,7 @@
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { answersOnce } from '../../src/jobs/sweeper.js';
-import { askForm } from '../helpers.js';
+import { askForm, readVersion } from '../helpers.js';
 import { ORIGIN, createTestServer } from '../integration/harness.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import * as silent from './silent-worker.js';
@@ -45,7 +45,11 @@ async function answer(question_id: string, text: string) {
   const response = await h.server.request(`/api/items/${TICKET}/answer`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ question_id, text }),
+    body: JSON.stringify({
+      question_id,
+      ...readVersion(h.server.runtime.db.sqlite, question_id),
+      text,
+    }),
   });
   expect(response.status, await response.clone().text()).toBe(200);
 }

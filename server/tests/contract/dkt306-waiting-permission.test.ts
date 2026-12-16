@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
-import { askForm } from '../helpers.js';
+import { askForm, readVersion } from '../helpers.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
@@ -65,7 +65,11 @@ const answer = async (question_id: string, body: Json) => {
   const res = await h.server.request(`/api/items/${TICKET}/answer`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ question_id, ...body }),
+    body: JSON.stringify({
+      question_id,
+      ...readVersion(h.server.runtime.db.sqlite, question_id),
+      ...body,
+    }),
   });
   expect(res.status, await res.clone().text()).toBe(200);
 };

@@ -577,6 +577,31 @@ test('a day of workers, each state made by the routes that make it in use', asyn
       await expect.poll(why).toBe('Queued for This PC');
       await shows(page, 'started past the limit', [priced]);
     });
+
+    await test.step('a ticket that claim_lead would refuse waits and says why (DKT-791)', async () => {
+      // JRN-8's case: added to the started epic, then moved to Ready by the owner (a pin).
+      const made = await call('create_item', {
+        project: KEY,
+        epic: EPIC,
+        type: 'Task',
+        title: 'Print a total',
+        status: 'planning',
+        outcome_md: 'The total prints.',
+        acceptance: ['The total is tested.'],
+        estimate: { build: 1, review: 0.5, land: 0.5 },
+      });
+      const held = made.item.id;
+      await call('declare_shared_changes', { id: held, none: true });
+      await ownerStatus('planning', held);
+      await ownerReady(held);
+      const says = `Can't start yet: added mid-flight, waiting for triage. Owner: ${held} is held at ready by the owner. Use Clear pin on ${held} to release the hold.`;
+      const why = async () => (await read(page)).waiting.find((w) => w.item_id === held)?.reason;
+      await expect.poll(why, { timeout: 30_000 }).toBe(says);
+      expect((await read(page)).groups.flatMap((g) => g.rows).map((r) => r.item_id)).not.toContain(
+        held,
+      );
+      await shows(page, 'cannot start yet', [says]);
+    });
   } finally {
     await mortal.close().catch(() => {});
     await agent.close();
