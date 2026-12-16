@@ -122,7 +122,7 @@ export const chatCardSchema = z.object({
   /** Live record state, so historical cards remain legible after their action disappears. */
   state: z.enum(['open', 'answered', 'withdrawn', 'active', 'superseded']).optional(),
   answer: z.string().nullable().optional(),
-  /** DKT-306: the questions asked in one turn, on one card (optional; filled by DKT-660). */
+  /** DKT-660: the questions asked in one turn for one epic, on one card; absent on every other card. */
   questions: z.array(chatCardQuestionSchema).optional(),
 });
 export const chatTurnSchema = z.object({
