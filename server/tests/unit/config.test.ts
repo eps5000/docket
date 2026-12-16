@@ -180,8 +180,8 @@ describe('loadConfig', () => {
     ).toBe(false);
   });
 
-  it('DOCKET_SEVERAL_QUESTIONS is off by default and takes on, off, true or false (DKT-646)', () => {
-    expect(loadConfig({}).severalQuestions).toBe(false);
+  it('DKT-663 turns several questions on by default and retains the explicit off override', () => {
+    expect(loadConfig({}).severalQuestions).toBe(true);
     expect(loadConfig({ DOCKET_SEVERAL_QUESTIONS: 'on' }).severalQuestions).toBe(true);
     expect(loadConfig({ DOCKET_SEVERAL_QUESTIONS: ' True ' }).severalQuestions).toBe(true);
     expect(loadConfig({ DOCKET_SEVERAL_QUESTIONS: 'false' }).severalQuestions).toBe(false);
