@@ -164,7 +164,7 @@ function entry(
       // A rule can be limited to its epic; a permission never sets a rule (DKT-647).
       only_epic: refusal === null && kind === 'rule' && inEpic,
       // DKT-652: the same test as the route that takes it.
-      recommendation: recommendRefusal(r, deps, q) === null,
+      recommendation: recommendRefusal(r, deps, q, state) === null,
       later: false, // DKT-655
       discuss: on && discussRefusal(q) === null,
     },

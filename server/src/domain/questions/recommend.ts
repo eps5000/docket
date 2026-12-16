@@ -7,7 +7,13 @@
  * the ones the owner's own pick writes; all of them in one write, so one Undo
  * takes them back.
  */
-import { ToolError, type ErrorCode, type QuestionKind, type RecommendInput } from '@docket/shared';
+import {
+  ToolError,
+  type ErrorCode,
+  type QuestionKind,
+  type QuestionState,
+  type RecommendInput,
+} from '@docket/shared';
 import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { requireItem } from '../model.js';
 import { parseQuestionForm } from '../question-form.js';
@@ -46,6 +52,8 @@ export function recommendRefusal(
   r: ReadContext,
   deps: ServiceDeps,
   q: StoredQuestion,
+  /** Its state, when the caller worked it out already for this read. */
+  state?: QuestionState,
 ): RecommendRefusal | null {
   if (!several(deps))
     return {
@@ -73,7 +81,7 @@ export function recommendRefusal(
       code: 'validation',
       message: 'This question has no recommendation. Answer it yourself. Nothing was saved.',
     };
-  if (stateOf(q, factsOf(r, q), r.now).state !== 'needed')
+  if ((state ?? stateOf(q, factsOf(r, q), r.now).state) !== 'needed')
     return {
       code: 'conflict',
       message:
