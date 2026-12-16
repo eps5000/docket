@@ -224,6 +224,15 @@ export function QuestionWindow({
     if (closed.current) return notSaved(before.text);
     const after = now?.set.questions.find((q) => q.id === before.id);
     if (!now || !after || after.version === before.version) {
+      // DKT-648: the same version reads differently when an outcome's reach changed since.
+      if (now && after && JSON.stringify(after.form) !== JSON.stringify(before.form))
+        dispatch({
+          type: 'set',
+          set: now.set,
+          about: [before.id],
+          ...landed(at, now.set),
+          fresh: now.fresh,
+        });
       dispatch({ type: 'notice', id: before.id, notice: { title: refusal, failed: before.text } });
       return;
     }

@@ -4,12 +4,13 @@
  * out from the entry the owner is on and its proof (DKT-652), never drawn by
  * the read that brought it.
  */
-import type { QuestionEntryItem, QuestionSet } from '@docket/shared';
+import { withChangeNote, type QuestionEntryItem, type QuestionSet } from '@docket/shared';
 import type { StepError } from './QuestionStep';
 import { keptStepDraft } from './drafts';
 import { mayShow, type FreshAnswer } from './openQuestions';
 import { NONE, draftAfterChange, initialDraft, type StepDraft } from './stepDraft';
 import { OTHER } from '../shared/QuestionFields';
+import { PICK_DROPPED, changedOutcomes, unavailableOption } from './outcomesChanged';
 
 /**
  * Shown on a question's step. `failed`: a save of it didn't go, with the
@@ -216,6 +217,24 @@ function merge(
       else if (!takes) {
         if (written) notice = CHANGED_WHILE_WRITING;
         else delete drafts[before.id];
+      }
+    } else if (
+      drafts[before.id] &&
+      (before.id !== state.current || about.includes(before.id)) &&
+      JSON.stringify(next.form) !== JSON.stringify(before.form)
+    ) {
+      // DKT-648: the same version reads differently when an outcome changed since. A pick
+      // that can't be taken now is dropped, and its step says why; any other pick stays,
+      // as what the owner picked wins (DKT-652). The words stay, after what changed.
+      const draft = drafts[before.id]!;
+      if (draft.picked === unavailableOption(next.form)) {
+        notice = PICK_DROPPED;
+        drafts[before.id] = draftAfterChange(next, draft);
+      } else {
+        drafts[before.id] = {
+          ...draft,
+          note: withChangeNote(changedOutcomes(next.form), draft.note),
+        };
       }
     }
     return { ...entry, question: next, seq, notice };
