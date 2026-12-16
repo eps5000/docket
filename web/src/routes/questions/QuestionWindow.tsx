@@ -506,13 +506,13 @@ export function QuestionWindow({
     const shown = shownState.current.entries.find((e) => e.question.id === on)?.question;
     const after = now.questions.find((q) => q.id === on);
     // An answer changed elsewhere on the step on screen stays as the owner read it:
-    // saving over it is refused and shows the answer as it is now (DKT-668).
+    // saving over it is refused and shows the answer as it is now (DKT-668). An
+    // answer shows only with the proof of a read for it, so without one it waits too.
     const keep =
-      !!shown?.answer &&
       !!after?.answer &&
       !after.closed &&
-      after.version !== shown.version &&
-      !own.current.includes(shown.id);
+      ((!!shown?.answer && after.version !== shown.version && !own.current.includes(shown.id)) ||
+        !got);
     dispatch({
       type: 'set',
       set: now,
@@ -530,9 +530,17 @@ export function QuestionWindow({
     );
     for (const { question: q } of missing) {
       const again = begin();
-      const read = await readQuestionSet(set.item_id, q.id);
+      // Answered elsewhere, it shows with the proof of this read.
+      const read = await readAnswered(set.item_id, q.id);
       if (!read || closed.current) return;
-      dispatch({ type: 'set', set: read, about: [q.id], ...landed(again, read), own: own.current });
+      dispatch({
+        type: 'set',
+        set: read.set,
+        about: [q.id],
+        ...landed(again, read.set),
+        own: own.current,
+        fresh: read.fresh,
+      });
     }
   };
   useQuestionSet(set.item_id, () => void follow());

@@ -320,21 +320,23 @@ export function RecommendedLine({ form }: { form: QuestionForm }) {
 }
 
 /**
- * DKT-656: the dialog's question was taken away under it by the page, before it
- * could say what happened. One read says it in a toast, and a note for a
- * question the agent asked again is kept for the new one.
+ * DKT-656: the dialog's question was taken away under it by the page, so what
+ * changed is said in a toast. A note for a question the agent asked again is
+ * kept for the new one.
  */
-async function sayWhatChanged(itemId: string, before: QuestionEntryItem, typed: FormDraft) {
-  const set = await readQuestionSet(itemId, before.id);
-  if (!set) return;
-  const now = set.questions.find((q) => q.id === before.id);
-  const successor = set.questions.find((q) => q.replaces === before.id);
-  const change = changeOf(before, now, successor);
+function toastChange(
+  change: QuestionChange,
+  before: QuestionEntryItem,
+  now: QuestionEntryItem | undefined,
+  successor: QuestionEntryItem | undefined,
+  typed: FormDraft,
+  itemId: string,
+) {
   if (change === 'replaced' && successor) {
     const note = (typed.draft.note || typed.draft.other).trim();
     if (note)
       keepFormDraft(
-        { id: successor.id, form: successor.form, version: successor.version, set: set.item_id },
+        { id: successor.id, form: successor.form, version: successor.version, set: itemId },
         { draft: { picked: null, note, other: typed.draft.other }, grant: undefined },
       );
     showToast(
@@ -345,6 +347,16 @@ async function sayWhatChanged(itemId: string, before: QuestionEntryItem, typed: 
     showToast(
       `“${before.text}” was answered somewhere else while you were answering it. Yours isn’t saved.`,
     );
+}
+
+/** Taken away before the dialog could say what happened: one read finds it. */
+async function sayWhatChanged(itemId: string, before: QuestionEntryItem, typed: FormDraft) {
+  const set = await readQuestionSet(itemId, before.id);
+  if (!set) return;
+  const now = set.questions.find((q) => q.id === before.id);
+  const successor = set.questions.find((q) => q.replaces === before.id);
+  const change = changeOf(before, now, successor);
+  if (change) toastChange(change, before, now, successor, typed, set.item_id);
 }
 
 type FormDraft = ReturnType<typeof keptFormDraft>;
@@ -420,6 +432,8 @@ function QuestionDialog({
   useEffect(() => {
     latest.current = { entry, typed, change };
   });
+  /** The question as the owner read it before the change the dialog said. */
+  const changedFrom = useRef<QuestionEntryItem | null>(null);
   /** The owner closed it, or sent: anything after that isn't news to them. */
   const ended = useRef(false);
   const reads = useRef(0);
@@ -447,6 +461,7 @@ function QuestionDialog({
       setEntry(successor);
     } else if (after) setEntry(after);
     if (found) {
+      changedFrom.current = before;
       setChange(found);
       // A key meant for the old question goes nowhere.
       formRef.current?.closest<HTMLElement>('[role="dialog"]')?.focus();
@@ -456,7 +471,18 @@ function QuestionDialog({
   useEffect(
     () => () => {
       const { entry: last, typed: wrote, change: said } = latest.current;
-      if (!ended.current && follows && last && !said) void sayWhatChanged(itemId, last, wrote);
+      if (ended.current || !follows || !last) return;
+      // Said in the dialog just as the page took it away: the toast says it again.
+      if (said && changedFrom.current)
+        toastChange(
+          said,
+          changedFrom.current,
+          last,
+          said === 'replaced' ? last : undefined,
+          wrote,
+          itemId,
+        );
+      else if (!said) void sayWhatChanged(itemId, last, wrote);
     },
     // Once, as it goes.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -142,7 +142,9 @@ let saves: { id: string; body: Record<string, unknown> }[] = [];
 let oldSaves: Record<string, unknown>[] = [];
 let reads = 0;
 /** Answers the next requests instead of the store. */
-let reply: ((url: string, init?: RequestInit) => Promise<Response> | undefined) | null = null;
+let reply:
+  ((url: string, init?: RequestInit, search?: string) => Promise<Response> | undefined) | null =
+  null;
 let client: QueryClient;
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -167,7 +169,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (input: unknown, init?: RequestInit) => {
       const url = new URL(String(input), 'http://docket.test');
-      const special = reply?.(url.pathname, init);
+      const special = reply?.(url.pathname, init, url.search);
       if (special) return special;
       if (url.pathname === '/api/items/RCP-12/questions') {
         reads += 1;
@@ -389,6 +391,38 @@ describe('the window, while the owner reads a question', () => {
     expect(toastsSaid()).not.toContain('Answer changed.');
   });
 
+  it('says an answer saved elsewhere unseen when it refuses the owner’s save, on the same step', async () => {
+    await openWindow();
+    type('Keep the plan.');
+    // Answered in another window; the change wasn't read here.
+    stored = [answered(A, 'Only the maker'), B, C, D];
+    fireEvent.click(radio(/^Everyone/));
+    press('Save and next');
+    expect(
+      await screen.findByText(
+        'An answer was saved elsewhere after you opened this, so yours isn’t saved',
+      ),
+    ).toBeTruthy();
+    expect(document.querySelector('h3.qw-question')?.textContent).toBe(A.text);
+    expect(box().value).toBe('Keep the plan.');
+    expect(saves).toEqual([]);
+  });
+
+  it('stays on the step when the read for it fails and the next read finds it answered elsewhere', async () => {
+    await openWindow();
+    stored = [answered(A, 'Only the maker'), B, C, D];
+    reply = (url, _init, search) => {
+      if (!url.endsWith('/questions') || !search?.includes('open=')) return undefined;
+      reply = null;
+      return Promise.reject(new TypeError('Failed to fetch'));
+    };
+    await docketSays('question.answered');
+    expect(
+      await screen.findByText('This was answered somewhere else while this window was open'),
+    ).toBeTruthy();
+    expect(document.querySelector('h3.qw-question')?.textContent).toBe(A.text);
+  });
+
   it('doesn’t call the owner’s own save an answer from elsewhere when a read lands during it', async () => {
     await openWindow();
     const { held, release } = hold();
@@ -577,6 +611,17 @@ describe('today’s single answer dialog, while the owner reads its question (DK
       expect(toastsSaid()).toContain(
         `The agent withdrew “${A.text}” while you were answering it: Lists can no longer be shared.`,
       ),
+    );
+  });
+
+  it('says it in a toast too when the page takes the question away just after the dialog said it', async () => {
+    await openDialog();
+    stored = [withdrawn(A)];
+    await docketSays();
+    expect(await screen.findByText('The agent withdrew this question')).toBeTruthy();
+    cleanup();
+    expect(toastsSaid()).toContain(
+      `The agent withdrew “${A.text}” while you were answering it: Lists can no longer be shared.`,
     );
   });
 });

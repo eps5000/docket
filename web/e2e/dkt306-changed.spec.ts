@@ -162,19 +162,25 @@ test('answered in another window: shown with Change; an answer to the older vers
   await expectAxeClean(page, 'an answer from elsewhere', { include: '.dlg' });
   await shoot(page, 'answered-elsewhere');
 
-  // Without live changes, the first window saves against the version it read: refused.
-  await page.route('**/api/stream', (route) => route.abort());
-  await page.reload();
-  const again = await openWindow(page);
-  await expect(heading(again, SECOND)).toBeFocused();
-  await again.getByLabel(NOTE).fill('Keep the plan.');
+  // When the change can't be read, the first window saves against the version it read: refused.
+  await listed(dialog).nth(1).click();
+  await expect(heading(dialog, SECOND)).toBeVisible();
+  await dialog.getByLabel(NOTE).fill('Keep the plan.');
+  const reads = /\/api\/items\/RCP-1\/questions/;
+  await page.route(reads, (route) => route.abort());
+  const blocked = page.waitForEvent('requestfailed', (request) => reads.test(request.url()));
   await second.getByRole('radio', { name: /In the URL/ }).check();
   await second.getByRole('button', { name: 'Save and next' }).click();
+  await blocked;
+  await page.unroute(reads);
   const refused = page.waitForResponse(/\/api\/questions\/[^/]+\/answer$/);
-  await again.getByRole('button', { name: 'Save and next' }).click();
+  await dialog.getByRole('radio', { name: /In this browser/ }).check();
+  await dialog.getByRole('button', { name: 'Save and next' }).click();
   expect((await refused).status()).toBe(409);
-  await expect(again.getByRole('alert')).toContainText('isn’t saved');
-  await expect(again.getByLabel(NOTE)).toHaveValue('Keep the plan.');
+  await expect(dialog).toContainText(
+    'An answer was saved elsewhere after you opened this, so yours isn’t saved',
+  );
+  await expect(dialog.getByLabel(NOTE)).toHaveValue('Keep the plan.');
   await expect(toast(page, 'Answer saved.')).toHaveCount(0);
   await other.close();
 });
