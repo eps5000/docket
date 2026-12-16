@@ -1396,6 +1396,8 @@ export function createDispatchLoop(options) {
     return beating;
   }
   machineReport = createMachineReport({
+    // Tests that count every provider call switch the idle checks off, as they do the sweep.
+    enabled: options.machineChecks !== false,
     request: (path) => request(path),
     ssh: machines.ssh,
     agents,

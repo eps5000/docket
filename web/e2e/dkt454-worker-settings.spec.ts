@@ -371,7 +371,7 @@ test('Settings > Workers: settings, machines, agents, cost and sign-ins', async 
       await expect(machineRow(page, 'Namespace')).toContainText(
         "Not working: the box provider namespace's list command failed.",
       );
-      await expect(region(page, 'Machines')).toContainText(
+      await expect(page.getByRole('region', { name: 'Machines', exact: true })).toContainText(
         'The runner checks a machine when it starts and when you change the machine.',
       );
       await fits(page, "machines with the runner's reasons");

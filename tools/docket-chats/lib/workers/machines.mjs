@@ -222,6 +222,7 @@ const LIST_WORDS = {
  * heartbeat stays the one an older Docket accepts (it would refuse `reason`).
  */
 export function createMachineReport({
+  enabled = true,
   request,
   ssh,
   agents,
@@ -400,7 +401,7 @@ export function createMachineReport({
   return {
     /** Reads the machines and starts the checks whose key changed. It never throws. */
     async refresh() {
-      if (closed) return;
+      if (closed || !enabled) return;
       let answer;
       try {
         answer = await request('/agent/workers/machines');
