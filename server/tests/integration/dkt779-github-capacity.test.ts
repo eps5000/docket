@@ -173,12 +173,12 @@ describe('DKT-779 GitHub capacity fact', () => {
     expect(facts()).toHaveLength(1);
   });
 
-  it('ignores a reading older than the stored one', () => {
+  it('ignores a reading older than, or as old as, the stored one', () => {
     s.clock.advance(MINUTE);
     const newer = reading(4000);
     ingest(newer);
-    const out = ingest(reading(100, 40 * MINUTE, -30_000));
-    expect(out).toMatchObject({ changed: 0 });
+    expect(ingest(reading(100, 40 * MINUTE, -30_000))).toMatchObject({ changed: 0 });
+    expect(ingest(reading(100, 40 * MINUTE, 0))).toMatchObject({ changed: 0 });
     expect(facts()[0]).toMatchObject({ value_json: '{"remaining":4000}' });
     expect(started(pass())).toBe(true);
   });
