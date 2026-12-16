@@ -85,8 +85,11 @@ test('a file held past the bound fails the save after about 2 seconds; the next 
   const state = createWorkerState(dir, 'runner-made-up');
   state.put({ id: 'dp_first' });
   let held = true;
-  refuseRename(t, () => (held ? 'EPERM' : null));
   const started = performance.now();
+  // A synchronous retry can't be timed out from outside: 5 seconds past the bound, the injected
+  // rename answers EXDEV, which ends a retry that lost its bound with the wrong error.
+  const lost = () => performance.now() - started > HELD_WAIT_MS + 5_000;
+  refuseRename(t, () => (held ? (lost() ? 'EXDEV' : 'EPERM') : null));
   assert.throws(() => state.put({ id: 'dp_second' }), { code: 'EPERM' });
   const waited = performance.now() - started;
   assert.ok(waited >= HELD_WAIT_MS - 50 && waited < HELD_WAIT_MS + 1500, `waited ${waited} ms`);
