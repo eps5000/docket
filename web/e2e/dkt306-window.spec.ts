@@ -269,8 +269,9 @@ test('four questions with the keyboard alone: each step moves the focus to the q
 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  // The button is gone with its question, so the page has the focus.
-  expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+  // The button is gone with its question, so the page has the focus, a frame after the
+  // window closes (QuestionWindowHost).
+  await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
 });
 
 test('one question looks as it does today', async ({ ownerPage: page }) => {
