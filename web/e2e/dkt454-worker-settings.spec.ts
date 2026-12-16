@@ -35,6 +35,9 @@ const preset = (name: string, adapter: string) => ({
   signed_in: true,
   sign_in: `In a terminal, run: npx -y @agentclientprotocol/${adapter} login`,
 });
+/** DKT-796: Settings' words for an SSH target the runner's placement() refuses. */
+const SSH_TARGET_WORDS =
+  'The SSH target is a host alias from your SSH config: letters, digits, dots, dashes and underscores, starting with a letter or digit. Put a user or port in the SSH config, not here.';
 const AGENTS = [
   preset('Codex', 'codex-acp@2.12.0 cli'),
   preset('Claude', 'claude-agent-acp@0.117.1 --cli auth'),
@@ -137,15 +140,20 @@ function runner(page: Page) {
 /** Puts a machine after the others, through the owner's route (as dkt452-workers does). */
 async function moveLast(page: Page, name: string) {
   const { machines } = await read(page);
+  await putMachine(page, name, { sort: Math.max(...machines.map((one) => one.sort)) + 1 });
+}
+
+/** A machine changed through the route, as an API client may change it. */
+async function putMachine(page: Page, name: string, change: { sort?: number; config?: object }) {
+  const { machines } = await read(page);
   const m = machines.find((one) => one.name === name)!;
-  const sort = Math.max(...machines.map((one) => one.sort)) + 1;
   const body = {
     project_key: m.project_key,
     name: m.name,
     kind: m.kind,
-    config: m.config,
+    config: change.config ?? m.config,
     slots: m.slots,
-    sort,
+    sort: change.sort ?? m.sort,
     hourly_price_usd: m.hourly_price_usd,
     weekly_cap_usd: m.weekly_cap_usd,
     expected_version: m.version,
@@ -298,9 +306,15 @@ test('Settings > Workers: settings, machines, agents, cost and sign-ins', async 
       let dialog = page.getByRole('dialog', { name: 'Add a machine' });
       await choose(dialog.getByLabel('Kind'), 'ssh');
       await dialog.getByLabel('Name').fill('Home server');
-      await dialog.getByLabel('SSH target').fill('homebox');
       await dialog.getByLabel('Working folder').fill('/srv/work');
       await dialog.getByLabel('Slots').fill('1');
+      // DKT-796: a target the runner's placement() refuses is refused here, with why.
+      await dialog.getByLabel('SSH target').fill('me@homebox');
+      await dialog.getByRole('button', { name: 'Add machine' }).click();
+      await expect(dialog.getByRole('alert')).toHaveText(SSH_TARGET_WORDS);
+      await expectAxeClean(page, 'DKT-796 SSH editor, target refused');
+      await shoot(page, 'dkt796-ssh-refused');
+      await dialog.getByLabel('SSH target').fill('homebox');
       await dialog.getByRole('button', { name: 'Add machine' }).click();
       await expect(dialog).toBeHidden();
       await expect(machineRow(page, 'Home server')).toContainText('SSH · homebox · /srv/work');
@@ -390,6 +404,30 @@ test('Settings > Workers: settings, machines, agents, cost and sign-ins', async 
       );
       await fits(page, "machines with the runner's reasons");
       await shoot(page, 'dkt757-machines');
+      // DKT-796: an SSH machine saved through the route with a target the runner can't use says
+      // so, in the list in place of the runner's vague words, and in its editor.
+      await putMachine(page, 'Home server', {
+        config: { target: 'me@homebox', work_dir: '/srv/docket' },
+      });
+      await host.beat({ 'Home server': down("The runner couldn't check me@homebox.") });
+      await openSettings(page);
+      await expect(machineRow(page, 'Home server')).toContainText(
+        "Not working: its SSH target can't be used. Edit the machine to fix it.",
+        { timeout: 30_000 },
+      );
+      await machineRow(page, 'Home server')
+        .getByRole('button', { name: 'Edit Home server' })
+        .click();
+      dialog = page.getByRole('dialog', { name: 'Edit Home server' });
+      await expect(dialog).toContainText(
+        "This SSH machine's SSH target can't be used, so no worker can start on it. Change it and save.",
+      );
+      await expectAxeClean(page, 'DKT-796 saved SSH machine with an unusable target');
+      await shoot(page, 'dkt796-ssh-saved');
+      await dialog.getByLabel('SSH target').fill('homebox');
+      await dialog.getByRole('button', { name: 'Save machine' }).click();
+      await expect(dialog).toBeHidden();
+      await expect(machineRow(page, 'Home server')).not.toContainText("can't be used");
       await host.beat({ 'Home server': 'ready', Namespace: { state: 'ready', memory: null } });
       await expect(machineRow(page, 'Home server')).toContainText('Working', { timeout: 30_000 });
       // With the boxes first in the order (the screen has no reorder: known gap 5), starts go
