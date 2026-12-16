@@ -503,10 +503,20 @@ export function QuestionWindow({
     const now = got?.set ?? (await readQuestionSet(set.item_id));
     if (!now || closed.current) return;
     const ids = now.questions.map((q) => q.id);
+    const shown = shownState.current.entries.find((e) => e.question.id === on)?.question;
+    const after = now.questions.find((q) => q.id === on);
+    // An answer changed elsewhere on the step on screen stays as the owner read it:
+    // saving over it is refused and shows the answer as it is now (DKT-668).
+    const keep =
+      !!shown?.answer &&
+      !!after?.answer &&
+      !after.closed &&
+      after.version !== shown.version &&
+      !own.current.includes(shown.id);
     dispatch({
       type: 'set',
       set: now,
-      about: ids,
+      about: keep ? ids.filter((id) => id !== on) : ids,
       ...landed(at, now),
       own: own.current,
       ...(got ? { fresh: got.fresh } : {}),

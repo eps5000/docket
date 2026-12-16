@@ -174,7 +174,12 @@ beforeEach(() => {
         return json({ set: openSet(url.searchParams.get('open')) });
       }
       if (url.pathname === '/api/items/RCP-12/answer') {
-        oldSaves.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const now = stored.find((q) => q.id === body.question_id);
+        // Docket refuses an answer to a question withdrawn, asked again or answered since.
+        if (!now || now.closed || now.answer)
+          return refusal('This question was withdrawn. Your text is kept.');
+        oldSaves.push(body);
         return json({ mutation_id: 'mut_old', question: {} });
       }
       const id = /^\/api\/questions\/(\w+)\/answer$/.exec(url.pathname)?.[1];
@@ -364,6 +369,26 @@ describe('the window, while the owner reads a question', () => {
     expect(listed()[0]).toContain('Answered');
   });
 
+  it('keeps the answer on screen as read when it is changed elsewhere: a change over it is refused (DKT-668)', async () => {
+    await openWindow();
+    fireEvent.click(radio(/^Only the maker/));
+    press('Save and next');
+    await heading(B.text);
+    fireEvent.click(list().getAllByRole('button')[0]!);
+    await heading(A.text);
+    expect(dialog().textContent).toContain('Your answer: Chose: Only the maker');
+    const before = reads;
+    stored = [answered(stored[0]!, 'Everyone'), B, C, D];
+    await docketSays('question.answered');
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+    expect(dialog().textContent).toContain('Your answer: Chose: Only the maker');
+    fireEvent.click(radio(/^Everyone/));
+    press('Change my answer');
+    await waitFor(() => expect(dialog().textContent).toContain('Your answer: Chose: Everyone'));
+    expect(saves).toHaveLength(1);
+    expect(toastsSaid()).not.toContain('Answer changed.');
+  });
+
   it('doesn’t call the owner’s own save an answer from elsewhere when a read lands during it', async () => {
     await openWindow();
     const { held, release } = hold();
@@ -500,10 +525,11 @@ describe('today’s single answer dialog, while the owner reads its question (DK
     expect(picked()).toEqual([]);
     fireEvent.click(radio(/^Ask the others/));
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Send answer' }));
-    await waitFor(() => expect(saves).toHaveLength(1));
-    expect(saves[0]).toEqual({
-      id: A2.id,
-      body: { expected_version: 1, option: 'Ask the others', note: 'Tell people.' },
+    await waitFor(() => expect(oldSaves).toHaveLength(1));
+    expect(oldSaves[0]).toEqual({
+      question_id: A2.id,
+      option: 'Ask the others',
+      note: 'Tell people.',
     });
     expect(shown).toBeTruthy();
   });
@@ -520,11 +546,11 @@ describe('today’s single answer dialog, while the owner reads its question (DK
     expect(within(dialog()).queryByRole('button', { name: 'Send answer' })).toBeNull();
   });
 
-  it('saves with the version it read; a refusal keeps the text and shows nothing as saved', async () => {
+  it('is refused for a question withdrawn before the change came: the text stays, nothing shows as saved', async () => {
     await openDialog();
     type('Tell people.');
-    // Changed by Docket after the dialog read it, before any change was streamed.
-    stored = [{ ...A, version: 2 }];
+    // Withdrawn by Docket after the dialog read it, before any change was streamed.
+    stored = [withdrawn(A)];
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Send answer' }));
     await waitFor(() => expect(toastsSaid().length).toBeGreaterThan(0));
     expect(saves).toEqual([]);

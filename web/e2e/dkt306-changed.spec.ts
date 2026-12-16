@@ -144,7 +144,8 @@ test('withdrawn, asked again and joined while the owner reads: each says so, not
 test('answered in another window: shown with Change; an answer to the older version is refused', async ({
   ownerPage: page,
 }) => {
-  for (const text of [FIRST, SECOND]) await ask(text);
+  // Three, so two are still open, and in the window, after the first is answered.
+  for (const text of [FIRST, SECOND, THIRD]) await ask(text);
   const dialog = await openWindow(page);
   await expect(heading(dialog, FIRST)).toBeFocused();
 
