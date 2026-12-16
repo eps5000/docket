@@ -201,6 +201,50 @@ describe('machine state', () => {
       'Not checked yet',
     );
   });
+  it("says the runner's reason for an SSH machine or box provider that its check found not working", () => {
+    const ssh = fx.machine({
+      id: 'wm_ssh',
+      name: 'Home server',
+      kind: 'ssh',
+      config: { target: 'homebox', work_dir: '/w' },
+      state: 'unavailable',
+      facts: { reason: "Can't reach homebox over SSH." },
+    });
+    expect(machineWords(ssh, data, NOW).state).toBe("Not working: can't reach homebox over SSH.");
+    // Memory the runner couldn't read is said to be unknown.
+    expect(machineWords(ssh, data, NOW).facts).toMatch(/^Memory unknown/);
+    const agent = {
+      ...ssh,
+      facts: { reason: "codex didn't start on homebox: npx: command not found" },
+    };
+    expect(machineWords(agent, data, NOW).state).toBe(
+      "Not working: codex didn't start on homebox: npx: command not found",
+    );
+    const list = fx.box({
+      state: 'unavailable',
+      used_slots: 0,
+      health: undefined,
+      facts: { reason: "The box provider namespace's list command failed." },
+    });
+    expect(machineWords(list, data, NOW).state).toBe(
+      "Not working: the box provider namespace's list command failed.",
+    );
+    // Docket's own record of failed box starts still comes first.
+    const both = {
+      ...list,
+      health: { state: 'not_working' as const, message: 'Agent could not start', until: null },
+    };
+    expect(machineWords(both, data, NOW).state).toBe('Not working: agent could not start');
+    // A text Settings doesn't know stands behind Details, never raw as Docket's words.
+    const raw = {
+      ...ssh,
+      facts: { reason: "codex didn't start on homebox: exit 3 at 2026-12-16T09:00:00Z" },
+    };
+    expect(machineWords(raw, data, NOW)).toMatchObject({
+      state: 'Not working',
+      detail: "codex didn't start on homebox: exit 3 at 2026-12-16T09:00:00Z",
+    });
+  });
   it('says what kind each machine is and its slots', () => {
     const pc = machineWords(fx.machine({ slots: null }), data, NOW);
     expect(pc).toMatchObject({ kind: 'This computer', slots: 'Follows Workers at once' });
@@ -227,11 +271,11 @@ describe('cost', () => {
 });
 
 describe('memory rule', () => {
-  it('warns that no worker starts while no machine reports its free memory', () => {
+  it('says that unknown memory never holds a start while no machine reports its free memory', () => {
     const quiet = [fx.machine({ facts: {} })];
     expect(memoryWarning(null, quiet)).toBeNull();
     expect(memoryWarning(2048, quiet)).toBe(
-      'No machine reports its free memory yet, so with this rule no worker starts.',
+      'No machine reports its free memory yet, so this rule holds no start until one does.',
     );
     expect(memoryWarning(2048, [fx.machine()])).toBeNull();
   });

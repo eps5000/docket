@@ -4,6 +4,7 @@
  * Docket's minute pass runs in this instance, so what it decides is polled until it settles.
  */
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import type { RouteResult } from '@docket/shared';
 import {
@@ -11,6 +12,7 @@ import {
   expect,
   expectAxeClean,
   resetSeededContainer,
+  setTheme,
   test,
   useSeededContainer,
 } from './fixtures';
@@ -40,6 +42,19 @@ const AGENTS = [
 const WARNING =
   "A remote worker that refreshes the sign-in can sign this PC's agent out; then sign in again here.";
 
+/** DKT-757: what a runner's check says of a machine, beside its state. */
+type Report = string | { state: string; reason?: string; memory?: number | null };
+const out = process.env.DOCKET_E2E_SCREENSHOTS;
+/** Screenshots at 1440 x 900 in both themes, when the run asks for them. */
+async function shoot(page: Page, name: string) {
+  if (!out) return;
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.screenshot({ path: join(out, `${name}-${theme}.png`) });
+  }
+  await setTheme(page, 'light');
+}
+
 const read = async (page: Page) =>
   (await (await page.request.get(`/api/workers?project=${KEY}`, { maxRetries })).json()) as Workers;
 const region = (page: Page, name: string | RegExp) => page.getByRole('region', { name });
@@ -59,7 +74,7 @@ function runner(page: Page) {
   };
   return {
     /** What the runner sends every few seconds; `states` by machine name, `tokens` as its header. */
-    async beat(states: Record<string, string> = {}, tokens?: string) {
+    async beat(states: Record<string, Report> = {}, tokens?: string) {
       await page.request.post('/agent/chats/runner-heartbeat', {
         maxRetries,
         data: { version: 'dkt454-e2e', agents: AGENTS },
@@ -72,11 +87,17 @@ function runner(page: Page) {
           runner_id: 'dkt454',
           machines: machines
             .filter((m) => m.kind === 'local' || states[m.name])
-            .map((m) => ({
-              id: m.id,
-              state: states[m.name] ?? 'ready',
-              facts: { free_memory_mb: 9318, load: 20 },
-            })),
+            .map((m) => {
+              const said = states[m.name] ?? 'ready';
+              const report = typeof said === 'string' ? { state: said } : said;
+              const memory = report.memory === undefined ? 9318 : report.memory;
+              return {
+                id: m.id,
+                state: report.state,
+                ...(report.reason ? { reason: report.reason } : {}),
+                facts: memory === null ? {} : { free_memory_mb: memory, load: 20 },
+              };
+            }),
           workers: [],
         },
         tokens === undefined ? {} : { 'x-docket-runner-github-tokens': tokens },
@@ -329,6 +350,34 @@ test('Settings > Workers: settings, machines, agents, cost and sign-ins', async 
         'Not working: the runner gave no reason.',
         { timeout: 30_000 },
       );
+      // DKT-757: the runner's idle check says why, and memory it couldn't read is unknown.
+      await host.beat({
+        'Home server': {
+          state: 'unavailable',
+          reason: "Can't reach homebox over SSH.",
+          memory: null,
+        },
+        Namespace: {
+          state: 'unavailable',
+          reason: "The box provider namespace's list command failed.",
+          memory: null,
+        },
+      });
+      await expect(machineRow(page, 'Home server')).toContainText(
+        "Not working: can't reach homebox over SSH.",
+        { timeout: 30_000 },
+      );
+      await expect(machineRow(page, 'Home server')).toContainText('Memory unknown');
+      await expect(machineRow(page, 'Namespace')).toContainText(
+        "Not working: the box provider namespace's list command failed.",
+      );
+      await expect(region(page, 'Machines')).toContainText(
+        'The runner checks a machine when it starts and when you change the machine.',
+      );
+      await fits(page, "machines with the runner's reasons");
+      await shoot(page, 'dkt757-machines');
+      await host.beat({ 'Home server': 'ready', Namespace: { state: 'ready', memory: null } });
+      await expect(machineRow(page, 'Home server')).toContainText('Working', { timeout: 30_000 });
       // With the boxes first in the order (the screen has no reorder: known gap 5), starts go
       // there, and three of them fail.
       for (const name of ['This PC', 'Home server']) await moveLast(page, name);

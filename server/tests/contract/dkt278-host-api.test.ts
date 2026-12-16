@@ -1,0 +1,190 @@
+// DKT-757: the runner's machine list for idle checks, and a machine report's reason on its row.
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { insertProject } from '../helpers.js';
+import { createTestServer, type TestServer } from '../integration/harness.js';
+
+const capability = 'host_test_capability_1234567890123456';
+let server: TestServer;
+let sequence = 0;
+
+function setUp(env: Record<string, string> = {}) {
+  server = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: capability, ...env } });
+  const db = server.runtime.db.sqlite;
+  for (const key of ['RCP', 'OPS', 'OLD']) insertProject(server.runtime.db, key);
+  const settings = db.prepare(
+    'UPDATE worker_settings SET started_by = ?, role_agents_json = ? WHERE project_key = ?',
+  );
+  settings.run('docket', JSON.stringify({ implementer: 'codex', reviewer: 'claude' }), 'RCP');
+  settings.run('docket', JSON.stringify({ implementer: 'codex', verifier: 'qwen' }), 'OPS');
+  // Orca starts this project's workers: Docket never checks its agents.
+  settings.run('orca', JSON.stringify({ implementer: 'gemini' }), 'OLD');
+  const machine = db.prepare(
+    'INSERT INTO worker_machines (id,project_key,name,kind,config_json,slots,sort) VALUES (?,?,?,?,?,?,?)',
+  );
+  machine.run('wm_local', null, 'This PC', 'local', '{}', null, 0);
+  machine.run(
+    'wm_home',
+    null,
+    'Home',
+    'ssh',
+    JSON.stringify({ target: 'homebox', work_dir: '/srv/workers' }),
+    2,
+    1,
+  );
+  machine.run(
+    'wm_rcp',
+    'RCP',
+    'RCP box',
+    'box',
+    JSON.stringify({
+      provider: 'fakecloud',
+      create: ['fakecloud', 'create', '{name}'],
+      reach: ['fakecloud', 'reach', '{name}'],
+      list: ['fakecloud', 'list'],
+      delete: ['fakecloud', 'delete', '{name}'],
+    }),
+    1,
+    2,
+  );
+  machine.run(
+    'wm_old',
+    'OLD',
+    'Old',
+    'ssh',
+    JSON.stringify({ target: 'oldbox', work_dir: '/w' }),
+    1,
+    3,
+  );
+}
+afterEach(async () => server.cleanup());
+
+const host = { 'x-docket-host-capability': capability };
+async function heartbeat(machines: unknown[]) {
+  const response = await server.request('/agent/workers/heartbeat', {
+    method: 'POST',
+    headers: { ...host, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      idempotency_key: `hb-${++sequence}`,
+      runner_id: 'runner-757',
+      machines,
+      workers: [],
+    }),
+  });
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+async function stored(id: string) {
+  const response = await server.request('/api/worker-machines');
+  const { machines } = (await response.json()) as {
+    machines: { id: string; state: string; facts: Record<string, unknown> }[];
+  };
+  return machines.find((machine) => machine.id === id)!;
+}
+
+describe('GET /agent/workers/machines', () => {
+  beforeEach(() => setUp());
+
+  it('lists every machine with its config and the role agents to check, and nothing else', async () => {
+    const response = await server.request('/agent/workers/machines', { headers: host });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { machines: Record<string, unknown>[] };
+    expect(Object.keys(body)).toEqual(['machines']);
+    expect(body.machines.map((machine) => Object.keys(machine).sort())).toEqual(
+      body.machines.map(() => ['agents', 'config', 'id', 'kind', 'project_key']),
+    );
+    expect(body.machines).toEqual([
+      { id: 'wm_local', kind: 'local', project_key: null, config: {}, agents: [] },
+      {
+        id: 'wm_home',
+        kind: 'ssh',
+        project_key: null,
+        config: { target: 'homebox', work_dir: '/srv/workers' },
+        // A shared machine checks the role agents of every project that Docket starts workers for.
+        agents: ['claude', 'codex', 'qwen'],
+      },
+      {
+        id: 'wm_rcp',
+        kind: 'box',
+        project_key: 'RCP',
+        config: expect.objectContaining({ provider: 'fakecloud', list: ['fakecloud', 'list'] }),
+        agents: ['claude', 'codex'],
+      },
+      // Its project's workers are Orca's: nothing to check there.
+      { id: 'wm_old', kind: 'ssh', project_key: 'OLD', config: expect.any(Object), agents: [] },
+    ]);
+  });
+
+  it('is refused without host authentication', async () => {
+    expect((await server.request('/agent/workers/machines')).status).toBe(403);
+    expect(
+      (
+        await server.request('/agent/workers/machines', {
+          headers: { 'x-docket-host-capability': 'wrong_capability_123456789012345678' },
+        })
+      ).status,
+    ).toBe(403);
+  });
+});
+
+describe('GET /agent/workers/machines in protected mode', () => {
+  beforeEach(() => setUp({ DOCKET_PROTECTED_MODE: 'on' }));
+
+  it('answers the runner with host authentication, and nobody without it', async () => {
+    const response = await server.request('/agent/workers/machines', { headers: host });
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { machines: unknown[] }).machines).toHaveLength(4);
+    expect((await server.request('/agent/workers/machines')).status).not.toBe(200);
+  });
+});
+
+describe("a machine report's reason", () => {
+  beforeEach(() => setUp());
+
+  it('is stored on the machine row, cleared by a report without one, and never in provider health', async () => {
+    const health = () =>
+      server.runtime.db.sqlite
+        .prepare('SELECT COUNT(*) AS n FROM worker_provider_health')
+        .get() as {
+        n: number;
+      };
+    const before = health().n;
+    const sent = await heartbeat([
+      {
+        id: 'wm_home',
+        state: 'unavailable',
+        reason: "Can't reach homebox over SSH.",
+        facts: {},
+      },
+      {
+        id: 'wm_rcp',
+        state: 'unavailable',
+        reason: "The box provider fakecloud's list command didn't print a list of boxes.",
+        facts: {},
+      },
+    ]);
+    expect(sent.status).toBe(200);
+    expect(await stored('wm_home')).toMatchObject({
+      state: 'unavailable',
+      facts: { reason: "Can't reach homebox over SSH." },
+    });
+    expect((await stored('wm_rcp')).facts.reason).toMatch(/list command/);
+    expect(health().n).toBe(before);
+
+    await heartbeat([{ id: 'wm_home', state: 'ready', facts: { free_memory_mb: 3072 } }]);
+    const home = await stored('wm_home');
+    expect(home.state).toBe('ready');
+    expect(home.facts).toEqual({ free_memory_mb: 3072 });
+  });
+
+  it('is bounded like any runner text', async () => {
+    expect(
+      (
+        await heartbeat([
+          { id: 'wm_home', state: 'unavailable', reason: 'x'.repeat(301), facts: {} },
+        ])
+      ).status,
+    ).toBe(400);
+    expect(
+      (await heartbeat([{ id: 'wm_home', state: 'unavailable', reason: '', facts: {} }])).status,
+    ).toBe(400);
+  });
+});
