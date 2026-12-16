@@ -22,7 +22,7 @@ services:
       DOCKET_ALLOWED_HOSTS: ${DOCKET_E2E_ALLOWED_HOSTS:-127.0.0.1:7420,localhost:7420}
       # B35: the stress project (STR) too, so layout checks see realistic data.
       DOCKET_SEED_STRESS: '1'
-      # DKT-306: browser tests run with several questions on, until DKT-663 removes the switch.
+      # DKT-306: browser tests exercise several questions explicitly.
       DOCKET_SEVERAL_QUESTIONS: 'on'
       # Disposable host-turn capability for browser tests of real chat provenance.
       DOCKET_HOST_RECEIPT_KEY: docket-e2e-host-capability-only-435

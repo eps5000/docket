@@ -102,7 +102,8 @@ export interface Config {
   protectedMode: boolean;
   /**
    * DKT-306: an item can hold several open questions (`DOCKET_SEVERAL_QUESTIONS`).
-   * Off until DKT-663, which removes it. Only questions/rules.ts reads it.
+   * On by default from DKT-663; the explicit off override remains until the
+   * DKT-306 cleanup. Only questions/rules.ts reads it.
    */
   severalQuestions: boolean;
   /**
@@ -167,7 +168,7 @@ export const DEFAULTS = {
   DOCKET_TEXT_ONLY_CLIENTS: 'claude-code,codex-mcp-client',
   // Decision 32: local trust by default; `on` restores the owner unlock and the agent token.
   DOCKET_PROTECTED_MODE: 'off',
-  DOCKET_SEVERAL_QUESTIONS: 'off',
+  DOCKET_SEVERAL_QUESTIONS: 'on',
 } as const;
 
 /** Every setting the server reads; each one's old `TASKLITE_*` name still works (B28). */

@@ -72,7 +72,7 @@ Docket's default texts are at the end of this guide. Fill in only their marked p
 - **Inventory** every workflow input with its path, kind and version: the constitution; `AGENTS.md` / `CLAUDE.md` text outside the markers; each workflow or process document; each project role skill; each work template; Spec Kit (`.specify/`, `speckit-*` skills, `specs/`, any live task list); current Workflow notes and project copies; published process decisions; Jira conventions, if imported; "lessons" or "learnings" sections. Docket puts it on the reconciliation ticket.
 
 ## 6. Ask
-Ask only what the repo can't answer and the owner must decide (scope, priority, conflicting sources). Use `ask_owner` on the relevant epic: one open question per item, so ask the most important one, in plain words with options and your recommendation. Put the rest in `finish_onboarding`'s `questions`.
+Ask only what the repo can't answer and the owner must decide (scope, priority, conflicting sources). Use `ask_owner` on the relevant epic for each distinct decision, in plain words with options, your recommendation, and an explicit `reach` (`epic`, `project`, or `all`). Ask several distinct questions when needed. Use `can_wait: "later"` only when the answer can wait for planning to produce a ticket; otherwise leave it out so the question is needed now. Put questions that still need an owner answer in `finish_onboarding`'s `questions`.
 
 ## 7. Finish
 `finish_onboarding {session_id, summary, questions, kit}`, with

@@ -9,13 +9,14 @@ _Adapted from GitHub Spec Kit 1.4.1.dev0 (`templates/commands/clarify.md`), MIT 
 
 **Clarify always asks the owner** at least one question about outcomes, scope, red lines or risks, even when the first brief seems clear. Pick at most 5 questions per round, ranked by impact times uncertainty. Re-scan after answers and ask more while a gap could change the work. Record lower-impact matters as assumptions or known gaps. Skip answered matters, style and Build choices.
 
-**Ask one at a time** with `ask_owner` on the epic. Docket holds one open question per ticket.
+**Ask each decision in its own `ask_owner` call** on the epic. Several questions may stay open together, but ask related ones in order when a later question depends on an earlier answer.
 
 - `question`: a full question ending in `?`, understandable on its own. Never a label or a requirement ID; an ID may follow the `?` in brackets.
 - `why_it_matters`: one plain sentence on the stake for acceptance or shipping.
 - `context`: what the spec says now.
 - `options`: 2-4, each with `description` and `consequences`; mark your choice `recommended: true` and give `recommendation_reason`.
-- `gap: { kind: "non_action", category: "product_behavior" | "work_scope" | "priority", choice, boundary }`.
+- `reach`: `epic` for this epic, `project` or `all` for a standing rule. A wider reach also needs `rule: { text, replaces? }`. Name how far the answer reaches before the owner sees it.
+- `can_wait`: `later` only when a decision can wait until ticket breakdown; tie it to the named ticket on a later call. Leave it out when planning needs the answer now.
 
 While it is open, keep planning everything it doesn't affect.
 

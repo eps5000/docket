@@ -12,7 +12,7 @@
 
 ## Ask better
 
-`ask_owner` with one plain `question`, its `context`, `why_it_matters`, two to four `options` with one recommended, and `recommendation_reason`.
+Use one `ask_owner` call for each decision. Give the plain `question`, its `context`, `why_it_matters`, two to four `options` with one recommended, `recommendation_reason`, and `reach`: `ticket`, `epic`, `project` or `all`. A project-wide or all-projects answer sets a rule; include `rule: { text, replaces? }` and name the decision it changes. If the answer can wait, set `can_wait` to the later ticket that needs it, or `later` during planning before that ticket exists. A question needed now leaves `can_wait` out. Ask related questions in order when the second depends on the first answer.
 
 - **Write for someone who hasn't seen the work:** no private decisions, branches or tooling, any needed term in everyday words, concrete things a user would notice.
 - Offer real alternatives and state the recommended option's downside.
@@ -37,7 +37,7 @@ For evidence provenance, choose from the source you actually have:
 | `relayed`  | You pass along another agent's report, naming its source. | You directly observed or independently reproduced the result. |
 | `ci`       | A linked CI run reports the result at the stated SHA.     | It is a local run or CI has no conclusive result.             |
 
-- Your run shows needs input. **Stop only the work that depends on it**, and keep everything else moving.
+- Your run shows needs input only while a needed answer is open. **Stop only the work that depends on it**, and keep everything else moving. Other questions may be asked while one is open.
 - Ending the session? `finish_run` with a summary of what you wait for, and `exit`.
 - The answer arrives in `get_item`, once.
-- **Your open question is out of date?** `withdraw_decision { question_id, reason }` with your `run_id`, in plain words, then `ask_owner` again if you still need to.
+- **Your open question is out of date?** Ask again with `replaces: <question_id>` to change it in one call. If the owner chose _Let's discuss_, also list what was agreed in `agreed`. Withdraw with a reason when no replacement is needed.

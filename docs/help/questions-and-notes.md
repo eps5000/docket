@@ -30,9 +30,9 @@ Each question shows what the agent recommends. Click *Answer* to open it:
 
 Older questions have no options, so you type your answer and click *Send answer*.
 
-The agent reads your answer on its next query. Until then the ticket says "Waiting for codex to read it", and the toast's *Undo* takes it back. Once it reads the answer, its run goes back to working.
+The agent can continue when its last needed question is answered, withdrawn, or put off. It receives your answer on its next read; until then the ticket says "Waiting for codex to read it", and the toast's *Undo* can take it back. When you answer several questions, *Send these now* delivers the saved answers together.
 
-An item has at most one open question at a time. Answer it even if the answer is "not now": the agent may be waiting on it.
+An item can have several open questions, one per decision. The questions window shows those needed now first and those that can wait separately. You can answer a question that can wait at any time; Docket asks again when the ticket that needs it is next. You can also answer several questions and send the saved answers together.
 
 ### When a question is withdrawn
 
