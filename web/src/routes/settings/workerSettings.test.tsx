@@ -19,6 +19,8 @@ import {
   agentLabel,
   boxPresets,
   BOX_TARGET_WORDS,
+  SSH_TARGET_WORDS,
+  SSH_WORK_DIR_WORDS,
   carriedWords,
   fillFromPreset,
   machineForm,
@@ -34,6 +36,7 @@ import {
   formProblem,
   MEMORY_UNKNOWN,
   saveBody,
+  storedSshProblem,
   signInRows,
   tokenState,
   WORK_DIR_WORDS,
@@ -266,6 +269,46 @@ describe('machine state', () => {
     });
     expect(id("codex didn't start on homebox: spawn codex_acp ENOENT").state).toBe(
       "Not working: codex didn't start on homebox: spawn codex_acp ENOENT",
+    );
+  });
+  it('says which saved value of an SSH machine the runner can’t use, keeping its own reason (DKT-796)', () => {
+    const ssh = fx.machine({
+      id: 'wm_ssh',
+      name: 'Home server',
+      kind: 'ssh',
+      config: { target: 'me@homebox', work_dir: '/w' },
+      state: 'unavailable',
+      facts: { reason: "The runner couldn't check me@homebox." },
+    });
+    const target = "Not working: its SSH target can't be used. Edit the machine to fix it.";
+    // The runner's vague words give way, as do Working, Not checked yet and no reason.
+    expect(machineWords(ssh, data, NOW)).toMatchObject({ state: target, tone: 'bad' });
+    expect(machineWords({ ...ssh, facts: {} }, data, NOW).state).toBe(target);
+    expect(machineWords({ ...ssh, state: 'ready' }, data, NOW)).toMatchObject({
+      state: target,
+      tone: 'bad',
+    });
+    expect(machineWords({ ...ssh, state: 'unknown', last_seen: null }, data, NOW).state).toBe(
+      target,
+    );
+    const both = { ...ssh, config: { target: '{name}.lan', work_dir: 'w' } };
+    expect(machineWords(both, data, NOW).state).toBe(
+      "Not working: its SSH target and working folder can't be used. Edit the machine to fix it.",
+    );
+    // A reason of the runner's own is kept, and Settings' is said after it.
+    const own = { ...ssh, facts: { reason: "Can't reach me@homebox over SSH." } };
+    expect(machineWords(own, data, NOW).state).toBe(
+      "Not working: can't reach me@homebox over SSH. Its SSH target can't be used. Edit the machine to fix it.",
+    );
+    const raw = { ...ssh, facts: { reason: 'exit 3 at 2026-12-16T09:00:00Z' } };
+    expect(machineWords(raw, data, NOW)).toMatchObject({
+      state: target,
+      detail: 'exit 3 at 2026-12-16T09:00:00Z',
+    });
+    // A usable SSH machine keeps the runner's words, the vague ones too.
+    const fine = { ...ssh, config: { target: 'homebox', work_dir: '/w' } };
+    expect(machineWords(fine, data, NOW).state).toBe(
+      "Not working: the runner couldn't check me@homebox.",
     );
   });
   it('says what kind each machine is and its slots', () => {
@@ -557,9 +600,49 @@ describe('the machine form', () => {
     );
     for (const slots of ['0', '1.5', '101'])
       expect(formProblem({ ...ssh, slots })).toBe('Slots is a whole number from 1 to 100.');
-    expect(formProblem({ ...ssh, work_dir: '' })).toBe(
-      'An SSH machine needs its target and working folder.',
+    // DKT-796: each missing one is named, then the runner's placement rules, as a box gets them.
+    expect(formProblem({ ...ssh, target: ' ', work_dir: '' })).toBe(
+      'An SSH machine needs its SSH target and working folder: without them no worker can start on it.',
     );
+    expect(formProblem({ ...ssh, target: '' })).toBe(
+      'An SSH machine needs its SSH target: without it no worker can start on it.',
+    );
+    expect(formProblem({ ...ssh, work_dir: '' })).toBe(
+      'An SSH machine needs its working folder: without it no worker can start on it.',
+    );
+    // One table for Settings and the runner: what the form refuses, placement() refuses, and the
+    // reverse. An SSH target's {name} is never filled, so it is refused like any brace.
+    const targets: [string, boolean][] = [
+      ['homebox', true],
+      ['home-box.lan_2', true],
+      ['me@homebox', false],
+      ['homebox:22', false],
+      ['-oProxyCommand=x', false],
+      ['{name}.boxes.example', false],
+      ['home box', false],
+    ];
+    for (const [target, ok] of targets) {
+      expect(formProblem({ ...ssh, target }), target).toBe(ok ? null : SSH_TARGET_WORDS);
+      if (ok) expect(placement({ config: { target, work_dir: '/w' } }).target).toBe(target);
+      else expect(() => placement({ config: { target, work_dir: '/w' } }), target).toThrow();
+    }
+    const folders: [string, boolean][] = [
+      ['/srv/work', true],
+      ['C:\\workers', true],
+      ['srv/work', false],
+      ['/', false],
+      ['C:\\', false],
+      ['/srv/../etc', false],
+      ['/srv/a"b', false],
+    ];
+    for (const [work_dir, ok] of folders) {
+      expect(formProblem({ ...ssh, work_dir }), work_dir).toBe(ok ? null : SSH_WORK_DIR_WORDS);
+      if (ok) expect(placement({ config: { target: 'h', work_dir } }).target).toBe('h');
+      else expect(() => placement({ config: { target: 'h', work_dir } }), work_dir).toThrow();
+    }
+    // The editor's line is for a saved value the runner can't use, not for one being typed.
+    const usable = fx.machine({ kind: 'ssh', config: { target: 'homebox', work_dir: '/w' } });
+    expect(storedSshProblem({ ...ssh, target: 'me@homebox' }, usable)).toBeNull();
     // This PC alone may follow Workers at once.
     expect(formProblem({ kind: 'local', name: 'This PC', slots: '', sort: 0 })).toBeNull();
     const box = {
@@ -935,6 +1018,67 @@ describe('the screen', () => {
       sort: 2,
       config: { target: 'homebox', work_dir: '/w' },
     });
+  });
+
+  it('refuses an SSH machine whose target or working folder the runner refuses (DKT-796)', async () => {
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a machine…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add a machine' });
+    const type = (label: string, text: string) =>
+      fireEvent.change(within(dialog).getByLabelText(label), { target: { value: text } });
+    const refused = async (target: string, work_dir: string, words: string) => {
+      // The runner's own placement() refuses the machine as Settings would have saved it.
+      expect(() => placement({ config: { target, work_dir } }), `${target} ${work_dir}`).toThrow();
+      type('SSH target', target);
+      type('Working folder', work_dir);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Add machine' }));
+      await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe(words));
+    };
+    type('Name', 'Home server');
+    await refused(
+      'me@homebox',
+      '/srv/work',
+      'The SSH target is a host alias from your SSH config: letters, digits, dots, dashes and underscores, starting with a letter or digit. Put a user or port in the SSH config, not here.',
+    );
+    await refused(
+      'homebox',
+      'srv/work',
+      "The working folder is a full path on that machine, such as /home/me/workers: not a drive or / alone, with no '..' and no double quote.",
+    );
+    expect(api.create).not.toHaveBeenCalled();
+  });
+
+  it('says a saved SSH machine’s value the runner can’t use, until it is changed (DKT-796)', async () => {
+    const saved = fx.machine({
+      id: 'wm_ssh',
+      name: 'Home server',
+      kind: 'ssh',
+      config: { target: 'me@homebox', work_dir: '/srv/../work' },
+    });
+    api.workers.mockResolvedValue(fx.data({ machines: [fx.machine(), saved] }));
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Home server' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Home server' });
+    expect(
+      within(dialog).getByText(
+        "This SSH machine's SSH target and working folder can't be used, so no worker can start on it. Change them and save.",
+      ),
+    ).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('SSH target'), {
+      target: { value: 'homebox' },
+    });
+    expect(
+      within(dialog).getByText(
+        "This SSH machine's working folder can't be used, so no worker can start on it. Change it and save.",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save machine' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(SSH_WORK_DIR_WORDS);
+    expect(api.update).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText('Working folder'), {
+      target: { value: '/srv/work' },
+    });
+    expect(within(dialog).queryByText(/so no worker can start on it/)).toBeNull();
   });
 
   it('keeps the editor open with the server’s words on a refusal', async () => {

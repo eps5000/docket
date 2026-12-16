@@ -12,6 +12,7 @@ import {
   machineForm,
   presetProblem,
   storedBoxGap,
+  storedSshProblem,
   type MachineForm,
 } from './workerSettingsModel';
 
@@ -47,6 +48,7 @@ export function MachineEditor({
   const set = (patch: Partial<MachineForm>) => setForm((current) => ({ ...current, ...patch }));
   const title = machine ? `Edit ${machine.name}` : 'Add a machine';
   const gap = storedBoxGap(form, machine);
+  const unusable = storedSshProblem(form, machine);
   const id = useId();
   const field = (key: keyof MachineForm, label: string, hint?: string, type = 'text') => (
     <div className="ws-field" key={key}>
@@ -149,6 +151,7 @@ export function MachineEditor({
           <>
             {field('target', 'SSH target', 'A host alias from your SSH config.')}
             {field('work_dir', 'Working folder', 'Where workers clone and work on that machine.')}
+            {unusable && <p className="src">{unusable}</p>}
           </>
         )}
         {form.kind === 'box' && (
