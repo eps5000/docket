@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   'workers.message': vi.fn(),
   'workers.stop': vi.fn(),
   'workers.start': vi.fn(),
+  'workers.boxGone': vi.fn(),
   'chats.settings': vi.fn(),
 }));
 const shell = vi.hoisted(() => ({ scope: 'RCP' }));
@@ -573,5 +574,84 @@ it('starts again a worker the owner stopped, only while its ticket is In progres
       params: { id: 'RCP-4' },
       body: { idempotency_key: expect.any(String) },
     }),
+  );
+});
+
+/** DKT-701: a box that its worker left behind, as `GET /api/workers` sends it. */
+const left = (fields: object = {}) => ({
+  dispatch_id: 'dp_RCP-8',
+  item_id: 'RCP-8',
+  title: 'Print a menu',
+  project: 'RCP',
+  epic: 'RCP-1',
+  state: 'ended',
+  since: ago(3600),
+  work: 'branch eps5000/rcp-8-menu',
+  box_name: 'docket-k3q7m2xa-01kcv2x9p4t7gq0m5n8r3s6w1y',
+  provider: 'namespace',
+  hourly_price_usd: 0.24,
+  finding: null,
+  notice: null,
+  ...fields,
+});
+
+it('lists each box left behind in one line, with This box is gone only once its worker ended or was lost', async () => {
+  const boxes = [
+    left(),
+    left({ dispatch_id: 'dp_RCP-9', item_id: 'RCP-9', title: 'Lost one', state: 'lost' }),
+    left({ dispatch_id: 'dp_RCP-10', item_id: 'RCP-10', title: 'Parked one', state: 'parked' }),
+  ];
+  const section = await show(data({ left_boxes: boxes } as Partial<Data>));
+  const list = within(section).getByRole('list', { name: 'Cloud boxes left behind' });
+  const items = within(list).getAllByRole('listitem');
+  expect(items).toHaveLength(3);
+  // A local date and time, as everywhere in Workers.
+  expect(items[0]!.textContent?.replace(/[A-Z][a-z]{2} \d{1,2} \d\d:\d\d/, '{time}')).toBe(
+    `RCP-8 Print a menu · branch eps5000/rcp-8-menu · Its worker ended at {time}. The box isn't reported deleted. It may still cost money: $0.24 an hour. The runner deletes it once its work is on origin. If it can't reach namespace any more, delete the box there, then press This box is gone.This box is gone`,
+  );
+  expect(within(items[0]!).getByRole('link', { name: 'RCP-8' })).toBeTruthy();
+  const button = (item: HTMLElement) =>
+    within(item).queryByRole('button', { name: /^This box is gone/ });
+  expect(button(items[0]!)?.getAttribute('aria-label')).toBe('This box is gone: RCP-8');
+  expect(button(items[1]!)).toBeTruthy();
+  expect(button(items[2]!)).toBeNull();
+});
+
+it('shows no list when no box is left behind', async () => {
+  const section = await show(data({ left_boxes: [] } as Partial<Data>));
+  expect(within(section).queryByRole('list', { name: 'Cloud boxes left behind' })).toBeNull();
+});
+
+it("clears a box after a confirm that says what Docket can't check, focus on Cancel", async () => {
+  api['workers.boxGone'].mockResolvedValue({
+    mutation_id: 'mut_gone',
+    dispatch_id: 'dp_RCP-8',
+    box_state: 'deleted',
+  });
+  await show(data({ left_boxes: [left()] } as Partial<Data>));
+  fireEvent.click(screen.getByRole('button', { name: 'This box is gone: RCP-8' }));
+  const dialog = screen.getByRole('dialog', { name: 'Is the box of RCP-8 gone?' });
+  expect(dialog.textContent).toContain(
+    "Docket can't check namespace itself. Say so only after you have deleted docket-k3q7m2xa-01kcv2x9p4t7gq0m5n8r3s6w1y there, or namespace no longer lists it. Docket then frees its slot, counts its cost up to now and stops showing it. If the box is still there, it keeps costing money and nothing here shows it again.",
+  );
+  expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'This box is gone' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(api['workers.boxGone']).toHaveBeenCalledWith({
+    params: { id: 'dp_RCP-8' },
+    body: { idempotency_key: expect.any(String) },
+  });
+});
+
+it('keeps the box dialog open with the reason when Docket refuses it', async () => {
+  api['workers.boxGone'].mockRejectedValue(
+    new Error("RCP-8's worker still holds this box. Clear it only once its worker has ended."),
+  );
+  await show(data({ left_boxes: [left()] } as Partial<Data>));
+  fireEvent.click(screen.getByRole('button', { name: 'This box is gone: RCP-8' }));
+  const dialog = screen.getByRole('dialog', { name: 'Is the box of RCP-8 gone?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'This box is gone' }));
+  expect((await within(dialog).findByRole('alert')).textContent).toContain(
+    "RCP-8's worker still holds this box.",
   );
 });
