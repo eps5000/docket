@@ -8,6 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../lib/api';
 import { workersFixture } from '../agents/workers.fixture';
 import { WorkerSettings } from './WorkerSettings';
+// @ts-expect-error The runner module is plain JavaScript and has no declaration file.
+import { boxSettingProblem } from '../../../../tools/docket-chats/lib/workers/box-loop.mjs';
+// @ts-expect-error The runner module is plain JavaScript and has no declaration file.
+import { boxName } from '../../../../tools/docket-chats/lib/workers/boxes.mjs';
+// @ts-expect-error The runner module is plain JavaScript and has no declaration file.
+import { placement } from '../../../../tools/docket-chats/lib/workers/ssh.mjs';
 import {
   GITHUB_TOKEN_STEP,
   agentLabel,
@@ -1016,5 +1022,37 @@ describe('the screen', () => {
     const dialog = await openBoxEditor();
     expect(within(dialog).getByLabelText('Provider')).toBeTruthy();
     expect(within(dialog).queryByRole('button', { name: 'Fill from a preset' })).toBeNull();
+  });
+
+  it('adds a box provider by hand that the runner can place a worker on (DKT-794)', async () => {
+    api.workers.mockResolvedValue(fx.data({ machines: [fx.machine({ facts: {} })] }));
+    api.create.mockResolvedValue({ machine: fx.box({ id: 'wm_new' }) });
+    show();
+    const dialog = await openBoxEditor();
+    const type = (label: string, text: string) =>
+      fireEvent.change(within(dialog).getByLabelText(label), { target: { value: text } });
+    type('Name', 'Boxes');
+    type('Provider', 'madeup');
+    type('Create command', 'madeup create {name}');
+    type('Reach command', 'madeup ssh-config {name}');
+    type('List command', 'madeup list');
+    type('Delete command', 'madeup delete {name}');
+    type('SSH target', '{name}.boxes.example');
+    type('Working folder', '/srv/workers');
+    type('Hourly price in dollars', '0.2');
+    type('Weekly cap in dollars', '10');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add machine' }));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    const body = api.create.mock.calls[0]![0].body;
+    expect(body.config).toMatchObject({ target: '{name}.boxes.example', work_dir: '/srv/workers' });
+    // box-loop's own check, then its placement once {name} is the box's name (as ownMachine does).
+    const machine = { name: body.name, config: body.config };
+    expect(boxSettingProblem(machine)).toBeUndefined();
+    const name = boxName('dp_01M9ZWTZ0NJV9K3V6AY3V3B10C', 'abcd2345');
+    const target = body.config.target.replaceAll('{name}', name);
+    expect(placement({ config: { ...body.config, target } })).toMatchObject({
+      target: `${name}.boxes.example`,
+      workDir: '/srv/workers',
+    });
   });
 });
