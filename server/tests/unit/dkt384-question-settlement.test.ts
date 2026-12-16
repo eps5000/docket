@@ -3,6 +3,7 @@ import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { questionSuccessorCandidates } from '../../src/domain/messages.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { askForm } from '../helpers.js';
+import { asRead } from '../integration/harness.js';
 
 let d: Domain;
 beforeEach(() => {
@@ -20,7 +21,7 @@ function answeredAfterLeadRelease() {
     s.messages.askOwner(w, { id: 'RCP-17', run_id: runId, ...askForm('Which basis?') }),
   ) as { question_id: string };
   d.write(OWNER_ACTOR, (w, s) =>
-    s.messages.answer(w, { id: 'RCP-17', question_id, text: 'Per serving.' }),
+    s.messages.answer(w, asRead(w.db.sqlite, { id: 'RCP-17', question_id, text: 'Per serving.' })),
   );
   d.write(lead, (w, s) => s.runs.release(w, { id: 'RCP-17', run_id: runId, reason: 'Handoff.' }));
   expect(
@@ -39,7 +40,7 @@ function answeredWithLead() {
     s.messages.askOwner(w, { id: 'RCP-17', run_id: runId, ...askForm('Which basis?') }),
   ) as { question_id: string };
   d.write(OWNER_ACTOR, (w, s) =>
-    s.messages.answer(w, { id: 'RCP-17', question_id, text: 'Per serving.' }),
+    s.messages.answer(w, asRead(w.db.sqlite, { id: 'RCP-17', question_id, text: 'Per serving.' })),
   );
   return { questionId: question_id, runId, lead };
 }

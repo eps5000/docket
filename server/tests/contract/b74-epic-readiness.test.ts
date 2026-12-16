@@ -20,6 +20,7 @@ import {
   tokens,
   type ContractHarness,
 } from './harness.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness;
 const GAPS = ['Which retry limit to use', 'Wording of the empty state'];
@@ -63,11 +64,14 @@ describe('known gaps over MCP (decision 58)', () => {
         .question_id,
     );
     owner((w) =>
-      h.server.runtime.services.messages.answer(w, {
-        id,
-        question_id: earlier,
-        text: 'Compact layout.',
-      }),
+      h.server.runtime.services.messages.answer(
+        w,
+        asRead(w.db.sqlite, {
+          id,
+          question_id: earlier,
+          text: 'Compact layout.',
+        }),
+      ),
     );
     const refusal = expectToolError(
       await h.call('set_status', { id, status: 'ready' }),
@@ -99,11 +103,14 @@ describe('known gaps over MCP (decision 58)', () => {
       .prepare('SELECT id FROM questions WHERE item_id = ? AND answered_at IS NULL')
       .get(id) as { id: string };
     owner((w) =>
-      h.server.runtime.services.messages.answer(w, {
-        id,
-        question_id: question.id,
-        option: GAP_KEEP_OPTION,
-      }),
+      h.server.runtime.services.messages.answer(
+        w,
+        asRead(w.db.sqlite, {
+          id,
+          question_id: question.id,
+          option: GAP_KEEP_OPTION,
+        }),
+      ),
     );
     const retry = expectToolError(await h.call('set_status', { id, status: 'ready' }), 'forbidden');
     expect(retry.message).toContain('Read the');
@@ -477,11 +484,14 @@ describe('known gaps over MCP (decision 58)', () => {
     expect(q.run_id).toBeNull();
     expect(q.asking_session_id).toBe(expectOk(await h.call('whoami')).structured.session_id);
     owner((w) =>
-      h.server.runtime.services.messages.answer(w, {
-        id,
-        question_id: q.id,
-        option: GAP_APPROVE_OPTION,
-      }),
+      h.server.runtime.services.messages.answer(
+        w,
+        asRead(w.db.sqlite, {
+          id,
+          question_id: q.id,
+          option: GAP_APPROVE_OPTION,
+        }),
+      ),
     );
     const status = sql().prepare('SELECT status FROM items WHERE id = ?').get(id) as {
       status: string;

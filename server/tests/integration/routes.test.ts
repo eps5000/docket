@@ -38,8 +38,10 @@ import {
 /**
  * DKT-306: answer "not available" while several questions are switched off.
  * Reading the set, answering and taking an answer back work without it (DKT-668).
+ * Test servers run with the switch on (DKT-662), so here they work; the answer
+ * with it off is checked in dkt306-switched-off.test.ts.
  */
-const SWITCHED_OFF: readonly RouteId[] = [
+const SEVERAL_QUESTIONS_ROUTES: readonly RouteId[] = [
   'questions.sendNow',
   'questions.recommend',
   'questions.later',
@@ -1170,12 +1172,12 @@ describe.each(routeIds)('%s', (id) => {
       return;
     }
     const err = await errorOf(res);
-    if (SWITCHED_OFF.includes(id)) {
-      expect(res.status, label).toBe(503);
-      expect(err.code).toBe('unavailable');
-      expect(err.message).toContain('is not available yet. Nothing was changed.');
+    if (SEVERAL_QUESTIONS_ROUTES.includes(id)) {
+      // DKT-662: with the switch on they work; the request names no stored question.
+      expect(res.status, `${label}: ${JSON.stringify(err)}`).toBe(404);
+      expect(err.code).toBe('not_found');
       record(id, 'exists', 'yes');
-      record(id, 'valid', '503 not available (switched off)');
+      record(id, 'valid', '404 (implemented: no question)');
       return;
     }
     expect(res.status, `${label}: ${JSON.stringify(err)}`).toBe(501);

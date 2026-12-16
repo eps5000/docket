@@ -3,6 +3,7 @@ import { askForm } from '../helpers.js';
 import { expectOk, startHarness, type ContractHarness } from '../contract/harness.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { ORIGIN, parseSetCookies } from './harness.js';
+import { asRead } from './harness.js';
 
 let h: ContractHarness;
 type HeadlineDetail = {
@@ -68,10 +69,13 @@ async function ownerPost(path: string, body: unknown) {
 }
 
 async function answer(ticketId: string, questionId: string) {
-  await ownerPost(`/api/items/${ticketId}/answer`, {
-    question_id: questionId,
-    text: 'Use the requested answer.',
-  });
+  await ownerPost(
+    `/api/items/${ticketId}/answer`,
+    asRead(h.server.runtime.db.sqlite, {
+      question_id: questionId,
+      text: 'Use the requested answer.',
+    }),
+  );
 }
 
 async function closeAsker() {

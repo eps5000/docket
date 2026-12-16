@@ -13,6 +13,7 @@ import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/wri
 import type { Services } from '../../src/domain/contracts.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { askForm } from '../helpers.js';
+import { asRead } from '../integration/harness.js';
 
 /** The owner's Undo, as the route runs it: the answer's relay goes with it (DKT-650). */
 const undoAnswer = (d: Domain, mutation_id: string) =>
@@ -82,7 +83,7 @@ function ask(actor: Actor, id: string, text: string) {
 }
 
 const answer = (id: string, questionId: string, text: string) =>
-  owner((w, s) => s.messages.answer(w, { id, question_id: questionId, text }));
+  owner((w, s) => s.messages.answer(w, asRead(w.db.sqlite, { id, question_id: questionId, text })));
 
 describe('ask_owner', () => {
   it('creates an open question and puts the asking run in needs_input', () => {
@@ -128,7 +129,9 @@ describe('ask_owner', () => {
     expect(run(runId).state).toBe('open');
   });
 
-  it('deduplicates equivalent action gaps despite different question wording', () => {
+  // DKT-662: with several questions on, asking it in other words is another question
+  // about the same permission: refused with how to replace it (DKT-666).
+  it('deduplicates equivalent action gaps; other wording is told to replace it', () => {
     const { actor } = claim();
     const gap = {
       kind: 'action' as const,
@@ -142,28 +145,32 @@ describe('ask_owner', () => {
       s.messages.askOwner(w, { id: 'RCP-17', ...askForm('May I install?'), gap }),
     );
     const repeated = d.write(actor, (w, s) =>
-      s.messages.askOwner(w, { id: 'RCP-17', ...askForm('Is the install approved?'), gap }),
+      s.messages.askOwner(w, { id: 'RCP-17', ...askForm('May I install?'), gap }),
     );
     expect(repeated).toEqual(first);
+    const reworded = d.fails(
+      actor,
+      (w, s) =>
+        s.messages.askOwner(w, { id: 'RCP-17', ...askForm('Is the install approved?'), gap }),
+      'validation',
+    );
+    expect(reworded.message).toContain(`ask again with replaces: "${first.question_id}"`);
     expect(
       d.row<{ n: number }>("SELECT count(*) AS n FROM questions WHERE item_id = 'RCP-17'").n,
     ).toBe(1);
   });
 
-  it('allows one open question per item: a second one gets validation', () => {
+  // DKT-662: with several questions on, a second one is asked beside the first (FR-001).
+  it('allows several open questions per item: a second one is stored beside the first', () => {
     const { actor } = claim();
-    ask(actor, 'RCP-17', 'First?');
-    const err = d.fails(
-      actor,
-      (w, s) => s.messages.askOwner(w, { id: 'RCP-17', ...askForm('Second?') }),
-      'validation',
+    const first = ask(actor, 'RCP-17', 'First?');
+    const second = d.write(actor, (w, s) =>
+      s.messages.askOwner(w, { id: 'RCP-17', ...askForm('Second?') }),
     );
-    expect(err.message).toBe(
-      'RCP-17 already has an open question: “First?”. Wait for the owner to answer it, or withdraw it with withdraw_decision (question_id, reason, run_id) if it is out of date.',
-    );
+    expect(second.question_id).not.toBe(first.question_id);
     expect(
       d.row<{ n: number }>("SELECT count(*) AS n FROM questions WHERE item_id = 'RCP-17'").n,
-    ).toBe(1);
+    ).toBe(2);
   });
 
   it('the seeded DOC-4 question is open, so asking on DOC-4 is refused until it is answered', () => {
@@ -202,8 +209,11 @@ describe('ask_owner', () => {
     expect(
       d.row<{ n: number }>("SELECT count(*) AS n FROM questions WHERE item_id = 'RCP-17'").n,
     ).toBe(2);
-    // Delivered: the answer was read, and the newer question is still open.
-    expect(getItem({ id: 'RCP-17' }, actor).open_question?.answer).toBe('Grams.');
+    // Delivered: the answer was read, and the newer question is still open. DKT-662: with
+    // several questions on, the answer comes in the list, the open question first (DKT-649).
+    expect(
+      getItem({ id: 'RCP-17' }, actor).questions?.find((q) => q.id === question_id)?.answer,
+    ).toBe('Grams.');
     expect(getItem({ id: 'RCP-17' }, actor).open_question).toMatchObject({
       text: 'And volumes?',
       answer: null,
@@ -236,7 +246,9 @@ describe('ask_owner', () => {
 });
 
 describe('answering', () => {
-  it('records the answer as the owner’s; the run stays needs_input until the agent reads it', () => {
+  // DKT-662: with several questions on, the run goes on once its last needed answer is
+  // saved, before the agent reads it (DKT-650).
+  it('records the answer as the owner’s; the run goes back to open', () => {
     const { runId, actor } = claim();
     const { question_id } = ask(actor, 'RCP-17', 'Which unit?');
     const { result } = answer('RCP-17', question_id, 'Grams.');
@@ -245,7 +257,8 @@ describe('answering', () => {
       answer: 'Grams.',
       answered_at: d.clock.now().toISOString(),
     });
-    expect(run(runId).state).toBe('needs_input');
+    expect(run(runId).state).toBe('open');
+    expect(question(question_id).read_by_agent_at).toBeNull();
     const answered = eventsOf('question.answered').at(-1);
     expect(answered!.summary).toBe("You answered claude · orca-w5's question.");
     // No longer in Needs you.
@@ -287,7 +300,8 @@ describe('answering', () => {
     answer('RCP-17', question_id, 'Grams.');
     d.fails(
       OWNER_ACTOR,
-      (w, s) => s.messages.answer(w, { id: 'RCP-17', question_id, text: 'Ounces.' }),
+      (w, s) =>
+        s.messages.answer(w, asRead(w.db.sqlite, { id: 'RCP-17', question_id, text: 'Ounces.' })),
       'conflict',
     );
     expect(question(question_id).answer).toBe('Grams.');
@@ -439,7 +453,8 @@ describe('answering', () => {
         runId,
       );
     expect(question(question_id).read_by_agent_at).toBeNull();
-    expect(run(runId).state).toBe('needs_input');
+    // DKT-662: open since the answer was saved (DKT-650); acknowledging changed nothing.
+    expect(run(runId).state).toBe('open');
     expect(getItem({ id: 'RCP-17' }, d.agent('other')).open_question?.answer).toBeNull();
     expect(
       getItem(
@@ -476,12 +491,17 @@ describe('answering', () => {
     const { question_id } = ask(actor, 'RCP-17', 'Which unit?');
     d.fails(
       OWNER_ACTOR,
-      (w, s) => s.messages.answer(w, { id: 'RCP-14', question_id, text: 'Grams.' }),
+      (w, s) =>
+        s.messages.answer(w, asRead(w.db.sqlite, { id: 'RCP-14', question_id, text: 'Grams.' })),
       'not_found',
     );
     d.fails(
       OWNER_ACTOR,
-      (w, s) => s.messages.answer(w, { id: 'RCP-17', question_id: 'q_nope', text: 'Grams.' }),
+      (w, s) =>
+        s.messages.answer(
+          w,
+          asRead(w.db.sqlite, { id: 'RCP-17', question_id: 'q_nope', text: 'Grams.' }),
+        ),
       'not_found',
     );
   });
@@ -517,7 +537,8 @@ describe('delivery of an answer: exactly once, and the run back to open', () => 
     expect(getItem({ id: 'RCP-17', view: 'summary' }).has_open_question).toBe(true);
     d.services.context.getContext(d.read(d.agent('claude')), { id: 'RCP-17' } as In<'get_context'>);
     expect(question(question_id).read_by_agent_at).toBeNull();
-    expect(run(runId).state).toBe('needs_input');
+    // DKT-662: open since the answer was saved (DKT-650).
+    expect(run(runId).state).toBe('open');
     expect(getItem({ id: 'RCP-17' }, actor).open_question?.answer).toBe('Grams.');
   });
 

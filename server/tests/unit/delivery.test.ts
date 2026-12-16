@@ -97,10 +97,11 @@ describe('an answered question', () => {
     d.sql.prepare("UPDATE runs SET state = 'needs_input' WHERE id = ?").run(run.id);
     d.sql
       .prepare(
-        `INSERT INTO questions (id, item_id, run_id, text, asked_by, answer, answered_at, created_at, updated_at)
-         VALUES ('q_1', 'RCP-14', ?, 'Per serving or per 100 g?', 'codex', 'Per serving.', ?, ?, ?)`,
+        `INSERT INTO questions (id, item_id, run_id, text, asked_by, answer, answered_at, answer_ready_at, created_at, updated_at)
+         VALUES ('q_1', 'RCP-14', ?, 'Per serving or per 100 g?', 'codex', 'Per serving.', ?, ?, ?, ?)`,
       )
-      .run(run.id, t, t, t);
+      // DKT-662: with several questions on, an answer is given once ready (DKT-650).
+      .run(run.id, t, t, t, t);
     const actor = d.agent(run.client, { run_id: run.id });
     expect(getItem({ id: 'RCP-14' }, actor).open_question?.answer).toBeNull();
     d.sql.prepare('UPDATE runs SET session_id = ? WHERE id = ?').run(actor.session_id, run.id);

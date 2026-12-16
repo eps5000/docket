@@ -6,6 +6,7 @@ import { readContext } from '../../src/domain/contracts.js';
 import type { ItemRow } from '../../src/domain/model.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -453,11 +454,14 @@ describe('DKT-188 fixed epic planning', () => {
 
     expect(() =>
       h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
-        h.server.runtime.services.messages.answer(w, {
-          id: epic,
-          question_id: asked,
-          option: GAP_APPROVE_OPTION,
-        }),
+        h.server.runtime.services.messages.answer(
+          w,
+          asRead(w.db.sqlite, {
+            id: epic,
+            question_id: asked,
+            option: GAP_APPROVE_OPTION,
+          }),
+        ),
       ),
     ).not.toThrow();
     expect(planning(epic).steps[3]!.state).toBe('done');
@@ -531,11 +535,14 @@ describe('DKT-188 fixed epic planning', () => {
       expect(planning(epic).steps[0]!.state).toBe('blocked');
       if (resolution === 'answered') {
         h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
-          h.server.runtime.services.messages.answer(w, {
-            id: epic,
-            question_id: question,
-            option: 'CSV',
-          }),
+          h.server.runtime.services.messages.answer(
+            w,
+            asRead(w.db.sqlite, {
+              id: epic,
+              question_id: question,
+              option: 'CSV',
+            }),
+          ),
         );
       } else {
         expectOk(

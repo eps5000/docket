@@ -4,6 +4,7 @@ import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -86,7 +87,7 @@ async function approvePlanningForm(
       cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
       'x-docket-csrf': cookies.docket_csrf!.value,
     },
-    body: JSON.stringify({ question_id: question, option }),
+    body: JSON.stringify(asRead(h.server.runtime.db.sqlite, { question_id: question, option })),
   });
   expect(answer.status).toBe(200);
   expectOk(await h.call('get_item', { id: epic, run_id }));

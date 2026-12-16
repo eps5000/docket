@@ -244,6 +244,17 @@ describe('with the switch off', () => {
     expect((set.body.set as Json).can).toMatchObject({ several: false });
     const calls: [string, string, Json?][] = [
       ['POST', '/api/items/RCP-17/questions/send', {}],
+      // DKT-662: routes.test.ts runs with the switch on, so the refusal of this one is checked here.
+      [
+        'POST',
+        '/api/items/RCP-17/questions/recommend',
+        {
+          questions: [
+            { id: open, expected_version: 1 },
+            { id: 'q_1', expected_version: 1 },
+          ],
+        },
+      ],
       ['POST', `/api/questions/${open}/later`, { ticket_id: 'RCP-12', expected_version: 1 }],
       [
         'POST',

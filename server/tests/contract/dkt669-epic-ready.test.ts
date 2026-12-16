@@ -6,6 +6,7 @@ import { evaluate } from '../../src/domain/workflow/engine.js';
 import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { AGENT_KEY, AGENT_PATH } from '../fixtures/knock-on-files.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -107,10 +108,14 @@ async function plannedEpic() {
   );
   expect(
     (
-      await owner('POST', `/api/items/${epic}/answer`, {
-        question_id: outcomes,
-        option: 'Confirm outcomes',
-      })
+      await owner(
+        'POST',
+        `/api/items/${epic}/answer`,
+        asRead(h.server.runtime.db.sqlite, {
+          question_id: outcomes,
+          option: 'Confirm outcomes',
+        }),
+      )
     ).status,
   ).toBe(200);
   expectOk(await h.call('get_item', { id: epic, run_id: runId }));
@@ -135,10 +140,14 @@ async function plannedEpic() {
   );
   expect(
     (
-      await owner('POST', `/api/items/${epic}/answer`, {
-        question_id: approval,
-        option: 'Approve planning set',
-      })
+      await owner(
+        'POST',
+        `/api/items/${epic}/answer`,
+        asRead(h.server.runtime.db.sqlite, {
+          question_id: approval,
+          option: 'Approve planning set',
+        }),
+      )
     ).status,
   ).toBe(200);
   const ticket = (
@@ -198,10 +207,14 @@ async function reapprove(epic: string, owner: Awaited<ReturnType<typeof ownerApi
   );
   expect(
     (
-      await owner('POST', `/api/items/${epic}/answer`, {
-        question_id: question,
-        option: 'Approve planning set',
-      })
+      await owner(
+        'POST',
+        `/api/items/${epic}/answer`,
+        asRead(h.server.runtime.db.sqlite, {
+          question_id: question,
+          option: 'Approve planning set',
+        }),
+      )
     ).status,
   ).toBe(200);
   return runId;

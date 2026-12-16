@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -71,7 +72,7 @@ async function approve(
       'x-docket-csrf': cookies.docket_csrf!.value,
       'content-type': 'application/json',
     },
-    body: JSON.stringify({ question_id, option }),
+    body: JSON.stringify(asRead(h.server.runtime.db.sqlite, { question_id, option })),
   });
   expect(response.status).toBe(200);
   expectOk(await h.call('get_item', { id: epic, run_id }));

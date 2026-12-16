@@ -95,9 +95,13 @@ describe('DKT-390 conditional waits', () => {
       '/agent/changes/wait?until_decision=RCP-14&timeout_s=0&format=text',
     );
     expect(await first.text()).toContain('timeout decision_ref=q_wait390');
+    // DKT-662: with several questions on, a saved answer is given once it is ready
+    // (DKT-650); this one is, as an answer sent alone would be.
     sql
-      .prepare("UPDATE questions SET answer = 'yes', answered_at = ? WHERE id = 'q_wait390'")
-      .run(now);
+      .prepare(
+        "UPDATE questions SET answer = 'yes', answered_at = ?, answer_ready_at = ? WHERE id = 'q_wait390'",
+      )
+      .run(now, now);
     const resumed = await h.server.request(
       '/agent/changes/wait?until_decision=RCP-14&decision_ref=q_wait390&timeout_s=0&format=text',
     );
@@ -135,10 +139,12 @@ describe('DKT-390 conditional waits', () => {
     const now = new Date().toISOString();
     sql
       .prepare(
-        `INSERT INTO questions (id,item_id,text,asked_by,answer,answered_at,created_at,updated_at)
-       VALUES ('q_ready_packet390','RCP-14','First choice?','test','Yes',?,?,?)`,
+        `INSERT INTO questions (id,item_id,text,asked_by,answer,answered_at,answer_ready_at,created_at,updated_at)
+       VALUES ('q_ready_packet390','RCP-14','First choice?','test','Yes',?,?,?,?)`,
       )
-      .run(now, now, now);
+      // DKT-662: ready, as the unread answer this test means (DKT-650); one that isn't
+      // yet keeps the wait on the item.
+      .run(now, now, now, now);
     sql
       .prepare(
         `INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at)

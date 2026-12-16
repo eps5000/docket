@@ -20,6 +20,7 @@ import {
   startHarness,
   type ContractHarness,
 } from './harness.js';
+import { asRead } from '../integration/harness.js';
 
 const KEY = 'test-host-capability-at-least-thirty-two-chars';
 const EPIC = 'RCP-1';
@@ -81,8 +82,21 @@ const startChild = async (id: string, parent_run_id: string, client: Client) =>
       .structured.run_id,
   );
 
-const ask = (id: string, run_id: string | undefined, client: Client, text = 'What comes next?') =>
-  h.call('ask_owner', { id, ...(run_id ? { run_id } : {}), ...askForm(text) }, client);
+const ask = (
+  id: string,
+  run_id: string | undefined,
+  client: Client,
+  text = 'What comes next?',
+  more: Record<string, unknown> = {},
+) => h.call('ask_owner', { id, ...(run_id ? { run_id } : {}), ...askForm(text), ...more }, client);
+
+/**
+ * DKT-662: with several questions on, another question is asked beside an open one
+ * (FR-001), so no refusal of `ask_owner` tells an agent what it may do with that one.
+ * Replacing it is the right to withdraw it (DKT-666): that refusal says it.
+ */
+const replace = (id: string, questionId: string, run_id: string | undefined, client: Client) =>
+  ask(id, run_id, client, 'What comes next?', { replaces: questionId });
 
 const withdraw = (
   question_id: string,
@@ -189,12 +203,9 @@ async function takeOver(id: string, oldRun: string) {
   return producer;
 }
 
-/** The next lead is told it may withdraw the question, does so, and can ask its own. */
+/** The next lead may withdraw the question, does so, and can ask its own. */
 async function expectMayWithdraw(id: string, questionId: string, lead: string, client: Client) {
-  const refused = expectValidation(await ask(id, lead, client));
-  expect(refused.message).toContain(MAY_WITHDRAW);
-  expect(refused.message).not.toContain(OTHERS);
-  expect(refused.details).toMatchObject({ question_id: questionId });
+  // DKT-662: nothing refuses the lead first with several questions on (see `replace`).
   expectOk(await withdraw(questionId, lead, client));
   expectOk(await ask(id, lead, client));
 }
@@ -206,7 +217,8 @@ async function expectMayNot(
   run: string | undefined,
   client: Client,
 ) {
-  const refused = await ask(id, run, client);
+  // DKT-662: with several questions on, the caller can't replace it either (DKT-666).
+  const refused = await replace(id, questionId, run, client);
   expect(refused.isError, String(run)).toBe(true);
   expect(JSON.stringify(refused), String(run)).not.toContain(MAY_WITHDRAW);
   expectForbidden(await withdraw(questionId, run, client));
@@ -221,10 +233,8 @@ describe('DKT-565 the open question of an agent that has ended', () => {
     const before = runRow(oldRun);
     const lead = await claim(TICKET, 'new-worker', next);
 
-    const refused = expectValidation(await ask(TICKET, lead, next));
-    expect(refused.message).toBe(
-      `${TICKET} already has an open question: “Which scope?”. Wait for the owner to answer it, or ${MAY_WITHDRAW} if it is out of date.`,
-    );
+    // DKT-662: with several questions on, nothing refuses the new lead's own question
+    // while this one is open (FR-001), so no refusal tells it that it may withdraw it.
     // A reason is required, in words the owner can read.
     expectValidation(await withdraw(questionId, lead, next, { reason: '' }));
     expectValidation(await withdraw(questionId, lead, next, { reason: `See ${oldRun}.` }));
@@ -307,10 +317,13 @@ describe('DKT-565 the open question of an agent that has ended', () => {
         );
       } else await goSilent(EPIC, oldRun);
       const lead = await claim(id, kind === 'ticket' ? 'new-worker' : PRODUCER, next);
-      const response = await post(`/api/items/${id}/answer`, {
-        question_id: questionId,
-        text: ANSWER,
-      });
+      const response = await post(
+        `/api/items/${id}/answer`,
+        asRead(h.server.runtime.db.sqlite, {
+          question_id: questionId,
+          text: ANSWER,
+        }),
+      );
       expect(response.status).toBe(200);
       expect(JSON.stringify(await h.call('get_item', { id, run_id: oldRun }, h.b))).not.toContain(
         ANSWER,
@@ -414,8 +427,14 @@ describe('DKT-565 a question that is not the caller’s to withdraw', () => {
     // A run from before Docket bound runs to their session.
     sql().prepare('UPDATE runs SET resume_token_digest = NULL WHERE id = ?').run(oldRun);
     await expectMayNot(TICKET, questionId, oldRun, next);
-    const own = expectValidation(await ask(TICKET, oldRun, h.b));
-    expect(own.message).toContain(MAY_WITHDRAW);
+    // DKT-662: with several questions on, its own run is told when it asks the same
+    // question another way: to replace it (DKT-666).
+    const own = expectValidation(
+      await ask(TICKET, oldRun, h.b, 'Which scope?', {
+        context: 'The scope decides which screens the first release has.',
+      }),
+    );
+    expect(own.message).toContain(`ask again with replaces: "${questionId}"`);
     expectOk(await withdraw(questionId, oldRun, h.b));
   });
 
@@ -433,7 +452,9 @@ describe('DKT-565 a question that is not the caller’s to withdraw', () => {
   it('the call that the refusal names for a coordinator works as it says', async () => {
     sql().prepare("UPDATE projects SET coordinators = ? WHERE key = 'RCP'").run('["orca-main"]');
     const { questionId } = await askedOwner(TICKET);
-    const refused = expectValidation(await ask(TICKET, undefined, h.a));
+    // DKT-662: with several questions on, the refusal to replace it names the call.
+    const refused = expectForbidden(await replace(TICKET, questionId, undefined, h.a));
+    expect(refused.message).toContain(OTHERS);
     const [, tool, fields] = /(withdraw_decision) \(([^)]*)\)/.exec(refused.message)!;
     const values: Record<string, unknown> = {
       question_id: refused.details!.question_id,
@@ -500,8 +521,12 @@ describe('DKT-565 a planning request, a permission and Docket’s own question',
     const first = await request(outcomes, 'confirm_outcomes');
     if (kind === 'confirm_outcomes') return { id, run, questionId: first, form: outcomes };
     expect(
-      (await post(`/api/items/${id}/answer`, { question_id: first, option: 'Confirm outcomes' }))
-        .status,
+      (
+        await post(
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, { question_id: first, option: 'Confirm outcomes' }),
+        )
+      ).status,
     ).toBe(200);
     expectOk(await h.call('get_item', { id, run_id: run }, h.b));
     const documents = [];
@@ -553,17 +578,21 @@ describe('DKT-565 a planning request, a permission and Docket’s own question',
           next,
         ),
       );
-      expect(refused.message).toContain(MAY_WITHDRAW);
+      // DKT-662: with several questions on, the advice is to replace it (DKT-666).
+      expect(refused.message).toContain(`ask again with replaces: "${inherited.questionId}"`);
       expectOk(await withdraw(inherited.questionId, lead, next));
 
       expect(planningOf(inherited.id)).toEqual(planningOf(ordinary.id));
       expect(facts(inherited.id).approval_current).toBe(false);
       expect(stored(inherited.questionId).answered_at).toBeNull();
       // The owner's answer comes too late, and the new planner can ask again.
-      const late = await post(`/api/items/${inherited.id}/answer`, {
-        question_id: inherited.questionId,
-        option: planningForm(kind).options[0]!.label,
-      });
+      const late = await post(
+        `/api/items/${inherited.id}/answer`,
+        asRead(h.server.runtime.db.sqlite, {
+          question_id: inherited.questionId,
+          option: planningForm(kind).options[0]!.label,
+        }),
+      );
       expect(late.status).toBe(409);
       expectOk(
         await h.call(
@@ -622,8 +651,10 @@ describe('DKT-565 a planning request, a permission and Docket’s own question',
         .run(JSON.stringify({ ...JSON.parse(row.form), gap: undefined, ...own }), questionId);
       await finish(oldRun, h.b);
       const lead = await claim(EPIC, PRODUCER, next);
-      const refused = expectToolError(await ask(EPIC, lead, next), 'validation');
-      expect(refused.message).toContain(OTHERS);
+      // DKT-662: with several questions on, the lead asks its own beside it (FR-001);
+      // Docket's question can't be replaced, only answered by the owner (DKT-666).
+      const refused = expectToolError(await replace(EPIC, questionId, lead, next), 'validation');
+      expect(refused.message).toContain('only the owner answers it');
       await expectMayNot(EPIC, questionId, lead, next);
       expect((await post(`/api/questions/${questionId}/dismiss`, { reason: REASON })).status).toBe(
         200,

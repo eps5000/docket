@@ -31,6 +31,7 @@ import {
   startDomain,
   type Domain,
 } from '../us1-helpers.js';
+import { asRead } from './harness.js';
 
 let d: Domain;
 let producer: Actor;
@@ -430,7 +431,7 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
         note(verifier, { id, readiness: 'pass' });
         if (change === 'answered')
           d.write(OWNER_ACTOR, (w, s) =>
-            s.messages.answer(w, { id, question_id, text: 'Use CSV.' }),
+            s.messages.answer(w, asRead(w.db.sqlite, { id, question_id, text: 'Use CSV.' })),
           );
         else
           d.write(asker, (w, s) =>
@@ -480,7 +481,7 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
       );
     // DKT-658: approving gaps the ticket doesn't have is refused, so the owner keeps it in Planning.
     d.write(OWNER_ACTOR, (w, s) =>
-      s.messages.answer(w, { id, question_id, option: GAP_KEEP_OPTION }),
+      s.messages.answer(w, asRead(w.db.sqlite, { id, question_id, option: GAP_KEEP_OPTION })),
     );
     expect(toReady(id).status).toBe('ready');
   });

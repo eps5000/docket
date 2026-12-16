@@ -6,6 +6,7 @@ import { evaluate } from '../../src/domain/workflow/engine.js';
 import { scopeChangeSeq } from '../../src/domain/workflow/scope-currency.js';
 import { SCOPE_REASONS, SCOPE_TIE_BREAK } from '@docket/shared';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -117,7 +118,9 @@ async function ownerAnswer(question_id: string, option: string, note?: string) {
       'x-docket-csrf': cookies.docket_csrf!.value,
       'content-type': 'application/json',
     },
-    body: JSON.stringify({ question_id, option, ...(note ? { note } : {}) }),
+    body: JSON.stringify(
+      asRead(h.server.runtime.db.sqlite, { question_id, option, ...(note ? { note } : {}) }),
+    ),
   });
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
@@ -1013,7 +1016,9 @@ describe('DKT-261 mid-build scope', () => {
     ).toMatchObject({ withdrawn_at: null });
   });
 
-  it('queues a scope failure behind an existing epic question without losing the failure', async () => {
+  // DKT-662: with several questions on, Docket asks its scope question beside the open one
+  // (DKT-654) instead of queueing it behind.
+  it('asks a scope failure beside an existing epic question without losing the failure', async () => {
     const id = await addedTicket();
     await triage(id);
     const lead = expectOk(await h.call('claim_lead', { id: 'RCP-1', agent_label: 'producer' }))
@@ -1066,7 +1071,7 @@ describe('DKT-261 mid-build scope', () => {
           "SELECT count(*) AS n FROM questions WHERE item_id = 'RCP-1' AND answered_at IS NULL AND withdrawn_at IS NULL",
         )
         .get(),
-    ).toMatchObject({ n: 1 });
+    ).toMatchObject({ n: 2 });
     expect((await ownerAnswer(existing, 'Short')).status).toBe(200);
     const queued = sql()
       .prepare(

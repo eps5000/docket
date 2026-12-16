@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { lastShapeChange } from '../../src/domain/readiness.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
+import { asRead } from './harness.js';
 
 let d: Domain;
 let producer: Actor;
@@ -112,7 +113,10 @@ describe('DKT-626 checked epic question currency', () => {
     const question_id = ask(f.epic, f.asker);
     expectCheckAndStatusesUnchanged(f);
     d.write(OWNER_ACTOR, (w, s) =>
-      s.messages.answer(w, { id: f.epic, question_id, text: 'Use plain wording.' }),
+      s.messages.answer(
+        w,
+        asRead(w.db.sqlite, { id: f.epic, question_id, text: 'Use plain wording.' }),
+      ),
     );
     expectCheckAndStatusesUnchanged(f);
   });
@@ -130,7 +134,10 @@ describe('DKT-626 checked epic question currency', () => {
     const f = createCheckedEpic();
     const question_id = ask(f.epic, f.asker);
     d.write(OWNER_ACTOR, (w, s) =>
-      s.messages.answer(w, { id: f.epic, question_id, text: 'Use plain wording.' }),
+      s.messages.answer(
+        w,
+        asRead(w.db.sqlite, { id: f.epic, question_id, text: 'Use plain wording.' }),
+      ),
     );
     expectCheckAndStatusesUnchanged(f);
     d.write(f.asker, (w, s) =>

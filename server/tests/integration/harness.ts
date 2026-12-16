@@ -7,7 +7,7 @@ import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import type { ToolHandlers } from '../../src/mcp/register.js';
 import { createRuntime, type Runtime } from '../../src/runtime.js';
-import { TestClock, tempDir } from '../helpers.js';
+import { TestClock, readVersion, tempDir } from '../helpers.js';
 import { installStatusWriteGuard } from '../status-write-guard.js';
 
 export const ORIGIN = 'http://127.0.0.1:7420';
@@ -53,6 +53,20 @@ export function itemReach(sql: Runtime['db']['sqlite'], id: string): 'epic' | 't
   const row = sql.prepare('SELECT type FROM items WHERE id = ?').get(id) as
     { type: string } | undefined;
   return row?.type === 'Epic' ? 'epic' : 'ticket';
+}
+
+/**
+ * DKT-662: an owner page sends the version of the question it read with every
+ * answer, and with several questions on Docket refuses an answer that names
+ * none (DKT-656, decision dec_01M9ZBP55AJBCNGBRDKXXT06HG). `body` as a current
+ * page sends it: with the question's version unless the test names one.
+ */
+export function asRead<T extends { question_id?: unknown; expected_version?: unknown }>(
+  sql: Runtime['db']['sqlite'],
+  body: T,
+): T {
+  if (body.expected_version !== undefined || typeof body.question_id !== 'string') return body;
+  return { ...body, ...readVersion(sql, body.question_id) };
 }
 
 export function createTestServer(
