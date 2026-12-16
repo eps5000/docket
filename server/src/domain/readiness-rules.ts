@@ -131,7 +131,7 @@ function listLine(change: RuleChange, rules: DecisionRecord[]): string {
   const could = shown.length
     ? `rules that could cover it: ${shown.join(', ')}${more > 0 ? `, ${more} more in list_decisions` : ''}`
     : 'no owner rule in force could cover it';
-  return `Rule for ${change.ticket.id}: changes ${change.parts.join(', ')}; ${could}`;
+  return `Rule for ${change.ticket.id}: changes ${change.parts.join(', ')}; ${could}.`;
 }
 
 function refuse(message: string, list: string[], changes: RuleChange[]): ToolError {
@@ -181,7 +181,7 @@ export function checkRuleChanges(
   const rules = rulesInForce(w.db, note.project_key);
   const ruleIds = new Set(rules.map((d) => d.id));
   const lineOf = (c: RuleChange) => listLine(c, rules);
-  const header = `These tickets change workflow rules or agent instructions (FR-027). A pass names, one line per ticket in the note: ${FORMAT}.`;
+  const header = `These tickets change workflow rules or agent instructions. A pass names, one line per ticket in the note: ${FORMAT}.`;
   if (result !== 'pass') {
     w.warn(header);
     for (const c of changes) w.warn(lineOf(c));
@@ -191,7 +191,7 @@ export function checkRuleChanges(
   const missing = changes.filter((c) => !lines.has(c.ticket.id.toUpperCase()));
   if (missing.length > 0)
     throw refuse(
-      `Cannot record readiness: pass: ${missing.map((c) => c.ticket.id).join(', ')} change workflow rules or agent instructions with no rule named and no reason given (FR-027). Add one line per ticket to the note: ${FORMAT}.`,
+      `Cannot record readiness: pass: ${missing.map((c) => c.ticket.id).join(', ')} change workflow rules or agent instructions with no rule named and no reason given. Add one line per ticket to the note: ${FORMAT}.`,
       missing.map(lineOf),
       missing,
     );

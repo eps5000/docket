@@ -64,6 +64,7 @@ async function plainTicket(epic: string) {
     await h.call('declare_shared_changes', {
       id,
       changes: [{ part: PLAIN, change: 'change' }],
+      new_parts: [{ key: PLAIN }],
     }),
   );
   return id;
