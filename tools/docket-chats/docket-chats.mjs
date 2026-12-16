@@ -20,7 +20,7 @@ const runner = createRunner({
 const workerLoop = config.workerMode
   ? (await import('./lib/workers/dispatch-loop.mjs')).createDispatchLoop({
       ...config,
-      boxes: false, // Only DKT-701 switches this on; no setting can.
+      boxes: true, // DKT-701: after the settings, so that no setting turns it off or on (G39).
       log: (line) => process.stderr.write(`docket-workers: ${line}\n`),
     })
   : null;
