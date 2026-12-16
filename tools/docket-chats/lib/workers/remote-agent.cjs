@@ -301,7 +301,8 @@ async function workState({ folder, launchId, gitTimeoutMs, readOnly = false, wor
   // An older finish whose link broke may still be at work, or a killed command left it half done.
   if (locked(path.resolve(cwd, await git(cwd, 'rev-parse', '--git-common-dir'))))
     return { unclear: true };
-  if ((await git(cwd, 'config', '--get', 'remote.origin.url')) !== origin)
+  // Fetch takes the first of several URLs: exactly one, the recorded one (DKT-775).
+  if ((await git(cwd, 'config', '--get-all', 'remote.origin.url')) !== origin)
     return no('origin_changed');
   // DKT-775: a clone's own insteadOf or pushInsteadOf sends Git elsewhere than that origin.
   const scoped = await git(cwd, 'config', '--list', '--show-scope', '--includes');

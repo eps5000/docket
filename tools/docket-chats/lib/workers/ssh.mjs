@@ -200,14 +200,17 @@ async function removePrivate(config, machine, dispatch) {
   );
 }
 
-async function installFiles(config, machine, dispatch, files) {
+async function installFiles(config, machine, dispatch, files, existingWorkDir = false) {
   const folder = privateDir(machine, dispatch);
+  // DKT-775: a removal never makes the work folder (a disk not mounted stays unreadable).
+  const root = existingWorkDir ? placement(machine).workDir : null;
   await remoteCommand(
     config,
     machine,
     `
     const fs=require('node:fs');const path=require('node:path');
     if(process.platform==='win32')throw Error('Remote Windows ACLs are unavailable');
+    if(payload.root&&!fs.statSync(payload.root,{throwIfNoEntry:false})?.isDirectory())throw Error('no work folder');
     let current=path.parse(payload.folder).root;
     for(const segment of path.relative(current,payload.folder).split(/[\\/]/).filter(Boolean)){
       current=path.join(current,segment);
@@ -228,7 +231,7 @@ async function installFiles(config, machine, dispatch, files) {
     }
     process.stdout.write('ok');
   `,
-    { folder, files },
+    { folder, files, root },
   );
   return folder;
 }
@@ -1207,7 +1210,7 @@ export function createSshAdapter(settings) {
         ...(token && { auth: gitAuth(privateDir(machine, dispatch), remotePath, token) }),
       };
       try {
-        if (token) await installFiles(config, machine, dispatch, { askpass: ASKPASS });
+        if (token) await installFiles(config, machine, dispatch, { askpass: ASKPASS }, true);
         const answer = await onBox(
           config,
           machine,
