@@ -246,6 +246,8 @@ it('says why a ticket can’t start yet, and quotes a refused claim after three 
   const step = (id: string) =>
     `Then claim ${id}, or move it to Planning and back to Ready so Docket tries again.`;
   const RAW_REFUSAL = 'Docket refused the claim: RCP-5 is in scope_check.';
+  // Cut at 300 characters, with no period: the server adds one after it.
+  const CUT_REFUSAL = 'Docket refused the claim: RCP-6 is in scope_check';
   const held =
     "Can't start yet: added mid-flight, waiting for triage. Owner: RCP-3 is held at ready by the owner. Use Clear pin on RCP-3 to release the hold.";
   const section = await show(
@@ -257,6 +259,10 @@ it('says why a ticket can’t start yet, and quotes a refused claim after three 
         {
           ...wait('RCP-5', `Three starts failed: ${RAW_REFUSAL} ${step('RCP-5')}`),
           failure: RAW_REFUSAL,
+        },
+        {
+          ...wait('RCP-6', `Three starts failed: ${CUT_REFUSAL}. ${step('RCP-6')}`),
+          failure: CUT_REFUSAL,
         },
       ],
     }),
@@ -270,6 +276,7 @@ it('says why a ticket can’t start yet, and quotes a refused claim after three 
     `RCP-3Ticket RCP-3${held}Start`,
     `RCP-4Ticket RCP-4Three starts failed: ${REFUSED} ${step('RCP-4')}Start`,
     `RCP-5Ticket RCP-5Three starts failed. ${step('RCP-5')}Details of RCP-5${RAW_REFUSAL}Start`,
+    `RCP-6Ticket RCP-6Three starts failed. ${step('RCP-6')}Details of RCP-6${CUT_REFUSAL}Start`,
   ]);
 });
 

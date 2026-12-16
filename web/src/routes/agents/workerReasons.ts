@@ -67,7 +67,8 @@ export function worded({ reason, failure }: { reason: string | null; failure?: s
   return {
     text:
       head && !text
-        ? head.replace(/: $/, tail ? '.' : '') + tail
+        ? // The server ends a quote with no period with one: it went behind Details with the quote.
+          head.replace(/: $/, tail ? '.' : '') + tail.replace(/^\./, '')
         : head + inline(text ?? '') + tail,
     detail,
   };
