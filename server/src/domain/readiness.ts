@@ -18,6 +18,9 @@
  *   Otherwise `readiness_unchecked` with `why`. Docket checks that the result
  *   exists, is current and comes from someone else, never what it says. No switch
  *   turns it off; the owner's moves are never checked.
+ * - **Rule changes (DKT-661, FR-027).** A ticket that changes workflow rules or
+ *   agent instructions needs, in a pass's text, the owner rule that covers it
+ *   or why none is needed (`readiness-rules.ts`); the list is in the reply.
  * - **Mid-flight creates.** An agent's ticket created (or split, or batch
  *   created) with `status: 'planning'` into an epic that has started is
  *   stored in Inbox for triage, so a producer can't skip triage by creating
@@ -41,6 +44,7 @@ import { computedKnockOns, hasDeclared } from './shared-changes.js';
 import type { RegisteredTarget } from './knock-on-matching.js';
 import type { WriteContext } from './write.js';
 import { missingHostInstallSteps } from './owner-step-requirements.js';
+import { checkRuleChanges, type RuleChangeAnswer } from './readiness-rules.js';
 
 /** What the reply says when a mid-flight agent create is stored in Inbox. */
 export const MIDFLIGHT_INBOX_NOTE = 'added mid-flight: stored in Inbox for triage';
@@ -65,8 +69,18 @@ const invalid = (field: string, message: string, why: string): ToolError =>
 export function readinessTargets(
   w: WriteContext,
   item: ItemRow,
-  input: { readiness?: ReadinessResult | undefined; tickets?: string[] | undefined },
-): { result: ReadinessResult; label: string; tickets: ItemRow[] } | null {
+  input: {
+    readiness?: ReadinessResult | undefined;
+    tickets?: string[] | undefined;
+    text?: string | undefined;
+  },
+): {
+  result: ReadinessResult;
+  label: string;
+  tickets: ItemRow[];
+  /** DKT-661: the rule changes a pass answered, stored with its note. */
+  rule_changes: RuleChangeAnswer[];
+} | null {
   const invalidHere = (field: string, message: string, why: string) => {
     return invalid(field, message, why);
   };
@@ -122,7 +136,12 @@ export function readinessTargets(
       assertDeclarations(w.db, [item]);
       assertKnockOnsReady(w.db, [item], 'readiness');
     }
-    return { result: input.readiness, label: label.slice(0, 40), tickets: [item] };
+    return {
+      result: input.readiness,
+      label: label.slice(0, 40),
+      tickets: [item],
+      rule_changes: checkRuleChanges(w, item, input.readiness, [item], input.text ?? ''),
+    };
   }
   if (item.type !== 'Epic') {
     throw invalidHere(
@@ -148,7 +167,12 @@ export function readinessTargets(
     assertDeclarations(w.db, tickets);
     assertKnockOnsReady(w.db, tickets, 'readiness');
   }
-  return { result: input.readiness, label: label.slice(0, 40), tickets };
+  return {
+    result: input.readiness,
+    label: label.slice(0, 40),
+    tickets,
+    rule_changes: checkRuleChanges(w, item, input.readiness, tickets, input.text ?? ''),
+  };
 }
 
 /** Validate a T6 scope result independently of the ordinary readiness check. */

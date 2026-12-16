@@ -237,6 +237,7 @@ describe('DKT-661 rule changes in the readiness check (FR-027)', () => {
       await h.call('declare_shared_changes', {
         id: ticket,
         changes: [{ part: 'workflow:RCP', change: 'change' }],
+        new_parts: [{ key: 'workflow:RCP' }],
       }),
     );
     const lead = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'producer' }))
