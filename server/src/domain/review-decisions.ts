@@ -69,6 +69,7 @@ import { endChildrenForParent } from './run-children.js';
 import { productionUpdateMode } from './workflow-switches.js';
 import { lastBuildClose } from './workflow/last-build-close.js';
 import { reviewWorkOf } from './workflow/review-work.js';
+import { end as endDiscussion } from './questions/discuss.js';
 
 const BUG_TITLE_MAX = 70;
 const VERIFY_TEXT_MAX = 60;
@@ -767,6 +768,9 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           }),
         );
       }
+      // DKT-657: the owner decided after all; a talk about this review ends here.
+      for (const op of endDiscussion(w, { kind: 'packet', id: packet.id }, { kind: 'answered' }))
+        j.add(op);
       j.add(w.update('packets', packet.id, { state: 'decided' }));
 
       // The outcome, with the Done gate (§5.1) still in force.

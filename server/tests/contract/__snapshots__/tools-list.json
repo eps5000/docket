@@ -3979,7 +3979,7 @@
   },
   {
     "name": "submit_packet",
-    "description": "Send finished, checked work with its branch, changed_files and commit to the owner. No code: built_from_documents. Details: docket-review-packet.",
+    "description": "Send checked work with its branch, changed_files and commit to the owner. No code: built_from_documents. Details: docket-review-packet.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3995,8 +3995,7 @@
             "type": "object",
             "properties": {
               "name": {
-                "type": "string",
-                "maxLength": 120
+                "type": "string"
               },
               "version": {
                 "type": "integer"
@@ -4025,8 +4024,7 @@
           "maxItems": 15,
           "type": "array",
           "items": {
-            "type": "string",
-            "maxLength": 500
+            "type": "string"
           }
         },
         "checked": {
@@ -4036,8 +4034,7 @@
             "type": "object",
             "properties": {
               "text": {
-                "type": "string",
-                "maxLength": 500
+                "type": "string"
               },
               "provenance": {
                 "type": "string",
@@ -4049,8 +4046,7 @@
                 ]
               },
               "evidence": {
-                "type": "string",
-                "maxLength": 500
+                "type": "string"
               }
             },
             "required": [
@@ -4065,8 +4061,7 @@
           "maxItems": 15,
           "type": "array",
           "items": {
-            "type": "string",
-            "maxLength": 500
+            "type": "string"
           }
         },
         "attachments": {
@@ -4078,8 +4073,7 @@
                 "type": "string"
               },
               "caption": {
-                "type": "string",
-                "maxLength": 500
+                "type": "string"
               }
             },
             "required": [
@@ -4099,6 +4093,12 @@
         "branch": {
           "type": "string",
           "maxLength": 200
+        },
+        "agreed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "run_id": {
           "type": "string"
@@ -5133,7 +5133,7 @@
   },
   {
     "name": "withdraw_decision",
-    "description": "Withdraw your agent decision or pending proposal, or close a question.",
+    "description": "Withdraw your decision, proposal, question or discussed packet.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5144,6 +5144,9 @@
           "type": "string"
         },
         "proposal_id": {
+          "type": "string"
+        },
+        "packet_id": {
           "type": "string"
         },
         "reason": {
@@ -5179,6 +5182,9 @@
               "type": "object"
             },
             "proposal": {
+              "type": "object"
+            },
+            "packet": {
               "type": "object"
             },
             "replayed": {

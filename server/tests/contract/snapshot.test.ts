@@ -362,6 +362,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
       'attachments',
       'changed_files',
       'branch',
+      'agreed', // DKT-657: after the owner discussed the open packet
     ],
   ],
   get_review: [['id'], []],
@@ -398,7 +399,10 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['build_kind', 'expected_version'],
   ],
   list_decisions: [['project'], ['scope', 'in_scope_of', 'include_inactive', 'cursor', 'limit']],
-  withdraw_decision: [['reason'], ['decision_id', 'question_id', 'proposal_id', 'coordinator']],
+  withdraw_decision: [
+    ['reason'],
+    ['decision_id', 'question_id', 'proposal_id', 'packet_id', 'coordinator'],
+  ],
   recovery_report: [[], ['project', 'since', 'include_briefs', 'cursor', 'limit']],
   get_agent_files: [['project'], ['file']],
   propose_agent_file_change: [
@@ -561,7 +565,7 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
   finish_run: ['ended_by'], // DKT-783: only when the ticket's close ended the run
   park_run: ['wait'], // decision 45: left out only on a replay stored before it
   claim_lead: ['branch_hint', 'agent_files_update'], // decisions 49, 56: only when they apply
-  withdraw_decision: ['decision', 'question', 'proposal'],
+  withdraw_decision: ['decision', 'question', 'proposal', 'packet'], // DKT-657: packet
   onboard_project: ['kit'], // DKT-60 FR-203: once DKT-77 fills it
 };
 

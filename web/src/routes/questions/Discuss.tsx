@@ -37,6 +37,7 @@ export function Discuss({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const packet = request.kind === 'packet';
   const fieldRef = useRef<HTMLTextAreaElement>(null);
 
   // The fields open under the question: the focus goes there, and back to the button after.
@@ -68,18 +69,24 @@ export function Discuss({
       const discussed = set.questions.find((q) => q.id === request.id);
       // Only a lead in the epic's Docket chat talks there; any other agent reads it.
       showToast(
-        discussed?.discussion?.chat
-          ? 'In discussion. The talk is in the epic’s chat.'
-          : 'In discussion. The agent will see your words on the question.',
+        packet
+          ? 'In discussion. The agent will see your words with the review.'
+          : discussed?.discussion?.chat
+            ? 'In discussion. The talk is in the epic’s chat.'
+            : 'In discussion. The agent will see your words on the question.',
       );
       const itemId = discussed?.item_id;
       void Promise.all(
-        [
-          queryKeys.family('needsYou'),
-          queryKeys.bootstrap(),
-          queryKeys.item(set.item_id),
-          ...(itemId ? [queryKeys.item(itemId)] : []),
-        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+        // A review (DKT-657) changes its page, its queue and the item's banners: read all again.
+        (packet
+          ? [queryKeys.all]
+          : [
+              queryKeys.family('needsYou'),
+              queryKeys.bootstrap(),
+              queryKeys.item(set.item_id),
+              ...(itemId ? [queryKeys.item(itemId)] : []),
+            ]
+        ).map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       );
       setOpen(false);
       onDone(set);
@@ -159,8 +166,9 @@ export function Discuss({
               </Button>
             </div>
             <p className="src">
-              The question stays open but stops counting in Needs you. The agent asks again or
-              withdraws it.
+              {packet
+                ? 'The review stays open and the ticket stays in Review, but it stops counting in Needs you. The agent sends it again with what you agreed, or withdraws it. You can still decide it here.'
+                : 'The question stays open but stops counting in Needs you. The agent asks again or withdraws it.'}
             </p>
           </div>
         </StepPanel>
