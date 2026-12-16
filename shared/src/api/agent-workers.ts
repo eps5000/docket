@@ -1,4 +1,6 @@
 /** DKT-443 host-only worker dispatch wire surface; it adds no MCP tool. */
+import { z } from 'zod';
+
 export const HOST_DISPATCH_ROUTES = [
   { method: 'GET', path: '/agent/dispatches/wait' },
   { method: 'POST', path: '/agent/dispatches/:id/claim' },
@@ -88,4 +90,61 @@ export function dispatchOfBox(name: string, instance: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * DKT-787: the runner's box presets (its providers.json), sent with the worker heartbeat as one
+ * header an older Docket ignores: base64url JSON of an array, at most `header_chars` long (half of
+ * Node's 16 KB for all of a request's headers). Docket keeps them, masked, as the local machine's
+ * `box_presets` fact; Settings > Workers fills a box provider from one. Only these keys travel,
+ * each within a saved box's bounds; the runner keeps its own copy (tools/docket-chats boxes.mjs).
+ */
+export const BOX_PRESET_HEADER = 'x-docket-runner-box-presets';
+export const BOX_PRESET_KEYS = [
+  'name',
+  'provider',
+  'create',
+  'reach',
+  'list',
+  'delete',
+  'setup',
+  'stop',
+  'stop_keeps_files',
+  'target',
+  'work_dir',
+  'slots',
+  'hourly_price_usd',
+  'weekly_cap_usd',
+] as const;
+export const BOX_PRESET_LIMITS = { count: 10, header_chars: 8192 } as const;
+const presetCommand = z.array(z.string().min(1).max(500)).min(1).max(30);
+const presetAmount = z.number().finite().min(0).max(100000).optional();
+/** One preset; any other key is dropped, and a value outside its bounds fails the whole preset. */
+export const boxPresetSchema = z.object({
+  name: z.string().min(1).max(60),
+  provider: z.string().min(1).max(100),
+  create: presetCommand,
+  reach: presetCommand,
+  list: presetCommand,
+  delete: presetCommand,
+  setup: presetCommand.optional(),
+  stop: presetCommand.optional(),
+  stop_keeps_files: z.boolean().optional(),
+  target: z.string().min(1).max(200).optional(),
+  work_dir: z.string().min(1).max(1000).optional(),
+  slots: z.number().int().min(1).max(100).optional(),
+  hourly_price_usd: presetAmount,
+  weekly_cap_usd: presetAmount,
+});
+export type BoxPreset = z.infer<typeof boxPresetSchema>;
+/** The presets of a list that parse, in order, at most `count`; anything else gives none. */
+export function boxPresetList(value: unknown): BoxPreset[] {
+  if (!Array.isArray(value)) return [];
+  const presets: BoxPreset[] = [];
+  for (const entry of value) {
+    const parsed = boxPresetSchema.safeParse(entry);
+    if (parsed.success) presets.push(parsed.data);
+    if (presets.length >= BOX_PRESET_LIMITS.count) break;
+  }
+  return presets;
 }

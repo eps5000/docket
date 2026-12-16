@@ -2,6 +2,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import {
   ToolError,
+  type BoxPreset,
   type WorktreeKept,
   boxName as instanceBoxName,
   dispatchOfBox as instanceDispatchOfBox,
@@ -49,6 +50,8 @@ export type RunnerCan = {
   skips?: string[];
   /** DKT-451: projects with a GitHub token on the runner's PC; undefined when it didn't say. */
   githubTokens?: string[];
+  /** DKT-787: the runner's box presets (allow-listed, parsed); undefined when it didn't say. */
+  boxPresets?: BoxPreset[];
 };
 /**
  * A bound worker loss may be stored as lost, as a lease-expired end, or as a runner's end whose
@@ -1182,13 +1185,15 @@ export const dispatchesService = {
     const machines = input.machines.map((observation) => {
       const row = machine(read(w), observation.id);
       if (!row) return { id: observation.id, accepted: false, code: 'not_found' };
-      const known = ((parsed(row.facts_json, {}) ?? {}) as Record<string, unknown>)
-        .github_token_projects;
+      const before = (parsed(row.facts_json, {}) ?? {}) as Record<string, unknown>;
+      const known = before.github_token_projects;
       w.update('worker_machines', row.id, {
         state: observation.state,
         facts_json: JSON.stringify({
           // DKT-451: a runner's report of its machine keeps what it said of its tokens.
           ...(known === undefined ? {} : { github_token_projects: known }),
+          // DKT-787: and of its box presets.
+          ...(before.box_presets === undefined ? {} : { box_presets: before.box_presets }),
           ...observation.facts,
           version:
             observation.facts.version === undefined
@@ -1217,6 +1222,33 @@ export const dispatchesService = {
           continue;
         w.update('worker_machines', local.id, {
           facts_json: JSON.stringify({ ...facts, github_token_projects: can.githubTokens }),
+        });
+        machineChanged(w, local, local.project_key);
+      }
+    }
+    // DKT-787: the runner's box presets are its PC's too, masked again here; none said, none changed.
+    if (can?.boxPresets) {
+      const mask = (value: string) => w.maskAgentText(value);
+      const presets = can.boxPresets.map((preset) =>
+        Object.fromEntries(
+          Object.entries(preset).map(([key, value]) => [
+            key,
+            typeof value === 'string'
+              ? mask(value)
+              : Array.isArray(value)
+                ? value.map(mask)
+                : value,
+          ]),
+        ),
+      );
+      const locals = w.db.sqlite
+        .prepare("SELECT * FROM worker_machines WHERE kind = 'local'")
+        .all() as (Machine & { project_key: string | null })[];
+      for (const local of locals) {
+        const facts = (parsed(local.facts_json, {}) ?? {}) as Record<string, unknown>;
+        if (JSON.stringify(facts.box_presets) === JSON.stringify(presets)) continue;
+        w.update('worker_machines', local.id, {
+          facts_json: JSON.stringify({ ...facts, box_presets: presets }),
         });
         machineChanged(w, local, local.project_key);
       }

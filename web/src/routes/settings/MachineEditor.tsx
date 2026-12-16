@@ -1,9 +1,18 @@
 /** DKT-454: add or edit one worker machine. Nothing here is a secret: commands carry none. */
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { BoxPreset } from '@docket/shared';
 import { Button, Dialog } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import type { Machine } from '../agents/workersModel';
-import { formProblem, machineBody, machineForm, type MachineForm } from './workerSettingsModel';
+import {
+  carriedWords,
+  fillFromPreset,
+  formProblem,
+  machineBody,
+  machineForm,
+  presetProblem,
+  type MachineForm,
+} from './workerSettingsModel';
 
 const COMMANDS = [
   ['create', 'Create command', 'Makes a box; Docket adds its name.'],
@@ -17,6 +26,7 @@ export function MachineEditor({
   project,
   machine,
   sort,
+  presets = [],
   onClose,
   onSaved,
 }: {
@@ -25,6 +35,8 @@ export function MachineEditor({
   machine: Machine | null;
   /** Where a new machine goes: after the last. */
   sort: number;
+  /** DKT-787: the runner's box presets; none from an older runner. */
+  presets?: BoxPreset[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -139,6 +151,17 @@ export function MachineEditor({
         )}
         {form.kind === 'box' && (
           <>
+            {presets.length > 0 && (
+              <PresetMenu
+                presets={presets}
+                onFill={(preset) => setForm((current) => fillFromPreset(current, preset))}
+              />
+            )}
+            {form.filled && (
+              <p role="status" className="src">
+                {carriedWords(form, machine)}
+              </p>
+            )}
             {field('provider', 'Provider', 'One name for every machine of this provider.')}
             {COMMANDS.map(([key, label, hint]) => field(key, label, hint))}
             <p className="src">
@@ -155,5 +178,100 @@ export function MachineEditor({
         )}
       </div>
     </Dialog>
+  );
+}
+
+/** DKT-787: Fill from a preset. A preset with a masked value is listed, but can't be filled. */
+function PresetMenu({
+  presets,
+  onFill,
+}: {
+  presets: BoxPreset[];
+  onFill: (preset: BoxPreset) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const menu = root.current?.querySelector<HTMLElement>('[role="menu"]');
+    menu?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const onDown = (event: MouseEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    // Escape closes the menu, not the dialog: the dialog's focus trap listens on its own element,
+    // before React's handlers, so the menu stops it natively first.
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener('mousedown', onDown);
+    menu?.addEventListener('keydown', onEscape);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      menu?.removeEventListener('keydown', onEscape);
+    };
+  }, [open]);
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  return (
+    <div className="ws-presets" ref={root}>
+      <Button
+        ref={trigger}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        Fill from a preset
+      </Button>
+      {open && (
+        <div
+          className="menu"
+          role="menu"
+          aria-label="Presets"
+          onKeyDown={(event) => {
+            // The kit menu pattern (Header's Advisor menu): arrows, Home and End move; Tab closes.
+            const items = [
+              ...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+            ];
+            const at = items.indexOf(document.activeElement as HTMLElement);
+            const move = (to: number) => {
+              event.preventDefault();
+              items[(to + items.length) % items.length]?.focus();
+            };
+            if (event.key === 'ArrowDown') move(at + 1);
+            else if (event.key === 'ArrowUp') move(at - 1);
+            else if (event.key === 'Home') move(0);
+            else if (event.key === 'End') move(items.length - 1);
+            else if (event.key === 'Tab') setOpen(false);
+          }}
+        >
+          {presets.map((preset, index) => {
+            const problem = presetProblem(preset);
+            return (
+              <button
+                key={index}
+                type="button"
+                role="menuitem"
+                aria-disabled={problem ? true : undefined}
+                onClick={() => {
+                  if (problem) return;
+                  onFill(preset);
+                  close();
+                }}
+              >
+                <span>{preset.name}</span>
+                <span className="src">{problem ?? `Provider ${preset.provider}`}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }

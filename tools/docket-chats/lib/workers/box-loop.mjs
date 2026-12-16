@@ -59,6 +59,12 @@ export function endUsage(box, read) {
   return box.endUsage;
 }
 
+/** DKT-787: why a box machine's settings can't place a worker, or undefined. */
+export function boxSettingProblem(machine) {
+  const missing = ['target', 'work_dir'].filter((key) => !machine.config?.[key]);
+  if (missing.length) return `${machine.name} has no ${missing.join(' and no ')}`;
+}
+
 export function createBoxLoop({ options, adapter, clock, state, host }) {
   const { path, persist, steps } = host;
   const times = { ...TIMES, ...options.boxTimes };
@@ -271,8 +277,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       return [
         `${dispatch.project_key} has no repository set. Set its GitHub repository in Settings.`,
       ];
-    const missing = ['target', 'work_dir'].filter((key) => !machine.config?.[key]);
-    if (missing.length) return [`${machine.name} has no ${missing.join(' and no ')}`];
+    const problem = boxSettingProblem(machine);
+    if (problem) return [problem];
     try {
       placement(machine);
       commands();

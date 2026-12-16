@@ -11,6 +11,11 @@ import { WorkerSettings } from './WorkerSettings';
 import {
   GITHUB_TOKEN_STEP,
   agentLabel,
+  boxPresets,
+  carriedWords,
+  fillFromPreset,
+  machineForm,
+  presetProblem,
   SIGN_OUT_WARNING,
   epicCosts,
   isPreset,
@@ -372,6 +377,141 @@ describe('the machine editor', () => {
       slots: 3,
     });
     expect('setup' in body.config).toBe(false);
+  });
+});
+
+/** DKT-787: the shipped Namespace preset, as the runner sends it (boxes.mjs boxPresets). */
+const shipped = JSON.parse(
+  readFileSync(`${__dirname}/../../../../tools/docket-chats/providers.json`, 'utf8'),
+) as Record<
+  string,
+  { slots: number; hourly_price_usd: number; weekly_cap_usd: number; config: object }
+>;
+const NAMESPACE = {
+  name: 'namespace',
+  ...shipped.namespace!.config,
+  slots: shipped.namespace!.slots,
+  hourly_price_usd: shipped.namespace!.hourly_price_usd,
+  weekly_cap_usd: shipped.namespace!.weekly_cap_usd,
+} as Record<string, unknown> & { name: string };
+const MASKED = {
+  ...NAMESPACE,
+  name: 'leaky',
+  create: ['devbox', 'create', '{name}', '--label', '[masked secret]'],
+};
+const withPresets = (presets: unknown) => fx.machine({ facts: { box_presets: presets } });
+
+describe('box presets (DKT-787)', () => {
+  it('are read from This PC’s facts only, and none from an older runner', () => {
+    expect(boxPresets([withPresets([NAMESPACE]), fx.box()]).map((p) => p.name)).toEqual([
+      'namespace',
+    ]);
+    expect(boxPresets([fx.machine({ facts: {} })])).toEqual([]);
+    expect(boxPresets([withPresets('namespace')])).toEqual([]);
+    // An entry that doesn't parse is left out; the rest stay.
+    expect(
+      boxPresets([withPresets([{ name: 'broken', provider: 'x' }, NAMESPACE])]).map((p) => p.name),
+    ).toEqual(['namespace']);
+    expect(boxPresets([fx.box({ facts: { box_presets: [NAMESPACE] } })])).toEqual([]);
+  });
+
+  it('fill provider, commands, slots, price and cap, and carry target, work_dir and stop', () => {
+    const [preset] = boxPresets([withPresets([NAMESPACE])]);
+    const form = fillFromPreset({ kind: 'box', name: 'Namespace', slots: '1', sort: 2 }, preset!);
+    expect(form).toMatchObject({
+      name: 'Namespace',
+      provider: 'namespace',
+      create: formatCommand(NAMESPACE.create as string[]),
+      reach: 'devbox configure-ssh {name}',
+      list: 'devbox list --output json',
+      delete: 'devbox delete {name} --force',
+      setup: '',
+      slots: '3',
+      price: '0.24',
+      cap: '20',
+    });
+    expect(formProblem(form)).toBeNull();
+    const body = machineBody(form);
+    expect(body).toMatchObject({ slots: 3, hourly_price_usd: 0.24, weekly_cap_usd: 20 });
+    // The saved config is the preset's: a Namespace box passes box-loop's target and work_dir check.
+    expect(body.config).toEqual(shipped.namespace!.config);
+    expect(carriedWords(form, null)).toBe(
+      "Filled from namespace. It also sets the box's SSH target, working folder, stop command and keep-files-on-stop setting. Nothing is saved until Add machine.",
+    );
+  });
+
+  it('remove what the preset lacks from a stored box, and say so', () => {
+    const stored = fx.box({
+      config: {
+        provider: 'old',
+        create: ['a', '{name}'],
+        reach: ['a', '{name}'],
+        list: ['a'],
+        delete: ['a', '{name}'],
+        stop: ['s', '{name}'],
+        stop_keeps_files: true,
+        name_prefix: 'dk',
+      },
+    });
+    const noStop = Object.fromEntries(
+      Object.entries(NAMESPACE).filter(([key]) => !key.startsWith('stop')),
+    );
+    const [preset] = boxPresets([withPresets([noStop])]);
+    const form = fillFromPreset(machineForm(stored, 1), preset!);
+    const body = machineBody(form, stored);
+    expect(body.config).toMatchObject({ target: '{name}.devbox.namespace', name_prefix: 'dk' });
+    expect('stop' in body.config).toBe(false);
+    expect('stop_keeps_files' in body.config).toBe(false);
+    expect(carriedWords(form, stored)).toBe(
+      "Filled from namespace. It also sets the box's SSH target and working folder, and removes the stop command and keep-files-on-stop setting this box had. Nothing is saved until Save machine.",
+    );
+    // A stop without its flag keeps the stop and drops only the flag, and says just that.
+    const noFlag = Object.fromEntries(
+      Object.entries(NAMESPACE).filter(([key]) => key !== 'stop_keeps_files'),
+    );
+    const flagless = fillFromPreset(
+      machineForm(stored, 1),
+      boxPresets([withPresets([noFlag])])[0]!,
+    );
+    expect(machineBody(flagless, stored).config).toMatchObject({ stop: NAMESPACE.stop });
+    expect('stop_keeps_files' in machineBody(flagless, stored).config).toBe(false);
+    expect(carriedWords(flagless, stored)).toBe(
+      "Filled from namespace. It also sets the box's SSH target, working folder and stop command, and removes the keep-files-on-stop setting this box had. Nothing is saved until Save machine.",
+    );
+    // Without a fill, what the form doesn't show stays as stored.
+    expect(machineBody(machineForm(stored, 1), stored).config).toMatchObject({
+      stop: ['s', '{name}'],
+    });
+    expect(carriedWords(machineForm(stored, 1), stored)).toBeNull();
+  });
+
+  it('never fill a masked value: the preset says where the secret-shaped value is', () => {
+    const [masked, fine] = boxPresets([withPresets([MASKED, NAMESPACE])]);
+    expect(presetProblem(masked!)).toBe(
+      'providers.json has a secret-shaped value in create: remove it there.',
+    );
+    expect(presetProblem(fine!)).toBeNull();
+  });
+
+  it('never fill a carried stop the save would refuse, or a target or work_dir the runner would', () => {
+    const one = (over: object) => boxPresets([withPresets([{ ...NAMESPACE, ...over }])])[0]!;
+    const stop =
+      "providers.json has a value in stop that a box can't use (a shell or a credential): change it there.";
+    expect(presetProblem(one({ stop: ['devbox', 'stop', '{name}', '--token=made-up'] }))).toBe(
+      stop,
+    );
+    expect(presetProblem(one({ stop: ['bash', '-c', 'devbox stop {name}'] }))).toBe(stop);
+    for (const target of ['a box', 'api_key=made-up', '-oProxyCommand=x'])
+      expect(presetProblem(one({ target })), target).toBe(
+        "providers.json has a target that a box can't use: change it there.",
+      );
+    for (const work_dir of ['workers', '/', '/srv/../etc', 'line\nbreak', 'C:\\'])
+      expect(presetProblem(one({ work_dir })), work_dir).toBe(
+        "providers.json has a work_dir that a box can't use: change it there.",
+      );
+    // A folder named like a shell is still a folder, and a Windows folder is one too.
+    for (const work_dir of ['/opt/sh', '/srv/command', 'C:\\workers'])
+      expect(presetProblem(one({ work_dir })), work_dir).toBeNull();
   });
 });
 
@@ -781,5 +921,100 @@ describe('the screen', () => {
         'No machine reports its free memory yet, so this rule holds no start until one does.',
       ),
     ).toBeTruthy();
+  });
+  const openBoxEditor = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a machine…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add a machine' });
+    fireEvent.change(within(dialog).getByLabelText('Kind'), { target: { value: 'box' } });
+    return dialog;
+  };
+  const value = (dialog: HTMLElement, label: string) =>
+    (within(dialog).getByLabelText(label) as HTMLInputElement).value;
+
+  it('fills a box provider from a preset, and saves nothing until Add machine (DKT-787)', async () => {
+    api.workers.mockResolvedValue(fx.data({ machines: [withPresets([NAMESPACE])] }));
+    api.create.mockResolvedValue({ machine: fx.box({ id: 'wm_new' }) });
+    show();
+    const dialog = await openBoxEditor();
+    const fill = within(dialog).getByRole('button', { name: 'Fill from a preset' });
+    expect(fill.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(fill);
+    const menu = within(dialog).getByRole('menu', { name: 'Presets' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /namespace/ }));
+    expect(within(dialog).queryByRole('menu')).toBeNull();
+    expect(value(dialog, 'Provider')).toBe('namespace');
+    expect(value(dialog, 'Create command')).toMatch(/^devbox create --name \{name\}/);
+    expect(value(dialog, 'Reach command')).toBe('devbox configure-ssh {name}');
+    expect(value(dialog, 'Slots')).toBe('3');
+    expect(value(dialog, 'Hourly price in dollars')).toBe('0.24');
+    expect(value(dialog, 'Weekly cap in dollars')).toBe('20');
+    expect(within(dialog).getByRole('status').textContent).toMatch(
+      /Nothing is saved until Add machine/,
+    );
+    expect(api.create).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Namespace' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add machine' }));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create.mock.calls[0]![0].body).toMatchObject({
+      kind: 'box',
+      name: 'Namespace',
+      slots: 3,
+      hourly_price_usd: 0.24,
+      weekly_cap_usd: 20,
+      config: shipped.namespace!.config,
+    });
+  });
+
+  it('moves through the preset menu by key, and Escape and Tab close it but not the dialog (DKT-787)', async () => {
+    api.workers.mockResolvedValue(fx.data({ machines: [withPresets([NAMESPACE, MASKED])] }));
+    show();
+    const dialog = await openBoxEditor();
+    const fill = within(dialog).getByRole('button', { name: 'Fill from a preset' });
+    fireEvent.click(fill);
+    const menu = within(dialog).getByRole('menu', { name: 'Presets' });
+    const [first, last] = within(menu).getAllByRole('menuitem');
+    expect(document.activeElement).toBe(first);
+    for (const [key, to] of [
+      ['ArrowDown', last],
+      ['ArrowDown', first],
+      ['ArrowUp', last],
+      ['Home', first],
+      ['End', last],
+    ] as const) {
+      fireEvent.keyDown(document.activeElement!, { key });
+      expect(document.activeElement, key).toBe(to);
+    }
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    // The same dialog is still open (a closed one would leave this element detached).
+    expect(dialog.isConnected).toBe(true);
+    expect(within(dialog).queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(fill);
+    fireEvent.click(fill);
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(within(dialog).queryByRole('menu')).toBeNull();
+  });
+
+  it('lists a preset with a masked value as one it cannot fill, with the reason (DKT-787)', async () => {
+    api.workers.mockResolvedValue(fx.data({ machines: [withPresets([MASKED])] }));
+    show();
+    const dialog = await openBoxEditor();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fill from a preset' }));
+    const item = within(dialog).getByRole('menuitem', { name: /leaky/ });
+    expect(item.getAttribute('aria-disabled')).toBe('true');
+    expect(item.textContent).toContain(
+      'providers.json has a secret-shaped value in create: remove it there.',
+    );
+    fireEvent.click(item);
+    expect(value(dialog, 'Provider')).toBe('');
+    expect(value(dialog, 'Create command')).toBe('');
+    expect(document.body.textContent).not.toMatch(/ghp_|github_pat_/);
+  });
+
+  it('offers no preset while the runner has sent none (an older runner) (DKT-787)', async () => {
+    api.workers.mockResolvedValue(fx.data({ machines: [fx.machine({ facts: {} })] }));
+    show();
+    const dialog = await openBoxEditor();
+    expect(within(dialog).getByLabelText('Provider')).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: 'Fill from a preset' })).toBeNull();
   });
 });
