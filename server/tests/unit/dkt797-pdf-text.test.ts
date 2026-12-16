@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { extractPdfText } from '../../src/domain/pdf-text.js';
 
 // A tiny standards-shaped PDF keeps the parser tests independent of the library's fixtures.
@@ -49,7 +51,7 @@ it('bounds pages, text bytes and extraction time with plain reasons', async () =
     text: null,
     reason: 'the PDF has too much text',
   });
-  expect(await extractPdfText(pdf(['small']), { timeoutMs: 0 })).toEqual({
+  expect(await extractPdfText(pdf(['small']), { timeoutMs: 1 })).toEqual({
     text: null,
     reason: 'reading the PDF took too long',
   });
@@ -59,5 +61,13 @@ it('gives a plain damaged-file reason without returning partial text', async () 
   expect(await extractPdfText(Buffer.from('%PDF-1.4\nnot a PDF'))).toEqual({
     text: null,
     reason: 'the PDF could not be read',
+  });
+});
+
+it('gives a plain password reason without trying to unlock the PDF', async () => {
+  const bytes = readFileSync(resolve('tests/fixtures/dkt797-password.pdf'));
+  expect(await extractPdfText(bytes)).toEqual({
+    text: null,
+    reason: 'the PDF is password-protected',
   });
 });

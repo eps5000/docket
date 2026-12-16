@@ -647,13 +647,42 @@ export function createRunner(options) {
               why = `${agentName} cannot read pictures in an ACP prompt`;
             else if (file.kind !== 'image' && !capabilities.embeddedContext)
               why = `${agentName} cannot read attached files in an ACP prompt`;
-            else if (file.kind === 'pdf' && codexAdapter)
-              why = `${agentName} cannot read PDF attachments`;
             if (why) {
               unreadableFiles.push(`${file.name} was not passed to ${agentName}: ${why}.`);
               continue;
             }
             try {
+              if (file.kind === 'pdf' && codexAdapter) {
+                const rendition = await docket.attachmentText(turn.id, file.id);
+                if (!rendition.text) {
+                  unreadableFiles.push(
+                    `${file.name} was not passed to ${agentName}: ${rendition.reason || 'the PDF has no readable text'}.`,
+                  );
+                  continue;
+                }
+                const size = Buffer.byteLength(rendition.text, 'utf8');
+                if (promptFileBytes + size > MAX_CHAT_PROMPT_FILE_BYTES) {
+                  unreadableFiles.push(
+                    `${file.name} was not passed to ${agentName}: the prompt's file limit is 100 MB.`,
+                  );
+                  continue;
+                }
+                promptFileBytes += size;
+                messageFileCount++;
+                promptFiles.push({
+                  type: 'resource',
+                  resource: {
+                    uri: `docket://chat/${turn.chat_id}/attachment/${file.id}/${encodeURIComponent(file.name)}`,
+                    mimeType: 'text/plain',
+                    text: rendition.text,
+                  },
+                });
+                enqueue({
+                  kind: 'line',
+                  text: `${file.name} was passed to ${agentName} as text.\n`,
+                });
+                continue;
+              }
               const bytes = await docket.attachment(turn.id, file.id, MAX_CHAT_FILE_BYTES);
               if (promptFileBytes + bytes.length > MAX_CHAT_PROMPT_FILE_BYTES) {
                 unreadableFiles.push(

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-797 adds a lease-gated host PDF text rendition route. Existing owner attachment responses and PDF blob reads are unchanged; older host runners can keep using the original content route.",
+  "sources": ["api/chats.ts"]
+}
