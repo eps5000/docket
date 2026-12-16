@@ -653,6 +653,7 @@ interface OpenQuestion {
   asked_by: string;
   form: string | null;
   created_at: string;
+  version: number;
 }
 
 /** Unanswered questions, one per item: the last one asked, as before several questions. */
@@ -669,7 +670,7 @@ function openQuestionRows(db: Db, itemIds: string[]): OpenQuestion[] {
     .prepare(
       `SELECT q.id, q.item_id, q.run_id,
               CASE WHEN q.run_id IS NOT NULL AND (r.id IS NULL OR r.state NOT IN ('open', 'needs_input', 'parked')) THEN 1 ELSE 0 END AS older,
-              q.text, q.asked_by, q.form, q.created_at FROM questions q
+              q.text, q.asked_by, q.form, q.created_at, q.revision AS version FROM questions q
        LEFT JOIN runs r ON r.id = q.run_id
        WHERE q.answered_at IS NULL AND q.withdrawn_at IS NULL AND q.item_id IN ${placeholders(itemIds.length)}
        ORDER BY q.created_at, q.id`,
@@ -2320,6 +2321,7 @@ export function createViewsService(
           project: s.items.get(q.item_id)!.project_key,
           item_type: item.type,
           question_id: q.id,
+          version: q.version,
           run_id: q.run_id,
           older: q.older === 1,
           asked_by: q.asked_by,
@@ -3986,7 +3988,7 @@ export function createViewsService(
 
       const question = sql
         .prepare(
-          'SELECT id, answered_at, read_by_agent_at, form FROM questions WHERE item_id = ? AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
+          'SELECT id, answered_at, read_by_agent_at, form, revision FROM questions WHERE item_id = ? AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
         )
         .get(row.id) as
         | {
@@ -3994,6 +3996,7 @@ export function createViewsService(
             answered_at: string | null;
             read_by_agent_at: string | null;
             form: string | null;
+            revision: number;
           }
         | undefined;
       const answeredQuestion = sql
@@ -4184,6 +4187,11 @@ export function createViewsService(
         question_form:
           question && !question.answered_at
             ? questionFormNow(r, { ...question, item_id: row.id })
+            : null,
+        // DKT-656: the version an answer to it names.
+        question_version:
+          question && !question.answered_at
+            ? { question_id: question.id, version: question.revision }
             : null,
         notes_unread: notes.n,
         label_briefs,

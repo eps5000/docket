@@ -82,8 +82,19 @@ export async function ownerAnswer(
     const boot = await api.get('/api/bootstrap');
     const name = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
     const csrf = (await api.storageState()).cookies.find((cookie) => cookie.name === name)?.value;
+    // DKT-656: the answer names the version read, as the owner's pages do.
+    const read = await api.get(`/api/items/${itemId}/questions?open=${questionId}`);
+    expect(read.status(), await read.text()).toBe(200);
+    const { set } = (await read.json()) as {
+      set: { questions: { id: string; version: number }[] } | null;
+    };
+    const version = set?.questions.find((q) => q.id === questionId)?.version;
     const answer = await api.post(`/api/items/${itemId}/answer`, {
-      data: { question_id: questionId, option },
+      data: {
+        question_id: questionId,
+        ...(version === undefined ? {} : { expected_version: version }),
+        option,
+      },
       headers: { 'x-docket-csrf': csrf ?? '', origin: baseURL },
     });
     expect(answer.status(), `the owner answers ${questionId}: ${await answer.text()}`).toBe(200);

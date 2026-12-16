@@ -269,8 +269,9 @@ test('four questions with the keyboard alone: each step moves the focus to the q
 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  // The button is gone with its question, so the page has the focus.
-  expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+  // The button is gone with its question, so the page has the focus, a frame after the
+  // window closes (QuestionWindowHost).
+  await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
 });
 
 test('one question looks as it does today', async ({ ownerPage: page }) => {
@@ -304,19 +305,16 @@ test('with several questions switched off, Answer opens today’s form without a
   await askFour();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(String(error)));
-  // What the server answers while the switch is off (server/src/api/routes/questions.ts).
-  await page.route('**/api/items/*/questions*', (route) =>
-    route.fulfill({
-      status: 503,
-      json: {
-        error: {
-          code: 'unavailable',
-          message:
-            'Answering several questions in one window is not available yet. Nothing was changed.',
-        },
-      },
-    }),
-  );
+  // What the server answers while the switch is off (server/src/domain/questions/set.ts):
+  // the questions, which can't be answered together. DKT-668 opened the read to it.
+  await page.route('**/api/items/*/questions*', async (route) => {
+    const response = await route.fetch();
+    const { set } = await response.json();
+    await route.fulfill({
+      response,
+      json: { set: { ...set, can: { ...set.can, several: false, discuss: false }, unsent: 0 } },
+    });
+  });
   await (await openOverview(page)).click();
   const dialog = page.getByRole('dialog', { name: FIRST });
   await expect(dialog.getByRole('button', { name: 'Send answer' })).toBeVisible();

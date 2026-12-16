@@ -200,16 +200,23 @@ describe('with the switch off', () => {
     // DKT-668 made changing an answer live without the switch: an item's answers show
     // their version and reach, and a decision whether its answer can still be changed
     // (its question's decision_id). dkt306-change-answer.test.ts covers them.
+    // DKT-656: an open question's version is read with it, without the switch, so an
+    // answer names it; dkt306-stale-answer.test.ts covers it.
     const withoutAnswers = (all: Record<string, string>) =>
       Object.fromEntries(
         Object.entries(all).map(([read, text]) => {
           const body = JSON.parse(text) as {
             questions?: { answers?: unknown };
             decisions?: { question?: { can_change?: boolean } }[];
+            for_you_now?: { version?: number }[];
+            question_version?: unknown;
           } | null;
           if (body?.questions) delete body.questions.answers;
           for (const d of Array.isArray(body?.decisions) ? body.decisions : [])
             delete d.question?.can_change;
+          for (const row of Array.isArray(body?.for_you_now) ? body.for_you_now : [])
+            delete row.version;
+          if (body) delete body.question_version;
           return [read, JSON.stringify(body)];
         }),
       );

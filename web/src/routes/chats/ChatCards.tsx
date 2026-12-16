@@ -8,6 +8,7 @@ import { runOwnerMutation, showToast } from '../../lib/undo';
 import { OutcomesToConfirm } from '../questions/OutcomeReach';
 import { OUTCOMES_CHANGED, changedOutcomes } from '../questions/outcomesChanged';
 import { AnswerBox } from '../shared/AnswerBox';
+import { answerQuestion } from '../shared/answerQuestion';
 import { QuestionAnswer } from '../shared/QuestionAnswer';
 import { useSteer } from '../shared/steer';
 
@@ -159,9 +160,11 @@ function QuestionCardAction({ card, chat }: { card: ChatCard; chat: ChatRead['ch
       const note = changed && picked !== option ? { note: changed } : {};
       void steer(
         () =>
-          apiClient['items.answer']({
-            params: { id: itemId },
-            body: { question_id: card.record_id, option: picked, ...note },
+          answerQuestion(itemId, {
+            question_id: card.record_id,
+            expected_version: row.version ?? null,
+            option: picked,
+            ...note,
           }),
         `${picked} recorded on ${itemId}.`,
       ).finally(() => setBusy(false));
@@ -222,6 +225,7 @@ function QuestionCardAction({ card, chat }: { card: ChatCard; chat: ChatRead['ch
     <AnswerBox
       itemId={itemId}
       questionId={card.record_id}
+      version={row.version ?? null}
       agent={row.asked_by}
       label={`Your answer to ${row.asked_by}`}
       hint={`${row.asked_by} reads it on its next query.`}
