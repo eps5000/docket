@@ -979,6 +979,25 @@ test('DKT-775: over SSH, a dirty or unpushed worktree is kept and a clean pushed
     { result: 'kept', reason: 'unreadable' },
   );
   assert.equal(await there('dp_rwt_unpushed'), true);
+  // A work folder that isn't there (a disk not mounted) is kept, and never made, also with a token.
+  const unmounted = { config: { target: 'docket-test', work_dir: '/workspace/not-mounted' } };
+  const askpass = { token: 'ghp_madeUpTokenForTests0000000000000000', repository: 'acme/meals' };
+  assert.deepEqual(
+    await adapter.removeWorktree({
+      dispatch: { id: 'dp_rwt_dirty' },
+      machine: unmounted,
+      folder: '/workspace/not-mounted/dp_rwt_dirty',
+      ...askpass,
+    }),
+    { result: 'kept', reason: 'unreadable' },
+  );
+  assert.equal(
+    await on('test -e /workspace/not-mounted').then(
+      () => true,
+      () => false,
+    ),
+    false,
+  );
 });
 
 // ---- One launch on a cloud box (DKT-681). All cases share one container.

@@ -77,6 +77,11 @@ test('a clone-local insteadOf that sends the fetch elsewhere keeps the box (DKT-
   git(cwd, 'config', '--local', `url.${side}.insteadOf`, origin);
   assert.deepEqual(await box.workState(asked, execGit), { clean: false, reason: 'origin_changed' });
   git(cwd, 'config', '--local', '--unset', `url.${side}.insteadOf`);
+  // Fetch takes the first of several origin URLs.
+  git(cwd, 'config', 'remote.origin.url', side);
+  git(cwd, 'config', '--add', 'remote.origin.url', origin);
+  assert.deepEqual(await box.workState(asked, execGit), { clean: false, reason: 'origin_changed' });
+  git(cwd, 'config', '--unset-all', 'remote.origin.url', side);
   assert.deepEqual(await box.workState(asked, execGit), { clean: false, reason: 'not_on_origin' });
 });
 

@@ -563,6 +563,11 @@ test(
       assert.deepEqual(await c.remove(), { clean: false, reason: 'origin_changed' }, key);
       await c.git(c.folder, 'config', '--local', '--unset', key);
     }
+    // Fetch takes the first of several origin URLs; the recorded one last proves nothing.
+    await c.git(c.folder, 'config', 'remote.origin.url', side);
+    await c.git(c.folder, 'config', '--add', 'remote.origin.url', c.origin);
+    assert.deepEqual(await c.remove(), { clean: false, reason: 'origin_changed' });
+    await c.git(c.folder, 'config', '--unset-all', 'remote.origin.url', side);
     assert.ok(existsSync(join(c.folder, '.git')));
     assert.deepEqual(await c.remove(), { clean: false, reason: 'not_on_origin' });
   },
