@@ -396,15 +396,30 @@ function QuestionDialog({
   onSent: (saved: boolean) => void;
   onClose: () => void;
 }) {
-  const read: QuestionEntryItem | null = set?.questions.find((q) => q.id === questionId) ?? null;
+  /** Docket's read of the question; *Try again* reads it again when that failed. */
+  const [loaded, setLoaded] = useState(set);
+  const read: QuestionEntryItem | null = loaded?.questions.find((q) => q.id === questionId) ?? null;
   /**
    * DKT-656, with several questions on: the question as Docket has it now,
    * read again on each change, and what changed while it was open. An answer
    * names the question on screen and its version read; Docket refuses an older
    * version, and a question withdrawn, asked again or answered since.
    */
-  const follows = !!read && !!set?.can.several;
+  const follows = !!read && !!loaded?.can.several;
   const [entry, setEntry] = useState(read);
+  /** No read of it went: nothing is sent, as Docket would refuse it (DKT-656, as DKT-652). */
+  const unread = !entry;
+  const [checking, setChecking] = useState(false);
+  const checkAgain = async () => {
+    if (checking) return;
+    setChecking(true);
+    const now = await readQuestionSet(itemId, questionId);
+    setChecking(false);
+    const found = now?.questions.find((q) => q.id === questionId);
+    if (!now || !found) return;
+    setLoaded(now);
+    setEntry(found);
+  };
   const [change, setChange] = useState<QuestionChange | null>(null);
   const replaced = !!entry && entry.id !== questionId;
   const shownForm = replaced ? entry.form : form;
@@ -412,7 +427,7 @@ function QuestionDialog({
     id: entry?.id ?? questionId,
     form: shownForm,
     version: entry?.version ?? null,
-    set: set?.item_id ?? null,
+    set: loaded?.item_id ?? null,
   };
   const [opened] = useState(() => keptFormDraft(kept));
   const [typed, setTyped] = useState(opened);
@@ -499,7 +514,7 @@ function QuestionDialog({
   };
 
   const send = async () => {
-    if (busy) return;
+    if (busy || unread) return;
     const answer = answerFields(shownForm, draft, grant);
     if ('missing' in answer) {
       showToast(MISSING_TEXT[answer.missing]);
@@ -576,7 +591,7 @@ function QuestionDialog({
               </Button>
             )}
             <DialogCancel onClick={close}>{settled ? 'Close' : 'Cancel'}</DialogCancel>
-            {!settled && (
+            {!settled && !unread && (
               <Button type="submit" form={formId} variant="primary" disabled={busy}>
                 Send answer
               </Button>
@@ -585,6 +600,21 @@ function QuestionDialog({
         }
       >
         <form id={formId} ref={formRef} onSubmit={onSubmit}>
+          {unread && (
+            <Callout tone="bad" role="alert" className="q-unread">
+              <p>
+                <b>Couldn’t check this question with Docket</b>
+              </p>
+              <p>Check your connection and try again. What you write here stays.</p>
+              <Button
+                size="sm"
+                aria-disabled={checking || undefined}
+                onClick={() => void checkAgain()}
+              >
+                Try again
+              </Button>
+            </Callout>
+          )}
           {entry && follows && (
             <ChangedNotice question={entry} change={change} note={!!draft.note.trim()} />
           )}

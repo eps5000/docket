@@ -8,7 +8,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { QuestionForm } from '@docket/shared';
+import { questionSetSchema, type QuestionEntryItem, type QuestionForm } from '@docket/shared';
 import { createAppQueryClient } from '../../app/queryClient';
 import { toasts } from '../../lib/undo';
 import { QuestionAnswer, RecommendedLine } from './QuestionAnswer';
@@ -35,6 +35,63 @@ const form: QuestionForm = {
 
 let bodies: unknown[] = [];
 
+/**
+ * The dialog's read of its question (DKT-656): a set with it, several questions
+ * off, as these tests had it. Everything else goes to `answer`.
+ */
+const question = {
+  id: 'q_1',
+  version: 1,
+  item_id: 'RCP-17',
+  item_title: 'Nutrition on recipe cards',
+  kind: 'plain',
+  state: 'needed',
+  needed_reason: null,
+  text: 'Should recipe cards show nutrition per serving or per 100 g?',
+  form,
+  asked_by: 'codex',
+  asked_at: '2026-11-23T10:00:00.000Z',
+  asker_gone: false,
+  reach: 'epic',
+  rule: null,
+  waits_for: null,
+  discussion: null,
+  agreed: [],
+  replaces: null,
+  answer: null,
+  closed: null,
+  can: {
+    answer: true,
+    answer_refusal: null,
+    only_epic: false,
+    recommendation: true,
+    later: false,
+    discuss: false,
+  },
+} satisfies QuestionEntryItem;
+const readsSet =
+  (answer: (url: unknown, init?: RequestInit) => Promise<Response>) =>
+  (url: unknown, init?: RequestInit) =>
+    String(url).includes('/api/items/RCP-17/questions') && (init?.method ?? 'GET') === 'GET'
+      ? Promise.resolve(
+          new Response(
+            JSON.stringify({
+              set: questionSetSchema.parse({
+                item_id: 'RCP-17',
+                title: 'Nutrition on recipe cards',
+                project: 'RCP',
+                questions: [question],
+                tickets: [],
+                can: { several: false, later: false, discuss: false },
+                unsent: 0,
+                next_ready_at: null,
+              }),
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        )
+      : answer(url, init);
+
 beforeEach(() => {
   bodies = [];
   sessionStorage.clear();
@@ -43,22 +100,24 @@ beforeEach(() => {
   vi.stubGlobal('CSS', { escape: (s: string) => s.replace(/[^\w-]/g, '\\$&') });
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (_url: unknown, init?: RequestInit) => {
-      if (init?.body) bodies.push(JSON.parse(String(init.body)));
-      return new Response(
-        JSON.stringify({
-          mutation_id: 'mut_1',
-          question: {
-            id: 'q_1',
-            text: 'Which?',
-            asked_at: '2026-11-23T10:00:00.000Z',
-            answer: 'Chose: Per serving',
-            answered_at: '2026-11-23T10:01:00.000Z',
-          },
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      );
-    }),
+    vi.fn(
+      readsSet(async (_url: unknown, init?: RequestInit) => {
+        if (init?.body) bodies.push(JSON.parse(String(init.body)));
+        return new Response(
+          JSON.stringify({
+            mutation_id: 'mut_1',
+            question: {
+              id: 'q_1',
+              text: 'Which?',
+              asked_at: '2026-11-23T10:00:00.000Z',
+              answer: 'Chose: Per serving',
+              answered_at: '2026-11-23T10:01:00.000Z',
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }),
+    ),
   );
 });
 afterEach(() => {
@@ -286,13 +345,15 @@ describe('the answer dialog', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              error: { code: 'validation', message: 'Reload this page before retrying.' },
-            }),
-            { status: 400, headers: { 'content-type': 'application/json' } },
-          ),
+        readsSet(
+          async () =>
+            new Response(
+              JSON.stringify({
+                error: { code: 'validation', message: 'Reload this page before retrying.' },
+              }),
+              { status: 400, headers: { 'content-type': 'application/json' } },
+            ),
+        ),
       ),
     );
     const user = setup();
@@ -370,6 +431,7 @@ describe('the answer dialog', () => {
       expect(bodies).toEqual([
         {
           question_id: 'q_1',
+          expected_version: 1,
           option: 'Approve one Dev apply',
           grant: {
             ...grant,
@@ -575,6 +637,7 @@ describe('the answer dialog', () => {
       expect(bodies).toEqual([
         {
           question_id: 'q_1',
+          expected_version: 1,
           option: 'Approve one Dev apply',
           grant: {
             ...grant,
@@ -758,8 +821,10 @@ describe('the answer dialog', () => {
       }),
     );
     const dialog = within(await open(user));
-    expect(dialog.getByText(/Keep it when its maker leaves/)).toBeTruthy();
-    expect(dialog.getByText('Applies to this epic only')).toBeTruthy();
+    // The outcomes' own reach, beside the question's (read from Docket).
+    expect(dialog.getByText(/Keep it when its maker leaves/).nextElementSibling?.textContent).toBe(
+      'Applies to this epic only',
+    );
     expect(dialog.queryByText('Rules you already agreed to on the way')).toBeNull();
   });
   it('locks its fields while the answer is sent, and opens them again when that fails', async () => {
@@ -767,16 +832,18 @@ describe('the answer dialog', () => {
     const answered = vi.fn();
     vi.stubGlobal(
       'fetch',
-      vi.fn((_url: unknown, init?: RequestInit) => {
-        if (init?.method !== 'POST')
-          return Promise.resolve(
-            new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
-          );
-        answered();
-        return new Promise<Response>((resolve) => {
-          end = resolve;
-        });
-      }),
+      vi.fn(
+        readsSet((_url: unknown, init?: RequestInit) => {
+          if (init?.method !== 'POST')
+            return Promise.resolve(
+              new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
+            );
+          answered();
+          return new Promise<Response>((resolve) => {
+            end = resolve;
+          });
+        }),
+      ),
     );
     const user = setup();
     const dialog = within(await open(user));
@@ -848,7 +915,9 @@ describe('the answer dialog', () => {
     expect(recommended.checked).toBe(true);
     expect(document.activeElement).toBe(recommended);
     await user.click(dialog.getByRole('button', { name: 'Send answer' }));
-    await waitFor(() => expect(bodies).toEqual([{ question_id: 'q_1', option: 'Per serving' }]));
+    await waitFor(() =>
+      expect(bodies).toEqual([{ question_id: 'q_1', expected_version: 1, option: 'Per serving' }]),
+    );
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
@@ -862,7 +931,7 @@ describe('the answer dialog', () => {
     await user.keyboard('{Control>}{Enter}{/Control}');
     await waitFor(() =>
       expect(bodies).toEqual([
-        { question_id: 'q_1', option: 'Per 100 g', note: 'Add a footnote.' },
+        { question_id: 'q_1', expected_version: 1, option: 'Per 100 g', note: 'Add a footnote.' },
       ]),
     );
   });
@@ -878,7 +947,9 @@ describe('the answer dialog', () => {
     await user.type(dialog.getByLabelText('Your answer'), 'Show both on the detail page.');
     await user.click(dialog.getByRole('button', { name: 'Send answer' }));
     await waitFor(() =>
-      expect(bodies).toEqual([{ question_id: 'q_1', text: 'Show both on the detail page.' }]),
+      expect(bodies).toEqual([
+        { question_id: 'q_1', expected_version: 1, text: 'Show both on the detail page.' },
+      ]),
     );
   });
 

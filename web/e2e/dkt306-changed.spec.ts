@@ -185,6 +185,35 @@ test('answered in another window: shown with Change; an answer to the older vers
   await other.close();
 });
 
+test('today’s answer dialog that couldn’t read its question offers no Send until it can (DKT-656)', async ({
+  ownerPage: page,
+}) => {
+  await ask(FIRST);
+  await page.goto('/needs-you');
+  const reads = /\/api\/items\/RCP-1\/questions/;
+  await page.route(reads, (route) => route.abort());
+  await page.getByRole('button', { name: /^Answer .* on RCP-1$/ }).click();
+  const dialog = page.getByRole('dialog', { name: FIRST });
+  const alert = dialog.getByRole('alert');
+  await expect(alert).toContainText('Couldn’t check this question with Docket');
+  await expect(alert).toContainText('Check your connection and try again.');
+  await expect(dialog.getByRole('button', { name: 'Send answer' })).toHaveCount(0);
+  await dialog.getByLabel(NOTE).fill('Tell the others.');
+  await expectAxeClean(page, 'question not read', { include: '.dlg' });
+  await shoot(page, 'not-read');
+
+  await page.unroute(reads);
+  await alert.getByRole('button', { name: 'Try again' }).click();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await expect(dialog.getByLabel(NOTE)).toHaveValue('Tell the others.');
+  const saved = page.waitForResponse(/\/api\/items\/RCP-1\/answer$/);
+  await dialog.getByRole('button', { name: 'Send answer' }).click();
+  const response = await saved;
+  expect(response.status()).toBe(200);
+  expect(response.request().postDataJSON()).toMatchObject({ expected_version: expect.any(Number) });
+  await expect(dialog).toHaveCount(0);
+});
+
 test('today’s answer dialog says a withdrawal, also when its row goes', async ({
   ownerPage: page,
 }) => {
