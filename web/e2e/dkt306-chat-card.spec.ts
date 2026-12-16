@@ -222,6 +222,40 @@ test('three questions in one turn are one card; Answer opens the window with all
   await shoot(page, 'narrow');
 });
 
+test('from the card to three answers and back: the card says all are answered, also after a reload', async ({
+  ownerPage: page,
+}) => {
+  await startTurn(page, codex, epicId, 'What do you need from me to write the spec?');
+  for (const question of [FIRST, SECOND, THIRD]) await ask(question);
+  await page.goto(`/items/${epicId}?tab=chat`);
+  const card = cardOf(page);
+  await card.getByRole('button', { name: `Answer the questions on ${epicId}` }).click();
+  const dialog = windowOf(page);
+  // One press per question: the recommendation is picked.
+  for (const question of [FIRST, SECOND, THIRD]) {
+    await expect(
+      dialog.getByRole('heading', { level: 3, name: question, exact: true }),
+    ).toBeFocused();
+    await dialog.getByRole('button', { name: 'Save and next' }).click();
+  }
+  await dialog.getByRole('button', { name: 'Send to the agent' }).click();
+  await expect(
+    page.locator('.toast').filter({ hasText: 'Sent. The agent has your answers.' }),
+  ).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+
+  const answered = [FIRST, SECOND, THIRD].map((q) => `Answered${q} In the URL`);
+  await expect(card.getByRole('listitem')).toHaveText(answered);
+  await expect(card).toContainText('All questions answered');
+  await expect(card.getByRole('button')).toHaveCount(0);
+  await page.reload();
+  await expect(card.getByRole('listitem')).toHaveText(answered);
+  await expectAxeClean(page, 'an answered chat card', {
+    include: '[data-card-kind="questions"]',
+  });
+  await shoot(page, 'answered');
+});
+
 test('one question in a turn keeps today’s card', async ({ ownerPage: page }) => {
   await startTurn(page, codex, epicId, 'Anything else?');
   await ask(FIRST);
