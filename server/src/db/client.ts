@@ -11,6 +11,7 @@ import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
+import { bindBoxInstance } from '../domain/box-instance.js';
 import * as schema from './schema.js';
 
 export const BUSY_TIMEOUT_MS = 5_000;
@@ -23,6 +24,8 @@ export interface Db {
 
 export interface OpenOptions {
   busyTimeoutMs?: number;
+  /** DKT-789: this Docket's instance, read once at startup, for the box reads' `docket_own_box`. */
+  instance?: string;
 }
 
 export function openDb(path: string, opts: OpenOptions = {}): Db {
@@ -31,6 +34,7 @@ export function openDb(path: string, opts: OpenOptions = {}): Db {
   sqlite.pragma('synchronous = NORMAL');
   sqlite.pragma('foreign_keys = ON');
   sqlite.pragma(`busy_timeout = ${Math.max(0, Math.floor(opts.busyTimeoutMs ?? BUSY_TIMEOUT_MS))}`);
+  bindBoxInstance(sqlite, opts.instance);
   return { sqlite, orm: drizzle(sqlite, { schema }), path };
 }
 

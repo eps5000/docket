@@ -87,7 +87,7 @@ export function createServices(
       workers: (read, project) => ({
         ...readWorkers(read.db, deps.config, read.now, project),
         // DKT-701: the boxes left behind, this Docket's only.
-        left_boxes: leftBoxes(read.db, read.now, deps.secrets.instanceId(), project),
+        left_boxes: leftBoxes(read.db, read.now, project),
       }),
       boxGone: (w, id) => ownerBoxGone(w, id, deps.secrets.instanceId()),
       start: (w, itemId, overCap) => ownerStart(w, deps.config, itemId, overCap),

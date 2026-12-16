@@ -1,10 +1,11 @@
 /**
  * DKT-701: the cloud boxes that workers left behind, from Docket's own record, and the owner's
- * "This box is gone". Only this Docket's boxes (DKT-750): another instance's box is never shown
- * and never changed. The words are the page's (`web/src/routes/agents/leftBoxes.ts`).
+ * "This box is gone". Only this Docket's boxes (DKT-750, by DKT-789's ownBox): another instance's
+ * box is never shown and never changed. The words are the page's (`web/src/routes/agents/leftBoxes.ts`).
  */
-import { dispatchOfBox, ToolError } from '@docket/shared';
+import { ToolError } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { ownBox } from './box-instance.js';
 import { dispatchesService } from './dispatches.js';
 import { boxWork } from './views.js';
 import type { WriteContext } from './write.js';
@@ -37,7 +38,8 @@ const LEFT_SQL = `
   LEFT JOIN worker_machines m ON m.id = d.machine_id
   LEFT JOIN runs r ON r.id = d.run_id
   WHERE d.box_name IS NOT NULL AND coalesce(d.box_state, '') <> 'deleted'
-    AND d.state IN ('ended','lost','parked') AND (? IS NULL OR d.project_key = ?)
+    AND d.state IN ('ended','lost','parked') AND docket_own_box(d.box_name, d.id)
+    AND (? IS NULL OR d.project_key = ?)
   ORDER BY coalesce(d.ended_at, r.parked_at, d.updated_at), d.id`;
 type LeftRow = {
   id: string;
@@ -72,10 +74,9 @@ export const parkedLeft = (reason: string | null, since: string, now: string) =>
  * worker's box shows after 15 minutes, or at once when the runner said it keeps it. Nothing here
  * reads a runner's answer, so the lines show while the runner is off.
  */
-export function leftBoxes(db: Db, now: string, instance: string, project?: string) {
+export function leftBoxes(db: Db, now: string, project?: string) {
   const rows = db.sqlite.prepare(LEFT_SQL).all(project ?? null, project ?? null) as LeftRow[];
   return rows.flatMap((row) => {
-    if (dispatchOfBox(row.box_name, instance) !== row.id) return [];
     const notice = row.state === 'parked' ? noticeOf(row.reason) : null;
     const since = (row.state === 'parked' ? row.parked_at : row.ended_at) ?? row.updated_at ?? now;
     if (row.state === 'parked' && !parkedLeft(row.reason, since, now)) return [];
@@ -125,7 +126,7 @@ export function ownerBoxGone(w: WriteContext, id: string, instance: string) {
   if (!row) throw new ToolError('not_found', 'No dispatch has that ID.');
   if (!row.box_name || !row.provider)
     throw new ToolError('conflict', `${row.item_id}'s worker has no cloud box to clear.`);
-  if (dispatchOfBox(row.box_name, instance) !== id)
+  if (!ownBox(row.box_name, id, instance))
     throw new ToolError(
       'conflict',
       'This box belongs to another Docket, which this one never changes.',

@@ -20,14 +20,18 @@ type BoxRow = {
   hourly_price_usd: number | null;
 };
 
+/** DKT-789: only this instance's boxes cost money here; another instance's rows stay as they are. */
+const OWN_BOXES = `SELECT b.id,b.dispatch_id,b.reserved_at,b.started_at,b.ended_at,b.hours,b.provider,
+    b.hourly_price_usd
+  FROM worker_boxes b JOIN dispatches d ON d.id = b.dispatch_id
+  WHERE docket_own_box(d.box_name, d.id)`;
+
 function boxRows(db: Db, start: string): BoxRow[] {
   return db.sqlite
     .prepare(
-      `SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
-       FROM worker_boxes WHERE ended_at IS NULL
+      `${OWN_BOXES} AND b.ended_at IS NULL
        UNION ALL
-       SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
-       FROM worker_boxes WHERE ended_at >= ?`,
+       ${OWN_BOXES} AND b.ended_at >= ?`,
     )
     .all(start) as BoxRow[];
 }
@@ -330,14 +334,17 @@ export function workerCosts(
     turnsByItem.set(turn.item_id, list);
   }
   const result = new Map<string, WorkerCost>();
-  // DKT-452: one read for all boxes, not one per dispatch.
-  const boxesByDispatch = new Map<string, BoxRow[]>();
+  // DKT-452: one read for all boxes, not one per dispatch. DKT-789: each says whose it is; only
+  // this instance's cost money here, but a reported cost leaves out every box.
+  const boxesByDispatch = new Map<string, (BoxRow & { own: number })[]>();
   for (const box of db.sqlite
     .prepare(
-      `SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
-       FROM worker_boxes ORDER BY dispatch_id,generation`,
+      `SELECT b.id,b.dispatch_id,b.reserved_at,b.started_at,b.ended_at,b.hours,b.provider,
+         b.hourly_price_usd,docket_own_box(d.box_name, d.id) AS own
+       FROM worker_boxes b JOIN dispatches d ON d.id = b.dispatch_id
+       ORDER BY b.dispatch_id,b.generation`,
     )
-    .all() as BoxRow[]) {
+    .all() as (BoxRow & { own: number })[]) {
     const list = boxesByDispatch.get(box.dispatch_id) ?? [];
     list.push(box);
     boxesByDispatch.set(box.dispatch_id, list);
@@ -359,7 +366,8 @@ export function workerCosts(
   for (const row of rows) {
     const itemTurns = turnsByItem.get(row.item_id) ?? [];
     const workspace = row.workspace ? normalizeWorkspace(row.workspace) : null;
-    const ownBoxes = boxesByDispatch.get(row.id) ?? [];
+    const allBoxes = boxesByDispatch.get(row.id) ?? [];
+    const ownBoxes = allBoxes.filter((box) => box.own);
     const queuedPrice = allowedQueued.has(row.id) ? (row.price ?? 0) : 0;
     const lifetimeHours = ownBoxes.reduce((sum, box) => sum + boxHoursForDisplay(box, now), 0);
     const savedBoxCost = ownBoxes.reduce(
@@ -470,12 +478,13 @@ export function workerCosts(
       hasTokens = true;
       hasCost ||= unmatchedHasCost;
     }
-    // A host end can report cost without first binding a session.
+    // A host end can report cost without first binding a session. Its cost_usd also holds every
+    // deleted box's cost (boxGone), another instance's included (DKT-789), so all are left out.
     if (!hasCost && row.cost_usd !== null) {
       const inferred = Math.max(
         0,
         row.cost_usd -
-          ownBoxes.reduce(
+          allBoxes.reduce(
             (sum, box) => sum + (box.ended_at ? (box.hours ?? 0) * (box.hourly_price_usd ?? 0) : 0),
             0,
           ),
