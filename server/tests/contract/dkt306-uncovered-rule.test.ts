@@ -334,13 +334,17 @@ describe('DKT-661 rule changes in the readiness check (FR-027)', () => {
         `Readiness check: pass\nRule for ${ticket}: none needed, a fixture agent-file change`,
       ),
     );
-    expect(JSON.parse(storedRuleParts(epic) ?? 'null')).toEqual([{ ticket, parts: [AGENT_KEY] }]);
+    expect(JSON.parse(storedRuleParts(epic) ?? 'null')).toEqual([
+      { ticket, parts: [{ key: AGENT_KEY, change: 'change' }] },
+    ]);
     fixtureStatusWrite(sql(), epic, 'progress');
     const reply = expectOk(await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'));
     expect(reply.text).not.toContain('Rule for');
     expect(storedRuleChanges(epic)).toBeNull();
     // The exempt ticket's parts are stored again, so the next pass sees them too.
-    expect(JSON.parse(storedRuleParts(epic) ?? 'null')).toEqual([{ ticket, parts: [AGENT_KEY] }]);
+    expect(JSON.parse(storedRuleParts(epic) ?? 'null')).toEqual([
+      { ticket, parts: [{ key: AGENT_KEY, change: 'change' }] },
+    ]);
     fixtureStatusWrite(sql(), epic, 'planning');
     expectToolError(
       await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'),
@@ -377,7 +381,9 @@ describe('DKT-661 rule changes in the readiness check (FR-027)', () => {
         `Readiness check: pass\nRule for ${ticket}: none needed, a fixture agent-file change`,
       ),
     );
-    expect(JSON.parse(storedRuleParts(epic) ?? 'null')).toEqual([{ ticket, parts: [AGENT_KEY] }]);
+    expect(JSON.parse(storedRuleParts(epic) ?? 'null')).toEqual([
+      { ticket, parts: [{ key: AGENT_KEY, change: 'change' }] },
+    ]);
     fixtureStatusWrite(sql(), epic, 'progress');
     expectOk(
       await h.call('declare_shared_changes', {
@@ -510,6 +516,64 @@ describe('DKT-661 rule changes in the readiness check (FR-027)', () => {
     );
     expect(refused.message).toContain(`Rule for ${changed}`);
     expect(refused.message).not.toContain(`Rule for ${untouched}`);
+  });
+
+  // Review of c1d69add, finding 1: a pass stores each part with its declared change.
+  it('checks a ticket whose rule part changed kind after the pass', async () => {
+    const epic = await create('Epic');
+    const ticket = await agentFileTicket(epic);
+    const verifier = await verifierOn(epic);
+    expectOk(
+      await note(
+        epic,
+        verifier,
+        'pass',
+        [ticket],
+        `Readiness check: pass\nRule for ${ticket}: none needed, only wording changes`,
+      ),
+    );
+    expect(JSON.parse(storedRuleParts(epic) ?? 'null')).toEqual([
+      { ticket, parts: [{ key: AGENT_KEY, change: 'change' }] },
+    ]);
+    fixtureStatusWrite(sql(), epic, 'progress');
+    expectOk(
+      await h.call('declare_shared_changes', {
+        id: ticket,
+        changes: [
+          { part: AGENT_KEY, change: 'remove' },
+          { part: BUDGET, change: 'change', note: 'cap unchanged' },
+        ],
+      }),
+    );
+    const refused = expectToolError(
+      await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'),
+      'validation',
+    );
+    expect(refused.message).toContain(`Rule for ${ticket}`);
+  });
+
+  // Review of c1d69add, finding 2: the last pass is found through readiness_results.
+  it('exempts an untouched ticket after a pass sent to the producer', async () => {
+    const epic = await create('Epic');
+    const ticket = await agentFileTicket(epic);
+    const verifier = await verifierOn(epic);
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id: epic,
+          to: 'producer',
+          text: `Readiness check: pass\nRule for ${ticket}: none needed, a fixture agent-file change`,
+          readiness: 'pass',
+          tickets: [ticket],
+          run_id: verifier,
+        },
+        h.b,
+      ),
+    );
+    fixtureStatusWrite(sql(), epic, 'progress');
+    const reply = expectOk(await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'));
+    expect(reply.text).not.toContain('Rule for');
   });
 
   // Review of 394919fc, finding 2: "none needed" is read first.
