@@ -2216,12 +2216,8 @@ export function createSyncService(deps: ServiceDeps): SyncService {
               })
               .immediate()
           : ingestRecords();
-      const {
-        refreshRunIds,
-        quietObservations,
-        quietGithubRate: _quietGithubRate,
-        ...counts
-      } = result;
+      const { refreshRunIds, quietObservations, ...counts } = result;
+      delete counts.quietGithubRate; // Applied above; not part of the response.
       const before = parseDetail(sourceRow(write.db, name));
       const now = write.now().toISOString();
       const detail =

@@ -154,7 +154,8 @@ describe('DKT-779 GitHub capacity fact', () => {
   });
 
   it('stores nothing without a reset, and ignores a reading it cannot trust', () => {
-    const { reset_at: _reset, ...noReset } = reading(100);
+    const noReset: { key: string; reset_at?: string } = reading(100);
+    delete noReset.reset_at;
     expect(ingest(noReset)).toMatchObject({ accepted: 0, changed: 0 });
     expect(facts()).toEqual([]);
     for (const [name, bad] of [
