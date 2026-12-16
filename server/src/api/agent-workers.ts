@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Context, Hono } from 'hono';
-import { BOX_NAME, ToolError, validationError } from '@docket/shared';
+import { BOX_NAME, ToolError, WORKTREE_KEPT, validationError } from '@docket/shared';
 import type { Runtime } from '../runtime.js';
 import { dispatchesService, type RunnerCan } from '../domain/dispatches.js';
 import { recordAgentLimit } from '../domain/agent-limits.js';
@@ -143,6 +143,25 @@ const boxFinding = z.strictObject({
   box_name: boxNameOnly,
   provider: z.string().min(1).max(100),
   finding: z.enum(['work_not_on_origin', 'work_unreadable', 'delete_failed']),
+});
+/** DKT-775: an SSH worker's remote worktree: prepared under the lease, then kept or removed. */
+const worktreeReport = z.strictObject({
+  idempotency_key: replayKey,
+  dispatch_id: id,
+  runner_id: z.string().min(1).max(100),
+});
+const worktreeEvent = z.discriminatedUnion('event', [
+  worktreeReport.extend({
+    event: z.literal('prepared'),
+    lease_token: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
+  worktreeReport.extend({ event: z.literal('kept'), reason: z.enum(WORKTREE_KEPT) }),
+  worktreeReport.extend({ event: z.literal('removed') }),
+]);
+const worktreeLookup = z.strictObject({
+  idempotency_key: replayKey.optional(),
+  runner_id: z.string().min(1).max(100),
+  dispatch_ids: z.array(id).min(1).max(100),
 });
 const messageQuery = z.strictObject({ ack: z.string().max(4000).optional() });
 const waitQuery = z.strictObject({});
@@ -451,6 +470,25 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
           ),
         input.idempotency_key,
       );
+    }),
+  );
+  // DKT-775: an SSH worker's worktree. "prepared" needs the lease; the rest come after the end.
+  app.post('/agent/worktrees/events', (c) =>
+    handle(runtime, c, async () => {
+      const input = await body(c, worktreeEvent);
+      return write(
+        runtime,
+        'agent.worktrees.events',
+        { id: input.dispatch_id, payload_hash: proof(JSON.stringify(input)) },
+        (w) => dispatchesService.worktreeEvent(w, input),
+        input.idempotency_key,
+      );
+    }),
+  );
+  app.post('/agent/worktrees/lookup', (c) =>
+    handle(runtime, c, async () => {
+      const input = await body(c, worktreeLookup);
+      return dispatchesService.worktreeLookup(r(), input.runner_id, input.dispatch_ids);
     }),
   );
   // DKT-527: the sweep's routes. None needs a lease: they read, or act only on ended dispatches.

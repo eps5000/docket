@@ -148,6 +148,9 @@ describe('the service stubs', () => {
       'boxMachines',
       // DKT-757: the machines the runner checks while no worker runs there.
       'checkMachines',
+      // DKT-775: an SSH worker's remote worktree.
+      'worktreeEvent',
+      'worktreeLookup',
     ],
     workerMachines: [
       'machines',
