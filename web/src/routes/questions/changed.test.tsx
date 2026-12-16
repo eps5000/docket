@@ -684,6 +684,32 @@ describe('today’s single answer dialog, while the owner reads its question (DK
     expect(within(dialog()).queryByRole('button', { name: 'Send answer' })).toBeNull();
   });
 
+  it('offers no Send while it couldn’t read its question; the text stays, and Try again reads it', async () => {
+    stored = [A];
+    let failing = true;
+    reply = (url) =>
+      url.endsWith('/questions') && failing
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : undefined;
+    page();
+    fireEvent.click(screen.getByRole('button', { name: 'Answer codex on RCP-12' }));
+    const shown = within(await screen.findByRole('dialog', { name: A.text }));
+    expect(await shown.findByText('Couldn’t check this question with Docket')).toBeTruthy();
+    expect(dialog().textContent).toContain('Check your connection and try again.');
+    expect(dialog().textContent).not.toContain('older than Docket');
+    expect(shown.queryByRole('button', { name: 'Send answer' })).toBeNull();
+    type('Tell people.');
+    failing = false;
+    fireEvent.click(shown.getByRole('button', { name: 'Try again' }));
+    expect(await shown.findByRole('button', { name: 'Send answer' })).toBeTruthy();
+    expect(shown.queryByText('Couldn’t check this question with Docket')).toBeNull();
+    expect(box().value).toBe('Tell people.');
+    fireEvent.click(radio(/^Only the maker/));
+    fireEvent.click(shown.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() => expect(oldSaves).toHaveLength(1));
+    expect(oldSaves[0]).toMatchObject({ question_id: A.id, expected_version: A.version });
+  });
+
   it('names the version it read when it sends', async () => {
     await openDialog();
     fireEvent.click(radio(/^Only the maker/));
