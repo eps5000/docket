@@ -106,6 +106,64 @@ it('suggests only the current project and sends identifiers without document or 
   expect(sent.message.body).not.toContain('doc_ours');
 });
 
+it('offers and accepts a project file in a new chat before its first turn', () => {
+  const epic = d.write(OWNER_ACTOR, (w, s) =>
+    s.items.create(w, {
+      project: 'TST',
+      type: 'Epic',
+      title: 'Earlier chat',
+      priority: 2,
+      status: 'planning',
+    }),
+  );
+  const earlierChat = `ch_e_${epic.id}`;
+  d.write(OWNER_ACTOR, (w, s) => s.chats.send(w, earlierChat, 'Start chat', 0));
+  d.sql
+    .prepare(
+      'INSERT INTO chat_mention_catalogs (chat_id,active_json,active_snapshot,updated_at) VALUES (?, ?, ?, ?)',
+    )
+    .run(
+      earlierChat,
+      JSON.stringify(['README.md']),
+      'complete-snapshot',
+      d.clock.now().toISOString(),
+    );
+
+  const suggestions = d.services.chats.mentions(d.read(OWNER_ACTOR), 'ch_a_TST', 'README');
+  expect(suggestions.code_folder).toBe(true);
+  expect(suggestions.files.map((file) => file.id)).toEqual(['README.md']);
+  const sent = d.write(OWNER_ACTOR, (w, s) =>
+    s.chats.send(w, 'ch_a_TST', 'Read @README.md', 0, {
+      mentions: [{ kind: 'file', id: 'README.md' }],
+    }),
+  );
+  expect(JSON.parse(sent.message.ref_json!)).toEqual([{ kind: 'file', id: 'README.md' }]);
+});
+
+it('keeps Files absent when no chat in the project has a complete file list', () => {
+  const epic = d.write(OWNER_ACTOR, (w, s) =>
+    s.items.create(w, {
+      project: 'TST',
+      type: 'Epic',
+      title: 'Pending file scan',
+      priority: 2,
+      status: 'planning',
+    }),
+  );
+  const earlierChat = `ch_e_${epic.id}`;
+  d.write(OWNER_ACTOR, (w, s) => s.chats.send(w, earlierChat, 'Start chat', 0));
+  const now = d.clock.now().toISOString();
+  d.sql
+    .prepare(
+      'INSERT INTO chat_mention_catalogs (chat_id,active_json,active_snapshot,pending_json,pending_snapshot,updated_at) VALUES (?, ?, NULL, ?, ?, ?)',
+    )
+    .run(earlierChat, '[]', JSON.stringify(['README.md']), 'pending', now);
+
+  const suggestions = d.services.chats.mentions(d.read(OWNER_ACTOR), 'ch_a_TST', 'README');
+  expect(suggestions.code_folder).toBe(false);
+  expect(suggestions.files).toEqual([]);
+});
+
 it('activates only a complete lease-bound tracked-name snapshot and drops denied names', () => {
   const first = d.write(OWNER_ACTOR, (w, s) => s.chats.send(w, 'ch_a_TST', 'Start chat', 0));
   const token = 'a'.repeat(64);

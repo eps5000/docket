@@ -106,3 +106,12 @@ test('rejects a tracked path through a junction and rechecks file refs before th
     await rm(fixture, { recursive: true, force: true });
   }
 });
+
+test('tells the agent when a borrowed file mention is absent from this chat checkout', async () => {
+  const messages = [{ body: 'Read @README.md', mentions: [{ kind: 'file', id: 'README.md' }] }];
+  const safe = await safeOwnerMessages(messages, 'new-chat-checkout', async () => '');
+  assert.deepEqual(safe[0].mentions, []);
+  const prompt = ownerPrompt(safe);
+  assert.doesNotMatch(prompt, /@README\.md|"id":"README\.md"/);
+  assert.match(prompt, /a file reference was not passed/);
+});
