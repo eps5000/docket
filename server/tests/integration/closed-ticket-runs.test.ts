@@ -1,0 +1,389 @@
+/**
+ * DKT-783: a Done or Canceled ticket never holds one of its epic's run slots, and its
+ * leftover lead runs end on their own: when the ticket closes, or at the next sweep for
+ * tickets that closed before. Found when DKT-779's claim was refused at the epic cap
+ * because Done DKT-758's lead run (worker gone without finish_run) was still stored open.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { dispatchState } from '../../src/domain/dispatcher.js';
+import { runAdmission } from '../../src/domain/run-admission.js';
+import { onItemClosed } from '../../src/domain/shared-changes.js';
+import { SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { sweepOnce } from '../../src/jobs/sweeper.js';
+import { seedFreshGithubSource } from '../contract/fresh-github-source.js';
+import { addProject, forceStatus, minutes, startDomain, type Domain } from '../us1-helpers.js';
+
+let d: Domain | undefined;
+const dom = () => d!;
+function start(cap = 20) {
+  d = startDomain({
+    seed: false,
+    env: { DOCKET_EPIC_RUN_CAP: String(cap), DOCKET_RUN_ADMISSION: String(cap) },
+  });
+  addProject(d, 'RCP');
+}
+afterEach(async () => {
+  await d?.cleanup();
+  d = undefined;
+});
+
+const now = () => dom().clock.now().toISOString();
+const ago = (m: number) => new Date(dom().clock.now().getTime() - minutes(m)).toISOString();
+const worker = (label: string, run_id: string | null = null) =>
+  dom().agent('codex', { label, session_id: `sess-${label}`, run_id });
+const create = (type: 'Epic' | 'Implementation', epic?: string) =>
+  dom().write(worker('maker'), (w, s) =>
+    s.items.create(w, {
+      project: 'RCP',
+      type,
+      title: `Synthetic ${type}`,
+      priority: 2,
+      status: 'planning',
+      ...(epic ? { epic } : {}),
+    }),
+  ).id;
+const epic = () => {
+  const id = create('Epic');
+  forceStatus(dom(), id, 'progress');
+  return id;
+};
+const ticket = (e?: string) => {
+  const id = create('Implementation', e);
+  forceStatus(dom(), id, 'ready');
+  return id;
+};
+const claim = (id: string, label: string, dispatched = false) =>
+  dom().write(worker(label), (w, s) =>
+    s.runs.claim(w, {
+      id,
+      agent_label: label,
+      ...(dispatched ? { orchestrator: { name: 'orca', dispatch_id: `ctx_${id}` } } : {}),
+    }),
+  ).run_id;
+const run = (id: string) =>
+  dom().row<{ state: string; end_reason: string | null; summary: string | null }>(
+    'SELECT state, end_reason, summary FROM runs WHERE id = ?',
+    id,
+  );
+const leadOf = (item: string) =>
+  dom().row<{ id: string } | undefined>(
+    "SELECT id FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open','needs_input','parked')",
+    item,
+  )?.id;
+const endedEvents = (runId: string) =>
+  dom()
+    .rows<{ summary: string; data: string }>(
+      "SELECT summary, data FROM events WHERE type = 'run.ended' ORDER BY seq",
+    )
+    .map((e) => ({ ...e, data: JSON.parse(e.data) as Record<string, unknown> }))
+    .filter((e) => e.data.run_id === runId);
+const park = (runId: string, label: string) =>
+  dom().write(worker(label, runId), (w, s) =>
+    s.runs.park(w, { run_id: runId, reason: 'Waiting on the coordinator', waiting_on: {} }),
+  );
+/** A ticket closed before DKT-783: its status written, its lead left as it was. */
+const closeOldWay = (id: string, status: 'done' | 'canceled' = 'done') =>
+  forceStatus(dom(), id, status);
+/** What the engine's Done, a scope drop and a review decision do: write the status, then onItemClosed. */
+const closeLikeTheEngine = (id: string, status: 'done' | 'canceled' = 'done') => {
+  forceStatus(dom(), id, status);
+  dom().server.runtime.write.run(
+    { actor: SYSTEM_ACTOR, operation: 'test.close', args: { id } },
+    (w) => onItemClosed(w, dom().server.runtime.config, id, status),
+  );
+};
+const admission = (e: string) =>
+  runAdmission(dom().server.runtime.db, dom().server.runtime.config, 'RCP', e);
+const finish = (lead: string, label: string) =>
+  dom().write(worker(label, lead), (w, s) =>
+    s.runs.finish(w, {
+      run_id: lead,
+      result: 'finished',
+      summary: 'Merged and closed',
+      exit: { outcome: 'complete' },
+    }),
+  ) as { run_state: string; warnings?: string[] };
+
+describe('DKT-783 regression', () => {
+  it("a Done ticket's open lead run with an expired lease doesn't take an epic slot", () => {
+    start(2);
+    const e = epic();
+    const [done, other, next] = [ticket(e), ticket(e), ticket(e)];
+    const stale = claim(done, 'rcp-done-implementer');
+    claim(other, 'rcp-other-implementer');
+    closeOldWay(done);
+    dom()
+      .sql.prepare('UPDATE runs SET lease_expires_at = ?, last_signal_at = ? WHERE id = ?')
+      .run(ago(60), ago(120), stale);
+    expect(claim(next, 'rcp-next-implementer')).toMatch(/^run_/);
+  });
+});
+
+describe('admission skips closed tickets, whatever the run stored', () => {
+  for (const status of ['done', 'canceled'] as const)
+    for (const state of ['open', 'needs_input'] as const)
+      it(`a lead stored ${state} on a ${status} ticket counts toward neither cap`, () => {
+        start(2);
+        const e = epic();
+        const closed = ticket(e);
+        const r = claim(closed, 'rcp-closed-implementer', true);
+        dom().sql.prepare('UPDATE runs SET state = ? WHERE id = ?').run(state, r);
+        expect(admission(e)).toMatchObject({ active_epic: 1, active_global: 1 });
+        closeOldWay(closed, status);
+        expect(admission(e)).toMatchObject({ active_epic: 0, active_global: 0 });
+      });
+
+  it("Docket's own pass and the digest don't count it either", () => {
+    start(2);
+    const e = epic();
+    const closed = ticket(e);
+    claim(closed, 'rcp-closed-implementer');
+    const active = () =>
+      dispatchState(dom().server.runtime.db, dom().server.runtime.config, now()).active.filter(
+        (row) => row.item_id === closed,
+      );
+    const digestLine = () => dom().services.digest.get(dom().read(), { project: 'RCP' }).admission;
+    expect(active()).toHaveLength(1);
+    expect(digestLine()).toContain(`${e} 1 active`);
+    closeOldWay(closed);
+    expect(active()).toHaveLength(0);
+    expect(digestLine()).toContain(`${e} 0 active`);
+  });
+});
+
+describe('a ticket that closes ends its leftover lead runs', () => {
+  it("the engine's Done after a merged PR ends the lead in the same write; its own finish_run is then a no-op", () => {
+    start();
+    seedFreshGithubSource(dom().server.runtime.db, now());
+    const t = ticket();
+    const label = 'rcp-t-implementer';
+    const lead = claim(t, label);
+    const child = dom().write(worker(label, lead), (w, s) =>
+      s.runs.startRun(w, { id: t, parent_run_id: lead, label: 'rcp-t-verifier' }),
+    ).run_id;
+    dom().write(worker(label, lead), (w, s) =>
+      s.checklist.setChecks(w, {
+        id: t,
+        checks: [{ text: 'Merged build', state: 'pass', evidence: 'Build verified' }],
+        run_id: lead,
+      }),
+    );
+    dom().write(worker(label, lead), (w, s) =>
+      s.evidence.linkArtifact(w, {
+        id: t,
+        kind: 'pr',
+        label: 'PR #1: build',
+        state: 'merged',
+        run_id: lead,
+      }),
+    );
+    expect(dom().row<{ status: string }>('SELECT status FROM items WHERE id = ?', t).status).toBe(
+      'done',
+    );
+    expect(run(lead)).toMatchObject({ state: 'finished', end_reason: 'finished' });
+    expect(run(lead).summary).toBe(`Ended: ${t} is done; Docket ended its run`);
+    expect(endedEvents(lead)).toEqual([
+      {
+        summary: `Lead run of codex·${label} ended: ${t} is done`,
+        data: {
+          run_id: lead,
+          end_reason: 'finished',
+          reason: 'ticket_closed',
+          item_status: 'done',
+          is_lead: true,
+          from: 'open',
+        },
+      },
+    ]);
+    expect(run(child).state).toBe('interrupted');
+
+    const events = () => dom().row<{ n: number }>('SELECT count(*) AS n FROM events').n;
+    const before = events();
+    const out = finish(lead, label);
+    expect(out).toEqual({
+      run_state: 'finished',
+      warnings: [`Run ${lead} had already ended: ${t} is done; nothing more was recorded.`],
+    });
+    expect(events()).toBe(before);
+    expect(run(lead).summary).toBe(`Ended: ${t} is done; Docket ended its run`);
+  });
+
+  it('a parked lead and a lead whose lease ran out end too', () => {
+    start();
+    const e = epic();
+    const [a, b] = [ticket(e), ticket(e)];
+    const parked = claim(a, 'rcp-a-implementer');
+    park(parked, 'rcp-a-implementer');
+    const stale = claim(b, 'rcp-b-implementer');
+    dom().sql.prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?').run(ago(5), stale);
+    closeLikeTheEngine(a);
+    closeLikeTheEngine(b);
+    expect(run(parked)).toMatchObject({ state: 'finished', end_reason: 'finished' });
+    expect(run(stale)).toMatchObject({ state: 'finished', end_reason: 'finished' });
+    expect(endedEvents(parked)[0]?.data).toMatchObject({ reason: 'ticket_closed', from: 'parked' });
+  });
+
+  it('Canceled: the lead ends interrupted as canceled', () => {
+    start();
+    const t = ticket(epic());
+    const lead = claim(t, 'rcp-t-implementer');
+    closeLikeTheEngine(t, 'canceled');
+    expect(run(lead)).toMatchObject({
+      state: 'interrupted',
+      end_reason: 'canceled',
+      summary: `Ended: ${t} was canceled; Docket ended its run`,
+    });
+    expect(endedEvents(lead)[0]?.data).toMatchObject({
+      reason: 'ticket_closed',
+      item_status: 'canceled',
+    });
+  });
+
+  it("an epic's own lead is left alone when the epic closes", () => {
+    start();
+    const e = epic();
+    const own = leadOf(e) ?? claim(e, 'rcp-producer');
+    closeLikeTheEngine(e);
+    expect(run(own).state).toBe('open');
+  });
+});
+
+describe('the sweep ends lead runs left on tickets closed before', () => {
+  it('ends open, waiting and parked leads on closed tickets, ahead of the lease sweep', () => {
+    start();
+    const e = epic();
+    const [a, b, c, open] = [ticket(e), ticket(e), ticket(e), ticket(e)];
+    const expired = claim(a, 'rcp-a-implementer');
+    const waiting = claim(b, 'rcp-b-implementer');
+    dom().sql.prepare("UPDATE runs SET state = 'needs_input' WHERE id = ?").run(waiting);
+    const parked = claim(c, 'rcp-c-implementer');
+    park(parked, 'rcp-c-implementer');
+    const working = claim(open, 'rcp-open-implementer');
+    closeOldWay(a);
+    closeOldWay(b, 'canceled');
+    closeOldWay(c);
+    dom().sql.prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?').run(ago(5), expired);
+    const swept = sweepOnce(dom().server.runtime);
+    expect([...swept.closed].sort()).toEqual([expired, waiting, parked].sort());
+    expect(swept.interrupted).toEqual([]);
+    expect(run(expired)).toMatchObject({ state: 'finished', end_reason: 'finished' });
+    expect(run(waiting)).toMatchObject({ state: 'interrupted', end_reason: 'canceled' });
+    expect(run(parked)).toMatchObject({ state: 'finished', end_reason: 'finished' });
+    expect(run(working)).toMatchObject({ state: 'open', end_reason: null });
+    for (const r of [expired, waiting, parked])
+      expect(endedEvents(r)[0]?.data).toMatchObject({ reason: 'ticket_closed' });
+    expect(sweepOnce(dom().server.runtime).closed).toEqual([]);
+  });
+});
+
+describe("the run's own later finish_run", () => {
+  it('before the sweep reached it: the call ends it as closed first', () => {
+    start();
+    const t = ticket(epic());
+    const lead = claim(t, 'rcp-t-implementer');
+    closeOldWay(t);
+    dom().clock.advance(dom().server.runtime.config.leaseMs + minutes(1));
+    const out = finish(lead, 'rcp-t-implementer');
+    expect(out.run_state).toBe('finished');
+    expect(out.warnings).toEqual([
+      `Run ${lead} had already ended: ${t} is done; nothing more was recorded.`,
+    ]);
+    expect(endedEvents(lead).map((e) => e.data.reason)).toEqual(['ticket_closed']);
+  });
+
+  it('a run that ended on an open ticket still gets the run-ended conflict', () => {
+    start();
+    const t = ticket(epic());
+    const lead = claim(t, 'rcp-t-implementer');
+    dom().clock.advance(dom().server.runtime.config.leaseMs + minutes(1));
+    sweepOnce(dom().server.runtime);
+    dom().fails(
+      worker('rcp-t-implementer', lead),
+      (w, s) => s.runs.finish(w, { run_id: lead, result: 'finished', summary: 'Done' }),
+      'conflict',
+    );
+  });
+});
+
+describe('existing rows, on a copy: DKT-758, DKT-450 and DKT-634', () => {
+  it('the first sweep ends exactly those three; nothing else changes', () => {
+    start();
+    const e = epic();
+    const [t758, t450, t634, inProgress, parkedOpen, readyParked, finishedDone] = Array.from(
+      { length: 7 },
+      () => ticket(e),
+    ) as [string, string, string, string, string, string, string];
+    // DKT-758: open, no orchestrator; its last signal an hour before its lease ran out.
+    const run758 = claim(t758, 'dkt-758-implementer');
+    // DKT-450: parked, waiting on the coordinator, with a partial exit report.
+    const run450 = claim(t450, 'dkt-450-implementer', true);
+    dom().write(worker('dkt-450-implementer', run450), (w, s) =>
+      s.runs.park(w, {
+        run_id: run450,
+        reason: 'PR merged; producer owns docket-dev staging and ticket closeout.',
+        waiting_on: { coordinator: true },
+        exit: {
+          outcome: 'partial',
+          left: [
+            {
+              text: 'Confirm GET /api/workers read-only on docket-dev.',
+              why: 'The producer stages docket-dev later.',
+              needs: 'Producer stages docket-dev.',
+            },
+          ],
+        },
+      } as never),
+    );
+    // DKT-634: parked with no wait.
+    const run634 = claim(t634, 'dkt-634-implementer', true);
+    park(run634, 'dkt-634-implementer');
+    // Controls that must not change.
+    const working = claim(inProgress, 'rcp-working-implementer');
+    const parkedOnOpen = claim(parkedOpen, 'rcp-parked-implementer');
+    park(parkedOnOpen, 'rcp-parked-implementer');
+    const parkedOnReady = claim(readyParked, 'rcp-ready-implementer');
+    park(parkedOnReady, 'rcp-ready-implementer');
+    forceStatus(dom(), readyParked, 'ready');
+    const finished = claim(finishedDone, 'rcp-finished-implementer');
+    dom().write(worker('rcp-finished-implementer', finished), (w, s) =>
+      s.runs.finish(w, { run_id: finished, result: 'finished', summary: 'Done' }),
+    );
+    for (const id of [t758, t450, t634, finishedDone]) closeOldWay(id);
+    const doneEpic = epic();
+    const doneEpicLead = leadOf(doneEpic) ?? claim(doneEpic, 'rcp-producer-2');
+    forceStatus(dom(), doneEpic, 'done');
+    dom().clock.advance(minutes(30));
+    dom()
+      .sql.prepare('UPDATE runs SET lease_expires_at = ?, last_signal_at = ? WHERE id = ?')
+      .run(ago(5), ago(65), run758);
+    // Keep the controls' own leases current, so only the rule under test can end anything.
+    dom()
+      .sql.prepare(
+        "UPDATE runs SET lease_expires_at = ? WHERE state IN ('open','needs_input') AND id != ?",
+      )
+      .run(new Date(dom().clock.now().getTime() + minutes(60)).toISOString(), run758);
+
+    const snapshot = () =>
+      new Map(
+        dom()
+          .rows<Record<string, unknown> & { id: string }>('SELECT * FROM runs ORDER BY id')
+          .map((row) => [row.id, JSON.stringify(row)]),
+      );
+    const before = snapshot();
+    const swept = sweepOnce(dom().server.runtime);
+    expect([...swept.closed].sort()).toEqual([run758, run450, run634].sort());
+    const after = snapshot();
+    for (const [id, row] of before)
+      if (![run758, run450, run634].includes(id)) expect(after.get(id), id).toBe(row);
+    for (const r of [run758, run450, run634])
+      expect(run(r)).toMatchObject({ state: 'finished', end_reason: 'finished' });
+    expect(
+      dom().row<{ exit_report: string | null }>('SELECT exit_report FROM runs WHERE id = ?', run450)
+        .exit_report,
+    ).toContain('Confirm GET /api/workers');
+    expect(run(working).state).toBe('open');
+    expect(run(parkedOnOpen).state).toBe('parked');
+    expect(run(parkedOnReady).state).toBe('parked');
+    expect(run(doneEpicLead).state).toBe('open');
+  });
+});
