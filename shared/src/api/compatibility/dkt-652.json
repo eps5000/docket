@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-652 adds one owner route, POST /api/items/:id/questions/recommend (Take the recommendation), with its own body; no existing route, input or response field changes. The question set may now also list answers that wait to be sent, which the existing answered state and answer field already describe, and unsent counts only those. An older page that never calls the new route works as before.",
+  "sources": ["questions.ts"]
+}
