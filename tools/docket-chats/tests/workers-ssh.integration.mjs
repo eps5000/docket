@@ -175,6 +175,28 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
     checkEvents.find((event) => event.event === 'initialize')?.codexConfigPresent,
     false,
   );
+  // DKT-757: the check opens no session and sends no prompt, so it spends no tokens.
+  assert.deepEqual(
+    checkEvents.filter((event) => ['new', 'load', 'resume', 'prompt'].includes(event.event)),
+    [],
+  );
+  assert.ok(Number.isInteger(facts.free_memory_mb) && facts.free_memory_mb > 0);
+  assert.ok(Number.isInteger((await adapter.readMemory({ machine })).free_memory_mb));
+  const broken = await adapter.check({
+    machine,
+    agents: [{ name: 'broken', command: 'node', args: ['/repo/no-such-agent.mjs'] }],
+  });
+  assert.equal(broken.agents.broken, 'unavailable');
+  assert.equal(typeof broken.reasons.broken, 'string');
+  assert.ok(broken.reasons.broken.length > 0 && broken.reasons.broken.length <= 200);
+  // A check stopped while an agent starts (close()) still removes its probe folder there.
+  const stop = new AbortController();
+  const hung = { name: 'hung', command: 'node', args: ['-e', 'setInterval(() => {}, 1000)'] };
+  setTimeout(() => stop.abort(), 3000);
+  await adapter.check({ machine, agents: [hung], signal: stop.signal }).catch(() => {});
+  const runs = 'ls -a /workspace/workers/.docket-runner 2>/dev/null; true';
+  const left = await exec('ssh', ['-F', host.config, '-T', 'docket-test', runs]);
+  assert.doesNotMatch(left.stdout, /dp_check_/);
   const dispatch = { id: 'dp_ssh_test', item_id: 'DKT-448', project_key: 'DKT' };
   const workspace = {
     repository: '/workspace/origin.git',

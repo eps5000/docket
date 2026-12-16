@@ -120,10 +120,17 @@ test('Windows manager lists every file that the installed runner needs', async (
   for (const file of ['providers.json', 'lib/workers/boxes.mjs', 'lib/workers/box-loop.mjs'])
     assert.ok(installed.includes(file), file);
   const entry = await readFile(join(root, 'docket-chats.mjs'), 'utf8');
-  assert.match(entry, /\.\.\.config,\s+boxes: true,/);
-  assert.equal(entry.match(/\bboxes\b/g)?.length, 1);
-  for (const file of ['lib/runner.mjs', 'lib/config.mjs'])
-    assert.doesNotMatch(await readFile(join(root, file), 'utf8'), /\bboxes\b/);
+  // DKT-757 review: the same for the idle machine checks and the box sweep, which only a test
+  // turns off: a config asking for either is overridden.
+  assert.match(
+    entry,
+    /\.\.\.config,\s+boxes: true,[^\n]*\n\s+machineChecks: true,[^\n]*\n\s+sweep: true,/,
+  );
+  for (const word of ['boxes', 'machineChecks', 'sweep']) {
+    assert.equal(entry.match(new RegExp(`\\b${word}\\b`, 'g'))?.length, 1, word);
+    for (const file of ['lib/runner.mjs', 'lib/config.mjs'])
+      assert.doesNotMatch(await readFile(join(root, file), 'utf8'), new RegExp(`\\b${word}\\b`));
+  }
 });
 
 test('the check of the installed files notices each way to need one', async (t) => {

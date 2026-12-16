@@ -575,7 +575,7 @@ function Machines({
         </Button>{' '}
         <span className="src">
           A computer you reach by SSH, or a cloud provider by the commands that create, reach and
-          delete a box. A new one reads “Not checked yet” until a worker runs there.
+          delete a box. The runner checks a machine when it starts and when you change the machine.
         </span>
       </p>
     </>
