@@ -503,16 +503,10 @@ export function QuestionWindow({
     const now = got?.set ?? (await readQuestionSet(set.item_id));
     if (!now || closed.current) return;
     const ids = now.questions.map((q) => q.id);
-    const shown = shownState.current.entries.find((e) => e.question.id === on)?.question;
     const after = now.questions.find((q) => q.id === on);
-    // An answer changed elsewhere on the step on screen stays as the owner read it:
-    // saving over it is refused and shows the answer as it is now (DKT-668). An
-    // answer shows only with the proof of a read for it, so without one it waits too.
-    const keep =
-      !!after?.answer &&
-      !after.closed &&
-      ((!!shown?.answer && after.version !== shown.version && !own.current.includes(shown.id)) ||
-        !got);
+    // An answer shows on screen only with the proof of a read for it: when that
+    // read failed, the step stays as it is until the next change.
+    const keep = !got && !!after?.answer && !after.closed;
     dispatch({
       type: 'set',
       set: now,

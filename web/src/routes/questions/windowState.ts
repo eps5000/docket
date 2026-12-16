@@ -29,6 +29,15 @@ export const ANSWERED_WHILE_WRITING: StepNotice = {
   title: 'This question was answered while you were writing',
   text: 'What you picked and wrote is still here. Save it to change the answer to this.',
 };
+/** The answer on screen was changed in another window (DKT-656): the step shows it as it is now. */
+export const ANSWERED_ELSEWHERE: StepNotice = {
+  title: 'This was answered in another window',
+  text: 'This is the answer as it is now. Pick something else below to change it.',
+};
+export const ANSWERED_ELSEWHERE_WHILE_WRITING: StepNotice = {
+  title: 'This was answered in another window',
+  text: 'What you picked and wrote is still here. Save it to change the answer to this.',
+};
 export const CHANGED_WHILE_WRITING: StepNotice = {
   title: 'This question changed while you were writing',
   text: 'This is the question as it is now. What you wrote is still here.',
@@ -261,12 +270,24 @@ function merge(
       ) {
         // Answered meanwhile, by *Take the recommendation* say: the owner's choice stays.
         notice = ANSWERED_WHILE_WRITING;
+      } else if (written && draft && takes && before.answer && next.answer && offers(next, draft)) {
+        // Its answer changed elsewhere while the owner wrote a change: their draft stays (DKT-656).
       } else if (takes && draft) drafts[before.id] = draftAfterChange(next, draft);
       else if (!takes) {
         if (written) notice = CHANGED_WHILE_WRITING;
         else delete drafts[before.id];
       }
     }
+    // The answer on screen, changed in another window: shown as it is now, and said (DKT-656).
+    if (
+      before.id === state.current &&
+      before.answer &&
+      next.answer &&
+      !next.closed &&
+      next.version !== before.version &&
+      !own.includes(before.id)
+    )
+      notice = written ? ANSWERED_ELSEWHERE_WHILE_WRITING : ANSWERED_ELSEWHERE;
     // Said once: by the notice of what was written, or here; never for the window's own answer.
     const said =
       change === 'withdrawn' ||
