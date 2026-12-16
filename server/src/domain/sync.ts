@@ -27,6 +27,7 @@ import {
   registerCleanupRecord,
   type GithubPrRecord,
   type GithubDeploymentRecord,
+  type GithubRateLimitRecord,
   type GithubQueueRecord,
   type GithubQueueInventoryRecord,
   type GithubRecord,
@@ -388,6 +389,8 @@ interface IngestCounts {
   refreshRunIds?: string[];
   /** Timestamp-only Orca renewals, revalidated in a quiet SQL transaction. */
   quietObservations?: OrcaAuditRecord[];
+  /** DKT-779: a GitHub quota reading that leaves the dispatcher's decision as it is. */
+  quietGithubRate?: GithubRateFact;
 }
 
 /** What one source needs on this side. */
@@ -904,6 +907,88 @@ function storeLinks(
   return changed;
 }
 
+/**
+ * DKT-779: the dispatcher holds new starts while GitHub's quota is below this
+ * (dispatcher.ts, BUILD_SPEC Limits). Storing only commits an event when a
+ * reading changes that decision, so the commit bus runs a pass.
+ */
+const GITHUB_HOLD_BELOW = 500;
+/** GitHub's quota window is one hour: a later reset is a wrong clock or field. */
+const GITHUB_RESET_MAX_MS = 2 * 60 * 60_000;
+const FUTURE_SKEW_MS = 5 * 60_000;
+
+interface GithubRateFact {
+  value_json: string;
+  reset_at: string;
+  observed_at: string;
+}
+
+/** One github capacity fact, updated in place. `quiet` leaves the hold decision as it is. */
+function storeGithubRate(
+  w: WriteContext,
+  record: GithubRateLimitRecord,
+): { outcome: 'ignored' } | { outcome: 'changed' } | { outcome: 'quiet'; fact: GithubRateFact } {
+  const observed = Date.parse(record.observed_at);
+  const reset = Date.parse(record.reset_at);
+  if (
+    !(reset > observed) ||
+    reset - observed > GITHUB_RESET_MAX_MS ||
+    observed > Date.parse(w.now) + FUTURE_SKEW_MS
+  )
+    return { outcome: 'ignored' };
+  const row = w.db.sqlite
+    .prepare(
+      "SELECT id, value_json, reset_at, observed_at FROM capacity_facts WHERE kind = 'github' AND key = 'graphql'",
+    )
+    .get() as
+    { id: string; value_json: string; reset_at: string | null; observed_at: string } | undefined;
+  if (row && !(observed > Date.parse(row.observed_at))) return { outcome: 'ignored' };
+  const fact: GithubRateFact = {
+    value_json: JSON.stringify({ remaining: record.remaining }),
+    reset_at: new Date(reset).toISOString(),
+    observed_at: new Date(observed).toISOString(),
+  };
+  if (!row) {
+    w.insert('capacity_facts', {
+      // The only github row: (kind, key) is unique, so a fixed id is enough.
+      id: 'cf_github_graphql',
+      kind: 'github',
+      key: 'graphql',
+      ...fact,
+    });
+    return { outcome: 'changed' };
+  }
+  let before: unknown;
+  try {
+    before = (JSON.parse(row.value_json) as { remaining?: unknown }).remaining;
+  } catch {
+    before = undefined;
+  }
+  const holding = record.remaining < GITHUB_HOLD_BELOW;
+  if (
+    typeof before !== 'number' ||
+    before < GITHUB_HOLD_BELOW !== holding ||
+    (holding && row.reset_at !== fact.reset_at)
+  ) {
+    w.update('capacity_facts', row.id, { ...fact });
+    return { outcome: 'changed' };
+  }
+  return { outcome: 'quiet', fact };
+}
+
+/**
+ * Freshness only: the reading moved, the decision did not. No event, by design.
+ * Runs in the IMMEDIATE transaction that checked the row in `storeGithubRate`.
+ */
+function refreshGithubRate(db: Db, fact: GithubRateFact, now: string): void {
+  db.sqlite
+    .prepare(
+      `UPDATE capacity_facts SET value_json = ?, reset_at = ?, observed_at = ?, updated_at = ?
+       WHERE kind = 'github' AND key = 'graphql'`,
+    )
+    .run(fact.value_json, fact.reset_at, fact.observed_at, now);
+}
+
 const githubHandler: SyncHandler<GithubRecord> = {
   settings(db) {
     return {
@@ -931,6 +1016,10 @@ const githubHandler: SyncHandler<GithubRecord> = {
       if (record.kind === 'repo') {
         if (record.key === `repo:${record.repo}`) records.push(record);
         else dropped += 1;
+        continue;
+      }
+      if (record.kind === 'rate_limit') {
+        records.push(record);
         continue;
       }
       if (record.kind === 'deployment') {
@@ -996,7 +1085,20 @@ const githubHandler: SyncHandler<GithubRecord> = {
     const counts: IngestCounts = { accepted: 0, changed: 0, ignored: 0 };
     const prs = records.filter((r): r is GithubPrRecord => r.kind === 'pr');
     const deployments = records.filter((r): r is GithubDeploymentRecord => r.kind === 'deployment');
-    if (!githubEnabled(w.db)) return { ...counts, ignored: prs.length + deployments.length };
+    const rates = records.filter((r): r is GithubRateLimitRecord => r.kind === 'rate_limit');
+    if (!githubEnabled(w.db))
+      return { ...counts, ignored: prs.length + deployments.length + rates.length };
+    let quietGithubRate: GithubRateFact | undefined;
+    for (const record of rates) {
+      const stored = storeGithubRate(w, record);
+      if (stored.outcome === 'ignored') {
+        counts.ignored += 1;
+        continue;
+      }
+      counts.accepted += 1;
+      if (stored.outcome === 'changed') counts.changed += 1;
+      else quietGithubRate = stored.fact;
+    }
     const repos = new Map(connectedRepos(w.db).map((r) => [r.repo.toLowerCase(), r]));
     const index = keyIndex(w.db, [...new Set([...repos.values()].flatMap((r) => r.projects))]);
     const touched = new Set<string>();
@@ -1118,7 +1220,7 @@ const githubHandler: SyncHandler<GithubRecord> = {
       if (config.engineWrites.includes('build'))
         applyTransitions(w, [...touched], { event_seq: seq }, w.now, config);
     }
-    return counts;
+    return quietGithubRate ? { ...counts, quietGithubRate } : counts;
   },
 
   detail(db, records, previous, now) {
@@ -2106,11 +2208,16 @@ export function createSyncService(deps: ServiceDeps): SyncService {
                 // Source freshness is bookkeeping outside WritePath's event
                 // transaction, but is atomic with the PR's engine transition.
                 report(write.db, name, body.run, 0, preparedGithubDetail, now);
-                return ingestRecords();
+                const ingested = ingestRecords();
+                // DKT-779: after WritePath's event check, in the same transaction.
+                if (ingested.result.quietGithubRate)
+                  refreshGithubRate(write.db, ingested.result.quietGithubRate, now);
+                return ingested;
               })
               .immediate()
           : ingestRecords();
       const { refreshRunIds, quietObservations, ...counts } = result;
+      delete counts.quietGithubRate; // Applied above; not part of the response.
       const before = parseDetail(sourceRow(write.db, name));
       const now = write.now().toISOString();
       const detail =

@@ -75,6 +75,8 @@ const DOCKET_CODES = new Set([
 export function forServer(record, source, capabilities) {
   if (source === 'github' && record?.kind === 'deployment' && !capabilities?.githubDeployments)
     return null;
+  if (source === 'github' && record?.kind === 'rate_limit' && !capabilities?.githubRateFacts)
+    return null;
   if (source !== 'github' || record?.kind !== 'pr') return record;
   if (
     capabilities.githubCiFields &&
