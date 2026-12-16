@@ -2,11 +2,10 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOX_INSTANCE, BOX_NAME, boxName, dispatchOfBox } from '@docket/shared';
 import { describe, expect, it } from 'vitest';
-import {
-  boxName as runnerBoxName,
-  readBoxName,
-} from '../../../tools/docket-chats/lib/workers/boxes.mjs';
-import { dispatchOfBox as runnerDispatchOfBox } from '../../../tools/docket-chats/lib/workers/box-sweep.mjs';
+// @ts-expect-error The host runner is intentionally shipped as JavaScript.
+import * as boxes from '../../../tools/docket-chats/lib/workers/boxes.mjs';
+// @ts-expect-error The host runner is intentionally shipped as JavaScript.
+import * as sweep from '../../../tools/docket-chats/lib/workers/box-sweep.mjs';
 import { SecretStore, loadConfig } from '../../src/config.js';
 import { tempDir } from '../helpers.js';
 
@@ -32,8 +31,8 @@ describe('box names (DKT-750)', () => {
     expect(BOX_NAME.test(boxName(at63, HERE))).toBe(true);
     expect(() => boxName(`dp_${'A'.repeat(48)}`, HERE)).toThrow();
     expect(BOX_NAME.test(`docket-${'a'.repeat(57)}`)).toBe(false);
-    expect(runnerBoxName(at63, HERE)).toHaveLength(63);
-    expect(() => runnerBoxName(`dp_${'A'.repeat(48)}`, HERE)).toThrow();
+    expect(boxes.boxName(at63, HERE)).toHaveLength(63);
+    expect(() => boxes.boxName(`dp_${'A'.repeat(48)}`, HERE)).toThrow();
   });
 
   it('give back their dispatch only for their own instance', () => {
@@ -57,13 +56,13 @@ describe('box names (DKT-750)', () => {
   it('are the same in Docket and in the runner, which keeps its own copy', () => {
     for (const id of IDS) {
       const name = boxName(id, HERE);
-      expect(runnerBoxName(id, HERE)).toBe(name);
-      expect(runnerDispatchOfBox(name, HERE)).toBe(id);
-      expect(runnerDispatchOfBox(name, THERE)).toBeNull();
-      expect(readBoxName(name)).toEqual({ instance: HERE, dispatchId: id });
+      expect(boxes.boxName(id, HERE)).toBe(name);
+      expect(sweep.dispatchOfBox(name, HERE)).toBe(id);
+      expect(sweep.dispatchOfBox(name, THERE)).toBeNull();
+      expect(boxes.readBoxName(name)).toEqual({ instance: HERE, dispatchId: id });
     }
-    expect(readBoxName('docket-dp--box')).toEqual({ older: true });
-    expect(readBoxName('somebody-else')).toBeNull();
+    expect(boxes.readBoxName('docket-dp--box')).toEqual({ older: true });
+    expect(boxes.readBoxName('somebody-else')).toBeNull();
   });
 });
 

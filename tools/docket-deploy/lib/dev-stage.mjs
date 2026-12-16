@@ -73,6 +73,48 @@ async function restoreAsRuntimeUser(sys, cfg, ref, archive, tmp) {
     );
 }
 
+/**
+ * DKT-750: dev's instance id and the boxes of that instance that its runner hasn't reported
+ * deleted (an earlier provider's box of a dispatch counts too). Production's boxes, restored into
+ * dev with production's instance in their names, are not dev's. `node -e` with the data folder.
+ */
+export const OPEN_DEV_BOXES_JS = `
+const fs=require('fs');const path=require('path');const dir=process.argv[1];
+const instance=fs.readFileSync(path.join(dir,'secrets','instance-id'),'utf8').trim();
+const D=require('better-sqlite3');const d=new D(path.join(dir,'docket.db'),{readonly:true});
+const boxes=d.prepare("SELECT x.box_name AS name FROM dispatches x WHERE substr(x.box_name,1,16)=? "+
+"AND (COALESCE(x.box_state,'')<>'deleted' OR EXISTS (SELECT 1 FROM worker_boxes w "+
+"WHERE w.dispatch_id=x.id AND w.ended_at IS NULL)) ORDER BY x.box_name").all('docket-'+instance+'-');
+console.log(JSON.stringify({instance,boxes:boxes.map((one)=>one.name)}));`;
+
+/**
+ * DKT-750: each staging gives dev a new instance id, so a box that the current dev copy still has
+ * would belong to no Docket and never be deleted. Refuses, saying what to do, unless told to leave
+ * them; returns the boxes left. No dev container: none.
+ */
+async function devBoxesLeft(sys, cfg, leaveBoxes) {
+  if (!(await names(sys, ['ps', '-a', '--format', '{{.Names}}'])).includes(cfg.devContainer))
+    return [];
+  const dev = cfg.devContainer;
+  let boxes;
+  try {
+    ({ boxes } = await dbQuery(sys, dev, OPEN_DEV_BOXES_JS, ['/data']));
+  } catch (error) {
+    if (leaveBoxes) return [`(${dev}'s boxes could not be read)`];
+    throw new Error(
+      `can't read ${dev}'s cloud boxes (${error.message.trim().slice(-200)}). Start ${dev} so they can be read and stage again, or stage with --leave-boxes to leave any of them with no owner`,
+    );
+  }
+  if (!boxes.length || leaveBoxes) return boxes;
+  const count = boxes.length === 1 ? '1 cloud box' : `${boxes.length} cloud boxes`;
+  throw new Error(
+    `${dev} still has ${count} that its runner hasn't reported deleted: ${boxes.join(', ')}. ` +
+      `Staging gives ${dev} a new instance id, so they would be left with no owner. ` +
+      `To stage, let ${dev}'s runner delete them (its sweep), or delete them at the provider, ` +
+      `then stage again; or stage with --leave-boxes to leave them with no owner`,
+  );
+}
+
 /** Replace the dev container with the candidate over a copy of `archive`. */
 async function rebuildDev(sys, cfg, ref, archive, archiveHostDir) {
   const tmp = archiveHostDir ?? sys.mkdtemp(cfg.stateDir, 'devdata-');
@@ -164,7 +206,13 @@ export async function smokeDev(sys, cfg, expected) {
   };
 }
 
-export async function devStage(sys, cfg, { ref, archive, archiveHostDir, expected }) {
+export async function devStage(
+  sys,
+  cfg,
+  { ref, archive, archiveHostDir, expected, leaveBoxes = false, onLeftBoxes = () => {} },
+) {
+  const left = await devBoxesLeft(sys, cfg, leaveBoxes);
+  if (left.length) onLeftBoxes(left);
   await rebuildDev(sys, cfg, ref, archive, archiveHostDir);
   if (!(await waitReady(sys, `http://127.0.0.1:${cfg.devPort}`, cfg.devReadyTimeoutS * 1000))) {
     const tail = await sys.run('docker', ['logs', '--tail', '20', cfg.devContainer]);

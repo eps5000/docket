@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { boxName } from '@docket/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { workerLossSql } from '../../src/domain/dispatches.js';
@@ -421,7 +422,9 @@ async function world(
     addNamed: (name: string) => writeFileSync(join(cloud, 'boxes', name), ''),
     logs,
     dispatch,
-    box: `docket-${dispatch.replace(/_/g, '--').replace(/[A-Z]/g, (one) => `-${one.toLowerCase()}`)}`,
+    box: boxName(dispatch, server.runtime.secrets.instanceId()),
+    /** DKT-750: a name of this Docket's instance. */
+    named: (id: string) => boxName(id, server.runtime.secrets.instanceId()),
     recordFile: boxRecordPath(folder, dispatch),
     recordOf: (id: string) => boxRecordPath(folder, id),
     settle,
@@ -1446,7 +1449,7 @@ describe('a record swapped for another box', () => {
     const other = w.get("SELECT id FROM dispatches WHERE item_id='RCP-3'")!.id as string;
     expect([w.row().state, w.row(other).state]).toEqual(['working', 'working']);
     // Somebody puts the other box's record in the place of the first one's.
-    const otherBox = `docket-${other.replace(/_/g, '--').replace(/[A-Z]/g, (one) => `-${one.toLowerCase()}`)}`;
+    const otherBox = w.named(other);
     await w.restart(() => writeFileSync(w.recordFile, readFileSync(w.recordOf(other))));
     await w.settle();
     await w.pass(8);
@@ -1955,7 +1958,7 @@ describe('the sweep (DKT-527)', () => {
 
   it('shows a box that Docket did not start in its log once, and never touches it nor a box with an open record', async () => {
     const w = await begun(swept);
-    const stranger = 'docket-dp--stranger1';
+    const stranger = w.named('dp_stranger1');
     w.addNamed(stranger);
     w.addNamed('somebody-else');
     await w.pass(25);
@@ -2149,9 +2152,8 @@ describe('the sweep (DKT-527)', () => {
 
   it('asks Docket about every listed name, 100 at a time (review N1)', async () => {
     const w = await begun(swept);
-    const strangers = Array.from(
-      { length: 150 },
-      (_, i) => `docket-dp--s${String(i).padStart(3, '0')}`,
+    const strangers = Array.from({ length: 150 }, (_, i) =>
+      w.named(`dp_s${String(i).padStart(3, '0')}`),
     );
     for (const name of strangers) w.addNamed(name);
     await w.pass(10);

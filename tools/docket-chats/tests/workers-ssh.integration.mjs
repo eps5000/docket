@@ -14,6 +14,7 @@ import { createSshAdapter } from '../lib/workers/ssh.mjs';
 import { readPresets } from '../lib/agent-checks.mjs';
 import { bridgeServerForAgent } from '../lib/bridge.mjs';
 import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
+import { boxName } from '../lib/workers/boxes.mjs';
 
 const exec = promisify(execFile);
 const fixture = resolve('tools/docket-chats/tests/fixtures/sshd');
@@ -1459,7 +1460,8 @@ async function journey(t, { host, on }) {
 /** DKT-563: the loop of the runner takes one worker through a box that a made-up provider makes. */
 async function wholeRun(t, { host, on }) {
   const { baseUrl } = await madeUpDocket(t);
-  const name = 'docket-dp--loop';
+  // DKT-750: the made-up Docket's instance is in the name.
+  const name = boxName('dp_loop', 'aaaaaaaa');
   const sshConfigPath = join(host.root, 'loop-config');
   const known = await readFile(host.config, 'utf8');
   await writeFile(sshConfigPath, known.replace('Host docket-worker', `Host ${name}`));
@@ -1484,6 +1486,7 @@ async function wholeRun(t, { host, on }) {
       return { dispatch, machine, workspace, lease_token: 'b'.repeat(64) };
     },
     brief: () => ({ brief: 'Do the work' }),
+    machines: () => ({ instance: 'aaaaaaaa', machines: [] }),
     messages: () => ({ messages: [] }),
     heartbeat: () => ({
       workers: [{ dispatch_id: dispatch.id, accepted: true }],

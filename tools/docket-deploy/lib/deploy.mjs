@@ -211,6 +211,12 @@ export async function runDeploy(sys, cfg, opts = {}) {
             archive: backup.archive,
             archiveHostDir: stageTemp,
             expected,
+            // DKT-750: the boxes of the dev copy that staging replaces, left by --leave-boxes.
+            leaveBoxes: !!opts.leaveBoxes,
+            onLeftBoxes: (boxes) =>
+              line('dev', 'warn', `left with no owner (--leave-boxes): ${boxes.join(', ')}`, {
+                left_boxes: boxes,
+              }),
           }),
         (e) => hold('dev', `${msg(e)}; production untouched`),
       );

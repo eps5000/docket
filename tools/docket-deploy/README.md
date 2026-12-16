@@ -39,8 +39,8 @@ an explicit manual status decision. Clearing an owner's pin explicitly releases
 the snapshot guard and lets the engine evaluate the item; Undo restores both.
 
 ```
-node tools/docket-deploy/docket-deploy.mjs deploy [--sha <commit>] [--own-run <run_id>] [--config <file>]
-node tools/docket-deploy/docket-deploy.mjs stage  [--sha <commit>] [--own-run <run_id>] [--config <file>]
+node tools/docket-deploy/docket-deploy.mjs deploy [--sha <commit>] [--own-run <run_id>] [--leave-boxes] [--config <file>]
+node tools/docket-deploy/docket-deploy.mjs stage  [--sha <commit>] [--own-run <run_id>] [--leave-boxes] [--config <file>]
 node tools/docket-deploy/docket-deploy.mjs check  [--sha <commit>] [--own-run <run_id>] [--config <file>]
 node tools/docket-deploy/docket-deploy.mjs config [--config <file>] [--json]
 node tools/docket-deploy/docket-deploy.mjs watch  [--seconds <n>] [--config <file>]
@@ -62,7 +62,7 @@ Run it from any checkout of the repo (it reads the target commit through `gh api
    - `gate:start`, `preflight`: the gates, then compose must resolve only to the digest and mount the data volume and required mounts;
    - `gate:pull`, `pull`, `expect`: pull by digest and verify it, then read expected migration and tool counts from the pulled image's `/app/release.json`. An older image without that file uses the target commit's journal and tools snapshot. `check` uses those source counts as a preview without pulling;
    - `gate:backup`, `backup`: a verified `docket backup now`, every earlier backup still present;
-   - `gate:dev`, `dev`: **the dev-copy stage**. The backup is restored into `docket-dev` (its own volume `docket-dev-data` and port 7421, no code mounts, no helpers) on the **same digest**, then smoked: migrations and tools as expected, items within 5 of production, bootstrap lists projects, `/` and `/healthz` answer 200, no error-level log lines, no restarts. Only the dev container and dev volume are replaced. If it fails, production is untouched;
+   - `gate:dev`, `dev`: **the dev-copy stage**. The backup is restored into `docket-dev` (its own volume `docket-dev-data` and port 7421, no code mounts, no helpers) on the **same digest**, then smoked: migrations and tools as expected, items within 5 of production, bootstrap lists projects, `/` and `/healthz` answer 200, no error-level log lines, no restarts. Only the dev container and dev volume are replaced. Before that, it refuses while the current dev copy has cloud boxes of its own instance that its runner hasn't reported deleted, naming each: staging gives dev a new instance id, so they would be left with no owner (DKT-750). Let dev's runner delete them or delete them at the provider; `--leave-boxes` stages anyway and names them in a `warn` line as left with no owner. If it fails, production is untouched;
    - `gate:swap`, `swap`: a compose pin by digest with `pull_policy: never`, then `compose up -d --no-build`;
    - `readback`: ready within 90 s, the running image is the digest, tools, required tools and migrations as expected, running with 0 restarts, the parked runs unchanged, no run newly ended with `service_restart`, the override file byte-identical;
    - `result`: `deployed`, `nothing`, `held`, `rolled_back` or `rollback_failed`, with the exit code, commit, digest, backup name and time, dev stage outcome and previous image.
