@@ -14,7 +14,7 @@ function pdf(pages: string[], compressedStream?: string): Buffer {
   for (const [index, value] of pages.entries()) {
     const stream = compressedStream ?? (value ? `BT /F1 12 Tf 20 50 Td (${value}) Tj ET` : '');
     objects.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 ${firstPage + pages.length * 2} 0 R >> >> /Contents ${firstPage + index * 2 + 1} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 50000 100] /Resources << /Font << /F1 ${firstPage + pages.length * 2} 0 R >> >> /Contents ${firstPage + index * 2 + 1} 0 R >>`,
     );
     objects.push(
       `<< /Length ${Buffer.byteLength(stream)}${compressedStream ? ' /Filter [/ASCIIHexDecode /FlateDecode]' : ''} >>\nstream\n${stream}\nendstream`,
@@ -64,9 +64,31 @@ it('stops a small compressed PDF before its decoded stream consumes server memor
   const compressed = deflateSync(Buffer.alloc(320 * 1024 * 1024, 0x20));
   const bytes = pdf([''], `${compressed.toString('hex')}>`);
   expect(bytes.byteLength).toBeLessThan(1024 * 1024);
-  expect(
-    await extractPdfText(bytes, { maxMemoryBytes: 128 * 1024 * 1024, timeoutMs: 5_000 }),
-  ).toEqual({ text: null, reason: 'the PDF is too large to read' });
+  const baseline = process.memoryUsage.rss();
+  let largestParentGrowth = 0;
+  const sample = setInterval(() => {
+    largestParentGrowth = Math.max(largestParentGrowth, process.memoryUsage.rss() - baseline);
+  }, 5);
+  let rendition;
+  try {
+    rendition = await extractPdfText(bytes, {
+      maxMemoryBytes: 256 * 1024 * 1024,
+      timeoutMs: 5_000,
+    });
+  } finally {
+    clearInterval(sample);
+  }
+  expect(rendition).toEqual({ text: null, reason: 'the PDF is too large to read' });
+  expect(largestParentGrowth).toBeLessThan(128 * 1024 * 1024);
+});
+
+it('counts separators between pages against the final UTF-8 text limit', async () => {
+  const pages = Array.from({ length: 100 }, () => 'a'.repeat(2620));
+  const rendition = await extractPdfText(pdf(pages));
+  expect(rendition).toEqual({
+    text: null,
+    reason: 'the PDF has too much text',
+  });
 });
 
 it('gives a plain damaged-file reason without returning partial text', async () => {
