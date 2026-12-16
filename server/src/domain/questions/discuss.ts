@@ -29,6 +29,7 @@ import { severalOn } from './switch.js';
 import {
   endPacketTalk,
   markPacketTalkTold,
+  packetForTalk,
   packetTalkRefusal,
   startPacketTalk,
   untoldPacketTalks,
@@ -114,12 +115,7 @@ export function start(
  * Nothing about the item moves. As on a question, it can't be undone.
  */
 function startPacket(w: WriteContext, id: string, text: string | null): void {
-  const p = w.require('packets', id) as unknown as {
-    id: string;
-    item_id: string;
-    round: number;
-    state: string;
-  };
+  const p = packetForTalk(w, id);
   const refusal = packetTalkRefusal(w.db, p);
   if (refusal) throw new ToolError('conflict', `${refusal} Nothing was changed.`);
   // `version` rises with the write, so a page that read the review before sees that it changed.

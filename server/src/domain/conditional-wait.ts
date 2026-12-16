@@ -6,7 +6,12 @@ import { ToolError } from '@docket/shared';
 import type { Runtime } from '../runtime.js';
 import { readContext, type ReadContext } from './contracts.js';
 import { isReady, itemAnswers, readyAt, unreadAnswers } from './questions/delivery.js';
-import { neededNow, type StoredQuestion } from './questions/state.js';
+import {
+  neededNow,
+  newestOpenQuestion,
+  questionTalkStarted,
+  type StoredQuestion,
+} from './questions/state.js';
 import { SYSTEM_ACTOR } from './write.js';
 import { packetTalk } from './packet-talk.js';
 import { severalOn } from './questions/switch.js';
@@ -124,7 +129,7 @@ function decision(
       // the owner's wish to discuss it (DKT-608): its agent has to talk, not wait.
       return {
         ref,
-        done: isReady(r, deps, question) || question.discussion_at !== null,
+        done: isReady(r, deps, question) || questionTalkStarted(question),
         recheckAt: firstReady(r, [question]),
       };
     }
@@ -156,12 +161,8 @@ function decision(
   if (packet) return { ref: packet.id, done: packetTalk(runtime.db, packet.id) !== null };
   // Only a question that can wait or is being discussed is open: wait for it, as before. One
   // the owner discusses ends the wait at once (DKT-608): its agent has to talk.
-  const question = sql
-    .prepare(
-      'SELECT id, discussion_at FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
-    )
-    .get(item) as { id: string; discussion_at: string | null } | undefined;
-  if (question) return { ref: question.id, done: question.discussion_at !== null };
+  const question = newestOpenQuestion(r, item);
+  if (question) return { ref: question.id, done: question.discussed };
   const latest = sql
     .prepare(
       `SELECT id, done FROM (

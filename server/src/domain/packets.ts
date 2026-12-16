@@ -61,7 +61,14 @@ import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
 import { lastBuildClose } from './workflow/last-build-close.js';
 import { reviewWorkOf } from './workflow/review-work.js';
 import { end as endDiscussion, markPacketsTold } from './questions/discuss.js';
-import { openPacketTalk, packetTalk, packetTalkWhere, type PacketTalk } from './packet-talk.js';
+import {
+  openPacketTalk,
+  packetTalk,
+  packetTalkWhere,
+  talkConflictCurrent,
+  withoutTalk,
+  type PacketTalk,
+} from './packet-talk.js';
 import { leadsReviewedItem } from './questions/rights.js';
 import { severalOn } from './questions/switch.js';
 import { epicChatHosted } from './epic-chat.js';
@@ -123,17 +130,22 @@ const json = <T>(text: string | null, fallback: T): T => {
   }
 };
 
+/**
+ * The one packet reader: whole rows, each without its talk (packet-talk.ts reads
+ * that). `tail` is the rest of the statement after `FROM packets`.
+ */
+function selectPackets(db: Db, tail: string, ...params: unknown[]): PacketRow[] {
+  const rows = db.sqlite.prepare(`SELECT * FROM packets ${tail}`).all(...params) as PacketRow[];
+  return rows.map(withoutTalk);
+}
+
 export function packetRows(db: Db, itemId: string): PacketRow[] {
-  return db.sqlite
-    .prepare('SELECT * FROM packets WHERE item_id = ? ORDER BY round')
-    .all(itemId) as PacketRow[];
+  return selectPackets(db, 'WHERE item_id = ? ORDER BY round', itemId);
 }
 
 /** The workflow needs only the newest round, via packets_item_round. */
 export function latestPacketOf(db: Db, itemId: string): PacketRow | undefined {
-  return db.sqlite
-    .prepare('SELECT * FROM packets WHERE item_id = ? ORDER BY round DESC LIMIT 1')
-    .get(itemId) as PacketRow | undefined;
+  return selectPackets(db, 'WHERE item_id = ? ORDER BY round DESC LIMIT 1', itemId)[0];
 }
 
 /** A reviewed build changed after its packet. The packet's decision remains
@@ -155,9 +167,7 @@ export function reviewedBugClosedSincePacket(
 }
 
 export function openPacketOf(db: Db, itemId: string): PacketRow | undefined {
-  return db.sqlite
-    .prepare("SELECT * FROM packets WHERE item_id = ? AND state = 'open'")
-    .get(itemId) as PacketRow | undefined;
+  return selectPackets(db, "WHERE item_id = ? AND state = 'open'", itemId)[0];
 }
 
 export function decisionsOf(db: Db, packetId: string): DecisionRow[] {
@@ -395,7 +405,7 @@ export function assertNotDiscussed(db: Db, itemId: string, to: string): void {
     'conflict',
     `${itemId} can't move to ${to}: the owner is discussing its review (round ${talk.round}) and hasn't decided it. ${discussedWayOut(talk)}`,
     {
-      current: { packet_id: talk.packet_id, round: talk.round, discussion_at: talk.started_at },
+      current: talkConflictCurrent(talk),
       details: { reason: 'in_discussion', packet_id: talk.packet_id },
     },
   );
@@ -1292,12 +1302,13 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
     markStale(w, input) {
       const item = requireItem(w.db, input.item_id);
       const sha = input.sha.toLowerCase();
-      const candidates = w.db.sqlite
-        .prepare(
-          `SELECT p.*, i.type AS item_type FROM packets p JOIN items i ON i.id = p.item_id
-           WHERE p.state = 'open' AND (p.item_id = ? OR (p.item_id = ? AND i.type = 'Epic'))`,
-        )
-        .all(item.id, item.epic_id ?? '') as (PacketRow & { item_type: string })[];
+      const candidates = selectPackets(
+        w.db,
+        `WHERE state = 'open' AND (item_id = ? OR (item_id = ? AND item_id IN
+           (SELECT id FROM items WHERE type = 'Epic')))`,
+        item.id,
+        item.epic_id ?? '',
+      );
       const who = callerName(w.db, w.actor);
       const out: { item_id: string; packet_id: string; round: number }[] = [];
       for (const p of candidates) {

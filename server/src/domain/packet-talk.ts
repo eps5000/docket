@@ -47,6 +47,47 @@ export function openPacketTalk(db: Db, itemId: string): PacketTalk | null {
   return talk ?? null;
 }
 
+/** Every talk on an open packet, oldest first (Needs you). */
+export function allPacketTalks(db: Db): PacketTalk[] {
+  if (!severalOn(db)) return [];
+  return db.sqlite
+    .prepare(`SELECT ${COLUMNS} FROM packets p WHERE ${TALKING} ORDER BY p.discussion_at, p.id`)
+    .all() as PacketTalk[];
+}
+
+/**
+ * A whole packet row without its talk: the packet reader (`packets.ts`) passes
+ * every row through this before it leaves, so no caller gets the columns.
+ */
+export function withoutTalk<T extends object>(row: T): T {
+  const rest = { ...row } as Record<string, unknown>;
+  delete rest.discussion_at;
+  delete rest.discussion_text;
+  delete rest.discussion_told_at;
+  return rest as T;
+}
+
+/** What a refusal while the owner discusses a review reports as `current`. */
+export const talkConflictCurrent = (talk: PacketTalk) => ({
+  packet_id: talk.packet_id,
+  round: talk.round,
+  discussion_at: talk.started_at,
+});
+
+/** The packet the owner wants to discuss, as starting a talk needs it. */
+export function packetForTalk(
+  w: WriteContext,
+  packetId: string,
+): { id: string; item_id: string; round: number; state: string } {
+  const { id, item_id, round, state } = w.require('packets', packetId) as unknown as {
+    id: string;
+    item_id: string;
+    round: number;
+    state: string;
+  };
+  return { id, item_id, round, state };
+}
+
 /** Talks nobody was told of yet, on this item or its tickets, oldest first. */
 export function untoldPacketTalks(db: Db, itemId: string): PacketTalk[] {
   if (!severalOn(db)) return [];
