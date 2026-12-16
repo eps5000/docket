@@ -94,6 +94,7 @@ import type { InverseOp, WriteContext } from './write.js';
 import type { Db } from '../db/client.js';
 import { callingRun } from './questions/rights.js';
 import { answersIn, discussionsIn, questionsFor } from './questions/shown.js';
+import { assertNotDiscussed } from './packets.js';
 import { addReportedBranch } from './radar.js';
 import { producerHold } from './run-activity.js';
 import { splitItem } from './split.js';
@@ -1262,6 +1263,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         throw new ToolError('validation', 'Give a reason for the override.');
       if (input.override_reason && w.actor.kind === 'agent')
         throw new ToolError('forbidden', 'Only the owner may use override_reason.');
+      // DKT-657: while the owner discusses its review, no agent finishes or moves the item.
+      if (w.actor.kind === 'agent' && item.status === 'review')
+        assertNotDiscussed(w.db, item.id, input.status);
       if (item.type === 'Epic' && input.status === 'done') {
         if (engineWrites(deps.config, 'release') && !releaseTicketOf(w.db, item.id))
           assertDefinitionReleaseClear(

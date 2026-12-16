@@ -154,6 +154,7 @@ import {
   type RegisteredTarget,
 } from './knock-on-matching.js';
 import { evaluateKnockOns } from './knock-on-rules.js';
+import { endClosedTicketRuns } from './closed-ticket-runs.js';
 
 // ---- Rows ----
 
@@ -1650,6 +1651,8 @@ export function onItemClosed(
   to: 'done' | 'canceled',
 ): void {
   withdrawClosedQuestions(w, config, itemId);
+  // DKT-783: its leftover lead runs end with it.
+  endClosedTicketRuns(w, itemId);
   if (w.actor.kind === 'agent' && to === 'canceled') {
     const stopped = w.db.sqlite
       .prepare(

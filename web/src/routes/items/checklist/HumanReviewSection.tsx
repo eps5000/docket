@@ -69,7 +69,7 @@ export function HumanReviewSection({ kind, data }: { kind: ItemKind; data: ItemD
     <Section
       sectionKey="humanrev"
       title="Human review"
-      summary={`${hrs.length ? plural(hrs.length, 'item') : 'none'}${packet ? ' · packet ready' : ''} · what you verify yourself`}
+      summary={`${hrs.length ? plural(hrs.length, 'item') : 'none'}${packet ? (packet.discussion ? ' · in discussion' : ' · packet ready') : ''} · what you verify yourself`}
       extraHead={
         <>
           {packet && (

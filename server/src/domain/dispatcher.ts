@@ -134,6 +134,15 @@ const validLimit = (fact: DispatchState['facts'][number], now: string) =>
   !fact.reset_at || fact.reset_at > now;
 const resetWords = (value: string | null) =>
   value ? ` until ${new Date(value).toISOString().slice(11, 16)} UTC` : '';
+/** DKT-447: when the first of these agents is free again; null if any limit has no time. */
+function earliestLimit(
+  facts: Map<string, DispatchState['facts'][number]>,
+  agents: string[],
+): string | null {
+  const resets = agents.map((agent) => facts.get(`agent_limit\0${agent}`)?.reset_at ?? null);
+  if (!resets.length || resets.some((reset) => reset === null)) return null;
+  return (resets as string[]).sort()[0]!;
+}
 
 function jsonObject(value: string): Record<string, unknown> | null {
   try {
@@ -438,7 +447,8 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
       ? [p.role_agents[t.role], ...(p.fallback ?? [])].filter((v): v is string => !!v)
       : [];
     const agent = candidates.find((candidate) => !facts.has(`agent_limit\0${candidate}`));
-    if (!reason && !agent) reason = `No working agent for ${t.role}s`;
+    if (!reason && !agent)
+      reason = `No working agent for ${t.role}s${resetWords(earliestLimit(facts, candidates))}`;
     const retry = t.box_retry;
     let chosen: DispatchState['machines'][number] | null = null;
     if (!reason && p) {
@@ -776,7 +786,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
     .all() as DbActive[];
   const openRuns = sql
     .prepare(
-      `SELECT r.item_id, i.project_key, i.epic_id FROM runs r JOIN items i ON i.id = r.item_id WHERE r.is_lead = 1 AND r.state IN ('open','needs_input') AND i.type != 'Epic'`,
+      `SELECT r.item_id, i.project_key, i.epic_id FROM runs r JOIN items i ON i.id = r.item_id WHERE r.is_lead = 1 AND r.state IN ('open','needs_input') AND i.type != 'Epic' AND i.status NOT IN ('done','canceled')`,
     )
     .all() as { item_id: string; project_key: string; epic_id: string | null }[];
   const activeItems = new Set(active.filter((r) => r.role === 'implementer').map((r) => r.item_id));
@@ -1520,9 +1530,28 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     ),
     rows: [] as (typeof groups)[number]['rows'],
   };
+  // DKT-447: an open worker that left an agent at its limit for another, until that limit resets.
+  // Not while it is parked, or while its own agent is limited too: then nothing was switched to.
+  const switched = new Map(
+    (
+      sql
+        .prepare(
+          `SELECT ws.dispatch_id AS id, d.agent, min(f.reset_at) AS until
+           FROM worker_sessions ws JOIN dispatches d ON d.id = ws.dispatch_id
+           JOIN capacity_facts f ON f.kind = 'agent_limit' AND f.key = ws.agent
+           WHERE ws.end_reason = 'replaced' AND ws.agent <> d.agent AND f.reset_at > ?
+             AND d.state NOT IN ('ended', 'lost', 'parked')
+             AND NOT EXISTS (SELECT 1 FROM capacity_facts c WHERE c.kind = 'agent_limit'
+               AND c.key = d.agent AND (c.reset_at IS NULL OR c.reset_at > ?))
+           GROUP BY ws.dispatch_id, d.agent`,
+        )
+        .all(now, now) as { id: string; agent: string; until: string }[]
+    ).map((r) => [r.id, { agent: r.agent, until: r.until }]),
+  );
   for (const d of dispatches) {
     if (project && d.project_key !== project) continue;
     (d.epic_id ? (byEpic.get(d.epic_id)?.rows ?? noEpic.rows) : noEpic.rows).push({
+      ...(switched.has(d.id) ? { switched: switched.get(d.id) } : {}),
       role: d.role,
       item_id: d.item_id,
       title: d.title,
@@ -1587,6 +1616,19 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
           }
         : (boxWaits.get(w.reason) ?? { reason: w.reason });
   const providerCosts = state.cloud?.providers ?? [];
+  const limits = new Map(
+    state.facts.filter((f) => validLimit(f, now)).map((f) => [`${f.kind}\0${f.key}`, f]),
+  );
+  /** DKT-447: the time in "No working agent for implementers until 08:59 UTC". */
+  const agentLimitUntil = (w: DispatchPlan['waits'][number]) => {
+    if (!/^No working agent for .+ until /.test(w.reason)) return {};
+    const p = state.projects.find((one) => one.key === w.project);
+    const candidates = p
+      ? [p.role_agents[w.role], ...(p.fallback ?? [])].filter((v): v is string => !!v)
+      : [];
+    const until = earliestLimit(limits, candidates);
+    return until ? { until } : {};
+  };
   const github = state.facts.find(
     (f) => f.kind === 'github' && validLimit(f, now) && (f.remaining ?? 500) < 500,
   );
@@ -1604,6 +1646,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
           ...(github && w.reason.startsWith("Starts wait for GitHub's limit")
             ? { until: github.reset_at }
             : {}),
+          ...agentLimitUntil(w),
         })),
     ],
     docket_projects: state.projects

@@ -236,6 +236,11 @@ export const workersRoutes = {
                 item_status: z.string().optional(),
                 /** True when the run's saved workspace is damaged. */
                 workspace_unreadable: z.boolean().optional(),
+                /**
+                 * DKT-447: an open worker left an agent at its usage limit for `agent` (the one it
+                 * works on now), until that limit resets at `until`.
+                 */
+                switched: z.object({ agent: z.string(), until: z.string() }).optional(),
                 dispatch_id: z.string().nullable(),
                 run_id: z.string().nullable(),
                 machine_id: machineId.nullable(),

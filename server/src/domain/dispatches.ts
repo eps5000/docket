@@ -380,7 +380,8 @@ function claimed(r: ReadContext, id: string, token: string, allowExpired = false
     throw new ToolError('forbidden', 'This runner does not hold the dispatch lease.');
   return row;
 }
-function active(w: WriteContext, id: string, token: string): Dispatch {
+/** The dispatch whose current lease `token` is; it counts as the runner calling. */
+export function active(w: WriteContext, id: string, token: string): Dispatch {
   const row = claimed(read(w), id, token);
   runnerCalled(w, row);
   return row;

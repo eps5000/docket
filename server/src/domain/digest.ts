@@ -561,6 +561,7 @@ export function createDigestService(deps: ServiceDeps): DigestService {
         .prepare(
           `SELECT e.id AS epic, count(r.id) AS active FROM items e
            LEFT JOIN items i ON i.epic_id = e.id AND i.type != 'Epic'
+             AND i.status NOT IN ('done', 'canceled')
            LEFT JOIN runs r ON r.item_id = i.id AND r.is_lead = 1
              AND r.state IN ('open', 'needs_input')
            WHERE e.project_key = ? AND e.type = 'Epic' AND e.archived_at IS NULL

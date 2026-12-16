@@ -24,7 +24,7 @@ function declaredHr(over: Partial<HumanReviewItem> = {}): HumanReviewItem {
   };
 }
 
-function renderReview(hr: HumanReviewItem) {
+function renderReview(hr: HumanReviewItem, open_packet: unknown = null) {
   const data = {
     item: {
       id: 'RCP-1',
@@ -32,7 +32,7 @@ function renderReview(hr: HumanReviewItem) {
       status: 'planning',
       checklist: { human_review: [hr] },
     },
-    open_packet: null,
+    open_packet,
   } as unknown as ItemDetailResponse;
   return render(
     <QueryClientProvider client={createAppQueryClient()}>
@@ -47,6 +47,31 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   toasts.reset();
+});
+
+describe('a review the owner is discussing (DKT-657)', () => {
+  const packet = {
+    packet_id: 'pkt_1',
+    round: 1,
+    stale: false,
+    to_verify: 1,
+    estimate: '10 min',
+    verify_target: null,
+  };
+  it('reads "in discussion" instead of "packet ready", and still opens the packet', () => {
+    renderReview(declaredHr({ state: 'ready', locked: true }), {
+      ...packet,
+      discussion: { started_at: '2026-12-14T10:00:00.000Z', text: null },
+    });
+    expect(screen.getByText(/1 item · in discussion · what you verify yourself/)).toBeTruthy();
+    expect(screen.queryByText(/packet ready/)).toBeNull();
+    expect(screen.getByRole('link', { name: /Open packet/ })).toBeTruthy();
+  });
+
+  it('reads "packet ready" when nobody is discussing it', () => {
+    renderReview(declaredHr({ state: 'ready', locked: true }), packet);
+    expect(screen.getByText(/1 item · packet ready · what you verify yourself/)).toBeTruthy();
+  });
 });
 
 describe('old review follow-ups', () => {

@@ -98,7 +98,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   report_commit:
     'Record each commit and whether pushed. Older packet commits become stale; clean confirms worktree triage.',
   submit_packet:
-    'Send finished, checked work with its branch, changed_files and commit to the owner. No code: built_from_documents. Details: docket-review-packet.',
+    'Send checked work with its branch, changed_files and commit to the owner. No code: built_from_documents. Details: docket-review-packet.',
   get_review:
     "Read owner decisions by round. 'changes' became steps or Bugs (result_ref); moved items are not verified.",
   ask_owner:
@@ -119,7 +119,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Name the ticket that builds a decision; only the owner may change an owner decision.',
   list_decisions:
     "List a project's decision records, optionally for one scope; active only unless include_inactive.",
-  withdraw_decision: 'Withdraw your agent decision or pending proposal, or close a question.',
+  withdraw_decision: 'Withdraw your decision, proposal, question or discussed packet.',
   recovery_report:
     'List interrupted, stale and parked runs, workspaces and resources after a crash; never prune one in use or at risk. Details: docket-coordinator crash-recovery.',
   get_agent_files:

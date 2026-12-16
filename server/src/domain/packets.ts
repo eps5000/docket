@@ -30,7 +30,7 @@
  *   date, as for any packet.
  */
 import { createHash } from 'node:crypto';
-import { ToolError, parseSwitches, type ReviewResponse } from '@docket/shared';
+import { ToolError, findInternalRef, parseSwitches, type ReviewResponse } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { PacketsService, ServiceDeps } from './contracts.js';
 import { hrRows } from './human-review.js';
@@ -50,7 +50,7 @@ import {
 import { deferredOf, openPackets, scoped } from './views.js';
 import { designHold } from './design-review.js';
 import { declaredKeys, endLeasesOf, raiseHold, settleUndeclared } from './shared-changes.js';
-import { canonicalJson, type InverseOp } from './write.js';
+import { canonicalJson, type Actor, type InverseOp } from './write.js';
 import { assertExplorationFinish, assertReleaseClear, gatedEpicOf } from './release.js';
 import { addReportedBranch } from './radar.js';
 import { evaluate } from './workflow/engine.js';
@@ -60,6 +60,18 @@ import { releaseTicketOf } from './release.js';
 import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
 import { lastBuildClose } from './workflow/last-build-close.js';
 import { reviewWorkOf } from './workflow/review-work.js';
+import { end as endDiscussion, markPacketsTold } from './questions/discuss.js';
+import {
+  openPacketTalk,
+  packetTalk,
+  packetTalkWhere,
+  talkConflictCurrent,
+  withoutTalk,
+  type PacketTalk,
+} from './packet-talk.js';
+import { leadsReviewedItem } from './questions/rights.js';
+import { severalOn } from './questions/switch.js';
+import { epicChatHosted } from './epic-chat.js';
 
 export interface PacketRow {
   id: string;
@@ -81,6 +93,8 @@ export interface PacketRow {
   criteria_changed_at?: string | null;
   /** DKT-60 FR-115: JSON `[{name, version, document_version_id}]`, or null for a commit packet. */
   built_from_documents?: string | null;
+  /** DKT-657: what was agreed before it. Its talk is read through packet-talk.ts only. */
+  agreed?: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -116,17 +130,22 @@ const json = <T>(text: string | null, fallback: T): T => {
   }
 };
 
+/**
+ * The one packet reader: whole rows, each without its talk (packet-talk.ts reads
+ * that). `tail` is the rest of the statement after `FROM packets`.
+ */
+function selectPackets(db: Db, tail: string, ...params: unknown[]): PacketRow[] {
+  const rows = db.sqlite.prepare(`SELECT * FROM packets ${tail}`).all(...params) as PacketRow[];
+  return rows.map(withoutTalk);
+}
+
 export function packetRows(db: Db, itemId: string): PacketRow[] {
-  return db.sqlite
-    .prepare('SELECT * FROM packets WHERE item_id = ? ORDER BY round')
-    .all(itemId) as PacketRow[];
+  return selectPackets(db, 'WHERE item_id = ? ORDER BY round', itemId);
 }
 
 /** The workflow needs only the newest round, via packets_item_round. */
 export function latestPacketOf(db: Db, itemId: string): PacketRow | undefined {
-  return db.sqlite
-    .prepare('SELECT * FROM packets WHERE item_id = ? ORDER BY round DESC LIMIT 1')
-    .get(itemId) as PacketRow | undefined;
+  return selectPackets(db, 'WHERE item_id = ? ORDER BY round DESC LIMIT 1', itemId)[0];
 }
 
 /** A reviewed build changed after its packet. The packet's decision remains
@@ -148,9 +167,7 @@ export function reviewedBugClosedSincePacket(
 }
 
 export function openPacketOf(db: Db, itemId: string): PacketRow | undefined {
-  return db.sqlite
-    .prepare("SELECT * FROM packets WHERE item_id = ? AND state = 'open'")
-    .get(itemId) as PacketRow | undefined;
+  return selectPackets(db, "WHERE item_id = ? AND state = 'open'", itemId)[0];
 }
 
 export function decisionsOf(db: Db, packetId: string): DecisionRow[] {
@@ -370,6 +387,75 @@ function resolveDocuments(
   return out;
 }
 
+// ---- A review the owner discusses (DKT-657) ----
+
+/** What a refusal while the owner discusses a review tells the agent to do. */
+export const discussedWayOut = (talk: Pick<PacketTalk, 'packet_id'>) =>
+  `Talk with the owner, then submit a new packet with agreed (what you agreed, one sentence each), or withdraw this one with withdraw_decision (packet_id ${talk.packet_id}, reason).`;
+
+/**
+ * While the owner discusses its review, no agent moves the item: nothing closes
+ * or goes on because of the talk (FR-029). Throws the refusal, saying why and
+ * what to do.
+ */
+export function assertNotDiscussed(db: Db, itemId: string, to: string): void {
+  const talk = openPacketTalk(db, itemId);
+  if (!talk) return;
+  throw new ToolError(
+    'conflict',
+    `${itemId} can't move to ${to}: the owner is discussing its review (round ${talk.round}) and hasn't decided it. ${discussedWayOut(talk)}`,
+    {
+      current: talkConflictCurrent(talk),
+      details: { reason: 'in_discussion', packet_id: talk.packet_id },
+    },
+  );
+}
+
+/**
+ * `agreed` on submit_packet: only after a talk about the open packet, then
+ * required, by the run that answers for the review, in plain words.
+ */
+function assertAgreed(
+  w: { db: Db; actor: Actor; now: string },
+  item: ItemRow,
+  discussed: PacketTalk | null,
+  agreed: readonly string[] | undefined,
+): string[] {
+  const refuse = (problem: string, message: string): never => {
+    throw new ToolError('validation', message, { details: { fields: { agreed: problem } } });
+  };
+  if (!severalOn(w.db) && agreed !== undefined)
+    refuse('is not available yet', "agreed isn't available yet. Leave it out.");
+  if (!discussed) {
+    if (agreed !== undefined)
+      refuse(
+        'needs a discussed packet',
+        `agreed lists what you agreed with the owner after they discussed the open packet, and nobody is discussing one on ${item.id}. Leave agreed out.`,
+      );
+    return [];
+  }
+  if (!leadsReviewedItem(w.db, w.actor, item.id, w.now))
+    throw new ToolError(
+      'forbidden',
+      `Only the lead of ${item.id}, or of its epic when ${item.id} has none, sends the review again after the owner's talk.`,
+      { details: { packet_id: discussed.packet_id } },
+    );
+  if (!agreed?.length)
+    refuse(
+      'is required after a discussion',
+      `The owner is discussing round ${discussed.round} of ${item.id}. Talk first, then submit again with agreed: what you agreed, one sentence each, so the owner sees what the talk changed. Or withdraw it with withdraw_decision (packet_id ${discussed.packet_id}, reason).`,
+    );
+  agreed!.forEach((line, i) => {
+    const internal = findInternalRef(line);
+    if (internal)
+      refuse(
+        `agreed[${i}]: plain words, no IDs, hashes, paths or links`,
+        `agreed[${i}] contains "${internal}". The owner reads it: say it in everyday words.`,
+      );
+  });
+  return [...agreed!];
+}
+
 // ---- Cursors (opaque to agents) ----
 
 const encodeCursor = (offset: number) =>
@@ -507,6 +593,10 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       // DKT-60 FR-115: work with no code hands off the document versions it is.
       if (input.built_from_documents !== undefined) assertCommitless(w.db, item);
       const open = openPacketOf(w.db, item.id);
+      // DKT-657: after the owner discussed the open packet, a new one lists what was agreed.
+      const discussed = open ? packetTalk(w.db, open.id) : null;
+      const agreed = assertAgreed(w, item, discussed, input.agreed);
+      const packetId = newId('pkt', ms(w.now));
       let replacedRound: number | null = null;
       if (open) {
         const newerBuild =
@@ -517,23 +607,37 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
            AND archived_at IS NULL AND status NOT IN ('done', 'canceled') LIMIT 1`,
           )
           .get(item.id);
-        if (!newerBuild || unfinishedBuild) {
+        if ((!newerBuild && !discussed) || unfinishedBuild) {
           throw new ToolError(
             'validation',
             `A packet is already open on ${item.id} (round ${open.round}, ${displayId(open.content_hash)}). ${unfinishedBuild ? 'Finish the open Build ticket first.' : "Wait for the owner's decision; read it with get_review."}`,
             { details: { reason: 'packet_open', packet_id: open.id, round: open.round } },
           );
         }
-        replacedRound = open.round;
-        const ops: InverseOp[] = [w.update('packets', open.id, { state: 'withdrawn' })];
+        if (!discussed) replacedRound = open.round;
+        const ops: InverseOp[] = discussed
+          ? endDiscussion(
+              w,
+              { kind: 'packet', id: open.id },
+              { kind: 'replaced', by: packetId, agreed },
+            )
+          : [];
+        ops.push(w.update('packets', open.id, { state: 'withdrawn' }));
         for (const h of hrRows(w.db, item.id).filter((row) => row.state === 'ready'))
           ops.push(w.update('hr_items', h.id, { state: 'declared' }));
         w.event({
           type: 'packet.withdrawn',
-          summary: `${callerName(w.db, w.actor)} replaced packet round ${open.round} on ${item.id} because Build changed`,
+          summary: discussed
+            ? `${callerName(w.db, w.actor)} replaced packet round ${open.round} on ${item.id} after your talk. Agreed: ${agreed.join(' ')}`
+            : `${callerName(w.db, w.actor)} replaced packet round ${open.round} on ${item.id} because Build changed`,
           item_id: item.id,
           project_key: item.project_key,
-          data: { packet_id: open.id, round: open.round, reason: 'replaced' },
+          data: {
+            packet_id: open.id,
+            round: open.round,
+            reason: 'replaced',
+            ...(discussed ? { replaced_by: packetId, agreed } : {}),
+          },
           inverse: ops,
           objects: [{ kind: 'packet', id: open.id }],
         });
@@ -561,7 +665,8 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         builtInRelease
           ? !['release_checks', 'fixing_findings', 'building'].includes(reviewSubstatus!)
           : item.status !== 'progress' &&
-            !(item.status === 'review' && reviewSubstatus === 'checkpoint' && !open)
+            !(item.status === 'review' && reviewSubstatus === 'checkpoint' && !open) &&
+            !(item.status === 'review' && discussed)
       ) {
         throw new ToolError(
           'validation',
@@ -700,7 +805,6 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         attachments,
       };
       const contentHash = createHash('sha256').update(canonicalJson(snapshot)).digest('hex');
-      const packetId = newId('pkt', ms(w.now));
       const who = callerName(w.db, w.actor);
       w.insert('packets', {
         id: packetId,
@@ -718,6 +822,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         // Decision 36: stored as reported, then mapped through the parts' paths below.
         changed_files: input.changed_files ?? null,
         branch: input.branch ?? null,
+        ...(discussed ? { agreed: JSON.stringify(agreed) } : {}),
         version: 1,
       });
       // B41: the hand-off's branch joins the item's reported branches.
@@ -742,7 +847,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       const display = displayId(contentHash);
       const packetSeq = w.event({
         type: 'packet.submitted',
-        summary: `${who} handed off packet round ${round} (${display}) on ${item.id}: ${plural(chosen.length, 'thing')} to verify, about ${input.estimate}${replacedRound === null ? '' : `; replaces round ${replacedRound} because Build changed`}`,
+        summary: `${who} handed off packet round ${round} (${display}) on ${item.id}: ${plural(chosen.length, 'thing')} to verify, about ${input.estimate}${replacedRound === null ? '' : `; replaces round ${replacedRound} because Build changed`}${discussed ? `; after your talk about round ${discussed.round}` : ''}`,
         item_id: item.id,
         project_key: item.project_key,
         data: {
@@ -758,7 +863,8 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       });
       if (builtInRelease)
         applyTransitions(w, [item.id], { event_seq: packetSeq }, w.now, deps.config);
-      else {
+      else if (!(discussed && item.status === 'review')) {
+        // A packet after a talk replaces one in Review: the item is there already (DKT-657).
         if (w.actor.kind === 'owner') ownerManualStatusMove(w, item.id, 'review', deps.config);
         else manualStatusMove(w, item.id, 'review');
         w.event({
@@ -798,9 +904,16 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
     getReview(r, input) {
       const item = requireItem(r.db, input.id);
       const stale = openPackets(r.db, [item.id]).get(item.id);
+      // DKT-657: the open round the owner discusses; its words go to the run that answers for it.
+      const discussed = openPacketTalk(r.db, item.id);
+      const answers = !!discussed && leadsReviewedItem(r.db, r.actor, item.id, r.now);
+      if (discussed && answers) markPacketsTold(r, [discussed]);
+      const several = severalOn(r.db);
       return {
         rounds: packetRows(r.db, item.id).map((p) => {
           const decisions = decisionsOf(r.db, p.id);
+          // With several questions off a stored list is ignored, as a stored talk is.
+          const agreed = several ? json<string[]>(p.agreed ?? null, []) : [];
           const byHr = new Map(decisions.map((d) => [d.hr_item_id, d]));
           return {
             packet_id: p.id,
@@ -813,6 +926,15 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
               decisions.length > 0
                 ? decisions.map((d) => d.decided_at).sort((a, b) => b.localeCompare(a))[0]!
                 : null,
+            ...(discussed?.packet_id === p.id
+              ? {
+                  discussion: {
+                    started_at: discussed.started_at,
+                    text: answers ? discussed.text : null,
+                  },
+                }
+              : {}),
+            ...(agreed.length > 0 ? { agreed } : {}),
             items: packetItems(r.db, p.id).map((pi) => {
               const d = byHr.get(pi.hr_item_id);
               return {
@@ -877,7 +999,8 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       // "Ready for you": every open packet in a live project, oldest first.
       const queueRows = db.sqlite
         .prepare(
-          `SELECT p.item_id, i.title, i.type, p.round, p.estimate FROM packets p
+          `SELECT p.item_id, i.title, i.type, p.round, p.estimate, ${packetTalkWhere(db, 'p')} AS discussed
+           FROM packets p
            JOIN items i ON i.id = p.item_id JOIN projects pr ON pr.key = i.project_key
            WHERE p.state = 'open' AND pr.deleted_at IS NULL
            ORDER BY p.created_at, p.item_id`,
@@ -888,7 +1011,10 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         type: string;
         round: number;
         estimate: string | null;
+        /** DKT-657: 1 while the owner discusses it (several questions on). */
+        discussed: number;
       }[];
+      const several = severalOn(db);
       const ownerQueue = queueRows.filter(
         (q) =>
           q.type !== 'Epic' ||
@@ -937,11 +1063,15 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         .get(item.id, packet.id) as { replaces_round: number | null } | undefined;
       const withdrawnEvent = db.sqlite
         .prepare(
-          `SELECT json_extract(data, '$.reason') AS reason FROM events
-           WHERE item_id = ? AND type = 'packet.withdrawn'
+          `SELECT json_extract(data, '$.reason') AS reason, json_extract(data, '$.text') AS text,
+                  json_extract(data, '$.replaced_by') AS replaced_by
+           FROM events WHERE item_id = ? AND type = 'packet.withdrawn'
              AND json_extract(data, '$.packet_id') = ? ORDER BY seq DESC LIMIT 1`,
         )
-        .get(item.id, packet.id) as { reason: string | null } | undefined;
+        .get(item.id, packet.id) as
+        { reason: string | null; text: string | null; replaced_by: string | null } | undefined;
+      const agreed = several ? json<string[]>(packet.agreed ?? null, []) : [];
+      const talk = packetTalk(db, packet.id);
       const index = new BlockIndex(db);
       return {
         item: summaryOf({ db, windows: windows(), now: r.now, index }, item.id),
@@ -952,6 +1082,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           round: q.round,
           estimate: q.estimate ?? '',
           stale: open.get(q.item_id)?.stale ?? false,
+          ...(q.discussed ? { discussed: true } : {}),
         })),
         rounds: rounds.map((p) => ({
           round: p.round,
@@ -976,8 +1107,30 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
             ? {}
             : { replaces_round: submittedEvent.replaces_round }),
           ...(withdrawnEvent?.reason === 'replaced' || withdrawnEvent?.reason === 'fresh_packet'
-            ? { withdrawn_reason: withdrawnEvent.reason }
+            ? {
+                // DKT-657: only a round sent again after a talk names the round that replaced it.
+                withdrawn_reason:
+                  withdrawnEvent.reason === 'replaced' && withdrawnEvent.replaced_by
+                    ? ('after_talk' as const)
+                    : withdrawnEvent.reason,
+              }
             : {}),
+          // DKT-657: its agent withdrew it after a talk, saying why.
+          ...(withdrawnEvent?.reason === 'withdrawn' && packet.state === 'withdrawn'
+            ? { withdrawn_reason: 'withdrawn' as const, withdrawn_text: withdrawnEvent.text ?? '' }
+            : {}),
+          // Only with several questions on: the page offers *Let's discuss* when it is there.
+          ...(several ? { version: packet.version } : {}),
+          ...(talk
+            ? {
+                discussion: {
+                  started_at: talk.started_at,
+                  text: talk.text,
+                  chat: epicChatHosted(db, item.type === 'Epic' ? item.id : (item.epic_id ?? '')),
+                },
+              }
+            : {}),
+          ...(agreed.length > 0 ? { agreed } : {}),
           items: packetItems(db, packet.id).map((pi) => {
             const d = byHr.get(pi.hr_item_id);
             return {
@@ -1019,7 +1172,13 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       }
       const buildChanged =
         item.type === 'Epic' && reviewedBugClosedSincePacket(w.db, item.id, packet, item.status);
-      const ops: InverseOp[] = [w.update('packets', packet.id, { state: 'withdrawn' })];
+      // DKT-657: asking for a fresh packet ends a talk about this one, as a decision does.
+      const ops: InverseOp[] = endDiscussion(
+        w,
+        { kind: 'packet', id: packet.id },
+        { kind: 'withdrawn', reason: 'fresh packet' },
+      );
+      ops.push(w.update('packets', packet.id, { state: 'withdrawn' }));
       const back = hrRows(w.db, item.id).filter((h) => h.state === 'ready');
       for (const h of back) ops.push(w.update('hr_items', h.id, { state: 'declared' }));
       const withdrawalSeq = w.event({
@@ -1075,15 +1234,81 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       return summaryOf({ db: w.db, windows: windows(), now: w.now }, item.id);
     },
 
+    withdraw(w, input) {
+      const packet = w.get('packets', input.packet_id) as PacketRow | undefined;
+      if (!packet)
+        throw new ToolError(
+          'not_found',
+          `No packet ${input.packet_id}. Use the packet_id from the notice or get_review.`,
+        );
+      const item = requireItem(w.db, packet.item_id);
+      if (packet.state !== 'open')
+        throw new ToolError(
+          'conflict',
+          `Round ${packet.round} on ${item.id} is already ${packet.state}; there is no open review to withdraw.`,
+          { current: { state: packet.state, round: packet.round } },
+        );
+      if (!packetTalk(w.db, packet.id))
+        throw new ToolError(
+          'validation',
+          `The owner isn't discussing round ${packet.round} on ${item.id}, so it stays with them. Wait for their decision; read it with get_review.`,
+          { details: { reason: 'not_discussed', packet_id: packet.id } },
+        );
+      if (!leadsReviewedItem(w.db, w.actor, item.id, w.now))
+        throw new ToolError(
+          'forbidden',
+          `Only the lead of ${item.id}, or of its epic when ${item.id} has none, can withdraw its review.`,
+          { details: { packet_id: packet.id } },
+        );
+      const reason = input.reason.trim();
+      const ops: InverseOp[] = endDiscussion(
+        w,
+        { kind: 'packet', id: packet.id },
+        { kind: 'withdrawn', reason },
+      );
+      ops.push(w.update('packets', packet.id, { state: 'withdrawn' }));
+      for (const h of hrRows(w.db, item.id).filter((row) => row.state === 'ready'))
+        ops.push(w.update('hr_items', h.id, { state: 'declared' }));
+      const who = callerName(w.db, w.actor);
+      const seq = w.event({
+        type: 'packet.withdrawn',
+        summary: `${who} withdrew review round ${packet.round} on ${item.id} after your talk: ${reason}`,
+        item_id: item.id,
+        project_key: item.project_key,
+        data: { packet_id: packet.id, round: packet.round, reason: 'withdrawn', text: reason },
+        inverse: ops,
+        objects: [{ kind: 'packet', id: packet.id }],
+      });
+      const builtInRelease =
+        item.type === 'Epic' &&
+        !releaseTicketOf(w.db, item.id) &&
+        engineWrites(deps.config, 'release');
+      if (builtInRelease)
+        applyTransitions(w, [item.id], { event_seq: seq, release_reset: true }, w.now, deps.config);
+      else if (item.status === 'review') {
+        const inverse = [manualStatusMove(w, item.id, 'progress')];
+        w.event({
+          type: 'item.status_changed',
+          summary: `${who} moved ${item.id} from review to progress after withdrawing its review`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { status: { old: 'review', new: 'progress' } },
+          inverse,
+        });
+      }
+      return summaryOf({ db: w.db, windows: windows(), now: w.now }, item.id);
+    },
+
     markStale(w, input) {
       const item = requireItem(w.db, input.item_id);
       const sha = input.sha.toLowerCase();
-      const candidates = w.db.sqlite
-        .prepare(
-          `SELECT p.*, i.type AS item_type FROM packets p JOIN items i ON i.id = p.item_id
-           WHERE p.state = 'open' AND (p.item_id = ? OR (p.item_id = ? AND i.type = 'Epic'))`,
-        )
-        .all(item.id, item.epic_id ?? '') as (PacketRow & { item_type: string })[];
+      const candidates = selectPackets(
+        w.db,
+        `WHERE state = 'open' AND (item_id = ? OR (item_id = ? AND item_id IN
+           (SELECT id FROM items WHERE type = 'Epic')))`,
+        item.id,
+        item.epic_id ?? '',
+      );
       const who = callerName(w.db, w.actor);
       const out: { item_id: string; packet_id: string; round: number }[] = [];
       for (const p of candidates) {

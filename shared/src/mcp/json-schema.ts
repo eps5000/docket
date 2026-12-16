@@ -125,7 +125,33 @@ export function inputJsonSchema(tool: Pick<AnyToolDef, 'input'>): JsonSchema {
   if (props?.form) props.form = { type: 'object' };
   if (props?.gap) props.gap = permissionGap(props.gap);
   if (props?.agreed) props.agreed = { type: 'array', items: { type: 'string' } };
+  // DKT-657: submit_packet's lines are checked on receipt (LIMITS.packet_line, document_name),
+  // so their lengths aren't advertised; that pays for its agreed (SC-006 of DKT-306).
+  if (props?.how && props.checked)
+    for (const field of PACKET_LINES) if (props[field]) props[field] = withoutLengths(props[field]);
   return schema;
+}
+
+const PACKET_LINES = ['how', 'checked', 'gaps', 'attachments', 'built_from_documents'] as const;
+
+/** A node without its `maxLength`s, which validation still enforces. */
+function withoutLengths(node: JsonSchema): JsonSchema {
+  const out: JsonSchema = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'maxLength') continue;
+    out[key] =
+      key === 'properties'
+        ? Object.fromEntries(
+            Object.entries(value as Record<string, JsonSchema>).map(([name, field]) => [
+              name,
+              withoutLengths(field),
+            ]),
+          )
+        : value !== null && typeof value === 'object' && !Array.isArray(value)
+          ? withoutLengths(value as JsonSchema)
+          : value;
+  }
+  return out;
 }
 
 /**

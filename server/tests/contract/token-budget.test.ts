@@ -138,6 +138,10 @@ export const BEFORE_TEXT = 12_990;
  * publish_decision and list_decisions, measured against main 14a6164d: structured 17,170 →
  * 17,173 (+3, the 3 tokens DKT-647 kept for it), text-only 12,755 → 12,758 (+3). No cap rises.
  * DKT-306's changes so far: -10 (DKT-647) + 3 = -7, so the list is shorter than before (SC-006). */
+/** DKT-657 (docs/decisions/DKT-657.md): submit_packet's agreed, withdraw_decision's packet_id and
+ * its packet result are paid for by not advertising the lengths of submit_packet's lines (checked
+ * on receipt) and shorter copy for both tools. Measured against main fe637496: structured 17,169 →
+ * 17,168 (-1), text-only 12,758 → 12,750 (-8). No cap rises; the list is no longer (SC-006). */
 const STRUCTURED_BUDGET = 17_180;
 const TEXT_BUDGET = 12_765;
 const ASK_OWNER_STRUCTURED_MAX = 529;

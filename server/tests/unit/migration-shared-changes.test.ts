@@ -184,6 +184,8 @@ describe('0010_shared_changes', () => {
           discussion_at: null,
           discussion_text: null,
           agreed: null,
+          // 0092 (DKT-657): its agent was never told of a talk.
+          discussion_told_at: null,
         })),
       );
       expect(all(migrated, 'projects')).toEqual(

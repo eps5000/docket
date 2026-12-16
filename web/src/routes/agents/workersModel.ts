@@ -188,6 +188,11 @@ export function signOf(row: ShownRow, now: number): string[] {
   const lines: string[] = [];
   const at = lastSignAt(row);
   const output = row.last_output?.trim().split(/\r?\n/).at(-1)?.trim();
+  // DKT-447: the agent it works on now, while the one before it waits for its usage limit.
+  if (row.switched && isOpen(row))
+    lines.push(
+      `Switched to ${agentName(row.switched.agent)} until ${formatClock(row.switched.until)}`,
+    );
   if (row.before) lines.push(beforeText(row.before));
   else if (!isOpen(row)) lines.push(endText(row));
   else if (!at) lines.push('No sign yet');

@@ -5,6 +5,7 @@ import type { Context, Hono } from 'hono';
 import { BOX_NAME, ToolError, validationError } from '@docket/shared';
 import type { Runtime } from '../runtime.js';
 import { dispatchesService, type RunnerCan } from '../domain/dispatches.js';
+import { recordAgentLimit } from '../domain/agent-limits.js';
 import { readContext } from '../domain/contracts.js';
 import { SYSTEM_ACTOR, type WriteContext } from '../domain/write.js';
 import { errorResponse } from './app.js';
@@ -48,6 +49,13 @@ const session = z.strictObject({
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
+});
+/** DKT-447: an agent's usage limit, as its ACP adapter said it. */
+const agentLimit = z.strictObject({
+  idempotency_key: replayKey,
+  agent: z.string().min(1).max(100),
+  reset_at: time,
+  observed_at: time.optional(),
 });
 const end = z.strictObject({
   idempotency_key: replayKey,
@@ -343,6 +351,20 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
               );
             },
           }),
+        input.idempotency_key,
+      );
+    }),
+  );
+  app.post('/agent/dispatches/:id/limit', (c) =>
+    handle(runtime, c, async () => {
+      const dispatchId = id.parse(c.req.param('id'));
+      const input = await body(c, agentLimit);
+      const token = lease(c);
+      return write(
+        runtime,
+        'agent.dispatches.limit',
+        { id: dispatchId, lease_proof: proof(token), payload_hash: proof(JSON.stringify(input)) },
+        (w) => recordAgentLimit(w, dispatchId, token, input),
         input.idempotency_key,
       );
     }),
