@@ -154,8 +154,14 @@ async function planningRequest() {
     'Confirm outcomes',
   );
   expect(
-    (await post(`/api/items/${id}/answer`, { question_id: outcomes, option: 'Confirm outcomes' }))
-      .status,
+    (
+      await post(`/api/items/${id}/answer`, {
+        question_id: outcomes,
+        option: 'Confirm outcomes',
+        // The page names the version it read (DKT-656).
+        expected_version: question(outcomes).revision,
+      })
+    ).status,
   ).toBe(200);
   expectOk(await h.call('get_item', { id, run_id }));
   const documents: { name: string; document_version_id: string }[] = [];

@@ -743,7 +743,9 @@ describe('today’s single answer dialog, while the owner reads its question (DK
     expect(saves).toEqual([]);
     expect(oldSaves).toEqual([]);
     expect(screen.getByRole('dialog', { name: A.text })).toBeTruthy();
-    expect(box().value).toBe('Tell people.');
+    // DKT-658: it reads the question again and says what happened; what was written stays.
+    expect(await screen.findByText('The agent withdrew this question')).toBeTruthy();
+    expect(dialog().textContent).toContain('What you wrote: Tell people.');
     expect(toastsSaid().some((said) => /posted/.test(said ?? ''))).toBe(false);
   });
 
@@ -899,7 +901,7 @@ describe('a request Docket retired because what it asked about changed (DKT-658)
     expect(shown.queryByRole('button', { name: 'Send answer' })).toBeNull();
   });
 
-  it('an answer sent before the page knew is refused with what changed; nothing shows as saved', async () => {
+  it('an answer sent before the page knew is refused; the dialog then says what changed, nothing shows as saved', async () => {
     stored = [A];
     page();
     fireEvent.click(screen.getByRole('button', { name: 'Answer codex on RCP-12' }));
@@ -912,14 +914,12 @@ describe('a request Docket retired because what it asked about changed (DKT-658)
         ? Promise.resolve(refusal(`Docket withdrew this request: ${REASON} Nothing was saved.`))
         : undefined;
     fireEvent.click(shown.getByRole('button', { name: 'Send answer' }));
-    await waitFor(() =>
-      expect(
-        toastsSaid().some((said) => (said ?? '').includes('Docket withdrew this request')),
-      ).toBe(true),
-    );
-    expect(toastsSaid().some((said) => (said ?? '').includes('the known gaps changed'))).toBe(true);
+    // The dialog reads the question again and says what happened, with what changed.
+    expect(await shown.findByText('Docket withdrew this question')).toBeTruthy();
+    expect(dialog().textContent).toContain(REASON);
+    expect(dialog().textContent).toContain('What you wrote: Approve them.');
+    expect(shown.queryByRole('button', { name: 'Send answer' })).toBeNull();
     expect(oldSaves).toEqual([]);
-    expect(box().value).toBe('Approve them.');
     expect(toastsSaid().some((said) => /posted/.test(said ?? ''))).toBe(false);
   });
 
