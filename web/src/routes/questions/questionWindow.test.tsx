@@ -270,9 +270,10 @@ describe('the window', () => {
     press('Save and next');
     await heading(C.text);
     press('Save and next');
-    // The skipped one and the one that can wait are left; they open from the list.
+    // The skipped one and the one that can wait are left; the last page lists them (DKT-652).
     await heading('Your answers so far');
-    expect(screen.getByRole('dialog').textContent).toContain('2 questions are left.');
+    expect(screen.getByRole('list', { name: 'Still needed' }).textContent).toContain(A.text);
+    expect(screen.getByRole('list', { name: 'Can wait' }).textContent).toContain(D.text);
     press('Back');
     await heading(D.text);
     expect(screen.getByText('Can wait until RCP-19 Print a list')).toBeTruthy();
@@ -561,6 +562,123 @@ describe('what goes wrong', () => {
     ).toBe('Outcome 2: RCP-31 is no longer a ticket of RCP-12.');
   });
 
+  describe('a recovery read that lands after the owner moved on leaves them where they moved', () => {
+    /** A's save is refused; the read that would show A as it is now waits until released. */
+    const refusedWithReadHeld = async () => {
+      await openWindow();
+      stored = [{ ...A, version: 2, text: 'Who may change or delete a shared list?' }, B, C, D];
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let reading = false;
+      reply = (url) => {
+        if (url.endsWith('/answer'))
+          return Promise.resolve(refusal(409, 'conflict', 'This question changed.'));
+        if (url !== '/api/items/RCP-12/questions') return undefined;
+        reading = true;
+        return held.then(() => json({ set: openSet('q_a') }));
+      };
+      press('Save and next');
+      await waitFor(() => expect(reading).toBe(true));
+      return release;
+    };
+    const stayedOn = async (text: string) => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(screen.getByRole('heading', { level: 3, name: text })).toBeTruthy();
+      expect(screen.queryByRole('heading', { level: 3, name: /delete a shared list/ })).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+    };
+
+    it('with the list', async () => {
+      const release = await refusedWithReadHeld();
+      fireEvent.click(
+        list()
+          .getAllByRole('button')
+          .find((b) => b.textContent?.includes(C.text))!,
+      );
+      await heading(C.text);
+      release();
+      await stayedOn(C.text);
+    });
+
+    it('and the notice waits on its question until the owner has seen it there', async () => {
+      const release = await refusedWithReadHeld();
+      const go = (text: string) =>
+        fireEvent.click(
+          list()
+            .getAllByRole('button')
+            .find((b) => b.textContent?.includes(text))!,
+        );
+      go(C.text);
+      await heading(C.text);
+      release();
+      await stayedOn(C.text);
+      // Back on A: the question as it is now, and why the save didn't go.
+      go('delete a shared list');
+      await heading('Who may change or delete a shared list?');
+      expect((await screen.findByRole('alert')).textContent).toContain('Please choose again.');
+      // Seen there: it doesn't come back.
+      go(B.text);
+      await heading(B.text);
+      expect(screen.queryByRole('alert')).toBeNull();
+      go('delete a shared list');
+      await heading('Who may change or delete a shared list?');
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    const notSaved = (text: string) =>
+      toasts.snapshot().filter((t) => t.message === `Your change to “${text}” wasn’t saved.`);
+
+    it('closed while that read runs: the failure is a toast outside the window, once', async () => {
+      const release = await refusedWithReadHeld();
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      release();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(notSaved(A.text)).toHaveLength(1);
+    });
+
+    it('closed before the owner saw its notice: a toast outside the window, once', async () => {
+      const release = await refusedWithReadHeld();
+      fireEvent.click(
+        list()
+          .getAllByRole('button')
+          .find((b) => b.textContent?.includes(C.text))!,
+      );
+      await heading(C.text);
+      release();
+      await stayedOn(C.text);
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(notSaved(A.text)).toHaveLength(1);
+    });
+
+    it('closed after the owner saw it: no toast', async () => {
+      const release = await refusedWithReadHeld();
+      release();
+      expect((await screen.findByRole('alert')).textContent).toContain('Please choose again.');
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(notSaved(A.text)).toHaveLength(0);
+      expect(notSaved('Who may change or delete a shared list?')).toHaveLength(0);
+    });
+
+    it('with the menu', async () => {
+      const release = await refusedWithReadHeld();
+      const menu = screen.getByRole('combobox', { name: 'Go to' });
+      fireEvent.keyDown(menu, { key: 'ArrowDown' });
+      fireEvent.change(menu, { target: { value: C.id } });
+      await heading(C.text);
+      release();
+      await stayedOn(C.text);
+    });
+  });
+
   it('shows why a question that was withdrawn has nothing to answer', async () => {
     await openWindow();
     stored = [
@@ -674,8 +792,11 @@ describe('closing', () => {
 
 describe('opening', () => {
   it('on one question, also an answered one, shows its answer', async () => {
+    // An answered step opens once it is read again (DKT-652): Docket has it so.
+    const given = answered(A, 'Chose: Everyone. Note: Tell people.');
+    stored = [given];
     page();
-    act(() => openQuestionWindow(setOf(answered(A, 'Chose: Everyone. Note: Tell people.')), A.id));
+    act(() => openQuestionWindow(setOf(given), A.id));
     await heading(A.text);
     const dialog = screen.getByRole('dialog', { name: 'Question on RCP-12 Share a shopping list' });
     expect(dialog.textContent).toContain('Your answer: Chose: Everyone. Note: Tell people.');

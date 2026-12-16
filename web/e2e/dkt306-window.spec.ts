@@ -189,7 +189,8 @@ test('four questions with the mouse: the list, Save and next, None of these, Ski
   await shoot(page, 'list');
   await save.click();
   await expect(question(dialog, 'Your answers so far')).toBeFocused();
-  await expect(dialog).toContainText('1 question is left.');
+  // DKT-652: the last page lists what is left.
+  await expect(dialog.getByRole('list', { name: 'Still needed' })).toContainText(THIRD);
   await expectAxeClean(page, 'the last page', { include: '.dlg' });
 
   // Undo takes the last answer back, also in the open window.
@@ -206,9 +207,10 @@ test('four questions with the mouse: the list, Save and next, None of these, Ski
 
   // The agent reads that none of its choices was picked.
   const item = (await (await page.request.get('/api/items/RCP-1/questions')).json()) as {
-    set: { questions: { text: string }[] };
+    set: { questions: { text: string; answer: unknown }[] };
   };
-  expect(item.set.questions.map((q) => q.text)).toEqual([THIRD, FOURTH]);
+  // DKT-652: the saved answers that wait to be sent are in the set too.
+  expect(item.set.questions.filter((q) => !q.answer).map((q) => q.text)).toEqual([THIRD, FOURTH]);
 });
 
 test('four questions with the keyboard alone: each step moves the focus to the question and says so', async ({

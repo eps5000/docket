@@ -210,7 +210,7 @@ export function QuestionEntryCard({
 }
 
 /** "Docket asks again when RCP-19 Print a list is next." */
-const waitWords = (w: QuestionGroup['waiting'][number]['waits_for']) =>
+export const waitWords = (w: QuestionGroup['waiting'][number]['waits_for']) =>
   w.item_id
     ? `Docket asks again when ${[w.item_id, w.title].filter(Boolean).join(' ')} is next.`
     : 'Docket asks again when the ticket that needs it is planned.';
