@@ -4,6 +4,7 @@
  * Docket's minute pass runs in this instance, so what it decides is polled until it settles.
  */
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import type { RouteResult } from '@docket/shared';
@@ -451,4 +452,59 @@ test('Settings > Workers: settings, machines, agents, cost and sign-ins', async 
   } finally {
     await agent.close();
   }
+});
+
+test('Settings > Workers: Fill from a preset (DKT-787)', async ({ ownerPage: page }) => {
+  // The shipped providers.json, as the runner sends it: the heartbeat's presets header.
+  const file = JSON.parse(
+    readFileSync(new URL('../../tools/docket-chats/providers.json', import.meta.url), 'utf8'),
+  ) as Record<
+    string,
+    { slots: number; hourly_price_usd: number; weekly_cap_usd: number; config: object }
+  >;
+  const presets = Object.entries(file).map(([name, { config, ...rest }]) => ({
+    name,
+    ...config,
+    ...rest,
+  }));
+  const sent = await page.request.post('/agent/workers/heartbeat', {
+    maxRetries,
+    data: { idempotency_key: randomUUID(), runner_id: 'dkt787', machines: [], workers: [] },
+    headers: {
+      'x-docket-host-capability': HOST_KEY,
+      'x-docket-runner-box-presets': Buffer.from(JSON.stringify(presets)).toString('base64url'),
+    },
+  });
+  expect(sent.status(), await sent.text()).toBe(200);
+  await page.context().addInitScript((key) => sessionStorage.setItem('docket.scope', key), KEY);
+  await openSettings(page);
+  await page.getByRole('button', { name: 'Add a machine…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add a machine' });
+  await choose(dialog.getByLabel('Kind'), 'box');
+  await dialog.getByRole('button', { name: 'Fill from a preset' }).click();
+  const menu = dialog.getByRole('menu', { name: 'Presets' });
+  await expect(menu.getByRole('menuitem', { name: /namespace/ })).toBeFocused();
+  await expectAxeClean(page, 'DKT-787 preset menu open');
+  await shoot(page, 'dkt787-preset-menu');
+  await menu.getByRole('menuitem', { name: /namespace/ }).click();
+  await expect(dialog.getByLabel('Provider')).toHaveValue('namespace');
+  await expect(dialog.getByLabel('Reach command')).toHaveValue('devbox configure-ssh {name}');
+  await expect(dialog.getByLabel('Weekly cap in dollars')).toHaveValue('20');
+  await expect(dialog.getByRole('status')).toContainText('Nothing is saved until Add machine.');
+  await dialog.getByLabel('Name').fill('Namespace from preset');
+  await expectAxeClean(page, 'DKT-787 filled from a preset');
+  await shoot(page, 'dkt787-preset-filled');
+  // Nothing was saved by the fill.
+  expect((await read(page)).machines.some((m) => m.name === 'Namespace from preset')).toBe(false);
+  await dialog.getByRole('button', { name: 'Add machine' }).click();
+  await expect(dialog).toBeHidden();
+  const added = (await read(page)).machines.find((m) => m.name === 'Namespace from preset')!;
+  // The preset's config, target and work_dir included: box-loop's check passes on it.
+  expect(added.config).toEqual(file.namespace!.config);
+  expect(added).toMatchObject({
+    kind: 'box',
+    slots: 3,
+    hourly_price_usd: 0.24,
+    weekly_cap_usd: 20,
+  });
 });

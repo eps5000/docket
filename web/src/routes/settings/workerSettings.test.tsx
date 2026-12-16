@@ -453,7 +453,9 @@ describe('box presets (DKT-787)', () => {
         name_prefix: 'dk',
       },
     });
-    const { stop: _stop, stop_keeps_files: _keeps, ...noStop } = NAMESPACE;
+    const noStop = Object.fromEntries(
+      Object.entries(NAMESPACE).filter(([key]) => !key.startsWith('stop')),
+    );
     const [preset] = boxPresets([withPresets([noStop])]);
     const form = fillFromPreset(machineForm(stored, 1), preset!);
     const body = machineBody(form, stored);
