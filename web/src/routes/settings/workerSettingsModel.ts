@@ -390,14 +390,27 @@ export function presetProblem(preset: BoxPreset): string | null {
       : typeof value === 'string' && value.includes(MASKED);
   });
   if (key) return `providers.json has a secret-shaped value in ${key}: remove it there.`;
-  // Carried values have no field, so the save's command check never sees them: checked here.
-  const unusable = (['stop', 'target', 'work_dir'] as const).find((one) => {
-    const value = preset[one];
-    return value !== undefined && ![value].flat().every(safeAcpCommand);
-  });
-  return unusable
-    ? `providers.json has a value in ${unusable} that a box can't use (a shell or a credential): change it there.`
-    : null;
+  // Carried values have no field, so the save's checks never see them: checked here. The stop is a
+  // command; target and work_dir get the runner's placement rules (ssh.mjs placement).
+  if (preset.stop && !preset.stop.every(safeAcpCommand))
+    return "providers.json has a value in stop that a box can't use (a shell or a credential): change it there.";
+  if (preset.target !== undefined && !SAFE_ALIAS.test(preset.target.replaceAll('{name}', 'box')))
+    return "providers.json has a target that a box can't use: change it there.";
+  if (preset.work_dir !== undefined && !safeWorkDir(preset.work_dir))
+    return "providers.json has a work_dir that a box can't use: change it there.";
+  return null;
+}
+/** As the runner's placement() (tools/docket-chats/lib/workers/ssh.mjs) takes them. */
+const SAFE_ALIAS = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+function safeWorkDir(dir: string): boolean {
+  const windows = /^[A-Za-z]:[\\/]/.test(dir);
+  const root = windows ? /^[A-Za-z]:[\\/]+$/ : /^\/+$/;
+  return (
+    (windows || dir.startsWith('/')) &&
+    !root.test(dir) &&
+    !dir.split(/[\\/]/).includes('..') &&
+    !/[\r\n\0"]/.test(dir)
+  );
 }
 
 /** The form filled from a preset: provider, commands, slots, price and cap; nothing is saved. */

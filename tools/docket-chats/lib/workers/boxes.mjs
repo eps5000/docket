@@ -413,23 +413,53 @@ export const presetValueOk = (key, value) => Boolean(PRESET_RULES[key]?.(value))
 
 const MASKED = '[masked secret]';
 /**
- * Values shaped like a credential, beyond the usual secret shapes that maskText knows: a
- * --token=… style flag, a NAME_TOKEN=… assignment, user:pass@ in a target or URL. A flag such as
- * --token or a bare Bearer makes the next argument one. The whole value goes, so Settings shows
- * the preset as one it can't fill. A secret encoded some other way (base64) isn't found here.
+ * Values shaped like a credential, beyond the usual secret shapes that maskText knows. A name is a
+ * credential's when one of its word parts (split at -, _, . and camelCase) is token, secret,
+ * password, pass, auth, key and the like, unless it names a file, path or folder. Such a name set
+ * anywhere in a value (`--token=…`, `--env=GITHUB_TOKEN=…`, `?access_token=…`, `NSC_AUTH=…`) or as a
+ * header (`X-Api-Key: …`, `Authorization: …`), Bearer and a token, and user:pass@ make the whole
+ * value go. A flag such as --token or a bare Bearer makes the next argument one. Settings then
+ * shows the preset as one it can't fill. A credential behind a flag or encoding not listed here
+ * (-p, --pass or --auth with a separate value, base64) still travels: README and DKT-787.md.
  */
-const CREDENTIAL = [
-  /^--?[\w-]*(?:token|password|passwd|secret|api[-_]?key|key)[\w-]*=/i,
-  /^[A-Za-z_]\w*=/,
-  /[^\s/@:]+:[^\s/@]+@/,
-];
-const ASSIGNED = /^(?:\w*_)?(?:token|key|secret|password|passwd|apikey)$/i;
+const CREDENTIAL_WORDS = new Set([
+  'token',
+  'tokens',
+  'secret',
+  'secrets',
+  'password',
+  'passwd',
+  'pass',
+  'pwd',
+  'auth',
+  'authorization',
+  'key',
+  'apikey',
+  'credential',
+  'credentials',
+]);
+const NOT_THE_VALUE = new Set(['file', 'path', 'dir']);
+const credentialName = (name) => {
+  const parts = name
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return (
+    !parts.some((part) => NOT_THE_VALUE.has(part)) &&
+    parts.some((part) => CREDENTIAL_WORDS.has(part))
+  );
+};
+/** Each NAME= in a value: at its start, or after a space, =, ?, &, ;, , or /, with any dashes. */
+const ASSIGNMENT = /(?<=^|[\s=?&;,/])-{0,2}([A-Za-z][\w.-]*)=/g;
+const HEADER = /^\s*([A-Za-z][\w-]*)\s*:\s*\S/;
+const credentialShaped = (value) =>
+  [...value.matchAll(ASSIGNMENT)].some((match) => credentialName(match[1])) ||
+  (HEADER.test(value) && credentialName(HEADER.exec(value)[1])) ||
+  /\bbearer\s+\S/i.test(value) ||
+  /[^\s/@:]+:[^\s/@]+@/.test(value);
 const NEXT_IS_CREDENTIAL =
   /^(?:--?[\w-]*(?:token|password|passwd|secret|api[-_]?key)|(?:authorization:\s*)?bearer)$/i;
-const credentialShaped = (value) =>
-  CREDENTIAL[0].test(value) ||
-  (CREDENTIAL[1].test(value) && ASSIGNED.test(value.slice(0, value.indexOf('=')))) ||
-  CREDENTIAL[2].test(value);
 const dropCredentials = (value) =>
   Array.isArray(value)
     ? value.map((part, i) =>

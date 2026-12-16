@@ -139,11 +139,57 @@ test('a credential-shaped value is dropped whole, so Settings shows the preset a
   const M = '[masked secret]';
   assert.deepEqual(preset.create, ['fakecloud', 'create', '{name}', M, M]);
   assert.deepEqual(preset.reach, ['fakecloud', 'reach', '{name}', '--secret', M]);
-  assert.deepEqual(preset.list, ['fakecloud', 'list', '-H', 'Authorization: Bearer', M]);
+  assert.deepEqual(preset.list, ['fakecloud', 'list', '-H', M, M]);
   assert.deepEqual(preset.delete, [M, M, 'fakecloud', 'delete', '{name}']);
   assert.deepEqual(preset.setup, ['curl', M, 'Bearer', M]);
   assert.equal(preset.target, M);
   assert.ok(!JSON.stringify(preset).includes('made-up'));
+  // Round 2: a credential name anywhere, as a word part; a header; Bearer of any length.
+  const shapes = [
+    '--env=GITHUB_TOKEN=made-up',
+    'NSC_AUTH=made-up',
+    'apiToken=made-up',
+    'ACCESS_TOKEN_VALUE=made-up',
+    'https://example.com/x?token=made-up',
+    'https://example.com/x?a=1&access_token=made-up',
+    'https://example.com/x?client_secret=made-up',
+    'X-Api-Key: made-up',
+    'Authorization: Basic made-up',
+    'Private-Token: made-up',
+    'Authorization: Bearer abc123',
+    'Bearer abc',
+  ];
+  const [round2] = boxPresets(
+    {
+      r2: {
+        config: {
+          ...fakeConfig(),
+          setup: ['fakecloud', ...shapes],
+          target: 'box.example/x?password=made-up',
+        },
+      },
+    },
+    { mask },
+  );
+  assert.deepEqual(round2.setup, ['fakecloud', ...shapes.map(() => M)]);
+  assert.equal(round2.target, M);
+  // Ordinary flags and assignments stay: key and token only as a whole word part, and a flag that
+  // names a file; -p, --pass and --auth with a separate value are left alone (-p is often a port).
+  const ordinary = [
+    '--keyboard=us',
+    '--monkey=1',
+    '--token-file=/etc/x',
+    '--token-file',
+    '/etc/x',
+    'builtin:default',
+    '-p',
+    '2222',
+  ];
+  const [kept] = boxPresets(
+    { ok2: { config: { ...fakeConfig(), setup: ['fakecloud', ...ordinary] } } },
+    { mask },
+  );
+  assert.deepEqual(kept.setup, ['fakecloud', ...ordinary]);
   // Ordinary flags and assignments stay.
   const [plain] = boxPresets(
     {

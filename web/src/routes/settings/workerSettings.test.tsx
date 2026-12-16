@@ -493,17 +493,25 @@ describe('box presets (DKT-787)', () => {
     expect(presetProblem(fine!)).toBeNull();
   });
 
-  it('never fill a carried value the save would refuse in a command it shows', () => {
+  it('never fill a carried stop the save would refuse, or a target or work_dir the runner would', () => {
     const one = (over: object) => boxPresets([withPresets([{ ...NAMESPACE, ...over }])])[0]!;
-    for (const [key, over] of [
-      ['stop', { stop: ['devbox', 'stop', '{name}', '--token=made-up-value'] }],
-      ['stop', { stop: ['bash', '-c', 'devbox stop {name}'] }],
-      ['target', { target: 'api_key=made-up-value' }],
-      ['work_dir', { work_dir: 'line\nbreak' }],
-    ] as const)
-      expect(presetProblem(one(over)), key).toBe(
-        `providers.json has a value in ${key} that a box can't use (a shell or a credential): change it there.`,
+    const stop =
+      "providers.json has a value in stop that a box can't use (a shell or a credential): change it there.";
+    expect(presetProblem(one({ stop: ['devbox', 'stop', '{name}', '--token=made-up'] }))).toBe(
+      stop,
+    );
+    expect(presetProblem(one({ stop: ['bash', '-c', 'devbox stop {name}'] }))).toBe(stop);
+    for (const target of ['a box', 'api_key=made-up', '-oProxyCommand=x'])
+      expect(presetProblem(one({ target })), target).toBe(
+        "providers.json has a target that a box can't use: change it there.",
       );
+    for (const work_dir of ['workers', '/', '/srv/../etc', 'line\nbreak', 'C:\\'])
+      expect(presetProblem(one({ work_dir })), work_dir).toBe(
+        "providers.json has a work_dir that a box can't use: change it there.",
+      );
+    // A folder named like a shell is still a folder, and a Windows folder is one too.
+    for (const work_dir of ['/opt/sh', '/srv/command', 'C:\\workers'])
+      expect(presetProblem(one({ work_dir })), work_dir).toBeNull();
   });
 });
 
