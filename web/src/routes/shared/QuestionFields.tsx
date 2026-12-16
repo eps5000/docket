@@ -13,7 +13,13 @@ import { Button } from '../../components/kit';
 import { paths } from '../../lib/paths';
 import { formatClock, isoTitle } from '../../lib/format';
 import { HelpLink } from '../../help/HelpLink';
-import { OutcomeReach } from '../questions/OutcomeReach';
+import { OutcomesToConfirm } from '../questions/OutcomeReach';
+import {
+  OUTCOMES_CHANGED,
+  SUGGESTED,
+  suggestedOption,
+  unavailableOption,
+} from '../questions/outcomesChanged';
 import { ReachLine } from '../questions/ReachLine';
 import { PlanningDocumentLinks } from './PlanningDocumentLinks';
 import './question-answer.css';
@@ -44,7 +50,9 @@ export function answerFields(
     const text = draft.other.trim();
     return text ? { fields: { text } } : { missing: 'answer' };
   }
-  if (draft.picked === null) return { missing: 'choice' };
+  // DKT-648: outcomes that changed since they were asked can't be confirmed.
+  if (draft.picked === null || draft.picked === unavailableOption(form))
+    return { missing: 'choice' };
   const approving = !!form.proposed_grant && draft.picked === form.proposed_grant.approve_option;
   if (approving && !grantProposalFields.safeParse(grant).success) return { missing: 'grant' };
   const note = draft.note.trim();
@@ -120,6 +128,8 @@ export function QuestionFields({
   const grantDetailsId = useId();
   const isOther = draft.picked === OTHER;
   const approving = !!form?.proposed_grant && draft.picked === form.proposed_grant.approve_option;
+  const unavailable = unavailableOption(form);
+  const suggested = suggestedOption(form);
   const grantWarningLines = approving && grant ? grantWarnings(grant, itemId, openedAt) : [];
   return (
     <>
@@ -151,11 +161,7 @@ export function QuestionFields({
         </>
       )}
       {form?.form?.kind === 'confirm_outcomes' && (
-        <>
-          <h3 className="q-head">Outcomes to confirm</h3>
-          <p className="q-text">{form.form.outcomes}</p>
-          {entry && <OutcomeReach entry={{ text: form.form.outcomes, reach: entry.reach }} />}
-        </>
+        <OutcomesToConfirm outcomes={form.form.outcomes} itemId={itemId} />
       )}
       {form?.form?.kind === 'approve_planning_set' && (
         <>
@@ -237,29 +243,41 @@ export function QuestionFields({
         <fieldset className="q-options">
           <legend className="q-head">Your choice</legend>
           {form.options.map((o) => {
-            const checked = draft.picked === o.label;
+            const off = o.label === unavailable;
+            const checked = !off && draft.picked === o.label;
             return (
-              <label key={o.label} className={checked ? 'q-option on' : 'q-option'}>
+              <label
+                key={o.label}
+                className={checked ? 'q-option on' : off ? 'q-option q-option-off' : 'q-option'}
+              >
                 <input
                   ref={checked ? checkedRef : undefined}
                   type="radio"
                   name={groupName}
                   checked={checked}
+                  disabled={off}
                   aria-disabled={locked || undefined}
                   onChange={() => onDraft({ ...draft, picked: o.label })}
                 />
                 <span className="q-option-body">
                   <span className="q-option-title">
                     <b>{o.label}</b>
-                    {o.recommended && <span className="q-rec-tag">Recommended</span>}
+                    {/* An unavailable choice can't be taken, so its recommendation isn't shown. */}
+                    {o.recommended && !off && <span className="q-rec-tag">Recommended</span>}
+                    {o.label === suggested && <span className="q-rec-tag">{SUGGESTED}</span>}
                   </span>
                   <span className="q-option-line">{o.description}</span>
                   <span className="q-option-line">
                     <b>If you choose this:</b> {o.consequences}
                   </span>
-                  {o.recommended && (
+                  {o.recommended && !off && (
                     <span className="q-option-line">
                       <b>Why it’s recommended:</b> {form.recommendation_reason}
+                    </span>
+                  )}
+                  {off && (
+                    <span className="q-option-line">
+                      <b>Not available:</b> {OUTCOMES_CHANGED}
                     </span>
                   )}
                 </span>

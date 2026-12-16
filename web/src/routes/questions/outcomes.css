@@ -1,0 +1,37 @@
+/* Outcomes to confirm, each with where it applies, and the rules agreed on the way (DKT-648; UI_SPEC §6.3). Tokens only. */
+.tl .q-outcomes {
+  padding-left: 20px;
+  white-space: normal;
+}
+.tl ol.q-outcomes {
+  list-style: decimal;
+}
+.tl ul.q-outcomes {
+  list-style: disc;
+}
+.tl .q-outcomes li + li {
+  margin-top: 4px;
+}
+.tl .q-outcomes .chip,
+.tl .q-outcome-reach .chip {
+  vertical-align: baseline;
+}
+.tl .q-outcome-text {
+  margin-bottom: 4px;
+}
+.tl .q-outcome-reach {
+  margin: 0 0 12px;
+}
+.tl .q-outcome-note {
+  display: block;
+  color: var(--ink-2);
+}
+.tl .q-outcome-changed {
+  color: var(--ink);
+  border-left: 3px solid var(--warn);
+  padding-left: 6px;
+  margin-top: 2px;
+}
+.tl p.q-head-plain {
+  margin-top: 8px;
+}

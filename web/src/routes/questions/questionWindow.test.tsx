@@ -431,6 +431,129 @@ describe('what goes wrong', () => {
     });
   });
 
+  it('shows the outcomes as they are now when confirming them is refused (DKT-648)', async () => {
+    const outcomes = (changed?: string) =>
+      ({
+        ...form,
+        options: [
+          { ...form.options[0]!, label: 'Confirm outcomes' },
+          { ...form.options[1]!, label: 'Request changes' },
+        ],
+        form: {
+          kind: 'confirm_outcomes',
+          outcomes: [
+            { text: 'You can send a list to anyone.', reach: 'epic' },
+            changed
+              ? {
+                  text: 'Deleted things are kept for 30 days.',
+                  reach: 'epic',
+                  question: 'q_9',
+                  changed,
+                }
+              : {
+                  text: 'Deleted things are kept for 30 days.',
+                  reach: 'project',
+                  question: 'q_9',
+                  decided_at: '2026-12-14T09:00:00.000Z',
+                },
+          ],
+        },
+      }) satisfies QuestionForm;
+    const O = {
+      ...A,
+      kind: 'outcomes' as const,
+      text: 'Do these outcomes say what you want?',
+      form: outcomes(),
+    };
+    stored = [O, B];
+    page(O);
+    opener().focus();
+    fireEvent.click(opener());
+    await heading(O.text);
+    expect(screen.getByRole('dialog').textContent).toContain(
+      'Rules you already agreed to on the way',
+    );
+    const narrowed =
+      'You answered its rule question for this epic only, so it applies to this epic now.';
+    const reason =
+      'These outcomes changed since the agent asked. Request changes so the agent asks again.';
+    // As Docket reads a changed form: the agent's, with what changed at its outcome.
+    stored = [{ ...O, form: outcomes(narrowed) }, B];
+    reply = (url) =>
+      url.endsWith('/answer')
+        ? Promise.resolve(
+            refusal(409, 'conflict', `Outcome 2 changed since you were asked: ${narrowed}`),
+          )
+        : undefined;
+    fireEvent.click(screen.getByRole('radio', { name: /^Confirm outcomes/ }));
+    press('Save and next');
+    expect((await screen.findByRole('alert')).textContent).toContain('Outcome 2 changed');
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain(`Changed since you were asked: ${narrowed}`);
+    expect(dialog.textContent).not.toContain('Rules you already agreed to on the way');
+    // Confirm is no choice now; Request changes is, with what changed already written.
+    const confirm = screen.getByRole<HTMLInputElement>('radio', { name: /^Confirm outcomes/ });
+    expect(confirm.disabled).toBe(true);
+    expect(confirm.checked).toBe(false);
+    expect(confirm.closest('label')!.textContent).toContain(`Not available: ${reason}`);
+    const suggested = screen
+      .getByRole<HTMLInputElement>('radio', { name: /^Request changes/ })
+      .closest('label')!.textContent;
+    expect(suggested).toContain('Suggested because the outcomes changed');
+    expect(suggested).not.toContain('Recommended');
+    const written = `These outcomes changed since the agent asked.\nOutcome 2: ${narrowed}`;
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Add a note (optional)' }).value,
+    ).toBe(written);
+    reply = null;
+    fireEvent.click(screen.getByRole('radio', { name: /^Request changes/ }));
+    press('Save and next');
+    await heading(B.text);
+    expect(saves.at(-1)!.body).toMatchObject({ option: 'Request changes', note: written });
+  });
+
+  it('opens a changed outcomes form with Confirm unavailable and what changed written', async () => {
+    const reason =
+      'These outcomes changed since the agent asked. Request changes so the agent asks again.';
+    const O = {
+      ...A,
+      kind: 'outcomes' as const,
+      text: 'Do these outcomes say what you want?',
+      form: {
+        ...form,
+        options: [
+          { ...form.options[0]!, label: 'Confirm outcomes', recommended: true },
+          { ...form.options[1]!, label: 'Request changes' },
+        ],
+        form: {
+          kind: 'confirm_outcomes',
+          outcomes: [
+            { text: 'You can send a list to anyone.', reach: 'epic' },
+            {
+              text: 'Ticked-off items move to the bottom.',
+              reach: 'ticket',
+              ticket: 'RCP-31',
+              changed: 'RCP-31 is no longer a ticket of RCP-12.',
+            },
+          ],
+        },
+      } satisfies QuestionForm,
+    };
+    stored = [O, B];
+    page(O);
+    opener().focus();
+    fireEvent.click(opener());
+    await heading(O.text);
+    const confirm = screen.getByRole<HTMLInputElement>('radio', { name: /^Confirm outcomes/ });
+    expect(confirm.disabled).toBe(true);
+    expect(confirm.closest('label')!.textContent).toContain(`Not available: ${reason}`);
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Add a note (optional)' }).value,
+    ).toBe(
+      'These outcomes changed since the agent asked.\nOutcome 2: RCP-31 is no longer a ticket of RCP-12.',
+    );
+  });
+
   describe('a recovery read that lands after the owner moved on leaves them where they moved', () => {
     /** A's save is refused; the read that would show A as it is now waits until released. */
     const refusedWithReadHeld = async () => {
