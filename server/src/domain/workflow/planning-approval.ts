@@ -527,7 +527,6 @@ export function recordPlanningQuestion(
   return inverse;
 }
 
-/** Keep decision reads useful while the question and approval row retain the complete payloads. */
 /** DKT-648: how far one confirmed outcome reaches, in the record. */
 function outcomeLine(entry: OutcomeEntry, epicId: string): string {
   if (entry.reach === 'ticket') return `${entry.text} (for ${entry.ticket} only)`;
@@ -537,6 +536,7 @@ function outcomeLine(entry: OutcomeEntry, epicId: string): string {
   return `${entry.text} (a rule for ${where}, question ${entry.question})`;
 }
 
+/** Keep decision reads useful while the question and approval row retain the complete payloads. */
 function planningDecisionText(
   form: PlanningQuestionForm,
   questionId: string,
