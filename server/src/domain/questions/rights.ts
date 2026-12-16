@@ -488,6 +488,31 @@ export function leadsAskingItem(
   );
 }
 
+/**
+ * DKT-657: the run that answers for a review the owner discusses, and may send
+ * a new packet or withdraw it: the reviewed item's lead now, or, when the item
+ * has no lead (its agent finished after handing off, and an item in Review
+ * can't be claimed), the lead of its epic.
+ */
+export function reviewLead(db: Db, itemId: string, now: string): RunRow | null {
+  if (activeLead(db, itemId)) return currentItemLead(db, itemId, now);
+  const epic = requireItem(db, itemId).epic_id;
+  return epic ? currentItemLead(db, epic, now) : null;
+}
+
+/** The caller is `reviewLead` of this item: its run, its client and its session. */
+export function leadsReviewedItem(db: Db, actor: Actor, itemId: string, now: string): boolean {
+  if (actor.kind !== 'agent') return false;
+  const lead = reviewLead(db, itemId, now);
+  return (
+    !!lead &&
+    actor.run_id === lead.id &&
+    actor.client === lead.client &&
+    !!lead.session_id &&
+    actor.session_id === lead.session_id
+  );
+}
+
 export function canDeliverAnswer(
   db: Db,
   actor: Actor,

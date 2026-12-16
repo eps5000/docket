@@ -61,15 +61,21 @@ export const decisionsHandlers: Pick<
     ),
   }),
   list_decisions: (args, ctx) => ctx.services.decisions.list(ctx.read, omit(args, 'run_id')),
-  // Decision 48 and DKT-384: retract an unanswered question or settle a moot answer.
+  // Decision 48 and DKT-384: retract an unanswered question or settle a moot answer; DKT-657 a discussed packet.
   withdraw_decision: (args, ctx) => {
     const {
       question_id: questionId,
       decision_id: decisionId,
       proposal_id: proposalId,
+      packet_id: packetId,
       reason,
       coordinator,
     } = args;
+    // DKT-657: a review packet the owner is discussing.
+    if (packetId !== undefined) {
+      ctx.mutate((w) => ctx.services.packets.withdraw(w, { packet_id: packetId, reason }));
+      return { packet: { id: packetId, state: 'withdrawn' } };
+    }
     if (proposalId !== undefined) {
       const proposal = ctx.mutate((w) =>
         ctx.services.agentProposals.withdraw(w, { proposal_id: proposalId, reason }),

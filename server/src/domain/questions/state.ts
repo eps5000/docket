@@ -242,6 +242,23 @@ function openQuestions(r: Pick<ReadContext, 'db'>, itemId: string): StoredQuesti
 }
 
 /** The item's own questions that are needed now, in the order they were asked. */
+/** DKT-608: the owner chose *Let's discuss* on this question. */
+export const questionTalkStarted = (question: Pick<StoredQuestion, 'discussion_at'>): boolean =>
+  question.discussion_at !== null;
+
+/** The item's newest open question, and whether the owner discusses it (waits). */
+export function newestOpenQuestion(
+  r: Pick<ReadContext, 'db'>,
+  itemId: string,
+): { id: string; discussed: boolean } | undefined {
+  const question = r.db.sqlite
+    .prepare(
+      'SELECT id, discussion_at FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
+    )
+    .get(itemId) as { id: string; discussion_at: string | null } | undefined;
+  return question && { id: question.id, discussed: questionTalkStarted(question) };
+}
+
 export function neededNow(r: ReadContext, itemId: string): StoredQuestion[] {
   return openQuestions(r, itemId).filter(
     (question) => stateOf(question, factsOf(r, question), r.now).state === 'needed',

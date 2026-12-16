@@ -1004,6 +1004,11 @@ export interface PacketsService {
   screen(r: ReadContext, input: { id: string; round?: number }): ReviewResponse;
   /** *Ask for a fresh packet*: withdraw, `ready` → `declared`, item → progress, owner note. */
   refresh(w: WriteContext, input: { id: string } & RouteBody<'review.refresh'>): ItemSummary;
+  /**
+   * DKT-657: the agent withdraws a review the owner is discussing, with a reason the
+   * owner sees (`withdraw_decision packet_id`): `ready` → `declared`, item → progress.
+   */
+  withdraw(w: WriteContext, input: { packet_id: string; reason: string }): ItemSummary;
   /** A reported commit makes open packets stale (called by `evidence.reportCommit`). */
   markStale(
     w: WriteContext,

@@ -205,6 +205,8 @@ export const submitPacketInput = mutationInput({
    */
   changed_files: changedFilesInput.optional(),
   branch: branchInput.optional(),
+  /** DKT-657: after the owner discussed the open packet, what was agreed, in plain words. */
+  agreed: z.array(text(QUESTION_FORM.agreed)).max(QUESTION_FORM.agreed_max).optional(),
 }).superRefine((value, ctx) => {
   if ((value.built_from_commit === undefined) === (value.built_from_documents === undefined)) {
     ctx.addIssue({
@@ -246,6 +248,13 @@ export const getReviewOutput = readOutput({
       built_from_commit: z.string(),
       submitted_at: z.string(),
       decided_at: z.string().nullable(),
+      /**
+       * DKT-657: the owner is discussing this open round; `text` is what they wrote,
+       * only for the run that answers for the review, else null.
+       */
+      discussion: z.object({ started_at: z.string(), text: z.string().nullable() }).optional(),
+      /** DKT-657: what was agreed in the talk about the round before. */
+      agreed: z.array(z.string()).optional(),
       items: z.array(
         z.object({
           hr_item_id: z.string(),
@@ -464,18 +473,21 @@ export const withdrawDecisionInput = mutationInput({
   question_id: objectId.optional(),
   /** DKT-254: retract your own pending agent-file proposal. */
   proposal_id: objectId.optional(),
+  /** DKT-657: withdraw a review packet the owner is discussing. */
+  packet_id: objectId.optional(),
   reason: text(LIMITS.withdraw_reason),
   /** Your name, when you withdraw a question as a coordinator. */
   coordinator: text(LIMITS.orchestrator_name).optional(),
 }).superRefine((value, ctx) => {
   if (
-    [value.decision_id, value.question_id, value.proposal_id].filter((id) => id !== undefined)
-      .length !== 1
+    [value.decision_id, value.question_id, value.proposal_id, value.packet_id].filter(
+      (id) => id !== undefined,
+    ).length !== 1
   ) {
     ctx.addIssue({
       code: 'custom',
       path: ['decision_id'],
-      message: 'Pass decision_id, question_id or proposal_id (one).',
+      message: 'Pass decision_id, question_id, proposal_id or packet_id (one).',
     });
   }
   if (value.coordinator !== undefined && value.question_id === undefined) {
@@ -490,4 +502,5 @@ export const withdrawDecisionOutput = mutationOutput({
   decision: decisionRecordSchema.optional(),
   question: z.object({ id: z.string(), text: z.string(), withdrawn_at: z.string() }).optional(),
   proposal: z.object({ id: z.string(), state: z.literal('withdrawn') }).optional(),
+  packet: z.object({ id: z.string(), state: z.literal('withdrawn') }).optional(),
 });

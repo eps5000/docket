@@ -2048,6 +2048,12 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
           round.decided_at ? `decided ${formatTime(round.decided_at, now)}` : null,
         ]),
       );
+      // DKT-657: the owner is discussing it; the words only for the run that answers for it.
+      if (round.discussion)
+        lines.push(
+          `${I1}the owner is discussing it${round.discussion.text ? `; they wrote: ${round.discussion.text}` : ''}`,
+        );
+      if (round.agreed) lines.push(`${I1}agreed: ${round.agreed.join(' ')}`);
       for (const i of round.items) {
         const d = i.decision;
         lines.push(
@@ -2099,12 +2105,14 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
   withdraw_decision: (r) =>
     r.proposal
       ? `Withdrew agent-file proposal ${r.proposal.id}`
-      : r.question
-        ? s('withdraw_decision', { decision_id: r.question.id, title: title80(r.question.text) })
-        : s('withdraw_decision', {
-            decision_id: r.decision!.id,
-            title: title80(r.decision!.title),
-          }),
+      : r.packet
+        ? `Withdrew review packet ${r.packet.id}`
+        : r.question
+          ? s('withdraw_decision', { decision_id: r.question.id, title: title80(r.question.text) })
+          : s('withdraw_decision', {
+              decision_id: r.decision!.id,
+              title: title80(r.decision!.title),
+            }),
   recovery_report: (r, _a, now) => {
     const lines = [
       s('recovery_report', {
