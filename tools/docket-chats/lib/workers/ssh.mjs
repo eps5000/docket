@@ -7,7 +7,7 @@ import { dirname, join, posix, win32 } from 'node:path';
 import { once } from 'node:events';
 import { startAgent } from '../acp-client.mjs';
 import { execGit, missingCommit, ORIGIN_LACKS, unfetchedCommit } from '../worktree.mjs';
-import { renameHeld } from './box-record.mjs';
+import { renameHeld } from './held-rename.mjs';
 import { createGateway } from './gateway.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
