@@ -166,30 +166,14 @@ test('Workers names the boxes of another Docket, closed and open, within 1440x90
   await page.goto('/agents');
   await expect(section(page).locator('[data-workers="running"]')).toBeVisible();
 
-  await test.step('closed: one row says how many, their cost, and what Docket cannot do', async () => {
-    await expect(group(page).locator('.wk-left-sum')).toHaveText(
-      "Cloud boxes of another Docket: 3. They may still cost money, $0.75 an hour. This Docket can't check or delete them.",
-    );
-    await expect(group(page).getByRole('list')).toBeHidden();
-    await check(page, 'closed', true);
-  });
-
-  await test.step('open: what they are, what to do, and no This box is gone', async () => {
-    await toggle(page, 'cloud boxes of another Docket');
-    const list = group(page).getByRole('list', { name: 'Cloud boxes of another Docket' });
-    await expect(list.getByRole('listitem')).toHaveCount(3);
-    await expect(group(page)).toContainText(
-      'copy secrets/instance-id from the old volume or its backup into this one',
-    );
-    await expect(list.getByRole('listitem').nth(1)).toContainText(
-      'it may still be in use by the other Docket',
-    );
-    await expect(group(page).getByRole('button', { name: /This box is gone/ })).toHaveCount(0);
-    await check(page, 'open', false);
-  });
-
-  await test.step('both lists open', async () => {
-    await toggle(page, 'cloud boxes left behind');
-    await check(page, 'both open', false);
-  });
+  // The words are the contract and web tests'; here the fit, axe and the look.
+  await expect(group(page).locator('.wk-left-sum')).toContainText(
+    'Cloud boxes of another Docket: 3.',
+  );
+  await check(page, 'closed', true);
+  await toggle(page, 'cloud boxes of another Docket');
+  await expect(group(page).getByRole('listitem')).toHaveCount(3);
+  await check(page, 'open', false);
+  await toggle(page, 'cloud boxes left behind');
+  await check(page, 'both open', false);
 });
