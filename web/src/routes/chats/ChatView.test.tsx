@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router';
@@ -360,6 +360,50 @@ it('shows a new record after the 50-card cursor was exhausted and chat.updated a
     params: { id: chat.id },
     query: { cards_after: 60 },
   });
+});
+
+it('shows each outcome of a planning form with where it applies, and agreed rules apart (DKT-648)', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [],
+    cards: [card('planning_form', 'q_2', 1)],
+    cards_next_after: null,
+    next_before: null,
+  });
+  api.needsYou.mockResolvedValue({
+    for_you_now: [
+      {
+        kind: 'question',
+        item_id: 'TST-1',
+        question_id: 'q_2',
+        asked_by: 'codex',
+        form: {
+          form: {
+            kind: 'confirm_outcomes',
+            outcomes: [
+              { text: 'Share a list.', reach: 'epic' },
+              { text: 'Ticked-off items go last.', reach: 'ticket', ticket: 'TST-4' },
+              { text: 'Deleted things stay 30 days.', reach: 'all', question: 'q_9' },
+            ],
+          },
+          options: [{ label: 'Confirm outcomes' }],
+        },
+      },
+    ],
+  });
+  show();
+  await screen.findByRole('button', { name: 'Confirm outcomes' });
+  const [outcomes, rules] = screen.getAllByRole('list');
+  expect(
+    within(outcomes!)
+      .getAllByRole('listitem')
+      .map((li) => li.textContent),
+  ).toEqual([
+    'Share a list. Applies to this epic only',
+    'Ticked-off items go last. Applies to TST-4 only',
+  ]);
+  expect(rules!.textContent).toContain('Deleted things stay 30 days. Rule for every project');
+  expect(screen.getByText('Rules you already agreed to on the way')).toBeTruthy();
 });
 
 it('answers a question and planning form through owner routes and withdraws only a cited chat decision', async () => {

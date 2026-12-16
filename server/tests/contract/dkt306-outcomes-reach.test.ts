@@ -234,6 +234,16 @@ describe('with several questions on', () => {
     await refused([{ text: 'Ticked-off items move to the bottom.', ...fields }], field);
   });
 
+  it('refuses a list of rules without an outcome of the epic', async () => {
+    await start();
+    const rule = await ruleQuestion();
+    const message = await refused(
+      [{ text: 'Deleted things are kept for 30 days.', reach: 'project', question: rule }],
+      'form.outcomes',
+    );
+    expect(message).toContain('at least one outcome');
+  });
+
   it('keeps the old form, one text, for the epic (FR-034)', async () => {
     await start();
     const { form } = await accepted('Share a list. Keep it when its maker leaves.');
