@@ -3,7 +3,8 @@
  * asked again, never answered without effect. The agent changes what the
  * owner was asked about (a ticket's known gaps, a planning document of an
  * epic): Docket withdraws the request with what changed, the agent is told
- * once in its warnings line, the question leaves Overview, the item's Activity
+ * once in its warnings line, the open answer dialog says Docket withdrew it and
+ * why (DKT-656's notice), the question leaves Overview, the item's Activity
  * says who withdrew it and why, and an answer from a page opened before the
  * change is refused with what changed: nothing is saved and nothing moves.
  * Axe passes on what the owner sees, in both themes. All content is synthetic.
@@ -133,6 +134,11 @@ test('known gaps that change after the owner was asked: retired, the agent told 
   await page.goto('/');
   await expect(questionRow(page, id)).toBeVisible();
   const q = await openQuestionOf(page, id);
+  // The owner has the question open in the answer dialog.
+  await questionRow(page, id)
+    .getByRole('button', { name: /^Answer/ })
+    .click();
+  await expect(page.getByRole('dialog').locator('[data-q-gaps] li')).toHaveCount(2);
 
   // The agent changes the gaps; its next call tells it once.
   const changed = await ok('update_item', {
@@ -146,6 +152,13 @@ test('known gaps that change after the owner was asked: retired, the agent told 
   expect(told[0]).toContain('the known gaps changed after the owner was asked');
   expect(told[0]).toContain('set_status ready');
   expect(retiredNotices(await ok('heartbeat', { run_id }))).toEqual([]);
+
+  // The open dialog (or, once the page takes the row away, a toast) says Docket withdrew it and why.
+  await expect(page.getByText(/Docket withdrew/).first()).toBeVisible();
+  await expect(page.getByText(/the known gaps changed/).first()).toBeVisible();
+  await shots(page, 'gaps-withdrawn-1440');
+  await expectAxeClean(page, 'retired request while answering');
+  await page.keyboard.press('Escape');
 
   // Overview no longer asks; an answer from the page as it was is refused, and nothing moves.
   await expect(questionRow(page, id)).toHaveCount(0);

@@ -5,7 +5,9 @@
  * single answer dialog, and an answer to the old one isn't accepted. Every
  * change arrives the way the page learns of it: a live change from Docket's
  * stream, then a read. The browser run with two windows and an agent is
- * e2e/dkt306-changed.spec.ts. All content is synthetic.
+ * e2e/dkt306-changed.spec.ts. DKT-658: a request Docket retired because what it
+ * asked about changed says so the same way, with what changed (dkt658-retired.spec.ts).
+ * All content is synthetic.
  */
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -855,5 +857,83 @@ describe('a send that never ends while the page moves to the next question (DKT-
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     press('Answer in the header');
     expect(await screen.findByRole('dialog', { name: B.text })).toBeTruthy();
+  });
+});
+
+describe('a request Docket retired because what it asked about changed (DKT-658)', () => {
+  const REASON =
+    'Since you were asked, the known gaps changed. They are now: 1) Which retry limit to use; 2) Whether the banner can be dismissed. The agent is told to ask again.';
+  const retired = (q: QuestionEntryItem): QuestionEntryItem => ({
+    ...withdrawn(q, 'Docket', REASON),
+    can: {
+      ...q.can,
+      answer: false,
+      answer_refusal: `Docket withdrew this request: ${REASON} Nothing was saved.`,
+    },
+  });
+
+  it('the window says Docket withdrew it, with what changed, and offers the next one', async () => {
+    await openWindow();
+    stored = [retired(A), B, C, D];
+    await docketSays();
+    expect(await screen.findByText('Docket withdrew this question')).toBeTruthy();
+    expect(dialog().textContent).toContain(REASON);
+    expect(dialog().textContent).toContain('There is nothing to answer.');
+    expect(screen.queryAllByRole('radio')).toEqual([]);
+    expect(screen.queryByRole('button', { name: 'Save and next' })).toBeNull();
+    press('Next question');
+    await heading(B.text);
+  });
+
+  it('the answer dialog says it too, keeps what was written and can’t send', async () => {
+    stored = [A];
+    page();
+    fireEvent.click(screen.getByRole('button', { name: 'Answer codex on RCP-12' }));
+    const shown = within(await screen.findByRole('dialog', { name: A.text }));
+    type('Approve them.');
+    stored = [retired(A)];
+    await docketSays();
+    expect(await shown.findByText('Docket withdrew this question')).toBeTruthy();
+    expect(dialog().textContent).toContain(REASON);
+    expect(dialog().textContent).toContain('What you wrote: Approve them.');
+    expect(shown.queryByRole('button', { name: 'Send answer' })).toBeNull();
+  });
+
+  it('an answer sent before the page knew is refused with what changed; nothing shows as saved', async () => {
+    stored = [A];
+    page();
+    fireEvent.click(screen.getByRole('button', { name: 'Answer codex on RCP-12' }));
+    const shown = within(await screen.findByRole('dialog', { name: A.text }));
+    type('Approve them.');
+    // Docket retired it after the dialog read it, before the change was streamed.
+    stored = [retired(A)];
+    reply = (url) =>
+      url === '/api/items/RCP-12/answer'
+        ? Promise.resolve(refusal(`Docket withdrew this request: ${REASON} Nothing was saved.`))
+        : undefined;
+    fireEvent.click(shown.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() =>
+      expect(
+        toastsSaid().some((said) => (said ?? '').includes('Docket withdrew this request')),
+      ).toBe(true),
+    );
+    expect(toastsSaid().some((said) => (said ?? '').includes('the known gaps changed'))).toBe(true);
+    expect(oldSaves).toEqual([]);
+    expect(box().value).toBe('Approve them.');
+    expect(toastsSaid().some((said) => /posted/.test(said ?? ''))).toBe(false);
+  });
+
+  it('a toast says it when the page takes the retired question away under the dialog', async () => {
+    stored = [A];
+    page();
+    fireEvent.click(screen.getByRole('button', { name: 'Answer codex on RCP-12' }));
+    await screen.findByRole('dialog', { name: A.text });
+    stored = [retired(A)];
+    cleanup();
+    await waitFor(() =>
+      expect(toastsSaid()).toContain(
+        `Docket withdrew “${A.text}” while you were answering it: ${REASON}`,
+      ),
+    );
   });
 });

@@ -373,14 +373,21 @@ for (const several of [false, true]) {
         expect(status(id)).toBe('planning');
       });
 
-      it('the single answer dialog (items.answer)', async () => {
+      it('the single answer dialog (items.answer), with the version it read or none', async () => {
         await start();
         const { id, run_id, q } = await gapsRequest();
+        const { revision } = question(q);
         expectOk(await changeGaps(id, run_id, [{ gap: NEW_GAP }]));
-        refusedWithWhatChanged(
-          await post(`/api/items/${id}/answer`, { question_id: q, option: GAP_APPROVE_OPTION }),
-          NEW_GAP,
-        );
+        // DKT-656's dialog names the version it read; an older page names none. Both say what changed.
+        for (const version of [{ expected_version: revision }, {}])
+          refusedWithWhatChanged(
+            await post(`/api/items/${id}/answer`, {
+              question_id: q,
+              option: GAP_APPROVE_OPTION,
+              ...version,
+            }),
+            NEW_GAP,
+          );
         expect(question(q).answered_at).toBeNull();
         expect(decisionsOn('item', id)).toBe(0);
       });
@@ -388,14 +395,17 @@ for (const several of [false, true]) {
       it('the chat card (items.answer with its planning choice)', async () => {
         await start();
         const { id, run_id, q } = await planningRequest();
+        const { revision } = question(q);
         expectOk(await putPlanning(id, run_id, 'plan.md', '# plan.md\nChanged line'));
-        refusedWithWhatChanged(
-          await post(`/api/items/${id}/answer`, {
-            question_id: q,
-            option: 'Approve planning set',
-          }),
-          'plan.md',
-        );
+        for (const version of [{ expected_version: revision }, {}])
+          refusedWithWhatChanged(
+            await post(`/api/items/${id}/answer`, {
+              question_id: q,
+              option: 'Approve planning set',
+              ...version,
+            }),
+            'plan.md',
+          );
         expect(question(q).answered_at).toBeNull();
         const approvals = sql()
           .prepare(
