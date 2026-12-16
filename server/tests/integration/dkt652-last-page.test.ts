@@ -8,7 +8,7 @@
  * answered question is refused and writes nothing (FR-011, FR-012, FR-013,
  * FR-015, SC-001). All content is synthetic.
  */
-import { questionSetSchema, type QuestionSet } from '@docket/shared';
+import { RECOMMEND_MAX, questionSetSchema, type QuestionSet } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { In, Services } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
@@ -221,6 +221,46 @@ describe('which questions Take the recommendation includes', () => {
       [approval]: false,
       [waiting]: false,
       [answered]: false,
+    });
+  });
+
+  describe(`at most ${RECOMMEND_MAX} at once: the set and the route count the same questions`, () => {
+    /** `n` plain questions needed now, each with a recommendation, on the epic and its ticket. */
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        i % 2
+          ? ask(lead, 'RCP-17', `Synthetic question ${i + 1}?`)
+          : ask(epic, 'RCP-1', `Synthetic question ${i + 1}?`),
+      );
+    const answered = () =>
+      d.row<{ n: number }>('SELECT COUNT(*) AS n FROM questions WHERE answered_at IS NOT NULL').n;
+
+    it(`${RECOMMEND_MAX}: every one is offered, and the route takes them all`, async () => {
+      const asked = many(RECOMMEND_MAX);
+      expect(
+        set()
+          .questions.filter((q) => q.can.recommendation)
+          .map((q) => q.id)
+          .sort(),
+      ).toEqual([...asked].sort());
+      const res = await recommend(named(...asked));
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(answered()).toBe(RECOMMEND_MAX);
+    });
+
+    it(`${RECOMMEND_MAX + 1}: none is offered, and the route refuses any of them, writing nothing`, async () => {
+      const asked = many(RECOMMEND_MAX + 1);
+      expect(set().questions.filter((q) => q.can.recommendation)).toEqual([]);
+      for (const body of [
+        named(...asked),
+        named(...asked.slice(0, RECOMMEND_MAX)),
+        named(...asked.slice(0, 2)),
+      ]) {
+        const before = written();
+        const res = await recommend(body);
+        expect(res.body.error?.code, JSON.stringify(res.body)).toBe('validation');
+        expect(written()).toBe(before);
+      }
     });
   });
 

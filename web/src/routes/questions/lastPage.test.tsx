@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  RECOMMEND_MAX,
   questionSetSchema,
   recommendBody,
   saveAnswerBody,
@@ -102,6 +103,8 @@ const WAIT = entry('q_w', 'Which paper sizes must a printed list fit?', {
 /** What Docket holds: each question with its answer, and whether that was sent or given. */
 let stored: (QuestionEntryItem & { sent?: boolean })[] = [];
 let posts: { path: string; body: Record<string, unknown> }[] = [];
+/** Docket can't be reached when the window reads a question again. */
+let readsFail = false;
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
     status,
@@ -139,14 +142,17 @@ const answer = (q: QuestionEntryItem, option: string): QuestionEntryItem => ({
 beforeEach(() => {
   stored = [A, B, C, RULE, WAIT];
   posts = [];
+  readsFail = false;
   sessionStorage.clear();
   toasts.reset();
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: unknown, init?: RequestInit) => {
       const url = new URL(String(input), 'http://docket.test');
-      if (url.pathname === '/api/items/RCP-12/questions')
+      if (url.pathname === '/api/items/RCP-12/questions') {
+        if (readsFail && url.searchParams.has('open')) throw new TypeError('Failed to fetch');
         return json({ set: setNow(url.searchParams.get('open')) });
+      }
       if (init?.method !== 'POST') return json({});
       const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
       posts.push({ path: url.pathname, body });
@@ -293,6 +299,41 @@ describe('the last page', () => {
     await heading('Your answers so far');
     expect(lastToast()).toBe('Changed. The agent is told.');
   });
+
+  it('stays here when the answer can’t be read again, says so, and opens it once a read succeeds', async () => {
+    show();
+    await heading(A.text);
+    press('Skip for now');
+    await heading(B.text);
+    press('Save and next');
+    await heading(C.text);
+    // The agent reads it while the window is open, and then Docket can't be reached.
+    stored = stored.map((q) =>
+      q.id === B.id ? { ...q, sent: true, answer: { ...q.answer!, given: true } } : q,
+    );
+    readsFail = true;
+    await toLastPage();
+    press(`Change: ${B.text}`);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(
+      `Couldn’t check your answer to “${B.text}” with Docket, so it can’t be changed yet. Check your connection and try again.Try again`,
+    );
+    // Never the step from what the window had before.
+    expect(screen.getByRole('heading', { level: 3, name: 'Your answers so far' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { level: 3, name: B.text })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Change my answer' })).toBeNull();
+
+    // Still failing: still here.
+    press('Try again');
+    await waitFor(() => expect(screen.getByRole('alert').getAttribute('aria-busy')).toBeNull());
+    expect(screen.queryByRole('heading', { level: 3, name: B.text })).toBeNull();
+
+    readsFail = false;
+    press('Try again');
+    await focused(B.text);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('dialog').textContent).toContain('The agent already has this answer');
+  });
 });
 
 describe('Take the recommendation', () => {
@@ -322,6 +363,28 @@ describe('Take the recommendation', () => {
     ]);
     expect(lastToast()).toBe('Saved the recommended answers. You can change any of them here.');
     expect(toasts.snapshot().at(-1)!.onUndo).toBeTypeOf('function');
+    expect(screen.queryByRole('button', { name: /Take the recommendation/ })).toBeNull();
+  });
+
+  const plain = (n: number) =>
+    Array.from({ length: n }, (_, i) => entry(`q_${i + 1}`, `Synthetic question ${i + 1}?`));
+
+  it(`is offered for ${RECOMMEND_MAX} questions, and takes all of them`, async () => {
+    stored = plain(RECOMMEND_MAX);
+    show();
+    await heading('Synthetic question 1?');
+    await toLastPage();
+    press(`Take the recommendation for ${RECOMMEND_MAX} of these`);
+    await waitFor(() => expect(rows('Your answers')).toHaveLength(RECOMMEND_MAX));
+    expect((posts[0]!.body.questions as unknown[]).length).toBe(RECOMMEND_MAX);
+  });
+
+  it(`is not offered for ${RECOMMEND_MAX + 1}, more than Docket takes at once`, async () => {
+    stored = plain(RECOMMEND_MAX + 1);
+    show();
+    await heading('Synthetic question 1?');
+    await toLastPage();
+    expect(rows('Still needed')).toHaveLength(RECOMMEND_MAX + 1);
     expect(screen.queryByRole('button', { name: /Take the recommendation/ })).toBeNull();
   });
 
