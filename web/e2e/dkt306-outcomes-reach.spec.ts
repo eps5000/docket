@@ -171,8 +171,17 @@ test('each outcome says where it applies, and a rule agreed on the way is apart 
   await expect(dialog).toHaveCount(0);
   // The record names each outcome with its reach, and the rule apart.
   const decisions = await agent.call('list_decisions', { project: 'RCP', in_scope_of: epic });
-  expect(decisions.text).toContain(`Ticked-off items move to the bottom. (for ${ticketId} only)`);
-  expect(decisions.text).toContain(`You can send a list to anyone. (for ${epic})`);
+  expect(decisions.isError, decisions.text).toBe(false);
+  const record = (decisions.structured.items as { title: string; decision_md: string }[]).find(
+    (d) => d.title === `Confirmed outcomes for ${epic}`,
+  );
+  expect(record?.decision_md).toContain(`You can send a list to anyone. (for ${epic})`);
+  expect(record?.decision_md).toContain(
+    `Ticked-off items move to the bottom. (for ${ticketId} only)`,
+  );
+  expect(record?.decision_md).toContain(
+    `Deleted things are kept for 30 days. (a rule for all of RCP, question ${ruleId})`,
+  );
 });
 
 test('outcomes in the old form, one text, show as applying to the epic', async ({
