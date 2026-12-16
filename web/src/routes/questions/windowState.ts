@@ -8,19 +8,25 @@ import type { QuestionEntryItem, QuestionSet } from '@docket/shared';
 import type { StepError } from './QuestionStep';
 import { keptStepDraft } from './drafts';
 import { mayShow, type FreshAnswer } from './openQuestions';
-import { draftAfterChange, initialDraft, type StepDraft } from './stepDraft';
+import { NONE, draftAfterChange, initialDraft, type StepDraft } from './stepDraft';
+import { OTHER } from '../shared/QuestionFields';
 
 /**
  * Shown on a question's step. `failed`: a save of it didn't go, with the
  * question as the owner saw it then, which a toast names if the window closes
- * before they see the notice.
+ * before they see the notice. `answeredThen`: when the answer stored with it
+ * was given (null: none), set as it is stored; a later answer ends the failure.
  */
-export type StepNotice = StepError & { failed?: string };
+export type StepNotice = StepError & { failed?: string; answeredThen?: string | null };
 
 /** A read took an answer back, or changed the question, while the owner wrote in it (DKT-667). */
 export const TAKEN_BACK_WHILE_WRITING: StepNotice = {
   title: 'Your answer was taken back while you were writing',
   text: 'What you wrote is still here. Check it, then save to answer again.',
+};
+export const ANSWERED_WHILE_WRITING: StepNotice = {
+  title: 'This question was answered while you were writing',
+  text: 'What you picked and wrote is still here. Save it to change the answer to this.',
 };
 export const CHANGED_WHILE_WRITING: StepNotice = {
   title: 'This question changed while you were writing',
@@ -68,8 +74,9 @@ export type WindowAction =
    * What Docket has now, from the read or save numbered `seq`. `about`: the
    * questions it was read for, the only ones whose step on screen it updates.
    * `fresh`: the proof it brought; `notice`: why a save of one didn't go.
-   * `typed`: the questions the owner wrote in since it began, whose drafts it
-   * leaves as they are (DKT-667).
+   * `typed`: the questions the owner wrote in or chose for since it began,
+   * whose drafts it leaves as they are (DKT-667). `saved`: the questions it
+   * saved an answer for, whose failed save is over.
    */
   | {
       type: 'set';
@@ -77,6 +84,7 @@ export type WindowAction =
       about: readonly string[];
       seq: number;
       typed?: readonly string[];
+      saved?: readonly string[];
       fresh?: FreshAnswer;
       notice?: { id: string; notice: StepNotice };
     }
@@ -103,12 +111,42 @@ function nextOf(state: WindowState): string | null {
   );
 }
 
+const answeredAt = (q: QuestionEntryItem) => q.answer?.answered_at ?? null;
+
+/** A failed save's notice is stored with the answer the question had then. */
 const withNotice = (
   entries: WindowEntry[],
   id: string | null,
   notice: StepNotice | null,
 ): WindowEntry[] =>
-  entries.map((entry) => (entry.question.id === id ? { ...entry, notice } : entry));
+  entries.map((entry) =>
+    entry.question.id !== id
+      ? entry
+      : {
+          ...entry,
+          notice: notice?.failed ? { ...notice, answeredThen: answeredAt(entry.question) } : notice,
+        },
+  );
+
+/** A save that went for these questions: an earlier failure of theirs is over. */
+const savedNow = (entries: WindowEntry[], ids: readonly string[]): WindowEntry[] =>
+  entries.map((entry) =>
+    entry.notice?.failed && ids.includes(entry.question.id) ? { ...entry, notice: null } : entry,
+  );
+
+/**
+ * The questions whose save failed and whose notice the owner hasn't seen, as
+ * they saw them: a toast names them when the window closes. A question whose
+ * answer was given after the failure is left out.
+ */
+export const unseenFailures = (state: WindowState): string[] =>
+  state.entries.flatMap(({ question, notice }) =>
+    notice?.failed &&
+    question.id !== state.current &&
+    answeredAt(question) === (notice.answeredThen ?? null)
+      ? [notice.failed]
+      : [],
+  );
 
 /** The owner leaves the step they are on: a notice they have seen there is done. */
 const go = (
@@ -128,6 +166,14 @@ const go = (
     wants: null,
   };
 };
+
+/** What the owner picked is still an option of the question as it is now. */
+const offers = (q: QuestionEntryItem, draft: StepDraft) =>
+  !q.form ||
+  draft.picked === null ||
+  draft.picked === NONE ||
+  draft.picked === OTHER ||
+  q.form.options.some((o) => o.label === draft.picked);
 
 /**
  * The entries as Docket has them in `set`, read or saved as `seq`. A read that
@@ -155,6 +201,7 @@ function merge(
     if (next.version !== before.version) {
       if (before.id === state.current && !about.includes(before.id)) return entry;
       const draft = drafts[before.id];
+      // Picking an option counts as writing (`drafts.ts` stores both).
       const written = !!draft && typed.includes(before.id);
       // An answer saved elsewhere can still be changed (DKT-668): it keeps what was written.
       const takes = isOpen(next) || (!!next.answer && next.can?.answer === true);
@@ -162,6 +209,9 @@ function merge(
       if (isOpen(next) && before.answer) {
         if (written) notice = TAKEN_BACK_WHILE_WRITING;
         else drafts[before.id] = initialDraft(before);
+      } else if (written && takes && isOpen(before) && next.answer && offers(next, draft)) {
+        // Answered meanwhile, by *Take the recommendation* say: the owner's choice stays.
+        notice = ANSWERED_WHILE_WRITING;
       } else if (takes && draft) drafts[before.id] = draftAfterChange(next, draft);
       else if (!takes) {
         if (written) notice = CHANGED_WHILE_WRITING;
@@ -217,9 +267,10 @@ export function windowReducer(state: WindowState, action: WindowAction): WindowS
     case 'draft':
       return { ...state, drafts: { ...state.drafts, [action.id]: action.draft } };
     case 'set': {
+      const merged = merge(state, action.set, action.about, action.seq, action.typed);
       let next = settle(
         state,
-        merge(state, action.set, action.about, action.seq, action.typed),
+        action.saved ? { ...merged, entries: savedNow(merged.entries, action.saved) } : merged,
         action.fresh,
       );
       const { notice } = action;
@@ -239,13 +290,14 @@ export function windowReducer(state: WindowState, action: WindowAction): WindowS
         delete drafts[action.about];
       const skipped = new Set(state.skipped);
       skipped.delete(action.about);
-      const next = merge(
+      const merged = merge(
         { ...state, drafts, skipped },
         action.set,
         [action.about],
         action.seq,
         action.typed,
       );
+      const next = { ...merged, entries: savedNow(merged.entries, [action.about]) };
       // Finished where the owner still is: on to the next question.
       return state.current === action.about ? go(next, nextOf(next)) : settle(state, next);
     }

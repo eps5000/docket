@@ -808,6 +808,9 @@ describe('what a later save and a choice change', () => {
       notice: { title: 'This question changed.', failed: A.text },
     });
     expect(unseenFailures(state)).toEqual([A.text]);
+    // A save of it that goes, here a batch one, ends the failure: its notice is gone.
+    const saved = windowReducer(state, { type: 'set', set, about: [A.id], saved: [A.id], seq: 1 });
+    expect(saved.entries.find((e) => e.question.id === A.id)?.notice).toBeNull();
     // Answered since, by a read: the failure is over.
     const answeredA = { ...answer(A, 'Everyone') };
     state = windowReducer(state, {

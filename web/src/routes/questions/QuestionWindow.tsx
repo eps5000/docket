@@ -28,7 +28,7 @@ import {
   type FreshAnswer,
 } from './openQuestions';
 import { initialDraft, stepAnswer } from './stepDraft';
-import { openEntries, openWindow, windowReducer } from './windowState';
+import { openEntries, openWindow, unseenFailures, windowReducer } from './windowState';
 import './questions.css';
 
 type Saved = { mutation_id: string; warnings?: string[]; set: QuestionSet };
@@ -171,9 +171,7 @@ export function QuestionWindow({
     return () => {
       closed.current = true;
       // What failed on a question the owner isn't on, and so hasn't seen.
-      const { entries: left, current: on } = shownState.current;
-      for (const entry of left)
-        if (entry.notice?.failed && entry.question.id !== on) notSaved(entry.notice.failed);
+      for (const text of unseenFailures(shownState.current)) notSaved(text);
     };
   }, []);
 
@@ -387,6 +385,7 @@ export function QuestionWindow({
           type: 'set',
           set: result.set,
           about: questions.map((q) => q.id),
+          saved: questions.map((q) => q.id),
           ...landed({ seq: ++reads.current, asOf }, result.set),
         });
     });
