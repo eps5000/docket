@@ -79,7 +79,7 @@ test('missing knock-on fails, correction passes, review flags a file, and cross-
     });
     await ok(verifier, 'add_note', {
       id: epic,
-      text: 'Corrected declarations checked.',
+      text: `Corrected declarations checked.\nRule for ${id}: none needed, a synthetic reference edit`,
       readiness: 'pass',
       tickets: [id],
       run_id: check.run_id,
@@ -139,7 +139,7 @@ test('missing knock-on fails, correction passes, review flags a file, and cross-
     );
     await ok(verifier, 'add_note', {
       id: epic,
-      text: 'Current synthetic plan and ticket checked.',
+      text: `Current synthetic plan and ticket checked.\nRule for ${id}: none needed, a synthetic reference edit`,
       readiness: 'pass',
       tickets: [id],
       run_id: check.run_id,

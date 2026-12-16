@@ -222,7 +222,8 @@ export function readinessPass(
   runtime.write.run({ actor, operation: 'test_readiness', args: { id } }, (w) =>
     runtime.services.evidence.addNote(w, {
       id,
-      text: `Readiness check: ${result}.`,
+      // DKT-661: answers the ticket's rule changes, if it has any; ignored otherwise.
+      text: `Readiness check: ${result}.\nRule for ${id}: none needed, a test fixture's pass.`,
       readiness: result,
     } as never),
   );

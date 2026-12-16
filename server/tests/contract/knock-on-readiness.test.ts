@@ -47,7 +47,13 @@ async function verifierPass(id: string) {
   expectOk(
     await h.call(
       'add_note',
-      { id, text: 'Mapping checked.', readiness: 'pass', run_id: check },
+      // DKT-661: a fixture's rule change is answered in the pass.
+      {
+        id,
+        text: `Mapping checked.\nRule for ${id}: none needed, a fixture agent-file change`,
+        readiness: 'pass',
+        run_id: check,
+      },
       h.b,
     ),
   );
@@ -119,7 +125,7 @@ async function approvedEpic() {
       'add_note',
       {
         id: epic,
-        text: 'Current planning checked.',
+        text: `Current planning checked.\nRule for ${child}: none needed, a fixture agent-file change`,
         readiness: 'pass',
         tickets: [child],
         run_id: verifier,
@@ -444,7 +450,7 @@ describe('DKT-310 computed readiness', () => {
         'add_note',
         {
           id: epic,
-          text: 'Both corrected.',
+          text: `Both corrected.\nRule for ${first}: none needed, a fixture agent-file change\nRule for ${second}: none needed, a fixture agent-file change`,
           readiness: 'pass',
           tickets: [first, second],
           run_id: verifier,
