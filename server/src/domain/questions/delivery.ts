@@ -159,8 +159,11 @@ function topOf(r: Pick<ReadContext, 'db'>, itemId: string): ItemRow {
   return item.type !== 'Epic' && item.epic_id ? requireItem(r.db, item.epic_id) : item;
 }
 
-/** Saved answers in the window of `topId` that the agent wasn't sent yet, oldest question first. */
-function unsent(r: Pick<ReadContext, 'db'>, topId: string): StoredQuestion[] {
+/**
+ * Saved answers in the window of `topId` that the agent wasn't sent yet, oldest
+ * question first. The last page lists them and *Send* sends them (DKT-652).
+ */
+export function unsent(r: Pick<ReadContext, 'db'>, topId: string): StoredQuestion[] {
   return r.db.sqlite
     .prepare(
       `SELECT q.* FROM questions q JOIN items i ON i.id = q.item_id
