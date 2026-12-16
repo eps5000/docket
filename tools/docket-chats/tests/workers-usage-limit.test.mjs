@@ -8,6 +8,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
+import { endUsage } from '../lib/workers/box-loop.mjs';
 import { startAgent } from '../lib/acp-client.mjs';
 
 const fakeAgent = resolve('tools/docket-chats/tests/fake-agent.mjs');
@@ -38,6 +39,7 @@ async function world(t, options = {}) {
   let instructions = [];
   let runState = 'open';
   let offered = false;
+  let limitFailures = options.limitFailures ?? 0;
   const state = { now: Date.parse('2029-12-31T23:00:00.000Z') };
   const dispatch = {
     id: 'dp_limit',
@@ -77,6 +79,7 @@ async function world(t, options = {}) {
     }
     if (path.endsWith('/limit')) {
       if (options.olderDocket) return reply({ error: { code: 'not_found' } }, 404);
+      if (limitFailures-- > 0) return reply({ error: { code: 'unavailable' } }, 503);
       return reply({ fact: { agent: body.agent, reset_at: body.reset_at }, replaced: false });
     }
     if (path.endsWith('/messages')) {
@@ -124,6 +127,7 @@ async function world(t, options = {}) {
           if (name === 'claim_lead') return { run_id: 'run_test' };
           if (name === 'heartbeat') return { run_state: 'live' };
           if (name === 'park_run') {
+            await options.parkGate;
             runState = 'parked';
             return { run_state: 'parked', resume_ready: false };
           }
@@ -354,4 +358,91 @@ test('an end report says so when the agents reported no tokens or cost', async (
   const [end] = w.posted('/end');
   assert.ok(Object.hasOwn(end.body, 'usage'), 'usage is sent');
   assert.equal(end.body.usage, null);
+});
+
+test('a limit report Docket could not take is sent again with the same key', async (t) => {
+  const w = await world(t, { limitFailures: 1 });
+  await w.loop.dispatchOnce();
+  await waitFor(async () => (await w.prompts('codex')).length === 1, 'the fallback agent prompt');
+  assert.equal(w.posted('/limit').length, 1);
+  await w.loop.heartbeat();
+  await waitFor(() => w.posted('/limit').length === 2, 'the report sent again');
+  const [first, again] = w.posted('/limit').map((call) => call.body);
+  assert.deepEqual(again, first, 'the same key and body');
+  await w.loop.heartbeat();
+  assert.equal(w.posted('/limit').length, 2, 'once taken, it is not sent again');
+});
+
+test('the order skips an agent this runner has not configured', async (t) => {
+  const w = await world(t, { fallback: ['ghost', 'codex'] });
+  await w.loop.dispatchOnce();
+  await waitFor(async () => (await w.prompts('codex')).length === 1, 'the fallback agent prompt');
+  assert.deepEqual(
+    sessions(w).map((s) => s.agent),
+    ['claude', 'codex'],
+  );
+});
+
+test('a wake before the reset starts no limited agent; it waits for the reset', async (t) => {
+  const w = await world(t, { codexMode: 'limit' });
+  await w.loop.dispatchOnce();
+  await waitFor(
+    () => w.posted('/state').some((call) => call.body.state === 'parked'),
+    'the parked report',
+  );
+  await w.loop.waitForStarts();
+  // A message wakes the run at 00:00; Claude is limited until 01:00 (it would be free now).
+  w.instruct({ action: 'wake', dispatch_id: 'dp_limit', reason: 'Message' });
+  await w.loop.heartbeat();
+  await w.loop.waitForStarts();
+  await w.loop.heartbeat();
+  await w.loop.waitForStarts();
+  assert.equal((await w.prompts('claude')).length, 1, 'no start before the reset');
+  assert.equal(sessions(w).length, 2);
+  w.state.now = Date.parse(CLAUDE_RESET) + 1000;
+  await w.loop.heartbeat();
+  await waitFor(async () => (await w.prompts('claude')).length === 2, 'the start after the reset');
+  assert.equal(claims(w).length, 1, 'still one claim');
+});
+
+test('a wake that comes while the limit parks the worker is kept, and wakes it after the park', async (t) => {
+  let release;
+  const parkGate = new Promise((done) => (release = done));
+  const w = await world(t, { codexMode: 'limit', parkGate });
+  await w.loop.dispatchOnce();
+  await waitFor(() => w.bridgeCalls.some((call) => call.name === 'park_run'), 'the park call');
+  // Docket's resume_ready, sent once, arrives while park_run is still under way.
+  w.state.now = Date.parse(CLAUDE_RESET) + 1000;
+  w.instruct({ action: 'wake', dispatch_id: 'dp_limit', reason: 'Run resume_ready' });
+  await w.loop.heartbeat();
+  release();
+  await waitFor(
+    () => w.posted('/state').some((call) => call.body.state === 'parked'),
+    'the parked report',
+  );
+  await w.loop.waitForStarts();
+  await w.loop.heartbeat(); // No instruction this time: the kept wake starts the agent.
+  await waitFor(async () => (await w.prompts('claude')).length === 2, 'the woken agent prompt');
+  assert.equal(claims(w).length, 1, 'still one claim');
+});
+
+test("a box worker's end usage is taken once, so a repeated end report is the same", () => {
+  const box = {};
+  assert.deepEqual(
+    endUsage(box, () => ({ cost_usd: 0.02 })),
+    { cost_usd: 0.02 },
+  );
+  assert.deepEqual(
+    endUsage(box, () => ({ cost_usd: 0.05 })),
+    { cost_usd: 0.02 },
+  );
+  const none = {};
+  assert.equal(
+    endUsage(none, () => null),
+    null,
+  );
+  assert.equal(
+    endUsage(none, () => ({ input_tokens: 1 })),
+    null,
+  );
 });

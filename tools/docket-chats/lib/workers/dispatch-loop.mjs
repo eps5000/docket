@@ -753,7 +753,7 @@ export function createDispatchLoop(options) {
       ? nextAgent(order[0], order.slice(1), limitedAgents, clock.now())
       : null;
     if (entry.agent !== agent || entry.pendingEnd || entry.stopRequested || closed) return;
-    if (!box) entry.starting = true; // The heartbeat leaves it alone meanwhile.
+    if (!box) entry.starting = entry.limiting = true; // The heartbeat leaves it alone meanwhile.
     try {
       if (next) {
         await teardown(entry, 'usage limit');
@@ -762,7 +762,7 @@ export function createDispatchLoop(options) {
         log('worker switched agent');
       } else await parkForReset(entry, order, box);
     } finally {
-      if (!box) entry.starting = false;
+      if (!box) entry.starting = entry.limiting = false;
     }
     // The same steps as a wake: a new session of the next agent on the same run, no claim.
     if (next) await wake(entry, new Set());
@@ -1139,6 +1139,16 @@ export function createDispatchLoop(options) {
   const runState = async (entry) => (entry.runId ? (await readRun(entry)).state : null);
   async function wake(entry, awakened) {
     if (entry.agent || entry.starting || entry.pendingEnd) return;
+    // DKT-447: an agent at its usage limit isn't started before its reset; the wake waits for it.
+    const reset = limitedAgents.get(entry.dispatch.agent);
+    if (reset && Date.parse(reset) > clock.now()) {
+      entry.wakePending = true;
+      entry.wakeRetryAfter = Date.parse(reset);
+      persist(entry);
+      awakened.add(entry.id);
+      log('worker wake waits for the usage limit');
+      return;
+    }
     // Docket's wake lifts the owner's stop: a later stop is carried out again.
     entry.stopDone = false;
     entry.wakePending = true;
@@ -1270,6 +1280,11 @@ export function createDispatchLoop(options) {
           !entry.pendingEnd
         ) {
           scheduleWake(entry, awakened);
+        } else if (instruction.action === 'wake' && entry?.limiting && !entry.pendingEnd) {
+          // DKT-447: Docket sends each wake once; one that comes while a limit parks the worker
+          // is kept, and the heartbeat after the park wakes it (on a free agent, or at the reset).
+          entry.wakePending = true;
+          persist(entry);
         } else if (instruction.action === 'wake' && !entry) {
           const saved = state.claims().find((claim) => claim.id === instruction.dispatch_id);
           if (saved?.runId && !saved.pendingEnd) state.put({ ...saved, wakePending: true });

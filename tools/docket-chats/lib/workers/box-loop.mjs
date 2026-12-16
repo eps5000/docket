@@ -53,6 +53,12 @@ export function queueRefused(queue, event) {
   queue.push(event);
 }
 
+/** DKT-447: what a box worker's agents reported, taken once, so that a repeated end is the same. */
+export function endUsage(box, read) {
+  if (!('endUsage' in box)) box.endUsage = read();
+  return box.endUsage;
+}
+
 export function createBoxLoop({ options, adapter, clock, state, host }) {
   const { path, persist, steps } = host;
   const times = { ...TIMES, ...options.boxTimes };
@@ -657,12 +663,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       let usage = {};
       if (kind === 'end_dispatch') {
         await bindBeforeEnd(entry);
-        // DKT-447: what its agents reported, taken once, so that a repeated end is the same.
-        if (!('endUsage' in entry.box)) {
-          entry.box.endUsage = host.usageReport(entry);
-          persist(entry);
-        }
-        usage = { usage: entry.box.endUsage };
+        usage = { usage: endUsage(entry.box, () => host.usageReport(entry)) };
+        persist(entry);
       }
       const { countsFor } = entry.box;
       const blame = body.outcome === 'failed' && countsFor && { counts_for: countsFor };

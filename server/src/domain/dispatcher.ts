@@ -1521,6 +1521,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     rows: [] as (typeof groups)[number]['rows'],
   };
   // DKT-447: an open worker that left an agent at its limit for another, until that limit resets.
+  // Not while it is parked, or while its own agent is limited too: then nothing was switched to.
   const switched = new Map(
     (
       sql
@@ -1529,10 +1530,12 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
            FROM worker_sessions ws JOIN dispatches d ON d.id = ws.dispatch_id
            JOIN capacity_facts f ON f.kind = 'agent_limit' AND f.key = ws.agent
            WHERE ws.end_reason = 'replaced' AND ws.agent <> d.agent AND f.reset_at > ?
-             AND d.state NOT IN ('ended', 'lost')
+             AND d.state NOT IN ('ended', 'lost', 'parked')
+             AND NOT EXISTS (SELECT 1 FROM capacity_facts c WHERE c.kind = 'agent_limit'
+               AND c.key = d.agent AND (c.reset_at IS NULL OR c.reset_at > ?))
            GROUP BY ws.dispatch_id, d.agent`,
         )
-        .all(now) as { id: string; agent: string; until: string }[]
+        .all(now, now) as { id: string; agent: string; until: string }[]
     ).map((r) => [r.id, { agent: r.agent, until: r.until }]),
   );
   for (const d of dispatches) {

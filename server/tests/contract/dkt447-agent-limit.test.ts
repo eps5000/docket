@@ -106,6 +106,10 @@ describe('DKT-447 usage-limit fact route', () => {
     const late = await limit({ agent: 'claude', reset_at: at(30), observed_at: at(0) });
     expect(late.status).toBe(200);
     expect(facts()).toEqual([{ key: 'claude', reset_at: at(90), observed_at: at(1) }]);
+    // A runner clock ahead of Docket's counts as now, so it can't pin a fact against later reports.
+    s.clock.advance(60_000);
+    await limit({ agent: 'claude', reset_at: at(100), observed_at: at(50) });
+    expect(facts()).toEqual([{ key: 'claude', reset_at: at(100), observed_at: at(2) }]);
   });
 
   it('refuses a reset further than eight days ahead and an unknown field', async () => {
@@ -162,6 +166,24 @@ describe('DKT-447 the Workers row and the end report', () => {
     await session('codex', 'acp-2');
     expect(row()?.switched).toEqual({ agent: 'codex', until: at(179) });
     s.clock.advance(180 * 60_000);
+    expect(row()?.switched ?? null).toBeNull();
+  });
+
+  it('says nothing was switched to while the current agent is limited too, parked or ended', async () => {
+    await session('claude', 'acp-1');
+    await limit({ agent: 'claude', reset_at: at(60) });
+    await session('codex', 'acp-2');
+    expect(row()?.switched).toEqual({ agent: 'codex', until: at(60) });
+    await limit({ agent: 'codex', reset_at: at(120) });
+    expect(row()?.switched ?? null).toBeNull();
+    s.runtime.db.sqlite.prepare("DELETE FROM capacity_facts WHERE key = 'codex'").run();
+    expect(row()?.switched).toEqual({ agent: 'codex', until: at(60) });
+    const parked = await call('/agent/dispatches/dp_test/state', { state: 'parked', reason: 'x' });
+    expect(parked.status).toBe(200);
+    expect(row()?.switched ?? null).toBeNull();
+    await call('/agent/dispatches/dp_test/state', { state: 'working' });
+    expect(row()?.switched).toEqual({ agent: 'codex', until: at(60) });
+    await call('/agent/dispatches/dp_test/end', { outcome: 'ended', reason: 'Run finished' });
     expect(row()?.switched ?? null).toBeNull();
   });
 
