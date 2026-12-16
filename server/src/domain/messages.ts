@@ -62,10 +62,12 @@ import {
   grantVersions,
   holdsPermission,
   replaced,
+  several,
 } from './questions/rules.js';
 import type { StoredQuestion } from './questions/state.js';
 import { storeQuestion } from './questions/store.js';
 import { withdrawQuestion } from './questions/withdraw.js';
+import { runningChatTurn } from './write.js';
 import { preparePlanningForm, recordPlanningQuestion } from './workflow/planning-approval.js';
 import { openPendingScopeQuestion, scopeWithdrawalForm } from './workflow/scope.js';
 
@@ -350,6 +352,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         ...(planningForm ? [recordPlanningQuestion(w, item.id, id, planningForm)] : []),
         ...asked(w, deps, w.require('questions', id) as StoredQuestion),
       ];
+      const askGroup = several(deps) ? (runningChatTurn(w.db, w.actor, w.now)?.id ?? null) : null;
       w.event({
         type: 'question.asked',
         summary: `${who} asks: ${quote(input.question, 200)}`,
@@ -359,6 +362,9 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           question_id: id,
           run_id: boundRunId,
           ...(midEpicCause ? { mid_epic_cause: midEpicCause } : {}),
+          // DKT-660: questions asked in one chat turn while several questions are on
+          // are asked together. Only this stored group joins them on one card.
+          ...(askGroup ? { ask_group: askGroup } : {}),
         },
         inverse: inverses.length > 0 ? [questionInverse, ...inverses] : undefined,
         objects: [

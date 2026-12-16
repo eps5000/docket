@@ -85,57 +85,66 @@ function answerOf(question: Pick<StoredQuestion, 'answered_at' | 'answer' | 'ans
 }
 
 interface TurnMate {
-  turn_id: string;
+  /** The group stored when it was asked (DKT-660): the chat turn, only while several questions were on. */
+  ask_group: string;
   seq: number;
   question_id: string;
 }
 
 /**
- * Every question asked in the turns that asked one on this page, on any page,
- * so a turn's questions group the same whichever page a read starts from.
+ * Every question asked together with one on this page: the questions whose
+ * `question.asked` event stores the same group, on any page, so a group is the
+ * same whichever page a read starts from. A question asked before the update,
+ * or with several questions off, stores none and is never grouped (FR-034).
  */
 function turnMates(r: ReadContext, chatId: string, page: readonly TaggedEvent[]): TurnMate[] {
-  const turns = [
-    ...new Set(page.filter((row) => row.type === 'question.asked').map((row) => row.turn_id)),
+  const groups = [
+    ...new Set(
+      page
+        .filter((row) => row.type === 'question.asked')
+        .map((row) => (JSON.parse(row.data) as { ask_group?: unknown }).ask_group)
+        .filter((group): group is string => typeof group === 'string'),
+    ),
   ];
-  if (!turns.length) return [];
+  if (!groups.length) return [];
   return r.db.sqlite
     .prepare(
-      `SELECT c.turn_id, e.seq, json_extract(e.data, '$.question_id') AS question_id
+      `SELECT json_extract(e.data, '$.ask_group') AS ask_group, e.seq,
+       json_extract(e.data, '$.question_id') AS question_id
      FROM chat_record_events c JOIN events e ON e.seq = c.event_seq
      WHERE c.chat_id = ? AND e.type = 'question.asked'
-       AND c.turn_id IN (SELECT value FROM json_each(?))
+       AND json_extract(e.data, '$.ask_group') IN (SELECT value FROM json_each(?))
      ORDER BY e.seq`,
     )
-    .all(chatId, JSON.stringify(turns))
+    .all(chatId, JSON.stringify(groups))
     .filter((mate): mate is TurnMate => typeof (mate as TurnMate).question_id === 'string');
 }
 
 /**
- * Questions asked together (DKT-660; FR-032): two or more asked in one turn for
- * one epic, by its first question's ID, in the order asked, each with its
- * state now from the stored question (`stateOf`), so a reload reads the same.
- * Planning forms keep their own card, and so does a question asked before the
- * update, with no reach recorded: an old chat reads as it did (FR-034).
+ * Questions asked together (DKT-660; FR-032): two or more that store one group
+ * and belong to one epic, by their first question's ID, in the order asked,
+ * each with its state now from the stored question (`stateOf`), so a reload
+ * reads the same. `questions` holds only those the chat may show, so a group
+ * is never formed or counted from a question outside it. Planning forms keep
+ * their own card.
  */
 function groupsOf(
   r: ReadContext,
   mates: readonly TurnMate[],
   questions: ReadonlyMap<string, QuestionMeta>,
 ): Map<string, ChatCardQuestion[]> {
-  const byTurn = new Map<string, QuestionMeta[]>();
+  const byGroup = new Map<string, QuestionMeta[]>();
   const seen = new Set<string>();
   for (const mate of mates) {
     const question = questions.get(mate.question_id);
-    if (!question || question.reach === null || isPlanningForm(question)) continue;
-    const key = `${mate.turn_id} ${question.epic}`;
-    if (seen.has(`${key} ${question.id}`)) continue;
-    seen.add(`${key} ${question.id}`);
-    byTurn.set(key, [...(byTurn.get(key) ?? []), question]);
+    if (!question || isPlanningForm(question) || seen.has(question.id)) continue;
+    seen.add(question.id);
+    const key = `${mate.ask_group} ${question.epic}`;
+    byGroup.set(key, [...(byGroup.get(key) ?? []), question]);
   }
   const read = { ...r, questionFacts: new QuestionFactsCache() };
   const groups = new Map<string, ChatCardQuestion[]>();
-  for (const asked of byTurn.values()) {
+  for (const asked of byGroup.values()) {
     if (asked.length < 2) continue;
     const group = asked.map((question) => ({
       id: question.id,
@@ -176,6 +185,12 @@ export function cardsForChat(
       )
       .all(JSON.stringify(ids(page, 'decision.published', 'decision_id'))) as DecisionMeta[],
   );
+  // A chat shows only questions in its scope (DKT-660): an epic's chat, the epic
+  // and its tickets; the Advisor, its project. Read before grouping, so a
+  // question outside it neither shows nor joins or counts in a group.
+  const scope = r.db.sqlite
+    .prepare('SELECT item_id, project_key FROM chats WHERE id = ?')
+    .get(chatId) as { item_id: string | null; project_key: string };
   const together = severalOn(r.db) ? turnMates(r, chatId, page) : [];
   const questions = mapRows(
     r.db.sqlite
@@ -184,13 +199,18 @@ export function cardsForChat(
        CASE WHEN i.type = 'Epic' THEN i.id ELSE coalesce(i.epic_id, i.id) END AS epic
      FROM questions q
      JOIN items i ON i.id = q.item_id JOIN projects p ON p.key = i.project_key
-     WHERE p.deleted_at IS NULL AND q.id IN (SELECT value FROM json_each(?))`,
+     WHERE p.deleted_at IS NULL AND q.id IN (SELECT value FROM json_each(?))
+       AND (CASE WHEN ? IS NOT NULL THEN i.id = ? OR i.epic_id = ? ELSE i.project_key = ? END)`,
       )
       .all(
         JSON.stringify([
           ...ids(page, 'question.asked', 'question_id'),
           ...together.map((mate) => mate.question_id),
         ]),
+        scope.item_id,
+        scope.item_id,
+        scope.item_id,
+        scope.project_key,
       ) as QuestionMeta[],
   );
   const groups = groupsOf(r, together, questions);
