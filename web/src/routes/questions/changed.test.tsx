@@ -9,6 +9,7 @@
  */
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -483,7 +484,7 @@ describe('today’s single answer dialog, while the owner reads its question (DK
     expect(dialog().textContent).toContain('Lists can no longer be shared.');
     expect(dialog().textContent).toContain('What you wrote: Tell people.');
     expect(shown.queryByRole('button', { name: 'Send answer' })).toBeNull();
-    expect(shown.getByRole('button', { name: 'Close' })).toBeTruthy();
+    expect(shown.getAllByRole('button', { name: 'Close' })).toHaveLength(2);
   });
 
   it('shows the new question at once when it is replaced: the note stays, the choice doesn’t', async () => {
@@ -582,6 +583,55 @@ describe('a send that never ends while the page moves to the next question (DKT-
     view.rerender(show(B));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     press('Answer codex on RCP-12');
+    expect(await screen.findByRole('dialog', { name: B.text })).toBeTruthy();
+  });
+
+  it('lets a page that controls the dialog open the next question too, as an epic’s header does', async () => {
+    stored = [A];
+    reply = (url) => (url.endsWith('/answer') ? new Promise<Response>(() => undefined) : undefined);
+    client = createAppQueryClient();
+    function Header({ question }: { question: QuestionEntryItem }) {
+      const [open, setOpen] = useState(false);
+      const [openedAt, setOpenedAt] = useState(0);
+      return (
+        <>
+          <button
+            onClick={() => {
+              setOpenedAt((n) => n + 1);
+              setOpen(true);
+            }}
+          >
+            Answer in the header
+          </button>
+          <QuestionAnswer
+            itemId="RCP-12"
+            questionId={question.id}
+            question={question.text}
+            form={question.form}
+            agent="codex"
+            buttonLabel="Answer"
+            open={open}
+            onOpenChange={setOpen}
+            openedAt={openedAt}
+          />
+        </>
+      );
+    }
+    const show = (question: QuestionEntryItem) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <Header question={question} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(show(A));
+    press('Answer in the header');
+    await screen.findByRole('dialog', { name: A.text });
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Send answer' }));
+    stored = [B];
+    view.rerender(show(B));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    press('Answer in the header');
     expect(await screen.findByRole('dialog', { name: B.text })).toBeTruthy();
   });
 });

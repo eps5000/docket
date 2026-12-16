@@ -220,7 +220,7 @@ function merge(
   let moved = false;
   const entries = state.entries.map((entry): WindowEntry => {
     const before = entry.question;
-    let next = now.get(before.id);
+    const next = now.get(before.id);
     const successor = successors.get(before.id);
     now.delete(before.id);
     // The question that replaced it belongs to this place, whenever it comes.
