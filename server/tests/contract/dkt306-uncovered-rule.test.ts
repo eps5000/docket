@@ -272,7 +272,9 @@ describe('DKT-661 rule changes in the readiness check (FR-027)', () => {
   it('does not check an epic that already passed', async () => {
     const epic = await create('Epic');
     const ticket = await agentFileTicket(epic);
-    // Stored state of an epic that passed before: a pass noted on the epic, and the epic out of Planning.
+    // Stored state of an epic that passed before: a pass noted on the epic (its note is an
+    // event after the ticket's declaration), and the epic out of Planning.
+    expectOk(await h.call('add_note', { id: epic, text: 'Readiness check: pass (an old check).' }));
     const at = h.server.runtime.clock().toISOString();
     sql()
       .prepare(
