@@ -30,6 +30,7 @@ import {
   useQuestionWindow,
 } from './openQuestions';
 import { initialDraft } from './stepDraft';
+import { openWindow, unseenFailures, windowReducer } from './windowState';
 
 const form: QuestionForm = {
   context: 'Lists can be sent to someone else.',
@@ -114,7 +115,8 @@ let posts: { path: string; body: Record<string, unknown> }[] = [];
 /** Docket can't be reached when the window reads a question again. */
 let readsFail = false;
 /** Answers a request instead of the store, or holds it back. */
-let hold: ((url: URL) => Promise<Response> | Response | undefined) | null = null;
+let hold: ((url: URL, init?: RequestInit) => Promise<Response> | Response | undefined) | null =
+  null;
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
     status,
@@ -160,7 +162,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (input: unknown, init?: RequestInit) => {
       const url = new URL(String(input), 'http://docket.test');
-      const held = hold?.(url);
+      const held = hold?.(url, init);
       if (held) return held;
       if (url.pathname === '/api/items/RCP-12/questions') {
         if (readsFail && url.searchParams.has('open')) throw new TypeError('Failed to fetch');
@@ -750,5 +752,112 @@ describe('an answered step opens only after a fresh read', () => {
       </QueryClientProvider>,
     );
     expect(container.textContent).toBe('');
+  });
+});
+
+/** The sixth review: a failure that a later save answered is no failure; a choice counts as writing. */
+describe('what a later save and a choice change', () => {
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  const notSaved = () =>
+    toasts.snapshot().filter((t) => String(t.message).startsWith('Your change to'));
+
+  it('a refused save that Take the recommendation then answers gives no toast on close', async () => {
+    show();
+    await heading(A.text);
+    stored = stored.map((q) => (q.id === A.id ? { ...q, version: 2 } : q));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reading = false;
+    hold = (url) => {
+      if (url.pathname === `/api/questions/${A.id}/answer`)
+        return json(
+          { error: { code: 'conflict', message: 'This question changed.', current: {} } },
+          409,
+        );
+      if (url.pathname === '/api/items/RCP-12/questions' && url.searchParams.get('open') === A.id) {
+        reading = true;
+        return held.then(() => json({ set: setNow(A.id) }));
+      }
+      return undefined;
+    };
+    press('Save and next');
+    await waitFor(() => expect(reading).toBe(true));
+    await toLastPage();
+    release();
+    await settle();
+    hold = null;
+    press('Take the recommendation for 3 of these');
+    await waitFor(() => expect(rows('Your answers')).toHaveLength(3));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await settle();
+    expect(notSaved()).toEqual([]);
+  });
+
+  it('on close, no question whose answer was stored after its failure is named', () => {
+    const set = setNow();
+    let state = windowReducer(openWindow({ set }), { type: 'go', to: B.id });
+    state = windowReducer(state, {
+      type: 'notice',
+      id: A.id,
+      notice: { title: 'This question changed.', failed: A.text },
+    });
+    expect(unseenFailures(state)).toEqual([A.text]);
+    // Answered since, by a read: the failure is over.
+    const answeredA = { ...answer(A, 'Everyone') };
+    state = windowReducer(state, {
+      type: 'set',
+      set: { ...set, questions: set.questions.map((q) => (q.id === A.id ? answeredA : q)) },
+      about: [A.id],
+      seq: 1,
+    });
+    expect(unseenFailures(state)).toEqual([]);
+  });
+
+  it('a choice made while the batch saves stays, and the step says why', async () => {
+    show();
+    await heading(A.text);
+    await toLastPage();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let saving = false;
+    hold = (url, init) => {
+      if (url.pathname !== '/api/items/RCP-12/questions/recommend') return undefined;
+      saving = true;
+      const { questions } = recommendBody.parse(JSON.parse(String(init?.body ?? '{}')));
+      return held.then(() => {
+        stored = stored.map((q) =>
+          questions.some((x) => x.id === q.id) ? { ...answer(q, 'Everyone'), sent: false } : q,
+        );
+        return json({ mutation_id: 'mut_rec', set: setNow() });
+      });
+    };
+    press('Take the recommendation for 3 of these');
+    await waitFor(() => expect(saving).toBe(true));
+    fireEvent.click(
+      within(screen.getByRole('navigation', { name: 'Questions' }))
+        .getAllByRole('button')
+        .find((b) => b.textContent?.includes(A.text))!,
+    );
+    await focused(A.text);
+    fireEvent.click(screen.getByRole('radio', { name: /^Only the maker/ }));
+    release();
+    await settle();
+    hold = null;
+    // Answered by the batch: Change shows what the owner picked, and why it is there.
+    await screen.findByRole('heading', { level: 3, name: 'Your answers so far' });
+    press(`Change: ${A.text}`);
+    await focused(A.text);
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /^Only the maker/ }).checked).toBe(
+      true,
+    );
+    expect(screen.getByRole('alert').textContent).toContain('still here');
   });
 });
