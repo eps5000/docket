@@ -167,11 +167,12 @@ async function check(page: Page, name: string, fit = false) {
   expect(found, name).toEqual({ page: 0, cut: [] });
   for (const theme of THEMES) {
     await setTheme(page, theme);
-    await expectAxeClean(page, `DKT-701 ${name}, ${theme}`);
+    // Before axe, which checks both themes and leaves the page in the last one.
     if (out)
       await page.screenshot({
         path: join(out, `dkt701-${name.replaceAll(' ', '-')}-${theme}.png`),
       });
+    await expectAxeClean(page, `DKT-701 ${name}, ${theme}`);
   }
   await setTheme(page, 'light');
 }
