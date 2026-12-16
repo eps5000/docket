@@ -210,15 +210,21 @@ describe('known gaps', () => {
     expect(detail(id).item.known_gaps!.approved).toBeNull();
   });
 
-  it('an answer about gaps that changed since asking approves nothing', () => {
+  it('an answer about gaps that changed since asking is refused and approves nothing (DKT-658)', () => {
     const id = create('Task');
     setGaps(
       id,
       GAPS.map((gap) => ({ gap })),
     );
     proposeReady(id);
+    const asked = questionOf(id)!.id;
     setGaps(id, [{ gap: 'A different gap' }]);
-    answer(id, GAP_APPROVE_OPTION);
+    const err = d.fails(
+      OWNER,
+      (w, s) => s.messages.answer(w, { id, question_id: asked, option: GAP_APPROVE_OPTION }),
+      'conflict',
+    );
+    expect(err.message).toContain('A different gap');
     expect(status(id)).toBe('planning');
     expect(decisionsOn(id)).toEqual([]);
   });
