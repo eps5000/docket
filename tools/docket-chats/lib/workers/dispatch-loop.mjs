@@ -6,7 +6,7 @@ import { hostCapabilityPath } from '../docket.mjs';
 import { bridgeServerForAgent } from '../bridge.mjs';
 import { RepositoryError } from '../worktree.mjs';
 import { allowsKind, readOnlyMode } from '../permissions.mjs';
-import { createMachines, workerPermission } from './machines.mjs';
+import { createMachineReport, createMachines, workerPermission } from './machines.mjs';
 import { createWorkerState } from './state.mjs';
 import { createBoxLoop } from './box-loop.mjs';
 import { createCredentials, signInMethod } from './credentials.mjs';
@@ -62,6 +62,8 @@ export function createDispatchLoop(options) {
     return saved && { 'x-docket-runner-github-tokens': saved.join(',') };
   };
   tokenHeader(); // The first read starts now, so that the first heartbeats can carry it.
+  /** DKT-757: idle machine checks and their reports, created once request() exists. */
+  let machineReport = null;
   /** DKT-701: the installed runner switches cloud boxes on; tests choose. */
   let boxes = null;
   const starts = new Set();
@@ -1213,6 +1215,7 @@ export function createDispatchLoop(options) {
     if (closed) return;
     boxes?.beat();
     await replay();
+    await machineReport.refresh();
     for (const entry of active.values()) {
       if (entry.pendingEnd) continue;
       scheduleAcknowledgment(entry);
@@ -1249,11 +1252,25 @@ export function createDispatchLoop(options) {
         : {}),
     }));
     workers.push(...(boxes?.workers() || []));
+    // DKT-757: This PC's memory rides on its worker's report too, once Docket lists machines.
     const machinesSeen = new Map(
       [...[...active.values()].map((entry) => entry.machine), ...(boxes?.machines() || [])].map(
-        ({ id }) => [id, { id, state: 'ready', facts: { version: 'DKT-444' } }],
+        ({ id, kind }) => [
+          id,
+          {
+            id,
+            state: 'ready',
+            facts: {
+              version: 'DKT-444',
+              ...(kind === 'local' &&
+                machineReport.known() && { free_memory_mb: machineReport.freeMemory() }),
+            },
+          },
+        ],
       ),
     );
+    for (const report of machineReport.reports(new Set(machinesSeen.keys())))
+      machinesSeen.set(report.id, report);
     const batches = workers.length
       ? Array.from({ length: Math.ceil(workers.length / 4) }, (_, i) =>
           workers.slice(i * 4, i * 4 + 4),
@@ -1378,6 +1395,16 @@ export function createDispatchLoop(options) {
     });
     return beating;
   }
+  machineReport = createMachineReport({
+    request: (path) => request(path),
+    ssh: machines.ssh,
+    agents,
+    boxCommands: options.boxCommands,
+    freemem: options.freemem,
+    clock,
+    log,
+    mask: (text) => credentials.mask(text),
+  });
   if (options.boxes)
     boxes = createBoxLoop({
       options,
@@ -1416,6 +1443,7 @@ export function createDispatchLoop(options) {
     heartbeat,
     replay,
     waitForBoxes: async () => boxes?.idle(),
+    waitForMachineChecks: () => machineReport.idle(),
     boxRecords: () => boxes?.boxRecords() || [],
     activeCount: () => active.size + (boxes?.count() || 0),
     waitForStarts: () => Promise.allSettled([...backgroundStarts]),
@@ -1427,6 +1455,7 @@ export function createDispatchLoop(options) {
     },
     async close() {
       closed = true;
+      machineReport.close();
       await boxes?.close();
       await Promise.allSettled([...starts]);
       if (beating) await beating.catch(() => {});

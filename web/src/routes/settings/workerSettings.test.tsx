@@ -763,13 +763,13 @@ describe('the screen', () => {
     expect(screen.queryByText(MEMORY_UNKNOWN)).toBeNull();
   });
 
-  it('warns beside the memory rule while no machine reports its memory', async () => {
+  it('says beside the memory rule that it holds nothing while no machine reports memory', async () => {
     api.settings.mockResolvedValue({ settings: { ...settings, memory_threshold_mb: 2048 } });
     api.workers.mockResolvedValue(fx.data({ machines: [fx.machine({ facts: {} })] }));
     show();
     expect(
       await screen.findByText(
-        'No machine reports its free memory yet, so with this rule no worker starts.',
+        'No machine reports its free memory yet, so this rule holds no start until one does.',
       ),
     ).toBeTruthy();
   });

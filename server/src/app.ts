@@ -150,6 +150,7 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
         c.req.path.startsWith('/agent/chats/') ||
         c.req.path.startsWith('/agent/dispatches/') ||
         c.req.path === '/agent/workers/heartbeat' ||
+        c.req.path === '/agent/workers/machines' ||
         c.req.path.startsWith('/agent/boxes/')
       )
         return next();

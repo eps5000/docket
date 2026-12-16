@@ -7,6 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
+import { createMachineReport } from '../lib/workers/machines.mjs';
 
 const MINUTE = 60_000;
 const settle = () => new Promise((done) => setImmediate(() => setImmediate(done)));
@@ -165,8 +166,10 @@ test('a newly added SSH machine and box provider are checked without any worker,
     facts: { free_memory_mb: 6144 },
   });
   assert.deepEqual(reportOf(machines, 'wm_box'), { id: 'wm_box', state: 'ready', facts: {} });
-  assert.equal(reportOf(machines, 'wm_local').state, 'ready');
-  assert.equal(reportOf(machines, 'wm_local').facts.free_memory_mb, 8192, 'This PC from the OS');
+  // This PC is reported at the first heartbeat, before any check has answered.
+  const pc = reportOf(x.docket.heartbeats[0].machines, 'wm_local');
+  assert.equal(pc.state, 'ready');
+  assert.equal(pc.facts.free_memory_mb, 8192, 'This PC from the OS');
 });
 
 test('a box provider check runs only its list command and never makes, deletes or touches a box', async (t) => {
@@ -366,4 +369,41 @@ test("an older Docket without the machine list gets today's heartbeat: no checks
   await x.beat();
   await x.beat();
   assert.equal(x.ssh.checks.length, 1);
+});
+
+test("a machine with a worker is left to its worker's report and its memory isn't read", async () => {
+  const clock = { at: 0, now: () => clock.at };
+  const reads = [];
+  const report = createMachineReport({
+    request: async () => ({ machines: [local, home] }),
+    ssh: {
+      check: async () => ({
+        node: 'v22',
+        git: 'git',
+        free_memory_mb: 900,
+        agents: { codex: 'ready' },
+      }),
+      readMemory: async (input) => (reads.push(input), { free_memory_mb: 800 }),
+    },
+    agents: new Map([['codex', codex]]),
+    freemem: () => 4 * 1024 * 1024 * 1024,
+    clock,
+  });
+  await report.refresh();
+  await report.idle();
+  const busy = new Set(['wm_home']);
+  clock.at += 30 * MINUTE;
+  assert.deepEqual(
+    report.reports(busy).map((one) => one.id),
+    ['wm_local'],
+  );
+  assert.equal(reads.length, 0);
+  // Idle again: its memory from before the worker is unknown until it is read again, at once.
+  const idle = report.reports(new Set());
+  assert.deepEqual(reportOf(idle, 'wm_home').facts, {});
+  await settle();
+  assert.equal(reads.length, 1);
+  clock.at += 1000;
+  assert.deepEqual(reportOf(report.reports(new Set()), 'wm_home').facts, { free_memory_mb: 800 });
+  report.close();
 });

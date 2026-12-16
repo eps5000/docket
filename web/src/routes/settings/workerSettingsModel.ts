@@ -20,7 +20,29 @@ export const ESTIMATES = 'Estimates are not bills.';
 export const TOKENS_NOT_REPORTED = 'Tokens not reported';
 export const NO_REASON = 'the runner gave no reason.';
 export const MEMORY_UNKNOWN =
-  'No machine reports its free memory yet, so with this rule no worker starts.';
+  'No machine reports its free memory yet, so this rule holds no start until one does.';
+/**
+ * DKT-757: what the runner's own check of an idle machine says (`machines.mjs`). A known one is
+ * shown as it is; any other text, or one with a time or an ID in it, stands behind Details.
+ */
+const CHECK_REASON = new RegExp(
+  `^(?:${[
+    "Can't reach .+ over SSH\\.",
+    "Node or Git doesn't run on .+\\.",
+    "The runner couldn't check .+\\.",
+    "Agent .+ isn't set up in this runner\\.",
+    ".+ didn't start on .+",
+    "The box provider .+'s (?:list command|commands can't be used).+",
+  ].join('|')})$`,
+);
+const RAW = /\d{4}-\d\d-\d\dT|\w_\w/;
+/** The runner's reason for a machine it checked, as `say` gives a reason. */
+function checkReason(reason: unknown): { text: string | null; detail: string | null } | null {
+  if (typeof reason !== 'string' || !reason.trim()) return null;
+  return CHECK_REASON.test(reason) && !RAW.test(reason)
+    ? { text: reason, detail: null }
+    : { text: null, detail: reason };
+}
 export const GITHUB_TOKEN_STEP = (key: string) =>
   `powershell -NoProfile -ExecutionPolicy Bypass -File .\\tools\\docket-chats\\manage.ps1 -Action GitHubToken -Project ${key}`;
 
@@ -153,13 +175,16 @@ export function machineWords(machine: Machine, data: Workers, now: number) {
   let detail: string | null = null;
   let facts = words.facts;
   if (NOT_WORKING.test(state)) {
+    // Docket's own record of failed box starts first, then what the runner's check said.
     const message = machine.kind === 'box' ? machine.health?.message : null;
-    const reason = message ? say(message) : null;
+    const reason = message ? say(message) : checkReason(machine.facts.reason);
     if (reason?.text) {
       state = `${state}: ${inline(reason.text)}`;
-      // machineOf put the reason first among the facts: said once, in the state.
-      const rest = facts.split(' · ').slice(1).join(' · ');
-      facts = rest.charAt(0).toUpperCase() + rest.slice(1);
+      // machineOf put a box's failure first among the facts: said once, in the state.
+      if (message) {
+        const rest = facts.split(' · ').slice(1).join(' · ');
+        facts = rest.charAt(0).toUpperCase() + rest.slice(1);
+      }
     } else if (reason?.detail) detail = reason.detail;
     else state = `${state}: ${NO_REASON}`;
   }
@@ -206,7 +231,7 @@ export function epicCosts(groups: Group[]) {
   }));
 }
 
-/** The dispatcher treats unknown memory as too little: with a rule and no report, nothing starts. */
+/** DKT-757: unknown memory never holds a start, so with no report the rule holds nothing yet. */
 export function memoryWarning(threshold: number | null, machines: Machine[]): string | null {
   if (threshold === null) return null;
   return machines.some((machine) => typeof machine.facts.free_memory_mb === 'number')

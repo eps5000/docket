@@ -1149,7 +1149,7 @@ export const dispatchesService = {
     w: WriteContext,
     input: {
       runner_id: string;
-      machines: { id: string; state: string; facts: Record<string, unknown> }[];
+      machines: { id: string; state: string; reason?: string; facts: Record<string, unknown> }[];
       workers: {
         dispatch_id: string;
         lease_token: string;
@@ -1178,6 +1178,9 @@ export const dispatchesService = {
             observation.facts.version === undefined
               ? undefined
               : w.maskAgentText(String(observation.facts.version)),
+          // DKT-757: the check's reason lives on the machine row; a report without one clears it.
+          reason:
+            observation.reason === undefined ? undefined : w.maskAgentText(observation.reason),
         }),
         last_seen: w.now,
       });
@@ -1647,6 +1650,47 @@ export const dispatchesService = {
       };
     });
     return { boxes };
+  },
+  /**
+   * DKT-757: every machine, so that the runner can check one while no worker runs there. Each has
+   * its stored config (no secrets) and the role agents, by name, of the projects whose workers
+   * Docket starts and that can use it: its own project, or every such project for a shared one.
+   */
+  checkMachines(r: ReadContext) {
+    const roles = new Map<string, string[]>();
+    const settings = r.db.sqlite
+      .prepare(
+        `SELECT s.project_key, s.role_agents_json FROM worker_settings s
+         JOIN projects p ON p.key = s.project_key
+         WHERE s.started_by = 'docket' AND p.deleted_at IS NULL`,
+      )
+      .all() as { project_key: string; role_agents_json: string }[];
+    for (const row of settings) {
+      const agents = parsed(row.role_agents_json, {}) as Record<string, unknown> | null;
+      roles.set(
+        row.project_key,
+        Object.values(agents ?? {}).filter((name): name is string => typeof name === 'string'),
+      );
+    }
+    const rows = r.db.sqlite
+      .prepare('SELECT id, kind, project_key, config_json FROM worker_machines ORDER BY sort, id')
+      .all() as { id: string; kind: string; project_key: string | null; config_json: string }[];
+    const machines = rows.map((row) => {
+      const names =
+        row.kind === 'local'
+          ? []
+          : row.project_key === null
+            ? [...roles.values()].flat()
+            : (roles.get(row.project_key) ?? []);
+      return {
+        id: row.id,
+        kind: row.kind,
+        project_key: row.project_key,
+        config: parsed(row.config_json, {}) ?? {},
+        agents: [...new Set(names)].sort(),
+      };
+    });
+    return { machines };
   },
   /** DKT-527: the box machines, so that the sweep can list their providers before any claim. */
   /** DKT-527; DKT-750: with this Docket's instance, which the runner puts in its box names. */
