@@ -81,7 +81,11 @@ test('it never pulls the page back after the owner scrolls', async ({ ownerPage:
   await page.goto('/agents#workspaces');
   await expect(page.locator('#workspaces')).toBeVisible();
 
-  // The owner scrolls before the lists arrive: their place wins.
+  // The owner scrolls before the lists arrive: their place wins. Two frames first, so
+  // the page has painted and listens before the owner's wheel.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
   await page.mouse.move(700, 400);
   await page.mouse.wheel(0, -200);
   release();
