@@ -10,6 +10,7 @@ import { readContext } from '../domain/contracts.js';
 import { errorResponse } from './app.js';
 import { hostPromoteAuthorized } from './agent-promote.js';
 import { errorBody } from './guards.js';
+import { receiveMentionFiles } from '../domain/chat-mentions.js';
 
 const id = z.string().regex(/^ct_[A-Za-z0-9]+$/);
 const replayKey = z.string().min(1).max(100);
@@ -69,6 +70,12 @@ const heartbeat = z.strictObject({
       }),
     )
     .max(50),
+});
+const mentionFiles = z.strictObject({
+  snapshot_id: z.string().uuid(),
+  chunk_index: z.number().int().nonnegative(),
+  paths: z.array(z.string().max(1000)).max(500),
+  complete: z.boolean(),
 });
 
 async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
@@ -217,6 +224,19 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
       const token = lease(c);
       return write(runtime, 'agent.chats.session', { id: turnId, input }, (w) =>
         runtime.services.chatTurns.session(w, turnId, input, token),
+      );
+    }),
+  );
+  app.post('/agent/chats/turns/:id/mention-files', (c) =>
+    handle(runtime, c, async () => {
+      const turnId = id.parse(c.req.param('id'));
+      const input = await body(c, mentionFiles);
+      const token = lease(c);
+      return write(
+        runtime,
+        'agent.chats.mention-files',
+        { id: turnId, snapshot_id: input.snapshot_id, chunk_index: input.chunk_index },
+        (w) => receiveMentionFiles(w, turnId, token, input),
       );
     }),
   );

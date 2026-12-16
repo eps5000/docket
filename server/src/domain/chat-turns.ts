@@ -17,6 +17,7 @@ import { newId } from './ids.js';
 import { sanitizeAgentText, workingChatAgents, type ChatRow, type ChatTurn } from './chats.js';
 import { epicChatPhase, syncEpicChatRole } from './chat-leads.js';
 import { projectGit } from './project-git.js';
+import type { ChatMention } from './chat-mentions.js';
 
 const LEASE_MS = 10 * 60_000;
 const MAX_OUTPUT_BYTES = 32 * 1024;
@@ -510,9 +511,9 @@ export const chatTurnsService = {
     event(w, parent, old, after, 'Chat turn claimed by host');
     const ownerMessages = w.db.sqlite
       .prepare(
-        "SELECT id, body FROM chat_messages WHERE turn_id IN (?, ?) AND author = 'owner' ORDER BY rowid DESC LIMIT 30",
+        "SELECT id, body, ref_json FROM chat_messages WHERE turn_id IN (?, ?) AND author = 'owner' ORDER BY rowid DESC LIMIT 30",
       )
-      .all(old.retry_of ?? id, id) as { id: string; body: string }[];
+      .all(old.retry_of ?? id, id) as { id: string; body: string; ref_json: string | null }[];
     const resume: ChatHostClaimResume = { output_sequence: after.output_sequence };
     const project = w.db.sqlite
       .prepare('SELECT name, main_branch FROM projects WHERE key = ?')
@@ -528,7 +529,11 @@ export const chatTurnsService = {
       item_id: parent.item_id,
       role: parent.role,
       trigger: JSON.parse(old.trigger_json),
-      owner_messages: ownerMessages.reverse(),
+      owner_messages: ownerMessages.reverse().map(({ id, body, ref_json }) => ({
+        id,
+        body,
+        ...(ref_json ? { mentions: JSON.parse(ref_json) as ChatMention[] } : {}),
+      })),
       agent,
       model,
       agent_session_id: parent.agent_session_id,

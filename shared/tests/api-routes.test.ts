@@ -67,6 +67,7 @@ const EXPECTED = [
   'GET /api/chats/:id/messages',
   'POST /api/chats/:id/attachments',
   'GET /api/chats/:id/attachments/:attachmentId/content',
+  'GET /api/chats/:id/mentions',
   'GET /api/chats/:id/status',
   'POST /api/chats/:id/messages',
   'POST /api/chats/:id/read',

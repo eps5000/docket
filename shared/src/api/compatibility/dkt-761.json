@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-761 adds a read-only chat mention suggestion route, optional mention identifiers on owner sends and host claims, and a quiet catalog event. Existing clients can omit mentions and ignore the new event; old request and response fields retain their meaning.",
+  "sources": ["api/chats.ts", "enums.ts"]
+}

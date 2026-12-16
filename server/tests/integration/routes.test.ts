@@ -78,6 +78,7 @@ const B2_ROUTES: readonly RouteId[] = [
   'chats.messages',
   'chats.uploadAttachment',
   'chats.attachmentContent',
+  'chats.mentions',
   'chats.status',
   'chats.selectAgent',
   'chats.markRead',
@@ -395,6 +396,7 @@ const VALID: Record<RouteId, Req> = {
   'chats.attachmentContent': {
     params: { id: 'ch_a_RCP', attachmentId: 'ca_01M9M5AYQSCZJQQGFS34W6SFNP' },
   },
+  'chats.mentions': { params: { id: 'ch_a_RCP' }, query: { q: '' } },
   'chats.status': { params: { id: 'ch_a_RCP' } },
   'chats.selectAgent': {
     params: { id: 'ch_a_RCP' },
