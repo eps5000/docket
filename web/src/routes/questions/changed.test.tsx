@@ -346,7 +346,7 @@ describe('the window, while the owner reads a question', () => {
       await held;
     });
     await waitFor(() => expect(reads).toBeGreaterThanOrEqual(1));
-    expect(screen.getByRole('heading', { level: 3 }).textContent).toBe(A2.text);
+    expect(document.querySelector('h3.qw-question')?.textContent).toBe(A2.text);
     expect(listed().some((text) => text?.includes(A.text))).toBe(false);
     expect(listed()).toHaveLength(5);
   });
@@ -417,7 +417,7 @@ describe('the window, while the owner reads a question', () => {
     await waitFor(() => expect(listed()[2]).toContain('Withdrawn'));
     expect(box().value).toBe('Tell people.');
     expect(document.activeElement).toBe(note);
-    expect(screen.getByRole('heading', { level: 3 }).textContent).toBe(A.text);
+    expect(document.querySelector('h3.qw-question')?.textContent).toBe(A.text);
   });
 
   it('puts a question that joins at the end of the list without moving the owner (FR-008)', async () => {
@@ -433,7 +433,7 @@ describe('the window, while the owner reads a question', () => {
     expect(listed()[3]).toContain(E.text);
     expect(listed()[4]).toContain(D.text);
     expect(document.activeElement).toBe(note);
-    expect(screen.getByRole('heading', { level: 3 }).textContent).toBe(B.text);
+    expect(document.querySelector('h3.qw-question')?.textContent).toBe(B.text);
     expect(dialog().textContent).toContain(
       'The agent added a question. It is at the end of the list.',
     );

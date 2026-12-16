@@ -28,6 +28,7 @@ import {
   type FreshAnswer,
 } from './openQuestions';
 import { initialDraft, stepAnswer } from './stepDraft';
+import { useQuestionSet } from './useQuestionSet';
 import { openEntries, openWindow, unseenFailures, windowReducer } from './windowState';
 import './questions.css';
 
@@ -83,6 +84,8 @@ export function QuestionWindow({
   const [editingGrant, setEditingGrant] = useState<string | null>(null);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const inFlight = useRef(false);
+  /** The questions whose answer this window is saving: a read that finds it isn't news (DKT-656). */
+  const own = useRef<readonly string[]>([]);
   /** DKT-652: an answered step couldn't be read again, so the owner stays where they are. */
   const [notRead, setNotRead] = useState<{ id: string; busy: boolean } | null>(null);
   /**
@@ -131,6 +134,8 @@ export function QuestionWindow({
   const needed = entries.filter((e) => !e.wait && !e.question.closed);
   const answered = entries.filter((e) => e.question.answer && !e.question.closed).length;
   const left = openEntries(state);
+  /** Asked while the window was open (FR-008). */
+  const joined = entries.filter((e) => e.change === 'joined').length;
 
   // Each step starts at its question: a screen reader says it and the keyboard goes on from it.
   const latestQuestion = useRef(current);
@@ -223,7 +228,9 @@ export function QuestionWindow({
     // Closed meanwhile: nowhere left to show it, so a toast.
     if (closed.current) return notSaved(before.text);
     const after = now?.set.questions.find((q) => q.id === before.id);
-    if (!now || !after || after.version === before.version) {
+    // Withdrawn or asked again: the read says it (DKT-656), with no word of a save.
+    const gone = !!after?.closed || !!now?.set.questions.some((q) => q.replaces === before.id);
+    if (!now || !after || (after.version === before.version && !gone)) {
       dispatch({ type: 'notice', id: before.id, notice: { title: refusal, failed: before.text } });
       return;
     }
@@ -234,7 +241,7 @@ export function QuestionWindow({
       about: [before.id],
       ...landed(at, now.set),
       fresh: now.fresh,
-      ...(after.can.answer
+      ...(after.can.answer && !gone
         ? {
             notice: {
               id: before.id,
@@ -253,6 +260,7 @@ export function QuestionWindow({
     counts = false,
   ) => {
     inFlight.current = true;
+    own.current = [about.id];
     setSaving(about.id);
     // The owner asks to stay here: a move asked for before it goes no further.
     move();
@@ -304,6 +312,7 @@ export function QuestionWindow({
         });
     } finally {
       inFlight.current = false;
+      own.current = [];
       setSaving(null);
       void refresh(about.item_id);
     }
@@ -338,6 +347,7 @@ export function QuestionWindow({
         }
       } finally {
         inFlight.current = false;
+        own.current = [];
         setSaving(null);
         void refresh(set.item_id);
       }
@@ -349,6 +359,7 @@ export function QuestionWindow({
   const takeRecommendation = (questions: QuestionEntryItem[]) =>
     lastPageWrite(async () => {
       const asOf = textSoFar();
+      own.current = questions.map((q) => q.id);
       const result = await apiClient['questions.recommend']({
         params: { id: set.item_id },
         body: { questions: questions.map((q) => ({ id: q.id, expected_version: q.version })) },
@@ -477,6 +488,44 @@ export function QuestionWindow({
     // Once, for how the window opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  /**
+   * DKT-656: Docket says a question changed. One read for every entry, with the
+   * question on screen read again (`readAnswered`), so its step can show an
+   * answer saved elsewhere; then each open question that is no longer listed,
+   * to learn why. Each only updates the stored entries; a read that lands
+   * after the window closed changes nothing.
+   */
+  const follow = async () => {
+    if (closed.current) return;
+    const at = begin();
+    const on = shownState.current.current;
+    const got = on ? await readAnswered(set.item_id, on) : null;
+    const now = got?.set ?? (await readQuestionSet(set.item_id));
+    if (!now || closed.current) return;
+    const ids = now.questions.map((q) => q.id);
+    dispatch({
+      type: 'set',
+      set: now,
+      about: ids,
+      ...landed(at, now),
+      own: own.current,
+      ...(got ? { fresh: got.fresh } : {}),
+    });
+    const missing = shownState.current.entries.filter(
+      ({ question: q }) =>
+        !q.answer &&
+        !q.closed &&
+        !ids.includes(q.id) &&
+        !now.questions.some((other) => other.replaces === q.id),
+    );
+    for (const { question: q } of missing) {
+      const again = begin();
+      const read = await readQuestionSet(set.item_id, q.id);
+      if (!read || closed.current) return;
+      dispatch({ type: 'set', set: read, about: [q.id], ...landed(again, read), own: own.current });
+    }
+  };
+  useQuestionSet(set.item_id, () => void follow());
   const unread = notRead && entries.find((e) => e.question.id === notRead.id)?.question;
   const next = () => {
     move();
@@ -489,12 +538,22 @@ export function QuestionWindow({
 
   const footer = (
     <>
-      {!one && question && answered > 0 && (
+      {joined > 0 ? (
         <p className="qw-saved">
-          {answered === 1
-            ? '1 answer saved. The agent gets it when you finish.'
-            : `${answered} answers saved. The agent gets them when you finish.`}
+          {joined === 1
+            ? 'The agent added a question. It is at the end of the list.'
+            : `The agent added ${joined} questions. They are at the end of the list.`}
         </p>
+      ) : (
+        !one &&
+        question &&
+        answered > 0 && (
+          <p className="qw-saved">
+            {answered === 1
+              ? '1 answer saved. The agent gets it when you finish.'
+              : `${answered} answers saved. The agent gets them when you finish.`}
+          </p>
+        )
       )}
       {!one && (
         <Button
@@ -640,8 +699,7 @@ export function QuestionWindow({
                 }}
                 locked={saving === question.id}
                 error={notice}
-                change={null}
-                onNext={next}
+                change={entries[index]?.change ?? null}
                 openedAt={openedAt}
                 formId={formId}
                 onSubmit={save}

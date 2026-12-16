@@ -5,6 +5,7 @@
  * the read that brought it.
  */
 import type { QuestionEntryItem, QuestionSet } from '@docket/shared';
+import { changeOf, type QuestionChange } from './ChangedNotice';
 import type { StepError } from './QuestionStep';
 import { keptStepDraft } from './drafts';
 import { mayShow, type FreshAnswer } from './openQuestions';
@@ -41,6 +42,8 @@ export interface WindowEntry {
   seq: number;
   /** Why a save of it didn't go, or why a read left what was written: until seen on its step. */
   notice: StepNotice | null;
+  /** What changed while the window was open (DKT-656): until the owner leaves its step. */
+  change: QuestionChange | null;
 }
 
 export interface WindowState {
@@ -76,7 +79,9 @@ export type WindowAction =
    * `fresh`: the proof it brought; `notice`: why a save of one didn't go.
    * `typed`: the questions the owner wrote in or chose for since it began,
    * whose drafts it leaves as they are (DKT-667). `saved`: the questions it
-   * saved an answer for, whose failed save is over.
+   * saved an answer for, whose failed save is over. `own`: the questions
+   * whose save this window has on its way, whose answer isn't news from
+   * elsewhere (DKT-656).
    */
   | {
       type: 'set';
@@ -85,6 +90,7 @@ export type WindowAction =
       seq: number;
       typed?: readonly string[];
       saved?: readonly string[];
+      own?: readonly string[];
       fresh?: FreshAnswer;
       notice?: { id: string; notice: StepNotice };
     }
@@ -156,9 +162,17 @@ const go = (
 ): WindowState => {
   const question = state.entries.find((e) => e.question.id === to)?.question;
   if (question && !mayShow(question, fresh)) return state;
+  const entries =
+    state.current !== to ? withNotice(state.entries, state.current, null) : state.entries;
   return {
     ...state,
-    entries: state.current !== to ? withNotice(state.entries, state.current, null) : state.entries,
+    // What changed is said on its step until the owner leaves it; that one joined, until they move.
+    entries: entries.map((entry) =>
+      entry.change &&
+      (entry.change === 'joined' || (entry.question.id === state.current && state.current !== to))
+        ? { ...entry, change: null }
+        : entry,
+    ),
     current: to,
     visit: state.visit + 1,
     fresh: question?.answer ? fresh : null,
@@ -182,6 +196,12 @@ const offers = (q: QuestionEntryItem, draft: StepDraft) =>
  * group, and the question on screen only changes from a read for it, so an
  * answer always names the version the owner read. What the owner wrote in a
  * question since the read began stays as it is, and its step says why (DKT-667).
+ *
+ * DKT-656: what changed while the window was open is stored on its entry
+ * (`changeOf`), so its step says it. A question the agent asked again takes the
+ * place of the one it replaced, with the owner's note and without their choice;
+ * a read that still has the old one never brings it back. `own`: answers this
+ * window is saving, which aren't news from elsewhere.
  */
 function merge(
   state: WindowState,
@@ -189,27 +209,56 @@ function merge(
   about: readonly string[],
   seq: number,
   typed: readonly string[] = [],
+  own: readonly string[] = [],
 ): WindowState {
   const now = new Map(set.questions.map((q) => [q.id, q]));
+  const successors = new Map(
+    set.questions.flatMap((q) => (q.replaces ? [[q.replaces, q] as const] : [])),
+  );
   const drafts = { ...state.drafts };
-  const entries = state.entries.map((entry) => {
+  let current = state.current;
+  let moved = false;
+  const entries = state.entries.map((entry): WindowEntry => {
     const before = entry.question;
-    const next = now.get(before.id);
+    let next = now.get(before.id);
+    const successor = successors.get(before.id);
     now.delete(before.id);
-    if (!next || seq < entry.seq) return entry;
-    let notice = entry.notice;
-    if (next.version !== before.version) {
-      if (before.id === state.current && !about.includes(before.id)) return entry;
+    // The question that replaced it belongs to this place, whenever it comes.
+    if (successor) now.delete(successor.id);
+    if (seq < entry.seq || (before.id === state.current && !about.includes(before.id)))
+      return entry;
+    const change = changeOf(before, next, successor);
+    if (change === 'replaced' && successor) {
       const draft = drafts[before.id];
-      // Picking an option counts as writing (`drafts.ts` stores both).
-      const written = !!draft && typed.includes(before.id);
+      delete drafts[before.id];
+      // Its note is kept; its choice isn't, because the choices may be others now.
+      if (isOpen(successor))
+        drafts[successor.id] = draftAfterChange(successor, draft ?? initialDraft(successor));
+      if (before.id === current) {
+        current = successor.id;
+        moved = true;
+      }
+      return { ...entry, question: successor, seq, change };
+    }
+    if (!next) return entry;
+    let notice = entry.notice;
+    const written = !!drafts[before.id] && typed.includes(before.id);
+    if (next.version !== before.version) {
+      const draft = drafts[before.id];
       // An answer saved elsewhere can still be changed (DKT-668): it keeps what was written.
       const takes = isOpen(next) || (!!next.answer && next.can?.answer === true);
       // After *Undo* the owner goes on from the answer they took back.
       if (isOpen(next) && before.answer) {
         if (written) notice = TAKEN_BACK_WHILE_WRITING;
         else drafts[before.id] = initialDraft(before);
-      } else if (written && takes && isOpen(before) && next.answer && offers(next, draft)) {
+      } else if (
+        written &&
+        draft &&
+        takes &&
+        isOpen(before) &&
+        next.answer &&
+        offers(next, draft)
+      ) {
         // Answered meanwhile, by *Take the recommendation* say: the owner's choice stays.
         notice = ANSWERED_WHILE_WRITING;
       } else if (takes && draft) drafts[before.id] = draftAfterChange(next, draft);
@@ -218,20 +267,44 @@ function merge(
         else delete drafts[before.id];
       }
     }
-    return { ...entry, question: next, seq, notice };
+    // Said once: by the notice of what was written, or here; never for the window's own answer.
+    const said =
+      change === 'withdrawn' ||
+      (change === 'answered' && !own.includes(before.id) && notice === entry.notice);
+    if (said && before.id === current) moved ||= change === 'withdrawn' || !written;
+    return { ...entry, question: next, seq, notice, change: said ? change : entry.change };
   });
+  // Asked again, its old question is gone for good, also from a read that lands late.
+  const gone = new Set(entries.flatMap((e) => (e.question.replaces ? [e.question.replaces] : [])));
   for (const question of now.values()) {
+    if (gone.has(question.id) || question.closed) continue;
     const wait = question.state === 'waiting';
-    const entry = { question, wait, seq, notice: null };
+    // Asked while the window was open: said until the owner moves (FR-008).
+    const entry: WindowEntry = {
+      question,
+      wait,
+      seq,
+      notice: null,
+      change: seq > 0 ? 'joined' : null,
+    };
     const firstWaiting = entries.findIndex((e) => e.wait);
     if (wait || firstWaiting < 0) entries.push(entry);
     else entries.splice(firstWaiting, 0, entry);
   }
+  const skipped = new Set(
+    [...state.skipped].filter((id) => entries.some((e) => e.question.id === id)),
+  );
   return {
     ...state,
     ...(seq >= state.setSeq ? { set, setSeq: seq } : {}),
     entries,
     drafts,
+    skipped,
+    current,
+    // On screen now: the step starts at the question as it is, so a key meant for the old one goes nowhere.
+    ...(moved
+      ? { visit: state.visit + 1, fresh: current === state.current ? state.fresh : null }
+      : {}),
   };
 }
 
@@ -267,7 +340,10 @@ export function windowReducer(state: WindowState, action: WindowAction): WindowS
     case 'draft':
       return { ...state, drafts: { ...state.drafts, [action.id]: action.draft } };
     case 'set': {
-      const merged = merge(state, action.set, action.about, action.seq, action.typed);
+      const merged = merge(state, action.set, action.about, action.seq, action.typed, [
+        ...(action.own ?? []),
+        ...(action.saved ?? []),
+      ]);
       let next = settle(
         state,
         action.saved ? { ...merged, entries: savedNow(merged.entries, action.saved) } : merged,
@@ -275,7 +351,13 @@ export function windowReducer(state: WindowState, action: WindowAction): WindowS
       );
       const { notice } = action;
       if (notice) {
-        next = { ...next, entries: withNotice(next.entries, notice.id, notice.notice) };
+        // The notice says why the save didn't go, so the change isn't said twice.
+        next = {
+          ...next,
+          entries: withNotice(next.entries, notice.id, notice.notice).map((entry) =>
+            entry.question.id === notice.id ? { ...entry, change: null } : entry,
+          ),
+        };
         // On screen now: the step starts at its question again, as it is now.
         if (next.current === notice.id) next = { ...next, visit: next.visit + 1 };
       }
@@ -296,6 +378,7 @@ export function windowReducer(state: WindowState, action: WindowAction): WindowS
         [action.about],
         action.seq,
         action.typed,
+        [action.about],
       );
       const next = { ...merged, entries: savedNow(merged.entries, [action.about]) };
       // Finished where the owner still is: on to the next question.
@@ -322,6 +405,7 @@ export function openWindow({
     wait: question.state === 'waiting',
     seq: 0,
     notice: null,
+    change: null,
   }));
   const drafts: Record<string, StepDraft> = {};
   for (const question of set.questions) {
