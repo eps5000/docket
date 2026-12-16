@@ -584,14 +584,21 @@ export function createDispatchLoop(options) {
     }
   }
   async function claimRun(entry, bridge, brief) {
-    const claim = await bridge.call('claim_lead', {
-      id: entry.dispatch.item_id,
-      agent_label: workerLabel(entry),
-      branch: entry.branch,
-      workspace: { path: entry.cwd, branch: entry.branch, base_ref: entry.workspace.base_ref },
-      orchestrator: { name: 'docket', dispatch_id: entry.id, session_id: bridge.sessionId },
-      brief,
-    });
+    const claim = await bridge
+      .call('claim_lead', {
+        id: entry.dispatch.item_id,
+        agent_label: workerLabel(entry),
+        branch: entry.branch,
+        workspace: { path: entry.cwd, branch: entry.branch, base_ref: entry.workspace.base_ref },
+        orchestrator: { name: 'docket', dispatch_id: entry.id, session_id: bridge.sessionId },
+        brief,
+      })
+      .catch((error) => {
+        // DKT-791: Docket's refusal says why and what to do; the owner reads it, not "could not start".
+        if (error?.refusal?.message)
+          error.startReason = `Docket refused the claim: ${error.refusal.message}`;
+        throw error;
+      });
     entry.runId = claim?.run_id;
     if (!entry.runId) throw new Error('Docket worker claim did not return a run');
     persist(entry);

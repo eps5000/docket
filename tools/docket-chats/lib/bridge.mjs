@@ -86,8 +86,16 @@ export function createBridge({ bridgePath, home, baseUrl = 'http://127.0.0.1:742
           });
           if (!response.ok) throw new Error('Worker bridge call unavailable');
           const result = await response.json();
-          if (result.isError || result.structuredContent?.code)
-            throw new Error(`Docket ${name} refused`);
+          if (result.isError || result.structuredContent?.code) {
+            // DKT-791: the refusal's own words travel with it, for the worker's end reason.
+            const { code, message } = result.structuredContent ?? {};
+            throw Object.assign(new Error(`Docket ${name} refused`), {
+              refusal: {
+                code: typeof code === 'string' ? code : null,
+                message: typeof message === 'string' ? message : null,
+              },
+            });
+          }
           sessionId = JSON.parse(await readFile(sessionFile, 'utf8')).session_id || sessionId;
           return result.structuredContent;
         },
