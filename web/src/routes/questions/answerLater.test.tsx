@@ -238,11 +238,15 @@ describe('Answer later in the window', () => {
     await open();
     press('Answer later…');
     press('Cancel');
-    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(
+      screen.queryByRole('combobox', { name: 'Ask me again when this ticket is next' }),
+    ).toBeNull();
     expect(document.activeElement).toBe(laterButton());
     press('Answer later…');
     fireEvent.keyDown(picker(), { key: 'Escape' });
-    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(
+      screen.queryByRole('combobox', { name: 'Ask me again when this ticket is next' }),
+    ).toBeNull();
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(document.activeElement).toBe(laterButton());
     expect(sent).toEqual([]);
@@ -256,8 +260,17 @@ describe('Answer later in the window', () => {
     ];
     await open();
     press('Answer later…');
-    expect(screen.getByRole('group', { name: 'Answer later' }).textContent).toContain(NONE_LEFT);
-    expect(screen.queryByRole('combobox')).toBeNull();
+    const why = screen.getByRole('group', { name: 'Answer later' });
+    expect(why.textContent).toContain(NONE_LEFT);
+    // The focus is in it, so Esc closes only it.
+    expect(document.activeElement).toBe(within(why).getByRole('button', { name: 'Cancel' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('group', { name: 'Answer later' })).toBeNull();
+    expect(document.activeElement).toBe(laterButton());
+    press('Answer later…');
+    expect(
+      screen.queryByRole('combobox', { name: 'Ask me again when this ticket is next' }),
+    ).toBeNull();
     expect(screen.queryByRole('button', { name: 'Ask me then' })).toBeNull();
   });
 

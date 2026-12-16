@@ -4,7 +4,7 @@
  * order asked. DKT-651 reads it; DKT-653 adds what a rule affects and replaces,
  * and when *Only this epic* is offered; DKT-608 when *Let's discuss* is; DKT-668
  * that a saved answer can be changed; DKT-656 what changed while the owner was
- * reading.
+ * reading; DKT-655 when *Answer later* is, and the tickets it offers.
  */
 import {
   WAITS_FOR_LATER,
@@ -16,13 +16,14 @@ import {
 } from '@docket/shared';
 import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { epicChatHosted } from '../epic-chat.js';
-import { requireItem } from '../model.js';
+import { requireItem, type ItemRow } from '../model.js';
 import { planningDocumentLinks } from '../planning-document-links.js';
 import { formatNone, isNoneAnswer, parseQuestionChoice } from '../question-form.js';
 import { affectedEpics, replacedBy } from './affected.js';
 import { answerRefusal } from './answers.js';
 import { nextReadyAt, unsent } from './delivery.js';
 import { discussRefusal } from './discuss.js';
+import { laterOf, laterTickets } from './later.js';
 import { recommendRefusals } from './recommend.js';
 import { questionFormNow, several } from './rules.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
@@ -91,6 +92,8 @@ function entry(
   on: boolean,
   /** The epic's lead works in its Docket chat (`epicChatHosted`). */
   chat: () => boolean,
+  /** *Answer later* (DKT-655): the set's epic and the tickets it offers. */
+  later: { top: Pick<ItemRow, 'id' | 'type'>; tickets: QuestionSet['tickets'] },
 ): QuestionEntryItem {
   const sql = r.db.sqlite;
   // DKT-648: outcomes to confirm as they stand now.
@@ -160,7 +163,7 @@ function entry(
       only_epic: refusal === null && kind === 'rule' && inEpic,
       // DKT-652: set for the whole window at once, in `questionSet`.
       recommendation: false,
-      later: false, // DKT-655
+      ...laterOf(r, q, state, on, later.top, later.tickets),
       discuss: on && discussRefusal(q) === null,
     },
   };
@@ -200,11 +203,16 @@ export function questionSet(
     r.db,
     rows.map((q) => ({ itemId: q.item_id, questionId: q.id })),
   );
+  // DKT-655: the tickets *Answer later* offers, by the same `stateOf` that says when one is next.
+  const tickets = on ? laterTickets(r, top) : [];
   let hosted: boolean | undefined;
   const chat = () => (hosted ??= top.type === 'Epic' && epicChatHosted(r.db, top.id));
   const questions = rows.map((q) => {
     const links = documents.get(q.id);
-    return entry(r, q, links && [...links], top.type === 'Epic', top.project_key, on, chat);
+    return entry(r, q, links && [...links], top.type === 'Epic', top.project_key, on, chat, {
+      top,
+      tickets,
+    });
   });
   // DKT-652: the same test as the route that takes it, over the same questions.
   recommendRefusals(
@@ -220,14 +228,8 @@ export function questionSet(
     title: top.title,
     project: top.project_key,
     questions: questions.sort((a, b) => waiting(a) - waiting(b)),
-    tickets: sql
-      .prepare(
-        `SELECT id AS item_id, title FROM items
-         WHERE epic_id = ? AND archived_at IS NULL AND status IN ('inbox', 'planning', 'ready')
-         ORDER BY created_at, id`,
-      )
-      .all(top.id) as QuestionSet['tickets'],
-    can: { several: on, later: false, discuss: on },
+    tickets,
+    can: { several: on, later: on, discuss: on },
     // What *Send* would send; Needs you's *Send these now* counts the same.
     unsent: on ? unsent(r, top.id).length : 0,
     next_ready_at: nextReadyAt(r, deps, top.id),

@@ -1,0 +1,29 @@
+/* *Answer later…* (DKT-655; UI_SPEC §6.3): its fields under the question. */
+.tl .answer-later {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.tl .answer-later .f,
+.tl .answer-later .src,
+.tl .answer-later-why {
+  margin: 0;
+}
+.tl .answer-later-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.tl .answer-later select {
+  max-width: 100%;
+  min-width: 0;
+}
+/* "This could wait until RCP-19 Print a list. …": a question needed again, under its chip. */
+.tl .qw-needed-why {
+  margin: 4px 0 0;
+}

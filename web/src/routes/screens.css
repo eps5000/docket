@@ -219,6 +219,11 @@
 .tl .q-entry-list .chip {
   margin-left: 6px;
 }
+/* DKT-655: "This could wait until RCP-19 Print a list. …" under a question needed again. */
+.tl .q-entry-list .q-entry-why {
+  display: block;
+  margin: 2px 0 0;
+}
 .tl .q-entry-acts {
   gap: 8px;
   flex-wrap: wrap;
