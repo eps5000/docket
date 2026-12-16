@@ -17,7 +17,7 @@ import {
 import { endChildrenForParent } from './run-children.js';
 import type { WriteContext } from './write.js';
 
-interface ClosedItem {
+export interface ClosedItem {
   id: string;
   project_key: string;
   type: string;
@@ -36,16 +36,20 @@ function closedTicket(w: WriteContext, itemId: string): ClosedItem | null {
 const closedWords = (item: ClosedItem) =>
   item.status === 'done' ? `${item.id} is done` : `${item.id} was canceled`;
 
-function endLeftover(w: WriteContext, run: RunRow, item: ClosedItem): void {
+/** The line a run ended by its ticket's close shows until its own finish_run says more. */
+export const closedTicketSummary = (item: ClosedItem) =>
+  `Ended: ${closedWords(item)}; Docket ended its run`;
+
+function endLeftover(w: WriteContext, run: RunRow, item: ClosedItem): number {
   const done = item.status === 'done';
   const endReason = done ? 'finished' : 'canceled';
   w.update('runs', run.id, {
     state: done ? 'finished' : 'interrupted',
     end_reason: endReason,
     // The ticket closed; the worker didn't finish. Its exit report stays as it was.
-    summary: `Ended: ${closedWords(item)}; Docket ended its run`,
+    summary: closedTicketSummary(item),
   });
-  w.event({
+  const seq = w.event({
     type: 'run.ended',
     summary: `Lead run of ${actorName({ kind: 'agent', client: run.client, label: run.label })} ended: ${closedWords(item)}`,
     item_id: item.id,
@@ -61,6 +65,7 @@ function endLeftover(w: WriteContext, run: RunRow, item: ClosedItem): void {
     objects: [{ kind: 'run', id: run.id }],
   });
   endChildrenForParent(w, run.id);
+  return seq;
 }
 
 /** On close: every lead run of the ticket still stored open, waiting for input or parked. */
@@ -96,22 +101,27 @@ export function endClosedTicketRun(w: WriteContext, runId: string): string[] {
 }
 
 /**
- * The run's own `finish_run` after its ticket closed and the run ended (or its lease
- * ran out before the sweep got to it): accepted as a no-op with a warning. A live lead
- * on a closed ticket, or a run on an open ticket, finishes or is refused as before.
+ * The run's own `finish_run` after its ticket closed ended it, which is the usual order
+ * for a ticket the engine closes (review fix 1): the run Docket ended as `ticket_closed`,
+ * or one still stored open whose lease ran out before the sweep reached it, which ends as
+ * closed now. Returns the closed ticket and the `run.ended` event's seq. A live lead, a
+ * parked one, and a run that ended for any other reason get today's answer (null).
  */
-export function finishOnClosedTicket(
+export function closedTicketEnd(
   w: WriteContext,
   run: RunRow,
-): { run_state: 'finished' | 'interrupted' | 'failed'; warnings: string[] } | null {
+): { item: ClosedItem; seq: number } | null {
   if (run.is_lead !== 1) return null;
   const item = closedTicket(w, run.item_id);
   if (!item) return null;
-  if (isRunOpen(run.state) && !leaseExpired(run, w.now)) return null;
-  if (isRunOpen(run.state)) endLeftover(w, run, item);
-  const ended = getRun(w.db, run.id)!;
-  return {
-    run_state: ended.state as 'finished' | 'interrupted' | 'failed',
-    warnings: [`Run ${run.id} had already ended: ${closedWords(item)}; nothing more was recorded.`],
-  };
+  if (isRunOpen(run.state))
+    return leaseExpired(run, w.now) ? { item, seq: endLeftover(w, run, item) } : null;
+  const ended = w.db.sqlite
+    .prepare(
+      `SELECT seq FROM events WHERE item_id = ? AND type = 'run.ended'
+         AND json_extract(data, '$.run_id') = ? AND json_extract(data, '$.reason') = 'ticket_closed'
+       ORDER BY seq DESC LIMIT 1`,
+    )
+    .get(item.id, run.id) as { seq: number } | undefined;
+  return ended ? { item, seq: ended.seq } : null;
 }

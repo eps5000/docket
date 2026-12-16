@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { dispatchState } from '../../src/domain/dispatcher.js';
 import { runAdmission } from '../../src/domain/run-admission.js';
 import { workflowProblems } from '../../src/domain/problems.js';
+import { OWNER_STOPPED } from '../../src/domain/owner-stop.js';
+import { NO_EXIT_WARNING } from '../../src/domain/runs.js';
 import { onItemClosed } from '../../src/domain/shared-changes.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { sweepOnce } from '../../src/jobs/sweeper.js';
@@ -93,6 +95,16 @@ const closeLikeTheEngine = (id: string, status: 'done' | 'canceled' = 'done') =>
     (w) => onItemClosed(w, dom().server.runtime.config, id, status),
   );
 };
+const exitOf = (runId: string) =>
+  JSON.parse(
+    dom().row<{ exit_report: string | null }>('SELECT exit_report FROM runs WHERE id = ?', runId)
+      .exit_report ?? 'null',
+  ) as Record<string, unknown> | null;
+const LEFT = {
+  text: 'Confirm the export on docket-dev.',
+  why: 'docket-dev is staged later.',
+  needs: 'The producer stages docket-dev.',
+};
 const admission = (e: string) =>
   runAdmission(dom().server.runtime.db, dom().server.runtime.config, 'RCP', e);
 const finish = (lead: string, label: string) =>
@@ -103,7 +115,7 @@ const finish = (lead: string, label: string) =>
       summary: 'Merged and closed',
       exit: { outcome: 'complete' },
     }),
-  ) as { run_state: string; warnings?: string[] };
+  ) as { run_state: string; ended_by?: string; warnings?: string[] };
 
 describe('DKT-783 regression', () => {
   it("a Done ticket's open lead run with an expired lease doesn't take an epic slot", () => {
@@ -153,7 +165,7 @@ describe('admission skips closed tickets, whatever the run stored', () => {
 });
 
 describe('a ticket that closes ends its leftover lead runs', () => {
-  it("the engine's Done after a merged PR ends the lead in the same write; its own finish_run is then a no-op", () => {
+  it("the engine's Done after a merged PR ends the lead in the same write; its own finish_run is then recorded once", () => {
     start();
     seedFreshGithubSource(dom().server.runtime.db, now());
     const t = ticket();
@@ -201,15 +213,25 @@ describe('a ticket that closes ends its leftover lead runs', () => {
     ]);
     expect(run(child).state).toBe('interrupted');
 
+    // The usual order for a ticket the engine closes: its own finish comes after.
+    expect(finish(lead, label)).toEqual({ run_state: 'finished', ended_by: 'ticket_closed' });
+    expect(run(lead)).toMatchObject({ state: 'finished', summary: 'Merged and closed' });
+    expect(exitOf(lead)).toMatchObject({ outcome: 'complete', via: 'finish' });
+    // Recorded once: a repeat answers the same and writes nothing.
     const events = () => dom().row<{ n: number }>('SELECT count(*) AS n FROM events').n;
     const before = events();
-    const out = finish(lead, label);
-    expect(out).toEqual({
-      run_state: 'finished',
-      warnings: [`Run ${lead} had already ended: ${t} is done; nothing more was recorded.`],
-    });
+    const again = dom().write(worker(label, lead), (w, s) =>
+      s.runs.finish(w, {
+        run_id: lead,
+        result: 'finished',
+        summary: 'Second try',
+        exit: { outcome: 'partial', left: [LEFT] },
+      }),
+    );
+    expect(again).toEqual({ run_state: 'finished', ended_by: 'ticket_closed' });
     expect(events()).toBe(before);
-    expect(run(lead).summary).toBe(`Ended: ${t} is done; Docket ended its run`);
+    expect(run(lead).summary).toBe('Merged and closed');
+    expect(exitOf(lead)).toMatchObject({ outcome: 'complete' });
   });
 
   it('a parked lead and a lead whose lease ran out end too', () => {
@@ -280,32 +302,141 @@ describe('the sweep ends lead runs left on tickets closed before', () => {
   });
 });
 
-describe("the run's own later finish_run", () => {
-  it('before the sweep reached it: the call ends it as closed first', () => {
+describe("the run's own finish_run after the close ended it", () => {
+  it('before the sweep reached it: the call ends it as closed first, then records the finish', () => {
     start();
     const t = ticket(epic());
     const lead = claim(t, 'rcp-t-implementer');
     closeOldWay(t);
     dom().clock.advance(dom().server.runtime.config.leaseMs + minutes(1));
-    const out = finish(lead, 'rcp-t-implementer');
-    expect(out.run_state).toBe('finished');
-    expect(out.warnings).toEqual([
-      `Run ${lead} had already ended: ${t} is done; nothing more was recorded.`,
-    ]);
+    const out = dom().write(worker('rcp-t-implementer', lead), (w, s) =>
+      s.runs.finish(w, { run_id: lead, result: 'finished', summary: 'Done' }),
+    ) as { run_state: string; ended_by?: string; warnings?: string[] };
+    expect(out).toEqual({
+      run_state: 'finished',
+      ended_by: 'ticket_closed',
+      warnings: [NO_EXIT_WARNING],
+    });
     expect(endedEvents(lead).map((e) => e.data.reason)).toEqual(['ticket_closed']);
+    expect(run(lead).summary).toBe('Done');
   });
 
-  it('a run that ended on an open ticket still gets the run-ended conflict', () => {
+  it("a partial exit is recorded and reaches the producer's digest", () => {
+    start();
+    const t = ticket(epic());
+    const lead = claim(t, 'rcp-t-implementer');
+    closeLikeTheEngine(t);
+    const out = dom().write(worker('rcp-t-implementer', lead), (w, s) =>
+      s.runs.finish(w, {
+        run_id: lead,
+        result: 'finished',
+        summary: 'Merged; dev check left',
+        exit: { outcome: 'partial', left: [LEFT] },
+      }),
+    );
+    expect(out).toEqual({ run_state: 'finished', ended_by: 'ticket_closed' });
+    expect(exitOf(lead)).toMatchObject({ outcome: 'partial', via: 'finish' });
+    expect(
+      dom().rows("SELECT 1 FROM events WHERE item_id = ? AND type = 'run.finished_partly'", t),
+    ).toHaveLength(1);
+    expect(
+      dom().services.digest.get(dom().read(), { project: 'RCP' }).finished_partly,
+    ).toMatchObject({ total: 1, rows: [{ item_id: t, run_id: lead, via: 'finish' }] });
+  });
+
+  it('a resource still declared is warned about, as any finish is', () => {
+    start();
+    const t = ticket(epic());
+    const lead = claim(t, 'rcp-t-implementer');
+    dom().write(worker('rcp-t-implementer', lead), (w, s) =>
+      s.runs.updateResources(w, {
+        run_id: lead,
+        resources_started: [{ kind: 'dev_server', label: 'dev server :5173', locator: ':5173' }],
+      } as never),
+    );
+    closeLikeTheEngine(t);
+    expect(finish(lead, 'rcp-t-implementer')).toEqual({
+      run_state: 'finished',
+      ended_by: 'ticket_closed',
+      warnings: ['1 resource still declared: dev server :5173'],
+    });
+  });
+
+  it('a run that ended for another reason keeps the run-ended conflict, also once its ticket closed', () => {
     start();
     const t = ticket(epic());
     const lead = claim(t, 'rcp-t-implementer');
     dom().clock.advance(dom().server.runtime.config.leaseMs + minutes(1));
     sweepOnce(dom().server.runtime);
-    dom().fails(
+    expect(run(lead).end_reason).toBe('lease_expired');
+    const refused = () =>
+      dom().fails(
+        worker('rcp-t-implementer', lead),
+        (w, s) => s.runs.finish(w, { run_id: lead, result: 'finished', summary: 'Done' }),
+        'conflict',
+      );
+    refused();
+    closeLikeTheEngine(t);
+    expect(refused().message).toMatch(/has ended \(lease expired\)/);
+  });
+
+  it('a run that finished itself before the close keeps the run-ended conflict', () => {
+    start();
+    const t = ticket(epic());
+    const lead = claim(t, 'rcp-t-implementer');
+    finish(lead, 'rcp-t-implementer');
+    closeLikeTheEngine(t);
+    const again = dom().fails(
       worker('rcp-t-implementer', lead),
-      (w, s) => s.runs.finish(w, { run_id: lead, result: 'finished', summary: 'Done' }),
+      (w, s) => s.runs.finish(w, { run_id: lead, result: 'finished', summary: 'Again' }),
       'conflict',
     );
+    expect(again.message).toMatch(/has ended \(finished\)/);
+    expect(run(lead).summary).not.toMatch(/Again/);
+  });
+
+  describe("and the owner's stop", () => {
+    const stoppedDispatch = (item: string, runId: string) => {
+      dom()
+        .sql.prepare(
+          "INSERT INTO worker_machines (id,name,kind,state,slots,sort) VALUES ('wm_local','This PC','local','ready',2,0)",
+        )
+        .run();
+      dom()
+        .sql.prepare(
+          `INSERT INTO dispatches (id,project_key,item_id,role,run_id,machine_id,agent,state,reason,requested_by,created_at,stopped_by_owner_at)
+           VALUES ('dp_stopped','RCP',?,'implementer',?,'wm_local','codex','working','Working','docket',?,?)`,
+        )
+        .run(item, runId, now(), now());
+    };
+
+    it('a run the close ended is finished as its own, ahead of the stop', () => {
+      start();
+      const t = ticket(epic());
+      const lead = claim(t, 'rcp-t-implementer');
+      stoppedDispatch(t, lead);
+      closeLikeTheEngine(t);
+      expect(finish(lead, 'rcp-t-implementer')).toEqual({
+        run_state: 'finished',
+        ended_by: 'ticket_closed',
+      });
+    });
+
+    it('a parked lead the stop holds, on a ticket closed before the sweep reached it, still gets the stop', () => {
+      start();
+      const t = ticket(epic());
+      const lead = claim(t, 'rcp-t-implementer');
+      park(lead, 'rcp-t-implementer');
+      stoppedDispatch(t, lead);
+      closeOldWay(t);
+      expect(
+        dom().fails(
+          worker('rcp-t-implementer', lead),
+          (w, s) => s.runs.finish(w, { run_id: lead, result: 'finished', summary: 'Done' }),
+          'conflict',
+        ).message,
+      ).toContain(OWNER_STOPPED);
+    });
   });
 });
 
@@ -399,8 +530,7 @@ describe('limits of the rule', () => {
     const lead = claim(t, 'rcp-t-implementer');
     closeOldWay(t);
     const out = finish(lead, 'rcp-t-implementer');
-    expect(out).toMatchObject({ run_state: 'finished' });
-    expect(out.warnings ?? []).not.toContainEqual(expect.stringMatching(/had already ended/));
+    expect(out).toEqual({ run_state: 'finished' });
     expect(run(lead).summary).toContain('Merged and closed');
     expect(endedEvents(lead).map((e) => e.data.reason)).toEqual([undefined]);
   });

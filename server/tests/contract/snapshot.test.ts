@@ -558,6 +558,7 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
   update_human_review: ['review_move'], // DKT-60: only after move_to_check
   declare_shared_changes: ['design_hold'],
   update_run_status: ['parked_until'], // decision 44: while a coordinator's park holds
+  finish_run: ['ended_by'], // DKT-783: only when the ticket's close ended the run
   park_run: ['wait'], // decision 45: left out only on a replay stored before it
   claim_lead: ['branch_hint', 'agent_files_update'], // decisions 49, 56: only when they apply
   withdraw_decision: ['decision', 'question', 'proposal'],

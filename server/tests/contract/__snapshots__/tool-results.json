@@ -13705,6 +13705,10 @@
           "interrupted"
         ]
       },
+      "ended_by": {
+        "type": "string",
+        "const": "ticket_closed"
+      },
       "replayed": {
         "type": "boolean"
       },
