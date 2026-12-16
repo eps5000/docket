@@ -186,7 +186,10 @@ export const questionEntryItemSchema = z.object({
     only_epic: z.boolean(),
     /** *Take the recommendation* includes it. */
     recommendation: z.boolean(),
+    /** *Answer later* is offered: an open question needed now, of a kind that can wait (DKT-655). */
     later: z.boolean(),
+    /** Why it can't be put off now: no ticket is left to wait for. Null when it can; absent from an older server. */
+    later_refusal: z.string().nullable().optional(),
     discuss: z.boolean(),
   }),
 });
@@ -200,7 +203,7 @@ export const questionSetSchema = z.object({
   project: z.string(),
   /** Needed now first, then those that can wait, in the order they were asked. */
   questions: z.array(questionEntryItemSchema),
-  /** The tickets *Answer later* offers: in this epic and not started. */
+  /** The tickets *Answer later* offers: in this epic, not started and not next yet (DKT-655). */
   tickets: z.array(z.object({ item_id: z.string(), title: z.string() })),
   /** What Docket can do for this set. The window never knows the switch. */
   can: z.object({ several: z.boolean(), later: z.boolean(), discuss: z.boolean() }),
@@ -233,6 +236,8 @@ export const questionGroupSchema = z.object({
       kind: questionKindSchema,
       reach: questionReachSchema.nullable(),
       needed_reason: questionNeededReasonSchema.nullable(),
+      /** The ticket it could wait for, when it waited and is needed now (DKT-655); absent from an older server. */
+      waits_for: questionWaitSchema.nullable().optional(),
     }),
   ),
   /** Listed apart and not counted. */

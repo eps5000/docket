@@ -31,6 +31,7 @@ const QUESTION_FILES = new Set([
   'db/schema.ts',
   'domain/questions/discuss.ts',
   'domain/questions/entries.ts',
+  'domain/questions/later.ts',
   'domain/questions/rules.ts',
   'domain/questions/set.ts',
   'domain/questions/shown.ts',

@@ -8,7 +8,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ForYouRow, QuestionGroup } from '@docket/shared';
+import type { ForYouRow, QuestionGroup, QuestionNeededReason } from '@docket/shared';
 import { Button, Chip, Icon } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
@@ -151,6 +151,9 @@ function NeededList({ group }: { group: QuestionGroup }) {
           <span>{q.text}</span>
           {q.kind === 'rule' && <Chip kind="info">Sets a rule</Chip>}
           {q.needed_reason && <Chip kind="warn">Needed now</Chip>}
+          {q.needed_reason && (
+            <span className="src q-entry-why">{neededWords(q.waits_for, q.needed_reason)}</span>
+          )}
         </li>
       ))}
     </ul>
@@ -214,6 +217,30 @@ export const waitWords = (w: QuestionGroup['waiting'][number]['waits_for']) =>
   w.item_id
     ? `Docket asks again when ${[w.item_id, w.title].filter(Boolean).join(' ')} is next.`
     : 'Docket asks again when the ticket that needs it is planned.';
+
+/** Why a question that could wait is needed now, after the ticket it waited for. */
+const NEEDED_BECAUSE: Record<QuestionNeededReason, string> = {
+  ticket_next: 'The last thing before that ticket is being built now.',
+  ticket_unblocked: 'Nothing is left before that ticket.',
+  ticket_started: 'That ticket is being built now.',
+  ticket_done: 'That ticket is done.',
+  ticket_canceled: 'That ticket was canceled.',
+  ticket_left_epic: 'That ticket isn’t in this epic any more.',
+  no_ticket: 'Planning is over, and no ticket was named for it.',
+};
+
+/**
+ * DKT-655: "This could wait until RCP-19 Print a list. The last thing before
+ * that ticket is being built now." Docket gives the reason (`stateOf`); these
+ * are only its words, the same in Needs you and the window.
+ */
+export const neededWords = (
+  w: QuestionGroup['waiting'][number]['waits_for'] | null | undefined,
+  reason: QuestionNeededReason,
+) => {
+  const ticket = w?.item_id ? [w.item_id, w.title].filter(Boolean).join(' ') : null;
+  return `${ticket ? `This could wait until ${ticket}.` : 'This could wait for a later ticket.'} ${NEEDED_BECAUSE[reason]}`;
+};
 
 const clock = (iso: string) =>
   new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });

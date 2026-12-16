@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-655 adds two optional fields: can.later_refusal on a question of the set (why Answer later isn't possible now), and waits_for on a needed question of a question group (the ticket it could wait for, when it waited). The set's tickets now leave out tickets that are next already, which the existing field's meaning (the tickets Answer later offers) covers. No existing field, route, input or response changes meaning; an older page ignores the new fields.",
+  "sources": ["questions.ts"]
+}

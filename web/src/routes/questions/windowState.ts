@@ -46,7 +46,10 @@ export const CHANGED_WHILE_WRITING: StepNotice = {
 
 export interface WindowEntry {
   question: QuestionEntryItem;
-  /** Listed under "Can wait". It stays where it was when the owner opened the window. */
+  /**
+   * Listed under "Can wait". It stays where it was when the owner opened the
+   * window, unless the owner moves it: *Answer later* and its *Undo* (DKT-655).
+   */
   wait: boolean;
   /** The read or save it was last updated from: a later one wins over an earlier one landing late. */
   seq: number;
@@ -105,6 +108,8 @@ export type WindowAction =
       own?: readonly string[];
       fresh?: FreshAnswer;
       notice?: { id: string; notice: StepNotice };
+      /** The owner's own *Undo*: these go back to the group their state says (DKT-655). */
+      regroup?: readonly string[];
     }
   /** The same, after the owner finished `about`: go on, unless they already did. */
   | { type: 'done'; set: QuestionSet; about: string; seq: number; typed?: readonly string[] }
@@ -165,6 +170,27 @@ export const unseenFailures = (state: WindowState): string[] =>
       ? [notice.failed]
       : [],
   );
+
+/**
+ * DKT-655: the owner moved these questions themselves (*Answer later*, or its
+ * *Undo*): each open one goes to the end of the group its state says. Nothing
+ * else moves an entry between groups, so nothing moves under the owner.
+ */
+function regroup(state: WindowState, ids: readonly string[]): WindowState {
+  let entries = state.entries;
+  for (const id of ids) {
+    const at = entries.findIndex((e) => e.question.id === id);
+    const entry = entries[at];
+    if (!entry || !isOpen(entry.question)) continue;
+    const wait = entry.question.state === 'waiting';
+    if (entry.wait === wait) continue;
+    const rest = entries.filter((_, i) => i !== at);
+    const firstWaiting = rest.findIndex((e) => e.wait);
+    const to = wait || firstWaiting < 0 ? rest.length : firstWaiting;
+    entries = [...rest.slice(0, to), { ...entry, wait }, ...rest.slice(to)];
+  }
+  return entries === state.entries ? state : { ...state, entries };
+}
 
 /** The owner leaves the step they are on: a notice they have seen there is done. */
 const go = (
@@ -390,7 +416,10 @@ export function windowReducer(state: WindowState, action: WindowAction): WindowS
       ]);
       let next = settle(
         state,
-        action.saved ? { ...merged, entries: savedNow(merged.entries, action.saved) } : merged,
+        regroup(
+          action.saved ? { ...merged, entries: savedNow(merged.entries, action.saved) } : merged,
+          action.regroup ?? [],
+        ),
         action.fresh,
       );
       const { notice } = action;
@@ -425,8 +454,11 @@ export function windowReducer(state: WindowState, action: WindowAction): WindowS
         [action.about],
       );
       const next = { ...merged, entries: savedNow(merged.entries, [action.about]) };
+      // Put off (DKT-655): it goes under *Can wait*, once the next one is found in its old group.
       // Finished where the owner still is: on to the next question.
-      return state.current === action.about ? go(next, nextOf(next)) : settle(state, next);
+      return state.current === action.about
+        ? go(regroup(next, [action.about]), nextOf(next))
+        : settle(state, regroup(next, [action.about]));
     }
   }
 }
