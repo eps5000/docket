@@ -474,7 +474,18 @@ describe('what goes wrong', () => {
     );
     const narrowed =
       'You answered its rule question for this epic only, so it applies to this epic now.';
-    stored = [{ ...O, form: outcomes(narrowed) }, B];
+    const reason =
+      'These outcomes changed since the agent asked. Request changes so the agent asks again.';
+    // As Docket reads a changed form: Request changes is the recommendation.
+    const changedForm = {
+      ...outcomes(narrowed),
+      options: [
+        { ...form.options[0]!, label: 'Confirm outcomes', recommended: undefined },
+        { ...form.options[1]!, label: 'Request changes', recommended: true },
+      ],
+      recommendation_reason: reason,
+    };
+    stored = [{ ...O, form: changedForm }, B];
     reply = (url) =>
       url.endsWith('/answer')
         ? Promise.resolve(
@@ -487,6 +498,67 @@ describe('what goes wrong', () => {
     const dialog = screen.getByRole('dialog');
     expect(dialog.textContent).toContain(`Changed since you were asked: ${narrowed}`);
     expect(dialog.textContent).not.toContain('Rules you already agreed to on the way');
+    // Confirm is no choice now; Request changes is, with what changed already written.
+    const confirm = screen.getByRole<HTMLInputElement>('radio', { name: /^Confirm outcomes/ });
+    expect(confirm.disabled).toBe(true);
+    expect(confirm.checked).toBe(false);
+    expect(confirm.closest('label')!.textContent).toContain(`Not available: ${reason}`);
+    expect(
+      screen.getByRole<HTMLInputElement>('radio', { name: /^Request changes/ }).closest('label')!
+        .textContent,
+    ).toContain('Recommended');
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Add a note (optional)' }).value,
+    ).toBe(`Outcome 2: ${narrowed}`);
+    reply = null;
+    fireEvent.click(screen.getByRole('radio', { name: /^Request changes/ }));
+    press('Save and next');
+    await heading(B.text);
+    expect(saves.at(-1)!.body).toMatchObject({
+      option: 'Request changes',
+      note: `Outcome 2: ${narrowed}`,
+    });
+  });
+
+  it('opens a changed outcomes form with Confirm unavailable and what changed written', async () => {
+    const reason =
+      'These outcomes changed since the agent asked. Request changes so the agent asks again.';
+    const O = {
+      ...A,
+      kind: 'outcomes' as const,
+      text: 'Do these outcomes say what you want?',
+      form: {
+        ...form,
+        options: [
+          { ...form.options[0]!, label: 'Confirm outcomes', recommended: undefined },
+          { ...form.options[1]!, label: 'Request changes', recommended: true },
+        ],
+        recommendation_reason: reason,
+        form: {
+          kind: 'confirm_outcomes',
+          outcomes: [
+            { text: 'You can send a list to anyone.', reach: 'epic' },
+            {
+              text: 'Ticked-off items move to the bottom.',
+              reach: 'ticket',
+              ticket: 'RCP-31',
+              changed: 'RCP-31 is no longer a ticket of RCP-12.',
+            },
+          ],
+        },
+      } satisfies QuestionForm,
+    };
+    stored = [O, B];
+    page(O);
+    opener().focus();
+    fireEvent.click(opener());
+    await heading(O.text);
+    const confirm = screen.getByRole<HTMLInputElement>('radio', { name: /^Confirm outcomes/ });
+    expect(confirm.disabled).toBe(true);
+    expect(confirm.closest('label')!.textContent).toContain(`Not available: ${reason}`);
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Add a note (optional)' }).value,
+    ).toBe('Outcome 2: RCP-31 is no longer a ticket of RCP-12.');
   });
 
   it('shows why a question that was withdrawn has nothing to answer', async () => {

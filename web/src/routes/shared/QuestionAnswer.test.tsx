@@ -688,6 +688,41 @@ describe('the answer dialog', () => {
     );
     expect(dialog.queryByText('Rules you already agreed to on the way')).toBeNull();
   });
+  it('offers no Confirm when the outcomes changed: Request changes, with why, pre-filled', async () => {
+    const narrowed =
+      'You answered its rule question for this epic only, so it applies to this epic now.';
+    const reason =
+      'These outcomes changed since the agent asked. Request changes so the agent asks again.';
+    // As Docket sends a changed form: Request changes is the recommendation.
+    const user = setup({
+      ...outcomesForm({
+        kind: 'confirm_outcomes',
+        outcomes: [
+          { text: 'You can send a list to anyone.', reach: 'epic' },
+          { text: 'Deleted things are kept for 30 days.', reach: 'epic', changed: narrowed },
+        ],
+      }),
+      options: [
+        { ...form.options[0]!, label: 'Confirm outcomes', recommended: undefined },
+        { ...form.options[1]!, label: 'Request changes', recommended: true },
+      ],
+      recommendation_reason: reason,
+    });
+    const dialog = within(await open(user));
+    const confirm = dialog.getByRole<HTMLInputElement>('radio', { name: /^Confirm outcomes/ });
+    expect(confirm.disabled).toBe(true);
+    expect(confirm.closest('label')!.textContent).toContain(`Not available: ${reason}`);
+    const change = dialog.getByRole<HTMLInputElement>('radio', { name: /^Request changes/ });
+    expect(change.checked).toBe(true);
+    expect(change.closest('label')!.textContent).toContain('Recommended');
+    const note = dialog.getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'Add a note (optional)',
+    });
+    expect(note.value).toBe(`Outcome 2: ${narrowed}`);
+    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() => expect(bodies.length).toBe(1));
+    expect(bodies[0]).toMatchObject({ option: 'Request changes', note: `Outcome 2: ${narrowed}` });
+  });
   it('shows outcomes in the old form, one text, as applying to the epic (FR-034)', async () => {
     const user = setup(
       outcomesForm({

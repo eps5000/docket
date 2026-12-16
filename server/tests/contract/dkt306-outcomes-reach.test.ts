@@ -279,6 +279,12 @@ describe('with several questions on', () => {
   });
 });
 
+interface ShownForm {
+  options: { label: string; recommended?: boolean }[];
+  recommendation_reason: string;
+  form: { outcomes: Json[] };
+}
+
 describe('at confirmation, each reach is worked out again from what is stored now', () => {
   const LIST = (rule: string) => [
     { text: 'You can send a list to anyone.', reach: 'epic' },
@@ -292,22 +298,35 @@ describe('at confirmation, each reach is worked out again from what is stored no
       body: JSON.stringify({ question_id, option: 'Confirm outcomes' }),
     });
   /** The outcomes as the owner sees them now, in Needs you, the window and the item page. */
-  async function shown(question_id: string) {
+  async function shownForm(question_id: string): Promise<ShownForm> {
     const needs = (await (await h.server.request('/api/needs-you?scope=all')).json()) as {
-      for_you_now: { question_id?: string; form?: { form?: { outcomes?: unknown } } }[];
+      for_you_now: { question_id?: string; form?: ShownForm }[];
     };
     const row = needs.for_you_now.find((entry) => entry.question_id === question_id);
     const page = (await (await h.server.request(`/api/items/${EPIC}`)).json()) as {
-      question_form: { form?: { outcomes?: unknown } } | null;
+      question_form: ShownForm | null;
     };
     const entry = (
       (await (await h.server.request(`/api/items/${EPIC}/questions`)).json()) as {
-        set: { questions: { id: string; form?: { form?: { outcomes?: unknown } } | null }[] };
+        set: { questions: { id: string; form?: ShownForm | null }[] };
       }
     ).set.questions.find((q) => q.id === question_id);
-    expect(page.question_form?.form?.outcomes).toEqual(row?.form?.form?.outcomes);
-    expect(entry?.form?.form?.outcomes).toEqual(row?.form?.form?.outcomes);
-    return row?.form?.form?.outcomes as Json[];
+    expect(row?.form).toBeDefined();
+    expect(page.question_form).toEqual(row?.form);
+    expect(entry?.form).toEqual(row?.form);
+    return row!.form!;
+  }
+  const shown = async (question_id: string) => (await shownForm(question_id)).form.outcomes;
+  /** A changed form: Request changes is recommended, and says why; Confirm isn't. */
+  async function recommendsRequestChanges(question_id: string) {
+    const form = await shownForm(question_id);
+    expect(form.options.map((o) => [o.label, o.recommended === true])).toEqual([
+      ['Confirm outcomes', false],
+      ['Request changes', true],
+    ]);
+    expect(form.recommendation_reason).toBe(
+      'These outcomes changed since the agent asked. Request changes so the agent asks again.',
+    );
   }
   /** Refused as a conflict that says what changed; nothing written, still to answer. */
   async function conflict(question_id: string, says: string) {
@@ -349,6 +368,7 @@ describe('at confirmation, each reach is worked out again from what is stored no
       question: rule,
       changed: 'You answered its rule question for this epic only, so it applies to this epic now.',
     });
+    await recommendsRequestChanges(question_id);
   });
 
   it('a changed answer to the rule since: a conflict', async () => {
@@ -369,6 +389,63 @@ describe('at confirmation, each reach is worked out again from what is stored no
       reach: 'project',
       changed: 'You changed your answer to its rule question after these outcomes were asked.',
     });
+    await recommendsRequestChanges(question_id);
+  });
+
+  it('a rule question that no longer sets the rule: shown for the epic, with why', async () => {
+    await start();
+    const rule = await ruleQuestion();
+    const { question_id } = await accepted(LIST(rule));
+    // Nothing the owner does today takes a given rule back; the row is set as it would be.
+    sql()
+      .prepare(
+        "UPDATE questions SET withdrawn_at = answered_at, withdrawn_reason = 'x' WHERE id = ?",
+      )
+      .run(rule);
+    await conflict(question_id, 'no longer sets a rule');
+    // The chip says the reach it has now, as the text does.
+    expect((await shown(question_id))[2]).toEqual({
+      text: 'Deleted things are kept for 30 days.',
+      reach: 'epic',
+      question: rule,
+      changed: 'Its rule question no longer sets a rule, so it applies to this epic now.',
+    });
+    await recommendsRequestChanges(question_id);
+  });
+
+  it('Request changes on a changed form is saved as the recommendation, with the note', async () => {
+    await start();
+    const rule = await ruleQuestion();
+    const { question_id } = await accepted(LIST(rule));
+    const { revision } = sql().prepare('SELECT revision FROM questions WHERE id = ?').get(rule) as {
+      revision: number;
+    };
+    const narrowed = await h.server.request(`/api/questions/${rule}/answer`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expected_version: revision, option: 'Per serving', reach: 'epic' }),
+    });
+    expect(narrowed.status).toBe(200);
+    const note = 'Outcome 3: You answered its rule question for this epic only.';
+    const response = await h.server.request(`/api/items/${EPIC}/answer`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ question_id, option: 'Request changes', note }),
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const saved = sql()
+      .prepare('SELECT answer, answer_choice FROM questions WHERE id = ?')
+      .get(question_id) as { answer: string; answer_choice: string };
+    expect(JSON.parse(saved.answer_choice)).toEqual({
+      option: 'Request changes',
+      recommended: true,
+      note,
+    });
+    expect(
+      sql()
+        .prepare('SELECT invalidated_reason FROM planning_approvals WHERE question_id = ?')
+        .get(question_id),
+    ).toEqual({ invalidated_reason: 'changes_requested' });
   });
 
   it('a ticket moved out of the epic since: a conflict, shown as no longer its ticket', async () => {
@@ -407,6 +484,10 @@ describe('at confirmation, each reach is worked out again from what is stored no
     const rule = await ruleQuestion();
     const { question_id, form } = await accepted(LIST(rule));
     expect(await shown(question_id)).toEqual(form.outcomes);
+    expect((await shownForm(question_id)).options[0]).toMatchObject({
+      label: 'Confirm outcomes',
+      recommended: true,
+    });
     const response = await confirm(question_id);
     expect(response.status, await response.clone().text()).toBe(200);
     expect(

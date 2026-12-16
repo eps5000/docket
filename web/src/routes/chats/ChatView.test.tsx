@@ -406,6 +406,56 @@ it('shows each outcome of a planning form with where it applies, and agreed rule
   expect(screen.getByText('Rules you already agreed to on the way')).toBeTruthy();
 });
 
+it('a changed outcomes form offers Request changes with what changed, and no Confirm (DKT-648)', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [],
+    cards: [card('planning_form', 'q_2', 1)],
+    cards_next_after: null,
+    next_before: null,
+  });
+  const narrowed =
+    'You answered its rule question for this epic only, so it applies to this epic now.';
+  api.needsYou.mockResolvedValue({
+    for_you_now: [
+      {
+        kind: 'question',
+        item_id: 'TST-1',
+        question_id: 'q_2',
+        asked_by: 'codex',
+        form: {
+          form: {
+            kind: 'confirm_outcomes',
+            outcomes: [
+              { text: 'Share a list.', reach: 'epic' },
+              { text: 'Deleted things stay 30 days.', reach: 'epic', changed: narrowed },
+            ],
+          },
+          options: [{ label: 'Confirm outcomes' }, { label: 'Request changes', recommended: true }],
+        },
+      },
+    ],
+  });
+  api.answer.mockResolvedValue({ mutation_id: 'mut_answer' });
+  show();
+  const confirm = await screen.findByRole<HTMLButtonElement>('button', {
+    name: 'Confirm outcomes',
+  });
+  expect(confirm.disabled).toBe(true);
+  expect(
+    screen.getByText(
+      'These outcomes changed since the agent asked. Request changes so the agent asks again.',
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Request changes' }));
+  await waitFor(() =>
+    expect(api.answer).toHaveBeenCalledWith({
+      params: { id: 'TST-1' },
+      body: { question_id: 'q_2', option: 'Request changes', note: `Outcome 2: ${narrowed}` },
+    }),
+  );
+});
+
 it('answers a question and planning form through owner routes and withdraws only a cited chat decision', async () => {
   api.read.mockResolvedValue({
     chat: { ...chat, status: 'idle' },
