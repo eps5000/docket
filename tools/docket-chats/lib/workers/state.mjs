@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { renameHeldSync } from './held-rename.mjs';
 
 /** Private, atomically replaced custody record. A corrupt record must stop starts. */
 export function createWorkerState(home, requestedId) {
@@ -39,8 +40,19 @@ export function createWorkerState(home, requestedId) {
       ...(data.sweep ? { sweep: data.sweep } : {}),
     });
     const temporary = `${file}.${randomUUID()}.tmp`;
-    writeFileSync(temporary, bytes, { mode: 0o600, flag: 'wx' });
-    renameSync(temporary, file);
+    try {
+      writeFileSync(temporary, bytes, { mode: 0o600, flag: 'wx' });
+      // DKT-792: tried again while another program holds state.json. If it still fails, the caller
+      // gets the error; memory keeps the change and the next save writes the full state.
+      renameHeldSync(temporary, file);
+    } catch (error) {
+      try {
+        rmSync(temporary, { force: true });
+      } catch {
+        // A temporary file that can't go now stays; the caller's error is the one that counts.
+      }
+      throw error;
+    }
   }
   if (!claims.size && data.claims.length === 0) save();
   return {
