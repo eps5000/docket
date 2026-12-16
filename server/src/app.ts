@@ -151,7 +151,9 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
         c.req.path.startsWith('/agent/dispatches/') ||
         c.req.path === '/agent/workers/heartbeat' ||
         c.req.path === '/agent/workers/machines' ||
-        c.req.path.startsWith('/agent/boxes/')
+        c.req.path.startsWith('/agent/boxes/') ||
+        // DKT-775: an SSH worker's remote worktree, behind the host capability like the box routes.
+        c.req.path.startsWith('/agent/worktrees/')
       )
         return next();
       if (c.req.path === '/agent/changes/wait' && c.req.header('x-docket-host-capability')) {

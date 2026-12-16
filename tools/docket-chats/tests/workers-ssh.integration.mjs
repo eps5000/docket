@@ -924,6 +924,82 @@ test('failed close retries cleanup and terminal teardown after restart removes t
   await assert.rejects(exec('ssh', ['-F', host.config, '-T', 'docket-test', 'test', '-d', folder]));
 });
 
+test('DKT-775: over SSH, a dirty or unpushed worktree is kept and a clean pushed one removed', async (t) => {
+  const host = await sshd(t);
+  const bridgePath = join(host.root, 'bridge.cjs');
+  await writeFile(bridgePath, 'module.exports = () => ({});\n');
+  const adapter = createSshAdapter({ sshConfigPath: host.config, home: host.root, bridgePath });
+  t.after(() => adapter.close());
+  const machine = { config: { target: 'docket-test', work_dir: '/workspace/workers' } };
+  const on = (script) => exec('ssh', ['-F', host.config, '-T', 'docket-test', script]);
+  const git = 'git -c user.email=t@example.invalid -c user.name=T';
+  await on(
+    [
+      'set -e',
+      'git init -q --bare -b main /workspace/origin.git',
+      'mkdir -p /workspace/workers',
+      ...['dp_rwt_dirty', 'dp_rwt_unpushed', 'dp_rwt_clean'].flatMap((id) => [
+        `git clone -q /workspace/origin.git /workspace/workers/${id}`,
+        `cd /workspace/workers/${id}`,
+        `${git} commit -q --allow-empty -m ${id}`,
+      ]),
+      'cd /workspace/workers/dp_rwt_clean && git push -q origin HEAD:refs/heads/rcp-1',
+      'echo draft > /workspace/workers/dp_rwt_dirty/notes.txt',
+      'cd /workspace/workers/dp_rwt_dirty && git push -q origin HEAD:refs/heads/rcp-2',
+    ].join(' && '),
+  );
+  const remove = (id) =>
+    adapter.removeWorktree({
+      dispatch: { id },
+      machine,
+      folder: `/workspace/workers/${id}`,
+      repository: '/workspace/origin.git',
+    });
+  const there = (id) =>
+    on(`test -d /workspace/workers/${id}`).then(
+      () => true,
+      () => false,
+    );
+  assert.deepEqual(await remove('dp_rwt_dirty'), { result: 'kept', reason: 'uncommitted' });
+  assert.deepEqual(await remove('dp_rwt_unpushed'), { result: 'kept', reason: 'not_on_origin' });
+  assert.deepEqual(await remove('dp_rwt_clean'), { result: 'removed' });
+  assert.deepEqual(
+    [await there('dp_rwt_dirty'), await there('dp_rwt_unpushed'), await there('dp_rwt_clean')],
+    [true, true, false],
+  );
+  assert.deepEqual(await remove('dp_rwt_clean'), { result: 'gone' });
+  // A folder that isn't <workDir>/<dispatch id> is never asked for over SSH.
+  assert.deepEqual(
+    await adapter.removeWorktree({
+      dispatch: { id: 'dp_rwt_dirty' },
+      machine,
+      folder: '/workspace/workers/dp_rwt_unpushed',
+      repository: '/workspace/origin.git',
+    }),
+    { result: 'kept', reason: 'unreadable' },
+  );
+  assert.equal(await there('dp_rwt_unpushed'), true);
+  // A work folder that isn't there (a disk not mounted) is kept, and never made, also with a token.
+  const unmounted = { config: { target: 'docket-test', work_dir: '/workspace/not-mounted' } };
+  const askpass = { token: 'ghp_madeUpTokenForTests0000000000000000', repository: 'acme/meals' };
+  assert.deepEqual(
+    await adapter.removeWorktree({
+      dispatch: { id: 'dp_rwt_dirty' },
+      machine: unmounted,
+      folder: '/workspace/not-mounted/dp_rwt_dirty',
+      ...askpass,
+    }),
+    { result: 'kept', reason: 'unreadable' },
+  );
+  assert.equal(
+    await on('test -e /workspace/not-mounted').then(
+      () => true,
+      () => false,
+    ),
+    false,
+  );
+});
+
 // ---- One launch on a cloud box (DKT-681). All cases share one container.
 const RUN = 'run_box_test';
 const DOCKET = 'http://127.0.0.1:7420';

@@ -14,7 +14,25 @@ export const HOST_DISPATCH_ROUTES = [
   { method: 'GET', path: '/agent/dispatches/:id/messages' },
   { method: 'GET', path: '/agent/dispatches/:id/brief' },
   { method: 'POST', path: '/agent/boxes/events' },
+  // DKT-775: an SSH worker's remote worktree: reported, and asked about before its removal.
+  { method: 'POST', path: '/agent/worktrees/events' },
+  { method: 'POST', path: '/agent/worktrees/lookup' },
 ] as const;
+
+/** DKT-775: why the runner keeps an SSH worker's worktree (the work check's reasons, and two more). */
+export const WORKTREE_KEPT = [
+  'uncommitted',
+  'not_on_origin',
+  'stash',
+  'unfinished',
+  'submodule',
+  'worktree_missing',
+  'origin_changed',
+  'origin_unreachable',
+  'agent_running',
+  'unreadable',
+] as const;
+export type WorktreeKept = (typeof WORKTREE_KEPT)[number];
 
 /**
  * DKT-750: a Docket instance's id, in every box name it makes: 8 lower-case base32 characters,
