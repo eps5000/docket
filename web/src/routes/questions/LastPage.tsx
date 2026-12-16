@@ -1,6 +1,6 @@
 import type { ReactNode, RefObject } from 'react';
-import type { QuestionEntryItem, QuestionKind } from '@docket/shared';
-import { Button } from '../../components/kit';
+import { RECOMMEND_MAX, type QuestionEntryItem, type QuestionKind } from '@docket/shared';
+import { Button, Callout } from '../../components/kit';
 import { waitWords } from '../needs-you/QuestionEntry';
 import { ruleWhere, useProjectName } from './ReachLine';
 import type { WindowEntry } from './windowState';
@@ -93,6 +93,7 @@ export function LastPage({
   headingRef,
   onOpen,
   onRecommend,
+  notRead,
 }: {
   entries: readonly WindowEntry[];
   /** Saved answers that wait for *Send* (`QuestionSet.unsent`). */
@@ -104,18 +105,38 @@ export function LastPage({
   onOpen: (id: string) => void;
   /** *Take the recommendation* for exactly these. */
   onRecommend: (questions: QuestionEntryItem[]) => void;
+  /** *Change* couldn't read this answer again, so its step stays shut; `busy` while it tries again. */
+  notRead: { id: string; busy: boolean } | null;
 }) {
   const open = (q: QuestionEntryItem) => !q.answer && !q.closed;
   const done = entries.filter((e) => e.question.answer && !e.question.closed);
   const left = entries.filter((e) => !e.wait && open(e.question)).map((e) => e.question);
   const waiting = entries.filter((e) => e.wait && open(e.question)).map((e) => e.question);
   const rest = left.filter((q) => q.can.recommendation);
+  const unread = notRead && done.find((e) => e.question.id === notRead.id)?.question;
 
   return (
     <>
       <h3 className="qw-question" tabIndex={-1} ref={headingRef}>
         {left.length ? 'Your answers so far' : 'You answered everything that is needed now'}
       </h3>
+      {unread && (
+        <Callout tone="bad" role="alert" className="qw-notice">
+          <p>
+            Couldn’t check your answer to “{unread.text}” with Docket, so it can’t be changed yet.
+            Check your connection and try again.
+          </p>
+          <Button
+            size="sm"
+            aria-disabled={notRead.busy || undefined}
+            onClick={() => {
+              if (!notRead.busy) onOpen(unread.id);
+            }}
+          >
+            Try again
+          </Button>
+        </Callout>
+      )}
       {done.length > 0 && (
         <p className="qw-text">
           {unsent === 0
@@ -159,7 +180,8 @@ export function LastPage({
               </Row>
             ))}
           </ul>
-          {rest.length > 1 && (
+          {/* The server offers none above RECOMMEND_MAX either: the page never asks for more. */}
+          {rest.length > 1 && rest.length <= RECOMMEND_MAX && (
             <Button
               className="qw-sum-take"
               aria-disabled={busy || undefined}

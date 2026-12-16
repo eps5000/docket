@@ -28,7 +28,7 @@ import { affectedEpics, replacedBy } from './affected.js';
 import { answerRefusal } from './answers.js';
 import { nextReadyAt, unsent } from './delivery.js';
 import { discussRefusal } from './discuss.js';
-import { recommendRefusal } from './recommend.js';
+import { recommendRefusals } from './recommend.js';
 import { several } from './rules.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
 
@@ -87,7 +87,6 @@ export function itemAnswers(r: ReadContext, itemId: string): ItemAnswer[] {
 
 function entry(
   r: ReadContext,
-  deps: ServiceDeps,
   q: StoredQuestion & { item_title: string },
   documents: QuestionEntryItem['documents'],
   /** The set is an epic's; false for a ticket without one. */
@@ -163,8 +162,8 @@ function entry(
       answer_refusal: refusal,
       // A rule can be limited to its epic; a permission never sets a rule (DKT-647).
       only_epic: refusal === null && kind === 'rule' && inEpic,
-      // DKT-652: the same test as the route that takes it.
-      recommendation: recommendRefusal(r, deps, q, state) === null,
+      // DKT-652: set for the whole window at once, in `questionSet`.
+      recommendation: false,
       later: false, // DKT-655
       discuss: on && discussRefusal(q) === null,
     },
@@ -209,7 +208,15 @@ export function questionSet(
   const chat = () => (hosted ??= top.type === 'Epic' && epicChatHosted(r.db, top.id));
   const questions = rows.map((q) => {
     const links = documents.get(q.id);
-    return entry(r, deps, q, links && [...links], top.type === 'Epic', top.project_key, on, chat);
+    return entry(r, q, links && [...links], top.type === 'Epic', top.project_key, on, chat);
+  });
+  // DKT-652: the same test as the route that takes it, over the same questions.
+  recommendRefusals(
+    r,
+    deps,
+    rows.map((q, i) => ({ q, state: questions[i]!.state })),
+  ).forEach((refusal, i) => {
+    questions[i]!.can.recommendation = refusal === null;
   });
   const waiting = (q: QuestionEntryItem) => Number(q.state === 'waiting');
   return {

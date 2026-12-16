@@ -1,13 +1,15 @@
 /**
  * *Take the recommendation* on the last page of the owner's window (DKT-652,
- * FR-012). `recommendRefusal` is the only gate: the set offers a question for
- * it (`can.recommendation`) exactly when the route would take it. The route
+ * FR-012). `recommendRefusals` is the only gate: the set offers a question for
+ * it (`can.recommendation`) exactly when the route would take it, both asking
+ * it about every open question of the window, so they count the same ones. The route
  * answers each named question through `answers.save` with its recommended
  * choice, so the answer, its decision, its event and its place in a relay are
  * the ones the owner's own pick writes; all of them in one write, so one Undo
  * takes them back.
  */
 import {
+  RECOMMEND_MAX,
   ToolError,
   type ErrorCode,
   type QuestionKind,
@@ -42,13 +44,8 @@ export interface RecommendRefusal {
   message: string;
 }
 
-/**
- * Why *Take the recommendation* can't answer `q`; null when it can: several
- * questions are on, and `q` is a plain question that is open, needed now and
- * has a recommended choice. Never a rule, a permission, an approval or another
- * of Docket's own questions.
- */
-export function recommendRefusal(
+/** Why it can't answer `q` on its own; null when it can. */
+function refusalOf(
   r: ReadContext,
   deps: ServiceDeps,
   q: StoredQuestion,
@@ -90,11 +87,47 @@ export function recommendRefusal(
   return null;
 }
 
+const TOO_MANY: RecommendRefusal = {
+  code: 'validation',
+  message: `More than ${RECOMMEND_MAX} questions here have a recommendation, more than Docket takes at once. Answer them one by one. Nothing was saved.`,
+};
+
+/**
+ * Why *Take the recommendation* can't answer each of `questions`; null for one
+ * it can: several questions are on, and it is a plain question that is open,
+ * needed now and has a recommended choice. Never a rule, a permission, an
+ * approval or another of Docket's own questions. `questions` holds every open
+ * question of the window: when more than `RECOMMEND_MAX` of them could be
+ * taken, none is, so the page never offers what the route refuses.
+ */
+export function recommendRefusals(
+  r: ReadContext,
+  deps: ServiceDeps,
+  questions: readonly {
+    q: StoredQuestion;
+    /** Worked out already for this read. */ state?: QuestionState;
+  }[],
+): (RecommendRefusal | null)[] {
+  const each = questions.map(({ q, state }) => refusalOf(r, deps, q, state));
+  return each.filter((x) => x === null).length > RECOMMEND_MAX
+    ? each.map((x) => x ?? TOO_MANY)
+    : each;
+}
+
 /** The epic of a ticket, else the item itself: whose window it is. */
 const topOf = (r: Pick<ReadContext, 'db'>, itemId: string): string => {
   const item = requireItem(r.db, itemId);
   return item.type !== 'Epic' && item.epic_id ? item.epic_id : item.id;
 };
+
+/** The open questions of the window of `top`: the ones its set lists as open. */
+const openOf = (r: Pick<ReadContext, 'db'>, top: string): StoredQuestion[] =>
+  r.db.sqlite
+    .prepare(
+      `SELECT q.* FROM questions q JOIN items i ON i.id = q.item_id
+       WHERE (i.id = ? OR i.epic_id = ?) AND q.answered_at IS NULL AND q.withdrawn_at IS NULL`,
+    )
+    .all(top, top) as StoredQuestion[];
 
 /**
  * Answer exactly the named questions of `itemId`'s window with their
@@ -117,9 +150,19 @@ export function recommend(
         { details: { fields: { questions: 'a question of this window' } } },
       );
     assertCurrent(q, expected_version);
-    const refusal = recommendRefusal(w, deps, q);
-    if (refusal) throw new ToolError(refusal.code, refusal.message, { current: questionView(q) });
     return q;
+  });
+  // Asked about the whole window, as the set asks: the named ones first, in their order.
+  const named = new Set(questions.map((q) => q.id));
+  const others = openOf(w, top).filter((q) => !named.has(q.id));
+  const refusals = recommendRefusals(
+    w,
+    deps,
+    [...questions, ...others].map((q) => ({ q })),
+  );
+  questions.forEach((q, i) => {
+    const refusal = refusals[i];
+    if (refusal) throw new ToolError(refusal.code, refusal.message, { current: questionView(q) });
   });
   for (const q of questions)
     save(

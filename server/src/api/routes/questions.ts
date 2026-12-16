@@ -49,7 +49,7 @@ export function questionsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): v
   });
 
   // DKT-652: the recommendation is never taken for a rule, a permission or an
-  // approval; `recommendRefusal` decides, in the same write as the answers.
+  // approval; `recommendRefusals` decides, in the same write as the answers.
   defineRoute(api, 'questions.recommend', deps, ({ services, mutate, params, body }) => {
     guard();
     const { result, mutation_id } = mutate((w) =>

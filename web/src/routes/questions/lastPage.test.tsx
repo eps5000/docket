@@ -325,7 +325,11 @@ describe('the last page', () => {
 
     // Still failing: still here.
     press('Try again');
-    await waitFor(() => expect(screen.getByRole('alert').getAttribute('aria-busy')).toBeNull());
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Try again' }).getAttribute('aria-disabled'),
+      ).toBeNull(),
+    );
     expect(screen.queryByRole('heading', { level: 3, name: B.text })).toBeNull();
 
     readsFail = false;

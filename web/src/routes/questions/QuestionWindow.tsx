@@ -71,6 +71,9 @@ export function QuestionWindow({
   const [editingGrant, setEditingGrant] = useState<string | null>(null);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const inFlight = useRef(false);
+  /** DKT-652: *Change* couldn't read the answer again; it stays on the last page. */
+  const [notRead, setNotRead] = useState<{ id: string; busy: boolean } | null>(null);
+  const reading = useRef(false);
   const closed = useRef(false);
   const sent = useRef(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -321,17 +324,26 @@ export function QuestionWindow({
     );
   };
 
-  const go = (to: string | null) => dispatch({ type: 'go', to });
+  const go = (to: string | null) => {
+    setNotRead(null);
+    dispatch({ type: 'go', to });
+  };
   /**
    * *Change* and *Answer* on the last page. An answer is read again first: the
    * agent may have got it since, and the step says so before a change (DKT-668).
+   * Never from what the window had: when the read fails, the last page says so.
    */
   const openStep = (id: string) => {
     const before = entries.find((e) => e.question.id === id)?.question;
     if (!before?.answer) return go(id);
+    if (reading.current) return;
+    reading.current = true;
+    setNotRead((was) => (was?.id === id ? { id, busy: true } : was));
     void readQuestionSet(set.item_id, id).then((now) => {
+      reading.current = false;
       if (closed.current) return;
-      if (now) dispatch({ type: 'set', set: now, about: id });
+      if (!now) return setNotRead({ id, busy: false });
+      dispatch({ type: 'set', set: now, about: id });
       go(id);
     });
   };
@@ -492,6 +504,7 @@ export function QuestionWindow({
                 headingRef={headingRef}
                 onOpen={openStep}
                 onRecommend={takeRecommendation}
+                notRead={notRead}
               />
             )}
           </div>
