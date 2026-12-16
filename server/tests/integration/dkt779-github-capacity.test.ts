@@ -24,7 +24,7 @@ const reading = (remaining: number, resetIn = 40 * MINUTE, observedIn = 0) => ({
   reset_at: at(resetIn),
   observed_at: at(observedIn),
 });
-const ingest = (...records: Record<string, unknown>[]) =>
+const ingest = (...records: ({ key: string } & Record<string, unknown>)[]) =>
   s.runtime.services.sync.ingest(s.runtime.write, 'github', {
     records,
     run: { ok: true, interval_ms: MINUTE },
@@ -76,7 +76,11 @@ describe('DKT-779 GitHub capacity fact', () => {
   it('stores a low reading as one fact and holds new starts until the reset', () => {
     const low = reading(120);
     const before = commits;
-    expect(ingest(low)).toMatchObject({ accepted: 1, changed: 1 });
+    // GitHub sends whole seconds; Docket stores the dispatcher's own ISO form.
+    expect(ingest({ ...low, reset_at: low.reset_at.replace('.000Z', 'Z') })).toMatchObject({
+      accepted: 1,
+      changed: 1,
+    });
     expect(facts()).toEqual([
       {
         kind: 'github',
@@ -126,12 +130,15 @@ describe('DKT-779 GitHub capacity fact', () => {
   });
 
   it('commits an event only when the hold decision changes', () => {
-    const step = (remaining: number, resetIn: number) => {
+    // Resets are fixed times; the clock moves a minute each step.
+    const base = s.clock.now().getTime();
+    const resetAt = (ms: number) => new Date(base + ms).toISOString();
+    const step = (remaining: number, reset: number) => {
       s.clock.advance(MINUTE);
       const [e, c] = [events(), commits];
-      const out = ingest(reading(remaining, resetIn));
+      const out = ingest({ ...reading(remaining), reset_at: resetAt(reset) });
       expect(facts()).toHaveLength(1);
-      expect(JSON.parse(facts()[0]!.value_json)).toEqual({ remaining });
+      expect(JSON.parse(facts()[0]!.value_json!)).toEqual({ remaining });
       return { event: events() - e, commit: commits - c, changed: out.changed };
     };
     const quiet = { event: 0, commit: 0, changed: 0 };
@@ -142,7 +149,7 @@ describe('DKT-779 GitHub capacity fact', () => {
     expect(step(400, 50 * MINUTE)).toEqual(loud); // crossing 500 down
     expect(step(300, 50 * MINUTE)).toEqual(quiet); // still holding, same reset
     expect(step(200, 55 * MINUTE)).toEqual(loud); // a new reset while holding
-    expect(facts()[0]!.reset_at).toBe(at(55 * MINUTE));
+    expect(facts()[0]!.reset_at).toBe(resetAt(55 * MINUTE));
     expect(step(4999, 55 * MINUTE)).toEqual(loud); // crossing 500 up
   });
 
@@ -173,6 +180,16 @@ describe('DKT-779 GitHub capacity fact', () => {
     expect(out).toMatchObject({ changed: 0 });
     expect(facts()[0]).toMatchObject({ value_json: '{"remaining":4000}' });
     expect(started(pass())).toBe(true);
+  });
+
+  it('replaces a stored fact it cannot read, with an event', () => {
+    ingest(reading(4000));
+    sql().prepare("UPDATE capacity_facts SET value_json = '{' WHERE key = 'graphql'").run();
+    s.clock.advance(MINUTE);
+    const before = events();
+    expect(ingest(reading(4000))).toMatchObject({ changed: 1 });
+    expect(events()).toBe(before + 1);
+    expect(facts()[0]).toMatchObject({ value_json: '{"remaining":4000}' });
   });
 
   it('ignores the reading while GitHub sync is off', () => {

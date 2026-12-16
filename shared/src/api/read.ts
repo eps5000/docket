@@ -91,6 +91,8 @@ export const bootstrapResponse = jsonResponse({
       /** DKT-366: PR records may carry additions, deletions and queue_events. */
       github_queue_facts: z.boolean().optional(),
       github_deployments: z.boolean().optional(),
+      /** DKT-779: the GitHub source may send its GraphQL quota as a rate_limit record. */
+      github_rate_facts: z.boolean().optional(),
       usage_run_metadata: z.boolean(),
     })
     .optional(),

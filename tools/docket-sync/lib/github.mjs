@@ -459,6 +459,8 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
   let graphqlUsed = 0;
   let paused = null;
   let finished = 0;
+  // DKT-779: the newest GraphQL quota this pass saw, sent to Docket as one record.
+  let quota = null;
 
   const fetchPage = async (query, owner, repoName, cursor) => {
     used += 1;
@@ -466,6 +468,14 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
     const response = await gh.graphql(query, { owner, name: repoName, cursor }, signal);
     const { page, rate } = checkPage(response);
     if (rate && rate.remaining < RATE_FLOOR) paused = rate.resetAt ?? null;
+    if (Number.isInteger(rate?.remaining) && Number.isFinite(Date.parse(rate?.resetAt ?? '')))
+      quota = {
+        key: 'rate:graphql',
+        kind: 'rate_limit',
+        remaining: rate.remaining,
+        reset_at: rate.resetAt,
+        observed_at: new Date(now()).toISOString(),
+      };
     return page;
   };
   const spent = () => used >= MAX_REQUESTS || paused !== null;
@@ -1004,6 +1014,7 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
     next.paused_until = paused;
     log('rate_low', { until: paused });
   }
+  if (quota) records.set(quota.key, quota);
   if (repos.length > 0) next.next_repo = (start + finished) % repos.length;
   log('github_read', { repos: repos.length, requests: used, prs: records.size });
   return { records: [...records.values()], state: next };

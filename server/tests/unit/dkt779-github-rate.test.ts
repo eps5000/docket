@@ -101,6 +101,9 @@ describe('DKT-779 GitHub quota record', () => {
       },
     ]);
     expect(githubRecord.safeParse(out.rate[0]).success).toBe(true);
+    // Docket's half of "a report without resetAt is not stored".
+    const { reset_at: _reset, ...noReset } = out.rate[0];
+    expect(githubRecord.safeParse(noReset).success).toBe(false);
   });
 
   it('sends the reading from the pass that drops below the floor, then pauses', async () => {
