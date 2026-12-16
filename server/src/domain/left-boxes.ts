@@ -2,8 +2,9 @@
  * DKT-701: the cloud boxes that workers left behind, from Docket's own record, and the owner's
  * "This box is gone". Only this Docket's boxes (DKT-750, by DKT-789's ownBox): another instance's
  * box is never shown and never changed. The words are the page's (`web/src/routes/agents/leftBoxes.ts`).
+ * DKT-793: another instance's boxes are only named (`otherBoxes`), never counted or changed.
  */
-import { ToolError } from '@docket/shared';
+import { BOX_INSTANCE, ToolError } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { ownBox } from './box-instance.js';
 import { dispatchesService } from './dispatches.js';
@@ -98,6 +99,53 @@ export function leftBoxes(db: Db, now: string, project?: string) {
         notice,
       },
     ];
+  });
+}
+
+/**
+ * DKT-793: the boxes that this Docket can't own (DKT-789's rule) and that aren't reported deleted,
+ * of a worker that ended, was lost or is parked, at once: no runner here deletes them. Another
+ * instance's, such as production's in docket-dev after a restage, or a restored production's own
+ * from before the restore without its instance-id; or named before instances. Read only: they hold
+ * no slot, cost or cap, and nothing here changes them.
+ */
+const OTHER_SQL = `
+  SELECT d.id AS dispatch_id, d.item_id, i.title, d.project_key AS project, d.state,
+         coalesce(d.ended_at, r.parked_at, d.updated_at) AS since, d.box_name,
+         coalesce(b.provider, json_extract(m.config_json, '$.provider')) AS provider,
+         CASE WHEN b.provider IS NULL OR b.provider = json_extract(m.config_json, '$.provider')
+              THEN m.name END AS provider_name,
+         coalesce(b.hourly_price_usd, m.hourly_price_usd) AS hourly_price_usd
+  FROM dispatches d JOIN items i ON i.id = d.item_id
+  LEFT JOIN worker_boxes b ON b.dispatch_id = d.id AND b.ended_at IS NULL
+  LEFT JOIN worker_machines m ON m.id = d.machine_id
+  LEFT JOIN runs r ON r.id = d.run_id
+  WHERE d.box_name IS NOT NULL AND coalesce(d.box_state, '') <> 'deleted'
+    AND d.state IN ('ended','lost','parked') AND NOT docket_own_box(d.box_name, d.id)
+    AND (? IS NULL OR d.project_key = ?)
+  ORDER BY since, d.id`;
+type OtherRow = {
+  dispatch_id: string;
+  item_id: string;
+  title: string;
+  project: string;
+  state: 'ended' | 'lost' | 'parked';
+  since: string;
+  box_name: string;
+  provider: string | null;
+  provider_name: string | null;
+  hourly_price_usd: number | null;
+};
+
+export function otherBoxes(db: Db, project?: string) {
+  const rows = db.sqlite.prepare(OTHER_SQL).all(project ?? null, project ?? null) as OtherRow[];
+  return rows.map((row) => {
+    // `docket-<instance>-…` (DKT-750); a name from before instances carries none.
+    const instance = row.box_name.slice(7, 15);
+    return {
+      ...row,
+      instance: BOX_INSTANCE.test(instance) && row.box_name[15] === '-' ? instance : null,
+    };
   });
 }
 

@@ -45,7 +45,16 @@ import {
   type Workers,
 } from './workersModel';
 import { worded } from './workerReasons';
-import { goneConfirm, leftBoxesSummary, leftBoxLine, type LeftBox } from './leftBoxes';
+import {
+  goneConfirm,
+  leftBoxesSummary,
+  leftBoxLine,
+  OTHER_BOXES_EXPLAIN,
+  otherBoxesSummary,
+  otherBoxLine,
+  type LeftBox,
+  type OtherBox,
+} from './leftBoxes';
 import './workers.css';
 
 const LIMIT = 20;
@@ -223,6 +232,7 @@ function NotSetUp({
     <div className="stack wk" data-workers="not-set-up">
       {/* A box left behind may still cost money, also once no project starts workers here. */}
       <LeftBoxes boxes={data.left_boxes ?? []} onClear={onClear} />
+      <OtherBoxes boxes={data.other_boxes ?? []} />
       <p>Docket starts workers here once it has a machine and an agent to use.</p>
       <ol>
         <li>
@@ -285,6 +295,7 @@ function Running({ data, now, onMessage, onStop, onStart, onClear }: RunningProp
         )
       )}
       <LeftBoxes boxes={data.left_boxes ?? []} onClear={onClear} />
+      <OtherBoxes boxes={data.other_boxes ?? []} />
       {data.machines.length ? (
         <div className="wk-machines">
           {data.machines.map((machine) => (
@@ -774,6 +785,48 @@ function LeftBoxes({ boxes, onClear }: { boxes: LeftBox[]; onClear: (box: LeftBo
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+/**
+ * DKT-793: each box that another Docket instance named, or that was named before instances, so that
+ * none bills unseen. Closed by default as the list above; named only, with no This box is gone.
+ */
+function OtherBoxes({ boxes }: { boxes: OtherBox[] }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  if (!boxes.length) return null;
+  const summary = otherBoxesSummary(boxes);
+  return (
+    <div className="wk-left-grp" data-other-boxes>
+      <p className="wk-left-sum">
+        <IconButton
+          icon="chev"
+          aria-expanded={open}
+          aria-controls={id}
+          aria-label={`${open ? 'Hide' : 'Show'} the cloud boxes of another Docket`}
+          onClick={() => setOpen(!open)}
+        />{' '}
+        <strong>{summary.count}</strong> {summary.cost} {summary.cant}
+      </p>
+      <div id={id} hidden={!open}>
+        <p className="wk-other-explain">{OTHER_BOXES_EXPLAIN}</p>
+        <ul className="wk-left" aria-label="Cloud boxes of another Docket">
+          {boxes.map((box) => {
+            const line = otherBoxLine(box);
+            return (
+              <li key={box.dispatch_id} data-other-box={box.dispatch_id} data-state={box.state}>
+                <span>
+                  <Link to={paths.item(box.item_id)}>{box.item_id}</Link>{' '}
+                  <span className="ltitle">{box.title}</span>
+                  {` · ${line.box} · ${line.why} ${line.cost}`}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
     </div>
   );
 }

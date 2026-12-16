@@ -833,15 +833,14 @@ it('names the boxes of another Docket, closed by default, with what to do and no
   expect(group.querySelector('.wk-left-sum')!.textContent?.trim()).toBe(
     "Cloud boxes of another Docket: 3. They may still cost money, $0.72 an hour. This Docket can't check or delete them.",
   );
-  expect(within(section).queryByText(OTHER_EXPLAIN)).toBeNull();
   const toggle = within(section).getByRole('button', {
     name: 'Show the cloud boxes of another Docket',
   });
-  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+  expect([toggle.getAttribute('aria-expanded'), panel.hidden]).toEqual(['false', true]);
   fireEvent.click(toggle);
-  expect(toggle.getAttribute('aria-expanded')).toBe('true');
-  const panel = section.querySelector(`#${CSS.escape(toggle.getAttribute('aria-controls')!)}`)!;
-  expect(within(panel as HTMLElement).getByText(OTHER_EXPLAIN)).toBeTruthy();
+  expect([toggle.getAttribute('aria-expanded'), panel.hidden]).toEqual(['true', false]);
+  expect(within(panel).getByText(OTHER_EXPLAIN)).toBeTruthy();
   const list = within(section).getByRole('list', { name: 'Cloud boxes of another Docket' });
   const items = within(list).getAllByRole('listitem');
   const text = (item: HTMLElement) =>
