@@ -92,6 +92,26 @@ export const outcomeList = (outcomes: string | readonly OutcomeEntry[]): Outcome
 export const isAgreedRule = (entry: Pick<OutcomeEntry, 'reach'>): boolean =>
   entry.reach === 'project' || entry.reach === 'all';
 
+/** How the note of an answer to outcomes that changed since the agent asked begins (DKT-648). */
+export const OUTCOMES_CHANGED_LEAD = 'These outcomes changed since the agent asked.';
+
+/**
+ * Why outcomes can't be confirmed as they are: the lead, then what changed at each,
+ * "Outcome 2: …"; empty when nothing changed. Docket puts it at the start of the
+ * owner's note when they request changes.
+ */
+export function outcomesChangedNote(outcomes: string | readonly OutcomeEntry[]): string {
+  if (typeof outcomes === 'string') return '';
+  const lines = outcomes.flatMap((entry, i) =>
+    entry.changed ? [`Outcome ${i + 1}: ${entry.changed}`] : [],
+  );
+  return lines.length > 0 ? [OUTCOMES_CHANGED_LEAD, ...lines].join('\n') : '';
+}
+
+/** `reason` at the start of the owner's `note`, unless it is there already; their words stay. */
+export const withChangeNote = (reason: string, note: string): string =>
+  !reason || note.includes(reason) ? note : note ? `${reason}\n\n${note}` : reason;
+
 export const planningFormInputSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('confirm_outcomes'),

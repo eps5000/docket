@@ -10,6 +10,7 @@ import { keptStepDraft } from './drafts';
 import { mayShow, type FreshAnswer } from './openQuestions';
 import { NONE, draftAfterChange, initialDraft, type StepDraft } from './stepDraft';
 import { OTHER } from '../shared/QuestionFields';
+import { PICK_DROPPED, unavailableOption } from './outcomesChanged';
 
 /**
  * Shown on a question's step. `failed`: a save of it didn't go, with the
@@ -222,7 +223,9 @@ function merge(
       (before.id !== state.current || about.includes(before.id)) &&
       JSON.stringify(next.form) !== JSON.stringify(before.form)
     ) {
-      // DKT-648: the same version reads differently when an outcome changed since.
+      // DKT-648: the same version reads differently when an outcome changed since. A pick
+      // that can't be taken now is dropped, and its step says why; the words stay.
+      if (drafts[before.id]!.picked === unavailableOption(next.form)) notice = PICK_DROPPED;
       drafts[before.id] = draftAfterChange(next, drafts[before.id]!);
     }
     return { ...entry, question: next, seq, notice };

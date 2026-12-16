@@ -8,8 +8,8 @@
 import {
   ToolError,
   formatChoice,
+  withChangeNote,
   type QuestionChoice,
-  type QuestionForm,
   type QuestionKind,
   type SaveAnswerInput,
 } from '@docket/shared';
@@ -24,7 +24,7 @@ import type { InverseOp, Row, WriteContext } from '../write.js';
 import { answerIn, changeUndone, changedFrom, sendsAtOnce } from './delivery.js';
 import { end } from './discuss.js';
 import * as records from './records.js';
-import { questionFormNow, several } from './rules.js';
+import { outcomesChangedReason, several } from './rules.js';
 import { kindOf, type StoredQuestion } from './state.js';
 
 /**
@@ -111,11 +111,9 @@ function resolveAnswer(
     note?: string | undefined;
     none?: true | undefined;
   },
-  /** The form as the owner reads it now (`questionFormNow`): its recommendation counts. */
-  form: QuestionForm | null,
 ): { answer: string; choice: QuestionChoice | null; none?: NoneAnswer } {
   if (input.none) {
-    if (!form?.options.length || !TAKES_NONE.includes(kindOf(q)))
+    if (!parseQuestionForm(q.form)?.options.length || !TAKES_NONE.includes(kindOf(q)))
       throw new ToolError(
         'validation',
         '“None of these” isn’t an answer to this question. Pick one of its choices or write your own answer.',
@@ -136,7 +134,7 @@ function resolveAnswer(
     }
     return { answer: input.text, choice: null };
   }
-  const options = form?.options ?? [];
+  const options = parseQuestionForm(q.form)?.options ?? [];
   const picked = options.find((o) => o.label === input.option);
   if (!picked) {
     throw new ToolError(
@@ -217,7 +215,10 @@ export function save(
   }
   if (q.answered_at !== null) return change(w, deps, q, item, input);
   const narrowed = narrowedReach(deps, q, item, input);
-  const { answer, choice, none } = resolveAnswer(q, input, questionFormNow(w, q));
+  // DKT-648: outcomes that changed since the agent asked go back with why, before the owner's words.
+  const reason = outcomesChangedReason(w, q, input.option);
+  const said = reason ? { ...input, note: withChangeNote(reason, input.note ?? '') } : input;
+  const { answer, choice, none } = resolveAnswer(q, said);
   const stored = choice ?? none;
   const questionForm = parseQuestionForm(q.form);
   const proposal = questionForm?.proposed_grant;
@@ -323,7 +324,7 @@ function change(
       'Only the proposed approval option can confirm a typed grant.',
     );
   const narrowed = narrowedReach(deps, q, item, input);
-  const { answer, choice, none } = resolveAnswer(q, input, questionFormNow(w, q));
+  const { answer, choice, none } = resolveAnswer(q, input);
   const stored = choice ?? none;
   const answerChoice = stored ? JSON.stringify(stored) : null;
   if (answer === q.answer && answerChoice === q.answer_choice && narrowed === q.answer_reach)

@@ -14,6 +14,7 @@ import {
   type ActionGap,
   type OutcomeEntry,
   type OutcomeEntryInput,
+  outcomesChangedNote,
   type QuestionForm,
   type QuestionKind,
   type QuestionReach,
@@ -500,14 +501,10 @@ export const CONFIRM_OUTCOMES = 'Confirm outcomes';
 const CHANGED_ANSWER =
   'You changed your answer to its rule question after these outcomes were asked.';
 
-/** Why a changed outcomes form recommends asking again. */
-const ASK_AGAIN =
-  'These outcomes changed since the agent asked. Request changes so the agent asks again.';
-
 /**
  * The form the owner reads for `question`: an outcomes form still to answer shows
- * its outcomes as they stand now (`outcomesNow`). When one changed, confirming them
- * is refused, so the recommendation is the other choice (Request changes), and says why.
+ * its outcomes as they stand now (`outcomesNow`). Everything else is the form the
+ * agent asked, its recommendation too.
  */
 export function questionFormNow(
   r: ReadContext,
@@ -523,18 +520,21 @@ export function questionFormNow(
   )
     return form;
   const epic = requireItem(r.db, question.item_id);
-  const outcomes = outcomesNow(r, epic, planning.outcomes);
-  const now = { ...form, form: { ...planning, outcomes } };
-  if (!outcomes.some((entry) => entry.changed !== undefined)) return now;
-  const instead =
-    form.options.find((o) => o.label === 'Request changes') ??
-    form.options.find((o) => o.label !== CONFIRM_OUTCOMES);
-  if (!instead) return now;
-  return {
-    ...now,
-    options: form.options.map((o) => ({ ...o, recommended: o === instead })),
-    recommendation_reason: ASK_AGAIN,
-  };
+  return { ...form, form: { ...planning, outcomes: outcomesNow(r, epic, planning.outcomes) } };
+}
+
+/**
+ * Why an answer to `question` other than Confirm outcomes goes back to the agent: what
+ * changed since it asked (`outcomesChangedNote`), else empty. It goes first in the note.
+ */
+export function outcomesChangedReason(
+  r: ReadContext,
+  question: Pick<StoredQuestion, 'form' | 'item_id' | 'answered_at'>,
+  option: string | undefined,
+): string {
+  if (option === undefined || option === CONFIRM_OUTCOMES) return '';
+  const planning = questionFormNow(r, question)?.form;
+  return planning?.kind === 'confirm_outcomes' ? outcomesChangedNote(planning.outcomes) : '';
 }
 
 /** What DKT-306 adds to the question, or a refusal that says what to change. */

@@ -14,7 +14,12 @@ import { paths } from '../../lib/paths';
 import { formatClock, isoTitle } from '../../lib/format';
 import { HelpLink } from '../../help/HelpLink';
 import { OutcomesToConfirm } from '../questions/OutcomeReach';
-import { OUTCOMES_CHANGED, unavailableOption } from '../questions/outcomesChanged';
+import {
+  OUTCOMES_CHANGED,
+  SUGGESTED,
+  suggestedOption,
+  unavailableOption,
+} from '../questions/outcomesChanged';
 import { ReachLine } from '../questions/ReachLine';
 import { PlanningDocumentLinks } from './PlanningDocumentLinks';
 import './question-answer.css';
@@ -124,6 +129,7 @@ export function QuestionFields({
   const isOther = draft.picked === OTHER;
   const approving = !!form?.proposed_grant && draft.picked === form.proposed_grant.approve_option;
   const unavailable = unavailableOption(form);
+  const suggested = suggestedOption(form);
   const grantWarningLines = approving && grant ? grantWarnings(grant, itemId, openedAt) : [];
   return (
     <>
@@ -256,13 +262,15 @@ export function QuestionFields({
                 <span className="q-option-body">
                   <span className="q-option-title">
                     <b>{o.label}</b>
-                    {o.recommended && <span className="q-rec-tag">Recommended</span>}
+                    {/* An unavailable choice can't be taken, so its recommendation isn't shown. */}
+                    {o.recommended && !off && <span className="q-rec-tag">Recommended</span>}
+                    {o.label === suggested && <span className="q-rec-tag">{SUGGESTED}</span>}
                   </span>
                   <span className="q-option-line">{o.description}</span>
                   <span className="q-option-line">
                     <b>If you choose this:</b> {o.consequences}
                   </span>
-                  {o.recommended && (
+                  {o.recommended && !off && (
                     <span className="q-option-line">
                       <b>Why it’s recommended:</b> {form.recommendation_reason}
                     </span>

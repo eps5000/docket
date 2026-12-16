@@ -13,12 +13,13 @@ import type {
   QuestionForm,
   QuestionSet,
 } from '@docket/shared';
-import { Button, Dialog, DialogCancel } from '../../components/kit';
+import { Button, Callout, Dialog, DialogCancel } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { showToast } from '../../lib/undo';
 import { Agreed, Discuss } from '../questions/Discuss';
 import { StepPanelSlot } from '../questions/StepPanel';
 import { forgetDraft, keepFormDraft, keptFormDraft } from '../questions/drafts';
+import { PICK_DROPPED } from '../questions/outcomesChanged';
 import {
   afterSave,
   openQuestionWindow,
@@ -332,7 +333,8 @@ function QuestionDialog({
     version: entry?.version ?? null,
     set: set?.item_id ?? null,
   };
-  const [typed, setTyped] = useState(() => keptFormDraft(kept));
+  const [opened] = useState(() => keptFormDraft(kept));
+  const [typed, setTyped] = useState(opened);
   const { draft, grant } = typed;
   const [busy, setBusy] = useState(false);
   /** While the answer is sent its fields are read only, so nothing typed then is lost (DKT-648). */
@@ -417,6 +419,15 @@ function QuestionDialog({
         }
       >
         <form id={formId} ref={formRef} onSubmit={onSubmit}>
+          {/* DKT-648: a kept Confirm outcomes was dropped, as the outcomes changed since. */}
+          {opened.dropped && (
+            <Callout tone="warn" role="status" className="q-dropped">
+              <p>
+                <b>{PICK_DROPPED.title}</b>
+              </p>
+              <p>{PICK_DROPPED.text}</p>
+            </Callout>
+          )}
           {entry && <Agreed question={entry} />}
           <QuestionFields
             itemId={itemId}

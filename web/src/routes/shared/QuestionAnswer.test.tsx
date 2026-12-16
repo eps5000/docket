@@ -705,7 +705,7 @@ describe('the answer dialog', () => {
         ],
       });
     const noteBox = (dialog: ReturnType<typeof within>) =>
-      dialog.getByRole<HTMLTextAreaElement>('textbox', { name: 'Add a note (optional)' });
+      dialog.getByRole('textbox', { name: 'Add a note (optional)' }) as HTMLTextAreaElement;
 
     it('offers no Confirm: Request changes is suggested, not recommended, with why written', async () => {
       // As Docket reads it: the agent's form, Confirm still its recommendation.

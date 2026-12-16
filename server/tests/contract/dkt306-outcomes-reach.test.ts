@@ -420,7 +420,7 @@ describe('at confirmation, each reach is worked out again from what is stored no
     async function requestChanges(note?: string) {
       await start();
       const rule = await ruleQuestion();
-      const { question_id } = await accepted(LIST(rule));
+      const { question_id, form: asked } = await accepted(LIST(rule));
       const { revision } = sql()
         .prepare('SELECT revision FROM questions WHERE id = ?')
         .get(rule) as { revision: number };
@@ -442,7 +442,7 @@ describe('at confirmation, each reach is worked out again from what is stored no
           .get(question_id),
       ).toEqual({ invalidated_reason: 'changes_requested' });
       // The record keeps the form the agent asked.
-      expect(storedForm(question_id)).toEqual({ kind: 'confirm_outcomes', outcomes: LIST(rule) });
+      expect(storedForm(question_id)).toEqual(asked);
       const saved = sql()
         .prepare('SELECT form, answer_choice FROM questions WHERE id = ?')
         .get(question_id) as { form: string; answer_choice: string };

@@ -1,9 +1,10 @@
 /**
  * Outcomes to confirm that changed since the agent asked (DKT-648). Docket refuses
- * to confirm them and recommends asking again; the owner's forms show Confirm as
- * unavailable, with why, and start the note with what changed.
+ * to confirm them. The owner's forms show Confirm as unavailable, with why, suggest
+ * the other choice as Docket's own hint (the agent's recommendation stays as asked),
+ * and start the note with what changed.
  */
-import type { QuestionForm } from '@docket/shared';
+import { outcomesChangedNote, type QuestionForm } from '@docket/shared';
 
 /** The choice that confirms the outcomes. */
 export const CONFIRM_OUTCOMES = 'Confirm outcomes';
@@ -12,15 +13,30 @@ export const CONFIRM_OUTCOMES = 'Confirm outcomes';
 export const OUTCOMES_CHANGED =
   'These outcomes changed since the agent asked. Request changes so the agent asks again.';
 
-/** What changed, one line per outcome ("Outcome 2: …"); empty when nothing did. */
+/** Docket's hint at the choice it picks first: never the agent's "Recommended". */
+export const SUGGESTED = 'Suggested because the outcomes changed';
+
+/** Said where a kept Confirm pick was dropped (DKT-667's rule: the words stay). */
+export const PICK_DROPPED = {
+  title: 'These outcomes changed since you picked Confirm outcomes',
+  text: 'Confirm outcomes isn’t available now, so it’s no longer picked. What you wrote is still here, after what changed.',
+};
+
+/** What changed, as it starts the note: the lead, then "Outcome 2: …"; empty when nothing did. */
 export function changedOutcomes(form: QuestionForm | null | undefined): string {
-  const outcomes = form?.form?.kind === 'confirm_outcomes' ? form.form.outcomes : null;
-  if (!outcomes || typeof outcomes === 'string') return '';
-  return outcomes
-    .flatMap((entry, i) => (entry.changed ? [`Outcome ${i + 1}: ${entry.changed}`] : []))
-    .join('\n');
+  return form?.form?.kind === 'confirm_outcomes' ? outcomesChangedNote(form.form.outcomes) : '';
 }
 
 /** The option the owner can't choose now, or null. */
 export const unavailableOption = (form: QuestionForm | null | undefined): string | null =>
   changedOutcomes(form) ? CONFIRM_OUTCOMES : null;
+
+/** The choice Docket picks first when the outcomes changed (Request changes), or null. */
+export function suggestedOption(form: QuestionForm | null | undefined): string | null {
+  if (!form || !unavailableOption(form)) return null;
+  return (
+    form.options.find((o) => o.label === 'Request changes')?.label ??
+    form.options.find((o) => o.label !== CONFIRM_OUTCOMES)?.label ??
+    null
+  );
+}

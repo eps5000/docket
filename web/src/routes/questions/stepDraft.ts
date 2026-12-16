@@ -7,6 +7,7 @@ import {
   type Draft,
   type Picked,
 } from '../shared/QuestionFields';
+import { withChangeNote } from '@docket/shared';
 import { changedOutcomes } from './outcomesChanged';
 
 /** "None of these": never a choice's label, because it isn't text. */
@@ -65,7 +66,7 @@ export const draftAfterChange = (q: QuestionEntryItem, draft: StepDraft): StepDr
   ...initialDraft(q),
   ...(q.form ? { picked: null } : {}),
   // Own words are out of sight while nothing is picked; the note isn't.
-  note: draft.note || draft.other || changedOutcomes(q.form),
+  note: withChangeNote(changedOutcomes(q.form), draft.note || draft.other),
   other: draft.other,
 });
 
