@@ -1139,16 +1139,6 @@ export function createDispatchLoop(options) {
   const runState = async (entry) => (entry.runId ? (await readRun(entry)).state : null);
   async function wake(entry, awakened) {
     if (entry.agent || entry.starting || entry.pendingEnd) return;
-    // DKT-447: an agent at its usage limit isn't started before its reset; the wake waits for it.
-    const reset = limitedAgents.get(entry.dispatch.agent);
-    if (reset && Date.parse(reset) > clock.now()) {
-      entry.wakePending = true;
-      entry.wakeRetryAfter = Date.parse(reset);
-      persist(entry);
-      awakened.add(entry.id);
-      log('worker wake waits for the usage limit');
-      return;
-    }
     // Docket's wake lifts the owner's stop: a later stop is carried out again.
     entry.stopDone = false;
     entry.wakePending = true;
@@ -1157,7 +1147,7 @@ export function createDispatchLoop(options) {
     awakened.add(entry.id);
     try {
       if (entry.tearingDown) await entry.tearingDown;
-      if (!closed) await launch(entry);
+      if (!closed && !(await waitsForReset(entry))) await launch(entry);
     } catch (error) {
       await teardown(entry, 'wake retry').catch(() => {});
       entry.status = 'parked';
@@ -1176,6 +1166,37 @@ export function createDispatchLoop(options) {
     } finally {
       entry.starting = false;
     }
+  }
+  /**
+   * DKT-447: a wake whose agent is at its usage limit (as any worker of this runner found) goes on
+   * with the next free agent of the order; with none free it starts nothing, says why, and waits
+   * for the earliest reset.
+   */
+  async function waitsForReset(entry) {
+    const reset = limitedAgents.get(entry.dispatch.agent);
+    if (!reset || Date.parse(reset) <= clock.now()) return false;
+    const order = await agentOrder(entry);
+    const now = clock.now();
+    const next = order.length ? nextAgent(order[0], order.slice(1), limitedAgents, now) : null;
+    const earliest = next ? null : earliestReset(limitedAgents, order, now);
+    entry.dispatch = { ...entry.dispatch, agent: next || earliest?.agent || entry.dispatch.agent };
+    if (next) {
+      persist(entry);
+      log('worker switched agent');
+      return false;
+    }
+    const until = earliest?.reset_at || reset;
+    entry.wakeRetryAfter = Date.parse(until);
+    // The row says why it waits now, not what parked it before (such as the owner's stop).
+    entry.parkedReported = false;
+    entry.parkReportFinal = false;
+    entry.pendingParkReport = null;
+    persist(entry);
+    log('worker wake waits for the usage limit');
+    await reportParked(entry, `Usage limit: no working agent until ${utcClock(until)}`, true).catch(
+      () => log('worker parked state pending'),
+    );
+    return true;
   }
   function scheduleWake(entry, awakened) {
     const task = wake(entry, awakened);

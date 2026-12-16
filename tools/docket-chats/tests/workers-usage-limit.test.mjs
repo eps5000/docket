@@ -38,7 +38,8 @@ async function world(t, options = {}) {
   const messages = [];
   let instructions = [];
   let runState = 'open';
-  let offered = false;
+  let otherRunState = 'open';
+  let offered = 0;
   let limitFailures = options.limitFailures ?? 0;
   const state = { now: Date.parse('2029-12-31T23:00:00.000Z') };
   const dispatch = {
@@ -51,6 +52,9 @@ async function world(t, options = {}) {
     machine_id: 'wm_local',
     run_id: null,
   };
+  // A second worker of the same runner, offered after the first (options.second).
+  const other = { ...dispatch, id: 'dp_other', item_id: 'DKT-2' };
+  const offers = options.second ? [dispatch, other] : [dispatch];
   const settings = {
     fallback: options.fallback ?? ['codex'],
     on_usage_limit: options.onUsageLimit ?? 'next',
@@ -61,13 +65,12 @@ async function world(t, options = {}) {
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ path, url, body });
     if (path === '/agent/dispatches/wait') {
-      if (offered) return reply({ dispatch: null });
-      offered = true;
-      return reply({ dispatch, machine: { id: 'wm_local', kind: 'local' } });
+      if (offered >= offers.length) return reply({ dispatch: null });
+      return reply({ dispatch: offers[offered++], machine: { id: 'wm_local', kind: 'local' } });
     }
     if (path.endsWith('/claim'))
       return reply({
-        dispatch,
+        dispatch: path.includes('dp_other') ? other : dispatch,
         lease_token: token,
         machine: { id: 'wm_local', kind: 'local', config: {} },
         workspace: { repository: root, base_ref: 'origin/main', branch_hint: 'w/dkt-1-limit' },
@@ -104,7 +107,13 @@ async function world(t, options = {}) {
     throw new Error(`Unknown fake route ${path}`);
   };
   const mcp = {
-    async call(name) {
+    async call(name, args) {
+      if (name === 'get_item' && args.id === 'DKT-2')
+        return {
+          structuredContent: {
+            item: { runs: [{ run_id: 'run_other', run_state: otherRunState }] },
+          },
+        };
       if (name === 'get_item')
         return {
           structuredContent: { item: { runs: [{ run_id: 'run_test', run_state: runState }] } },
@@ -117,18 +126,20 @@ async function world(t, options = {}) {
     async prepare() {
       return root;
     },
-    async openBridge() {
+    async openBridge({ dispatch: opened }) {
+      const own = opened.id === 'dp_other';
       return {
         mcpServer: { name: 'docket', command: process.execPath, args: ['fake-bridge'], env: [] },
         sessionId: `mcp-${bridgeCalls.length}`,
         async ready() {},
         async call(name, args) {
           bridgeCalls.push({ name, args });
-          if (name === 'claim_lead') return { run_id: 'run_test' };
+          if (name === 'claim_lead') return { run_id: own ? 'run_other' : 'run_test' };
           if (name === 'heartbeat') return { run_state: 'live' };
           if (name === 'park_run') {
             await options.parkGate;
-            runState = 'parked';
+            if (own) otherRunState = 'parked';
+            else runState = 'parked';
             return { run_state: 'parked', resume_ready: false };
           }
           if (name === 'release_lead') return { released: true };
@@ -202,6 +213,7 @@ async function world(t, options = {}) {
     prompts,
     posted,
     setRun: (value) => (runState = value),
+    setOtherRun: (value) => (otherRunState = value),
     instruct: (value) => instructions.push(value),
   };
 }
@@ -445,4 +457,65 @@ test("a box worker's end usage is taken once, so a repeated end report is the sa
     endUsage(none, () => ({ input_tokens: 1 })),
     null,
   );
+});
+
+/** The second worker starts on Claude (its limit was used up by the first), then its run parks. */
+async function parkTheOther(w) {
+  await w.loop.dispatchOnce();
+  await waitFor(
+    async () =>
+      (await w.prompts('claude')).some((p) => p.includes(BRIEF) && sessionOf(w, 'dp_other')),
+    'the second worker prompt',
+  );
+  await w.loop.waitForStarts();
+  w.setOtherRun('parked'); // Parked for another reason, such as waiting on a review.
+  await w.loop.heartbeat();
+  await waitFor(() => stateOf(w, 'dp_other').includes('parked'), 'the second worker parked');
+  w.setOtherRun('open');
+  w.instruct({ action: 'wake', dispatch_id: 'dp_other', reason: 'Message' });
+  await w.loop.heartbeat();
+}
+const sessionOf = (w, id) =>
+  w
+    .posted('/session')
+    .filter((call) => call.path.includes(id))
+    .map((call) => call.body.agent);
+const stateOf = (w, id) =>
+  w
+    .posted('/state')
+    .filter((call) => call.path.includes(id))
+    .map((call) => call.body.state);
+
+test('a parked worker woken after another worker found its agent limited goes on with a free agent', async (t) => {
+  const w = await world(t, { second: true });
+  await w.loop.dispatchOnce();
+  await waitFor(async () => (await w.prompts('codex')).length === 1, 'the first worker switched');
+  await parkTheOther(w);
+  await waitFor(
+    async () => (await w.prompts('codex')).some((p) => p.startsWith('Continue run run_other')),
+    'the second worker on the free agent',
+  );
+  assert.deepEqual(sessionOf(w, 'dp_other'), ['claude', 'codex']);
+});
+
+test('a parked worker woken while every agent is limited waits for the earliest reset and says why', async (t) => {
+  const w = await world(t, { second: true, codexMode: 'limit' });
+  await w.loop.dispatchOnce();
+  await waitFor(() => stateOf(w, 'dp_limit').includes('parked'), 'the first worker parked');
+  await w.loop.waitForStarts();
+  await parkTheOther(w);
+  await w.loop.waitForStarts();
+  const reasons = w
+    .posted('/state')
+    .filter((call) => call.path.includes('dp_other') && call.body.state === 'parked')
+    .map((call) => call.body.reason);
+  assert.equal(reasons.at(-1), 'Usage limit: no working agent until 01:00 UTC');
+  assert.deepEqual(sessionOf(w, 'dp_other'), ['claude'], 'nothing started before the reset');
+  w.state.now = Date.parse(CLAUDE_RESET) + 1000;
+  await w.loop.heartbeat();
+  await waitFor(
+    async () => (await w.prompts('claude')).some((p) => p.startsWith('Continue run run_other')),
+    'the second worker after the reset',
+  );
+  assert.deepEqual(sessionOf(w, 'dp_other'), ['claude', 'claude']);
 });
