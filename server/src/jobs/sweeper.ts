@@ -10,6 +10,9 @@
  *   a child still silent at it ends with `end_reason: service_restart`,
  *   without touching its parent. Runs are never shown as finished unless the
  *   agent finished them (FR-016).
+ * - **Closed tickets** (DKT-783), every `sweepMs` and first: a lead run left open,
+ *   waiting or parked on a Done or Canceled ticket ends (`finished`, or `interrupted`
+ *   as `canceled`), so an expired one ends as closed rather than `lease_expired`.
  * - **Lease expiry,** every `sweepMs`: an expired lead run is `interrupted`
  *   (`lease_expired`) and its item goes back to Ready with its plan kept. A
  *   part lease past its stored expiry ends as `expired`, even with a parked
@@ -51,6 +54,7 @@ import { readContext } from '../domain/contracts.js';
 import { agingFrom, decisionHold, heldByOwner } from '../domain/decision-hold.js';
 import { clearIdleConflicts, idleTickets } from '../domain/idle.js';
 import { ms } from '../domain/model.js';
+import { CLOSED_TICKET_RUNS_SQL, endClosedTicketRun } from '../domain/closed-ticket-runs.js';
 import type { RunRow } from '../domain/model.js';
 import { orphans, parkInfo } from '../domain/recovery-model.js';
 import { clearWaitingDeadlines } from '../domain/requested-workers.js';
@@ -232,6 +236,8 @@ export function sweepOnce(runtime: Runtime): {
   unparked: string[];
   /** Decision 48: part leases past their stored expiry, now ended. */
   part_leases: string[];
+  /** DKT-783: lead runs left on Done or Canceled tickets, now ended. */
+  closed: string[];
 } {
   const result = {
     interrupted: [] as string[],
@@ -239,6 +245,7 @@ export function sweepOnce(runtime: Runtime): {
     returned: [] as string[],
     unparked: [] as string[],
     part_leases: [] as string[],
+    closed: [] as string[],
   };
   const phase = (
     name: SweepPhase,
@@ -266,6 +273,14 @@ export function sweepOnce(runtime: Runtime): {
       }
     }
   };
+  // DKT-783: a closed ticket's leftover leads end first, whatever their lease or park.
+  // `dueIds` passes the time first; this phase doesn't need it.
+  phase(
+    'closed',
+    `${CLOSED_TICKET_RUNS_SQL} AND ? IS NOT NULL AND r.id > ? ORDER BY r.id LIMIT ?`,
+    result.closed,
+    (w, id) => endClosedTicketRun(w, id),
+  );
   // A park receives a new lease before expired leads are considered. Each
   // candidate commits on its own, so an invalid item cannot roll back another.
   phase(

@@ -281,7 +281,13 @@ describe('DKT-266 Build transaction races', () => {
         h.call('release_lead', { id: ticket, run_id: runId, reason: 'Handing over' }, h.b),
         Promise.resolve().then(() => ingestMerged(other, ticket, 276)),
       ]);
-      expectOk(released);
+      // The merge commits first. Since DKT-783 the close ends the lead with the ticket,
+      // so the release that follows finds its run ended (finished as the ticket closed).
+      expect(released.isError).toBe(true);
+      expect(released.structuredContent).toMatchObject({
+        code: 'conflict',
+        current: { state: 'finished', end_reason: 'finished', item_status: 'done' },
+      });
       expect(
         h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(ticket),
       ).toEqual({ status: 'done' });
@@ -290,7 +296,7 @@ describe('DKT-266 Build transaction races', () => {
       expect(statuses.slice(statuses.indexOf('done'))).toEqual(['done']);
       expect(
         h.server.runtime.db.sqlite.prepare('SELECT state FROM runs WHERE id = ?').get(runId),
-      ).toEqual({ state: 'interrupted' });
+      ).toEqual({ state: 'finished' });
     } finally {
       await other.close();
     }

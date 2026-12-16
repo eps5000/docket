@@ -1950,7 +1950,10 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
           ? `${SEP}resources: ${r.resources.map((x) => `${x.id} ${truncate(x.label, 120)}`).join(', ')}`
           : '',
     }),
-  finish_run: (r, a) => s('finish_run', { run_id: str(a.run_id), run_state: r.run_state }),
+  finish_run: (r, a) =>
+    s('finish_run', { run_id: str(a.run_id), run_state: r.run_state }) +
+    // DKT-783: the ticket closed first; the finish is recorded, nothing to fix.
+    (r.ended_by === 'ticket_closed' ? `${SEP}ended by Docket when its ticket closed` : ''),
   park_run: (r, a, now) => {
     const waiting = a.waiting_on ? waitingOnText(a.waiting_on as WaitingOn, now) : null;
     const line = s('park_run', {

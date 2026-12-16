@@ -786,7 +786,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
     .all() as DbActive[];
   const openRuns = sql
     .prepare(
-      `SELECT r.item_id, i.project_key, i.epic_id FROM runs r JOIN items i ON i.id = r.item_id WHERE r.is_lead = 1 AND r.state IN ('open','needs_input') AND i.type != 'Epic'`,
+      `SELECT r.item_id, i.project_key, i.epic_id FROM runs r JOIN items i ON i.id = r.item_id WHERE r.is_lead = 1 AND r.state IN ('open','needs_input') AND i.type != 'Epic' AND i.status NOT IN ('done','canceled')`,
     )
     .all() as { item_id: string; project_key: string; epic_id: string | null }[];
   const activeItems = new Set(active.filter((r) => r.role === 'implementer').map((r) => r.item_id));

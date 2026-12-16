@@ -119,6 +119,7 @@ import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
 import { endChildrenForParent } from './run-children.js';
 import { runAdmission } from './run-admission.js';
+import { closedTicketEnd, closedTicketSummary } from './closed-ticket-runs.js';
 import { matchesRunResumeDigest, runResumeDigest } from '../run-resume.js';
 import { renderTaskHandoff, taskHandoffOf } from './task-handoff.js';
 import { pilotPairingRecorded, taskDecisionRecorded } from './task-budget-stop.js';
@@ -579,7 +580,9 @@ export function createRunsService(deps: ServiceDeps): RunsService {
   ): void {
     const item = requireItem(w.db, run.item_id);
     // A parked lead can still report or close after its ticket reaches Done.
-    // The start gate remains in claim() and startRun() for new work.
+    // The start gate remains in claim() and startRun() for new work. DKT-783: the
+    // close ends parked leads, so this is for the gap until the next sweep (a
+    // ticket closed before that rule, or an undo restoring Done).
     if (item.type !== 'Epic' && !(allowDoneClose && item.status === 'done'))
       assertTicketStartAllowed(w.db, item, deps.config, w.now);
     // DKT-650: with several questions on, only a question needed now makes it wait;
@@ -802,6 +805,25 @@ export function createRunsService(deps: ServiceDeps): RunsService {
              AND (last_write_at IS NULL OR last_write_at < ?)`,
         )
         .run(r.now, runId, r.now);
+  }
+
+  /** Finishing with things left behind succeeds, but says so (MCP_SPEC §5.4). */
+  function finishWarnings(w: WriteContext, run: RunRow, input: { exit?: unknown }): string[] {
+    const warnings: string[] = [];
+    // Decision 61: every implementer exit says how it finished.
+    if (run.is_lead === 1 && !input.exit) warnings.push(NO_EXIT_WARNING);
+    const left = unreleasedOf(w.db, run.id);
+    if (left.length > 0) {
+      warnings.push(
+        `${left.length} ${left.length === 1 ? 'resource' : 'resources'} still declared: ${left.map((x) => x.label).join(', ')}`,
+      );
+    }
+    const ws = storedWorkspace(run);
+    if (ws?.head_sha && (!ws.pushed_sha || !sameSha(ws.head_sha, ws.pushed_sha))) {
+      const n = unpushedCount(w.db, [run.id], ws.head_sha, ws.pushed_sha) ?? 1;
+      warnings.push(`${n} ${n === 1 ? 'commit' : 'commits'} not pushed`);
+    }
+    return warnings;
   }
 
   function requireRun(db: WriteContext['db'], runId: string): RunRow {
@@ -2123,6 +2145,43 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     finish(w, input) {
       const run = requireRun(w.db, input.run_id);
       assertOwnRun(w, run);
+      // DKT-783: its ticket closed first and ended the run; the finish is still the run's own.
+      const closed = closedTicketEnd(w, run);
+      if (closed) {
+        // Recorded once: the run still shows the close's line until its own finish.
+        if (getRun(w.db, run.id)!.summary === closedTicketSummary(closed.item)) {
+          checkExit(w.db, input.exit);
+          const leftItems = leftOf(input.exit);
+          w.update('runs', run.id, {
+            summary: endedSummary(input.summary, exitShape(input.exit, leftItems)),
+            ...(input.error !== undefined ? { error: input.error } : {}),
+          });
+          w.event({
+            type: 'run.status_updated',
+            summary: `${actorName({ kind: 'agent', client: run.client, label: run.label })} recorded its finish on ${closed.item.id} after the ticket closed: ${input.summary}`,
+            item_id: closed.item.id,
+            project_key: closed.item.project_key,
+            data: { run_id: run.id, finish_recorded: true },
+            objects: [{ kind: 'run', id: run.id }],
+          });
+          if (input.exit)
+            recordExit(
+              w,
+              run,
+              closed.item,
+              { outcome: input.exit.outcome, left: leftItems },
+              'finish',
+              closed.seq,
+            );
+        }
+        const out: Out<'finish_run'> & { warnings?: string[] } = {
+          run_state: getRun(w.db, run.id)!.state as 'finished' | 'interrupted',
+          ended_by: 'ticket_closed',
+        };
+        const warnings = finishWarnings(w, run, input);
+        if (warnings.length > 0) out.warnings = warnings;
+        return out;
+      }
       // DKT-687: as release_lead, finish_run can't end a run the owner stopped.
       if (w.actor.kind !== 'owner' && ownerStopped(w.db, run.id))
         throw new ToolError(
@@ -2166,21 +2225,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       }
       if (deps.config.engineWrites.includes('build'))
         applyTransitions(w, [item.id], { event_seq: endedSeq }, w.now, deps.config);
-      // Finishing with things left behind succeeds, but says so (MCP_SPEC §5.4).
-      const warnings: string[] = [];
-      // Decision 61: every implementer exit says how it finished.
-      if (run.is_lead === 1 && !input.exit) warnings.push(NO_EXIT_WARNING);
-      const left = unreleasedOf(w.db, run.id);
-      if (left.length > 0) {
-        warnings.push(
-          `${left.length} ${left.length === 1 ? 'resource' : 'resources'} still declared: ${left.map((x) => x.label).join(', ')}`,
-        );
-      }
-      const ws = storedWorkspace(run);
-      if (ws?.head_sha && (!ws.pushed_sha || !sameSha(ws.head_sha, ws.pushed_sha))) {
-        const n = unpushedCount(w.db, [run.id], ws.head_sha, ws.pushed_sha) ?? 1;
-        warnings.push(`${n} ${n === 1 ? 'commit' : 'commits'} not pushed`);
-      }
+      const warnings = finishWarnings(w, run, input);
       // The output schema allows `warnings` on every mutation (mutationOutput); the adapter passes it on.
       const out: Out<'finish_run'> & { warnings?: string[] } = { run_state: input.result };
       if (warnings.length > 0) out.warnings = warnings;
