@@ -141,6 +141,12 @@ it('offers and accepts a project file in a new chat before its first turn', () =
 });
 
 it('keeps Files absent when no chat in the project has a complete file list', () => {
+  d.write(OWNER_ACTOR, (w, s) => s.chats.send(w, 'ch_a_OTH', 'Start chat', 0));
+  d.sql
+    .prepare(
+      "INSERT INTO chat_mention_catalogs (chat_id,active_json,active_snapshot,updated_at) VALUES ('ch_a_OTH', ?, 'complete', ?)",
+    )
+    .run(JSON.stringify(['README.md']), d.clock.now().toISOString());
   const epic = d.write(OWNER_ACTOR, (w, s) =>
     s.items.create(w, {
       project: 'TST',
@@ -162,6 +168,34 @@ it('keeps Files absent when no chat in the project has a complete file list', ()
   const suggestions = d.services.chats.mentions(d.read(OWNER_ACTOR), 'ch_a_TST', 'README');
   expect(suggestions.code_folder).toBe(false);
   expect(suggestions.files).toEqual([]);
+});
+
+it('uses the newest complete project list until the chat publishes its own', () => {
+  for (const [title, file, updatedAt] of [
+    ['Old chat', 'old.md', '2026-01-01T00:00:00.000Z'],
+    ['New chat', 'new.md', '2026-01-02T00:00:00.000Z'],
+  ] as const) {
+    const epic = d.write(OWNER_ACTOR, (w, s) =>
+      s.items.create(w, { project: 'TST', type: 'Epic', title, priority: 2, status: 'planning' }),
+    );
+    const chatId = `ch_e_${epic.id}`;
+    d.write(OWNER_ACTOR, (w, s) => s.chats.send(w, chatId, 'Start chat', 0));
+    d.sql
+      .prepare(
+        'INSERT INTO chat_mention_catalogs (chat_id,active_json,active_snapshot,updated_at) VALUES (?, ?, ?, ?)',
+      )
+      .run(chatId, JSON.stringify([file]), title, updatedAt);
+  }
+  const readFiles = () =>
+    d.services.chats.mentions(d.read(OWNER_ACTOR), 'ch_a_TST').files.map((file) => file.id);
+  expect(readFiles()).toEqual(['new.md']);
+  d.write(OWNER_ACTOR, (w, s) => s.chats.send(w, 'ch_a_TST', 'Start chat', 0));
+  d.sql
+    .prepare(
+      "INSERT INTO chat_mention_catalogs (chat_id,active_json,active_snapshot,updated_at) VALUES ('ch_a_TST', ?, 'own', ?)",
+    )
+    .run(JSON.stringify(['own.md']), '2025-01-01T00:00:00.000Z');
+  expect(readFiles()).toEqual(['own.md']);
 });
 
 it('activates only a complete lease-bound tracked-name snapshot and drops denied names', () => {
