@@ -8,11 +8,12 @@
  * a second way to draw or move a step.
  */
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { queryKeys } from '../../lib/api';
 
-export const questionSetKey = (itemId: string) =>
-  [...queryKeys.family('needsYou'), 'question-set', itemId] as const;
+/** One per open window or dialog, so each gets its own call. */
+const questionSetKey = (itemId: string, mine: string) =>
+  [...queryKeys.family('needsYou'), 'question-set', itemId, mine] as const;
 
 export function useQuestionSet(itemId: string, onChange: () => void, enabled = true): void {
   const latest = useRef(onChange);
@@ -20,8 +21,9 @@ export function useQuestionSet(itemId: string, onChange: () => void, enabled = t
     latest.current = onChange;
   });
   const calls = useRef(0);
+  const mine = useId();
   useQuery({
-    queryKey: questionSetKey(itemId),
+    queryKey: questionSetKey(itemId, mine),
     queryFn: () => {
       latest.current();
       return ++calls.current;
