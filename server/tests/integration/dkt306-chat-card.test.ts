@@ -176,5 +176,13 @@ describe('questions asked in one turn', () => {
     // The update turns several questions on; the stored chat reads the same.
     d.server.runtime.config.severalQuestions = true;
     expect(read()).toEqual(before);
+    // The switch is on: a turn after the update groups its questions.
+    turn('And now?');
+    const c = ask('Which paper sizes must a printed plan fit?');
+    ask('Should the week stay after a sign-out?', 'RCP-17');
+    const after = read();
+    expect(after.slice(0, 2)).toEqual(before);
+    expect(after).toHaveLength(3);
+    expect(after[2]).toMatchObject({ record_id: c, questions: [{ id: c }, {}] });
   });
 });

@@ -1,10 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { Link } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
 import { apiClient } from '../../app/queryClient';
-import { Button } from '../../components/kit';
+import { Button, Chip, type ChipKind } from '../../components/kit';
 import { queryKeys } from '../../lib/api';
+import { paths } from '../../lib/paths';
 import { runOwnerMutation, showToast } from '../../lib/undo';
+import { openQuestionOf } from '../needs-you/QuestionEntry';
+import { useQuestionWindow } from '../questions/openQuestions';
 import { OutcomesToConfirm } from '../questions/OutcomeReach';
 import { OUTCOMES_CHANGED, changedOutcomes } from '../questions/outcomesChanged';
 import { AnswerBox } from '../shared/AnswerBox';
@@ -35,15 +38,154 @@ export function ChatCards({
   const sourceById = new Map(messages.map((message) => [message.id, message]));
   return (
     <div className="chat-record-cards" aria-label="Records from this chat turn">
-      {visible.map((card) => (
-        <ChatCardRow
-          key={`${card.turn_id}:${card.kind}:${card.record_id}`}
-          card={card}
-          chat={chat}
-          source={card.source_message_id ? sourceById.get(card.source_message_id) : undefined}
-        />
-      ))}
+      {visible.map((card) =>
+        card.questions?.length ? (
+          <QuestionsCard
+            key={`${card.turn_id}:${card.kind}:${card.record_id}`}
+            card={card}
+            questions={card.questions}
+            chat={chat}
+            source={card.source_message_id ? sourceById.get(card.source_message_id) : undefined}
+          />
+        ) : (
+          <ChatCardRow
+            key={`${card.turn_id}:${card.kind}:${card.record_id}`}
+            card={card}
+            chat={chat}
+            source={card.source_message_id ? sourceById.get(card.source_message_id) : undefined}
+          />
+        ),
+      )}
     </div>
+  );
+}
+
+type CardQuestion = NonNullable<ChatCard['questions']>[number];
+
+/** The window's words for each state (`QuestionList`), and Needs you's for one needed now. */
+const STATE_WORDS: Record<CardQuestion['state'], { word: string; kind: ChipKind }> = {
+  needed: { word: 'Needed now', kind: 'warn' },
+  waiting: { word: 'Can wait', kind: 'neutral' },
+  discussion: { word: 'In discussion', kind: 'info' },
+  answered: { word: 'Answered', kind: 'ok' },
+  closed: { word: 'Withdrawn', kind: 'neutral' },
+};
+const isOpen = (q: CardQuestion) => q.state !== 'answered' && q.state !== 'closed';
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** "3 questions for you"; with none needed now, what is left of them. */
+function questionsHead(questions: readonly CardQuestion[]): string {
+  const needed = questions.filter((q) => q.state === 'needed').length;
+  if (needed) return `${plural(needed, 'question')} for you`;
+  if (questions.some(isOpen)) return 'No answer needed now';
+  return questions.some((q) => q.state === 'answered')
+    ? 'All questions answered'
+    : 'All questions withdrawn';
+}
+
+/**
+ * Questions asked together (DKT-660; UI_SPEC §6.1; FR-032): one card with each
+ * question and its state as the server read it, also after a reload. *Answer*
+ * opens the same questions window as Needs you; nothing is answered in the chat.
+ */
+function QuestionsCard({
+  card,
+  questions,
+  chat,
+  source,
+}: {
+  card: ChatCard;
+  questions: readonly CardQuestion[];
+  chat: ChatRead['chat'];
+  source?: Message;
+}) {
+  const open = questions.some(isOpen);
+  const itemId =
+    decodeURIComponent(/^\/items\/([^/?#]+)/.exec(card.href)?.[1] ?? '') || chat.item_id || '';
+  return (
+    <article
+      className={`chat-record-card chat-questions${open ? ' chat-record-open' : ''}`}
+      data-card-kind="questions"
+      data-record-id={card.record_id}
+      data-source-message-id={source?.id}
+    >
+      <div className="chat-record-main">
+        <p className="chat-questions-head">
+          <b>{questionsHead(questions)}</b>
+        </p>
+        <ul className="chat-questions-list">
+          {questions.map((q) => {
+            const { word, kind } = STATE_WORDS[q.state];
+            return (
+              <li key={q.id} data-question-id={q.id} data-state={q.state}>
+                <Chip kind={kind}>{word}</Chip>
+                <span>
+                  {q.text}
+                  {q.state === 'answered' && q.answer && (
+                    <>
+                      {' '}
+                      <b>{q.answer}</b>
+                    </>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      {open && itemId && (
+        <div className="chat-record-bottom">
+          <QuestionsAnswer
+            itemId={itemId}
+            chatId={chat.id}
+            openOn={(questions.find((q) => q.state === 'needed') ?? questions.find(isOpen))!.id}
+          />
+        </div>
+      )}
+    </article>
+  );
+}
+
+/** *Answer*: the questions window on the first one still needed; the chat reads again once it closes. */
+function QuestionsAnswer({
+  itemId,
+  chatId,
+  openOn,
+}: {
+  itemId: string;
+  chatId: string;
+  openOn: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const shown = useQuestionWindow();
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (shown) wasOpen.current = true;
+    else if (wasOpen.current) {
+      wasOpen.current = false;
+      void client.invalidateQueries({ queryKey: queryKeys.chat(chatId) });
+    }
+  }, [shown, client, chatId]);
+  return (
+    <Button
+      size="sm"
+      variant="primary"
+      aria-label={`Answer the questions on ${itemId}`}
+      aria-busy={busy || undefined}
+      onClick={() => {
+        if (busy) return;
+        setBusy(true);
+        void openQuestionOf(itemId, openOn)
+          .then((opened) => {
+            if (!opened) void navigate(paths.item(itemId));
+          })
+          .finally(() => setBusy(false));
+      }}
+    >
+      Answer
+    </Button>
   );
 }
 

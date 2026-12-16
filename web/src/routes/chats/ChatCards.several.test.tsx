@@ -14,6 +14,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { questionSetSchema, type QuestionEntryItem, type QuestionForm } from '@docket/shared';
 import { createAppQueryClient } from '../../app/queryClient';
+import { queryKeys } from '../../lib/api';
 import { QuestionWindowHost } from '../questions/QuestionWindowHost';
 import { closeQuestionWindow } from '../questions/openQuestions';
 import { ChatCards } from './ChatCards';
@@ -91,7 +92,7 @@ const grouped = (states: Card['questions'] = undefined): Card => ({
     { id: 'q_c', text: TEXTS[2], state: 'needed', answer: null },
   ],
 });
-const chat = { item_id: 'RCP-1', project_key: 'RCP' } as Chat;
+const chat = { id: 'ch_e_RCP-1', item_id: 'RCP-1', project_key: 'RCP' } as Chat;
 
 let reads: string[] = [];
 const json = (value: unknown) =>
@@ -130,10 +131,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function show(cards: readonly Card[]) {
+function show(cards: readonly Card[], client = createAppQueryClient()) {
   return render(
     <MemoryRouter>
-      <QueryClientProvider client={createAppQueryClient()}>
+      <QueryClientProvider client={client}>
         <ChatCards cards={cards} messages={[]} chat={chat} />
         <QuestionWindowHost />
       </QueryClientProvider>
@@ -162,6 +163,19 @@ describe('questions asked in one turn', () => {
     // Nothing to answer is drawn in the chat itself.
     expect(within(card()).queryByRole('textbox')).toBeNull();
     expect(within(card()).queryByRole('radio')).toBeNull();
+  });
+
+  it('reads the chat again when the window closes, so the card shows what was answered', async () => {
+    const client = createAppQueryClient();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    show([grouped()], client);
+    fireEvent.click(screen.getByRole('button', { name: 'Answer the questions on RCP-1' }));
+    await screen.findByRole('dialog');
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: queryKeys.chat('ch_e_RCP-1') });
+    act(() => closeQuestionWindow());
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.chat('ch_e_RCP-1') }),
+    );
   });
 
   it('opens on the first question still needed', async () => {
