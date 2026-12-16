@@ -2,13 +2,13 @@
  * Agents, Workers (DKT-452, UI_SPEC §6.6): the machines, the workers under their epic's
  * producer, and the tickets waiting to start with why. `workersModel.ts` has the words.
  */
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { queryOptions, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Link } from 'react-router';
 import { apiClient } from '../../app/queryClient';
 import { QueryState } from '../../app/QueryState';
-import { useShell } from '../../app/ShellState';
+import { useShell, type Scope } from '../../app/ShellState';
 import {
   Button,
   Callout,
@@ -69,14 +69,20 @@ function showAll(setAll: (all: boolean) => void, listId: string, rows: string) {
   added?.querySelector('a')?.focus();
 }
 
-export function WorkersSection() {
-  const { scope } = useShell();
+/** The workers list; Agents reads it too, to scroll to Workspaces once it has rendered (DKT-790). */
+export function workersQuery(scope: Scope) {
   const project = scope === 'all' ? undefined : scope;
-  const query = useQuery({
+  return queryOptions({
     queryKey: [...queryKeys.workers(), scope],
     queryFn: () => apiClient['workers.list']({ query: project ? { project } : {} }),
     refetchInterval: 30_000,
   });
+}
+
+export function WorkersSection() {
+  const { scope } = useShell();
+  const project = scope === 'all' ? undefined : scope;
+  const query = useQuery(workersQuery(scope));
   const settings = useQuery({
     queryKey: queryKeys.workerSettings(scope),
     queryFn: () => apiClient['workers.settings']({ params: { key: scope } }),

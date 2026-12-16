@@ -14,7 +14,7 @@
  * - An agent's create or split with status planning into a started epic is
  *   stored in Inbox, counts as untriaged and says so.
  */
-import { GAP_APPROVE_OPTION, type ToolError, type ErrorCode } from '@docket/shared';
+import { GAP_KEEP_OPTION, type ToolError, type ErrorCode } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../../src/domain/contracts.js';
 import { gapsQuestion } from '../../src/domain/epic-readiness.js';
@@ -478,8 +478,9 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
         ),
         question_id,
       );
+    // DKT-658: approving gaps the ticket doesn't have is refused, so the owner keeps it in Planning.
     d.write(OWNER_ACTOR, (w, s) =>
-      s.messages.answer(w, { id, question_id, option: GAP_APPROVE_OPTION }),
+      s.messages.answer(w, { id, question_id, option: GAP_KEEP_OPTION }),
     );
     expect(toReady(id).status).toBe('ready');
   });

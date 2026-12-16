@@ -381,6 +381,13 @@ describe('DKT-443 host dispatch API', () => {
       headers: { cookie },
     });
     expect(owner.status).toBe(403);
+    // DKT-775: every host route reaches its capability check in protected mode, never the bearer.
+    for (const route of HOST_DISPATCH_ROUTES) {
+      const path = route.path.replace(':id', 'dp_test');
+      const body = route.method === 'POST' ? {} : undefined;
+      expect((await call(route.method, path, body)).status, path).not.toBe(401);
+      expect((await call(route.method, path, body, undefined, '')).status, path).toBe(403);
+    }
   });
 
   it('renews an expired lease by token heartbeat or exact claim replay without admitting another runner', async () => {

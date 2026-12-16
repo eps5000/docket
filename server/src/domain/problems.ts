@@ -151,6 +151,20 @@ export function recoveryRoute(f: {
 
 // ---- Explanations, one per kind ----
 
+/** DKT-775: why the runner kept an SSH worktree, in the owner's words. */
+const WORKTREE_KEPT_WORDS: Record<string, string> = {
+  uncommitted: 'it has uncommitted changes',
+  not_on_origin: 'it has commits that are not on origin',
+  stash: 'it has a stash',
+  unfinished: 'a rebase or merge in it is unfinished',
+  submodule: "it holds a submodule's repository",
+  worktree_missing: 'one of its Git worktrees is missing',
+  origin_changed: "its origin is no longer the project's repository",
+  origin_unreachable: "origin couldn't be reached",
+  agent_running: 'a process still runs in it',
+  unreadable: "its work couldn't be read",
+};
+
 export const explain = {
   stalled_chain(f: { epic: string; reason: string; producer: string | null }): ProblemExplanation {
     return {
@@ -276,6 +290,27 @@ export const explain = {
     return {
       what: `${f.item}'s cloud box ${f.box ?? ''} still exists and costs money. ${why}${f.work ? ` The worker worked on ${f.work}.` : ''}`,
       fix: `Save what is on it${f.work ? ` to ${f.work}` : ''}, then delete the box at its provider; the runner sees it gone at its next sweep.`,
+      who: f.route.who,
+      who_text: f.route.who_text,
+    };
+  },
+
+  /** DKT-775: an SSH worker's worktree that its runner kept, or never reported removed. */
+  worktree_left(f: {
+    item: string;
+    machine: string;
+    folder: string;
+    work: string | null;
+    reason: string | null;
+    route: { who: 'agent' | 'owner'; who_text: string };
+  }): ProblemExplanation {
+    const kept = f.reason ? WORKTREE_KEPT_WORDS[f.reason] : undefined;
+    const why = kept
+      ? `The runner kept it: ${kept}.`
+      : 'Its worker ended an hour ago, and its runner never reported it removed.';
+    return {
+      what: `${f.item}'s SSH worktree ${f.folder} on ${f.machine} is still there. ${why}${f.work ? ` The worker worked on ${f.work}.` : ''}`,
+      fix: `Save its work${f.work ? ` to ${f.work}` : ''}, then delete ${f.folder} on ${f.machine} by hand.${f.reason === 'unreadable' ? ` If the folder isn't there, create ${f.folder.replace(/[\\/][^\\/]*$/, '')}.` : ''} Its runner reports it gone at its next check, every 10 minutes while it runs; if that runner never runs again, nothing can report it and this stays.`,
       who: f.route.who,
       who_text: f.route.who_text,
     };

@@ -10,6 +10,11 @@
  * wake on it), through its reads, which show the words only to an agent that
  * may read the question (`questionsFor`, `rights.mayRead`), and once through a
  * notice on its next mutating call (`tellDiscussions`, `discussion_told_at`).
+ *
+ * DKT-658: the same notice path tells the lead once that Docket retired its
+ * request because the subject changed (`questions/retire.ts`). A retired
+ * request is withdrawn and never discussed again, so `discussion_told_at`
+ * marks that notice as told; it is not switched off with several questions.
  */
 import { ToolError, type DiscussRequest } from '@docket/shared';
 import type { Db } from '../../db/client.js';
@@ -261,7 +266,50 @@ export function tellDiscussions(
       caller,
     );
   if (reviews.length > 0) markPacketsTold(r, reviews);
-  return [...due.map(discussionNotice), ...reviews.map(packetDiscussionNotice)];
+  return [
+    ...due.map(discussionNotice),
+    ...reviews.map(packetDiscussionNotice),
+    ...tellRetired(r, deps, caller),
+  ];
+}
+
+/**
+ * DKT-658: what a mutating call tells the lead whose request Docket retired
+ * because its subject changed (`retired.changed`, stored with the withdrawal).
+ */
+export function retiredNotice(q: StoredQuestion & { changed: string }): string {
+  const own = kindOf(q) === 'known_gaps';
+  const again = own
+    ? `To ask again, move ${q.item_id} to Ready with set_status ready: Docket asks about the gaps as they are now.`
+    : 'Ask again with ask_owner, with the request as it is now.';
+  return (
+    `Docket withdrew ${own ? 'its' : 'your'} question “${clip(q.text, 200)}” on ${q.item_id}:` +
+    ` ${q.changed} after the owner was asked, so the owner can no longer answer it. ${again}`
+  );
+}
+
+/**
+ * The retired requests this caller leads and wasn't told of, marked told, each
+ * once: the same caller rule as a discussion (`mayTell`), with or without
+ * several questions.
+ */
+function tellRetired(r: ReadContext, deps: ServiceDeps, caller: QuestionCaller): string[] {
+  const run = caller.run;
+  if (!run) return [];
+  const rows = r.db.sqlite
+    .prepare(
+      `SELECT q.*, json_extract(q.form, '$.retired.changed') AS changed
+       FROM questions q JOIN items i ON i.id = q.item_id
+       WHERE q.withdrawn_at IS NOT NULL AND q.answered_at IS NULL AND q.discussion_told_at IS NULL
+         AND (q.run_id = ? OR i.id = ? OR i.epic_id = ?)
+         AND CASE WHEN json_valid(q.form) THEN json_type(q.form, '$.retired.changed') END = 'text'
+       ORDER BY q.withdrawn_at, q.id`,
+    )
+    .all(run.id, run.item_id, run.item_id) as (StoredQuestion & { changed: string })[];
+  const due = rows.filter((q) => mayTell(r, deps, caller, q));
+  const mark = r.db.sqlite.prepare('UPDATE questions SET discussion_told_at = ? WHERE id = ?');
+  for (const q of due) mark.run(r.now, q.id);
+  return due.map(retiredNotice);
 }
 
 /** A discussion nothing ended for a day (FR-029). */
