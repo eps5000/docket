@@ -12,17 +12,15 @@ export function ownBox(boxName: string | null, dispatchId: string, instance: str
   return boxName === null || dispatchOfBox(boxName, instance) === dispatchId;
 }
 
-/** The SQL form of ownBox, for the box reads: `docket_own_box(d.box_name, d.id)`. */
-export const OWN_BOX_FUNCTION = 'docket_own_box';
-
 /**
- * Registers ownBox on a connection, with the instance read once at startup. A connection opened
- * without one (a backup or a tool that runs no box read) says so if a box read ever runs on it,
- * rather than counting any box as its own.
+ * Registers ownBox on a connection as `docket_own_box(box_name, dispatch_id)`, the form every box
+ * read uses, with the instance read once at startup. A connection opened without one (a backup or
+ * a tool that runs no box read) says so if a box read ever runs on it, rather than counting any
+ * box as its own.
  */
 export function bindBoxInstance(sqlite: Database.Database, instance: string | undefined): void {
   sqlite.function(
-    OWN_BOX_FUNCTION,
+    'docket_own_box',
     { deterministic: true },
     (boxName: unknown, dispatchId: unknown) => {
       if (instance === undefined)
