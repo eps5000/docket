@@ -33,6 +33,8 @@ const removed = ownerMutationOutput({ removed: z.literal(true) });
  */
 export const answerBody = input({
   question_id: objectId,
+  /** The question's version as the dialog read it: an older one is refused (DKT-656). */
+  expected_version: expectedVersion.optional(),
   text: text(TEXT_LIMITS.question).optional(),
   option: text(QUESTION_FORM.label).optional(),
   note: text(QUESTION_FORM.note).optional(),

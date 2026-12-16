@@ -43,7 +43,7 @@ import type { MessagesService, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { evaluateGrant } from './owner-grants.js';
 import { activeLead, assertCallerRun, callerName, ms, requireItem } from './model.js';
-import { questionView, quote, save } from './questions/answers.js';
+import { assertCurrent, questionView, quote, save } from './questions/answers.js';
 import { acknowledgeRelay, asked, give, recordRelayAttempt } from './questions/delivery.js';
 import { end, markTold } from './questions/discuss.js';
 import {
@@ -372,6 +372,8 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           `No question ${input.question_id} on ${item.id}. Reload the item to see its question.`,
         );
       }
+      // The dialog names the version it read: an older one is refused (DKT-656).
+      if (input.expected_version !== undefined) assertCurrent(q, input.expected_version);
       // A change goes through the questions window, with the version read (DKT-668).
       if (q.answered_at !== null) {
         throw new ToolError(

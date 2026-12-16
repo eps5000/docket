@@ -398,8 +398,8 @@ function QuestionDialog({
   /**
    * DKT-656, with several questions on: the question as Docket has it now,
    * read again on each change, and what changed while it was open. An answer
-   * goes to the question on screen; Docket refuses it for one withdrawn, asked
-   * again or answered since.
+   * names the question on screen and its version read; Docket refuses an older
+   * version, and a question withdrawn, asked again or answered since.
    */
   const follows = !!read && !!set?.can.several;
   const [entry, setEntry] = useState(read);
@@ -506,13 +506,17 @@ function QuestionDialog({
     setBusy(true);
     ended.current = true;
     onSending();
-    // Docket refuses an answer to a question withdrawn, asked again or answered
-    // since (DKT-656), and this route keeps today's Undo.
+    // Docket refuses an older version than the one read, and a question withdrawn,
+    // asked again or answered since (DKT-656); this route keeps today's Undo.
     const res = await steer(
       () =>
         apiClient['items.answer']({
           params: { id: itemId },
-          body: { question_id: entry?.id ?? questionId, ...answer.fields },
+          body: {
+            question_id: entry?.id ?? questionId,
+            ...(follows && entry ? { expected_version: entry.version } : {}),
+            ...answer.fields,
+          },
         }),
       `Answer posted to ${itemId}. Delivery is pending.`,
     );
