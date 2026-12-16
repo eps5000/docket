@@ -796,3 +796,100 @@ it('keeps the box dialog open with the reason when Docket refuses it', async () 
     "RCP-8's worker still holds this box.",
   );
 });
+
+/** DKT-793: a box named by another Docket instance, as `GET /api/workers` sends it. */
+const other = (fields: object = {}) => ({
+  dispatch_id: 'dp_RCP-12',
+  item_id: 'RCP-12',
+  title: 'Old box',
+  project: 'RCP',
+  state: 'ended',
+  since: ago(3600),
+  box_name: 'docket-zzzzzzzz-01kcv2x9p4t7gq0m5n8r3s6w1y',
+  instance: 'zzzzzzzz',
+  provider: 'namespace',
+  provider_name: 'Namespace',
+  hourly_price_usd: 0.24,
+  ...fields,
+});
+const OTHER_EXPLAIN =
+  "Their names don't carry this Docket's instance, so this Docket never checks, deletes or counts them: they hold no slot or weekly budget here. On docket-dev after a restage, they are production's boxes: production looks after them, and there is nothing to do here. On a production restored onto a new volume, they may be its own boxes from before the restore, still costing money: stop Docket, copy secrets/instance-id from the old volume or its backup into this one, and start it again, so that its runner looks after them. If that copy is gone, check each box at its provider and delete it there.";
+
+it('names the boxes of another Docket, closed by default, with what to do and no This box is gone', async () => {
+  const boxes = [
+    other(),
+    other({ dispatch_id: 'dp_RCP-13', item_id: 'RCP-13', title: 'Parked one', state: 'parked' }),
+    other({
+      dispatch_id: 'dp_RCP-14',
+      item_id: 'RCP-14',
+      title: 'Older one',
+      box_name: 'docket-dp--x',
+      instance: null,
+      provider_name: null,
+    }),
+  ];
+  const section = await show(data({ left_boxes: [left()], other_boxes: boxes } as Partial<Data>));
+  const group = section.querySelector('[data-other-boxes]')!;
+  expect(group.querySelector('.wk-left-sum')!.textContent?.trim()).toBe(
+    "Cloud boxes of another Docket: 3. They may still cost money, $0.72 an hour. This Docket can't check or delete them.",
+  );
+  expect(within(section).queryByText(OTHER_EXPLAIN)).toBeNull();
+  const toggle = within(section).getByRole('button', {
+    name: 'Show the cloud boxes of another Docket',
+  });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  const panel = section.querySelector(`#${CSS.escape(toggle.getAttribute('aria-controls')!)}`)!;
+  expect(within(panel as HTMLElement).getByText(OTHER_EXPLAIN)).toBeTruthy();
+  const list = within(section).getByRole('list', { name: 'Cloud boxes of another Docket' });
+  const items = within(list).getAllByRole('listitem');
+  const text = (item: HTMLElement) =>
+    item.textContent?.replace(/[A-Z][a-z]{2} \d{1,2} \d\d:\d\d/, '{time}');
+  expect(items.map(text)).toEqual([
+    'RCP-12 Old box · box docket-zzzzzzzz-01kcv2x9p4t7gq0m5n8r3s6w1y at Namespace · Its worker ended at {time} and left it behind. It may still cost money: $0.24 an hour.',
+    'RCP-13 Parked one · box docket-zzzzzzzz-01kcv2x9p4t7gq0m5n8r3s6w1y at Namespace · Its worker parked at {time}; it may still be in use by the other Docket. It may still cost money: $0.24 an hour.',
+    "RCP-14 Older one · box docket-dp--x at namespace · Its worker ended at {time} and left it behind. It was named before Docket instances, so no Docket's runner deletes it: delete it at namespace. It may still cost money: $0.24 an hour.",
+  ]);
+  expect(within(items[0]!).getByRole('link', { name: 'RCP-12' })).toBeTruthy();
+  expect(within(list).queryByRole('button')).toBeNull();
+  // This instance's own box keeps its own list and button.
+  openLeft();
+  expect(screen.getAllByRole('button', { name: /^This box is gone/ })).toHaveLength(1);
+});
+
+it.each([
+  [
+    'one box',
+    [other()],
+    "Cloud boxes of another Docket: 1. It may still cost money, $0.24 an hour. This Docket can't check or delete it.",
+  ],
+  [
+    'a box without a price',
+    [other(), other({ dispatch_id: 'dp_RCP-13', item_id: 'RCP-13', hourly_price_usd: null })],
+    "Cloud boxes of another Docket: 2. They may still cost money, price unknown. This Docket can't check or delete them.",
+  ],
+])('sums up the boxes of another Docket while closed: %s', async (_name, boxes, text) => {
+  const section = await show(data({ other_boxes: boxes } as Partial<Data>));
+  expect(section.querySelector('[data-other-boxes] .wk-left-sum')!.textContent?.trim()).toBe(text);
+});
+
+it('names the boxes of another Docket while no project starts workers here', async () => {
+  const value = data({
+    machines: [],
+    groups: [group([]), noEpic()],
+    waiting: [],
+    docket_projects: [],
+    other_boxes: [other()],
+  } as Partial<Data>);
+  const section = await show(value, { ...S, started_by: 'orca' });
+  expect(section.querySelector('[data-workers="not-set-up"] [data-other-boxes]')).toBeTruthy();
+});
+
+it('shows nothing of another Docket when it has no box here', async () => {
+  const section = await show(data({ other_boxes: [] } as Partial<Data>));
+  expect(section.querySelector('[data-other-boxes]')).toBeNull();
+  cleanup();
+  const without = await show(data({}));
+  expect(without.querySelector('[data-other-boxes]')).toBeNull();
+});
