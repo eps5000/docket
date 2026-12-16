@@ -430,6 +430,65 @@ describe('what goes wrong', () => {
     });
   });
 
+  it('shows the outcomes as they are now when confirming them is refused (DKT-648)', async () => {
+    const outcomes = (changed?: string) =>
+      ({
+        ...form,
+        options: [
+          { ...form.options[0]!, label: 'Confirm outcomes' },
+          { ...form.options[1]!, label: 'Request changes' },
+        ],
+        form: {
+          kind: 'confirm_outcomes',
+          outcomes: [
+            { text: 'You can send a list to anyone.', reach: 'epic' },
+            changed
+              ? {
+                  text: 'Deleted things are kept for 30 days.',
+                  reach: 'epic',
+                  question: 'q_9',
+                  changed,
+                }
+              : {
+                  text: 'Deleted things are kept for 30 days.',
+                  reach: 'project',
+                  question: 'q_9',
+                  decided_at: '2026-12-14T09:00:00.000Z',
+                },
+          ],
+        },
+      }) satisfies QuestionForm;
+    const O = {
+      ...A,
+      kind: 'outcomes' as const,
+      text: 'Do these outcomes say what you want?',
+      form: outcomes(),
+    };
+    stored = [O, B];
+    page(O);
+    opener().focus();
+    fireEvent.click(opener());
+    await heading(O.text);
+    expect(screen.getByRole('dialog').textContent).toContain(
+      'Rules you already agreed to on the way',
+    );
+    const narrowed =
+      'You answered its rule question for this epic only, so it applies to this epic now.';
+    stored = [{ ...O, form: outcomes(narrowed) }, B];
+    reply = (url) =>
+      url.endsWith('/answer')
+        ? Promise.resolve(
+            refusal(409, 'conflict', `Outcome 2 changed since you were asked: ${narrowed}`),
+          )
+        : undefined;
+    fireEvent.click(screen.getByRole('radio', { name: /^Confirm outcomes/ }));
+    press('Save and next');
+    expect((await screen.findByRole('alert')).textContent).toContain('Outcome 2 changed');
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain(`Changed since you were asked: ${narrowed}`);
+    expect(dialog.textContent).not.toContain('Rules you already agreed to on the way');
+  });
+
   it('shows why a question that was withdrawn has nothing to answer', async () => {
     await openWindow();
     stored = [

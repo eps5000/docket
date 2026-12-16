@@ -385,8 +385,9 @@ describe('at confirmation, each reach is worked out again from what is stored no
         }),
       ).structured.item as { id: string }
     ).id;
-    const list = LIST(await ruleQuestion());
-    list[1] = { ...list[1]!, ticket };
+    const list = LIST(await ruleQuestion()).map((entry, i) =>
+      i === 1 ? { ...entry, ticket } : entry,
+    );
     const { question_id } = await accepted(list);
     const { version } = sql().prepare('SELECT version FROM items WHERE id = ?').get(ticket) as {
       version: number;
@@ -410,7 +411,9 @@ describe('at confirmation, each reach is worked out again from what is stored no
     expect(response.status, await response.clone().text()).toBe(200);
     expect(
       sql()
-        .prepare('SELECT approved_at IS NOT NULL AS approved FROM planning_approvals WHERE question_id = ?')
+        .prepare(
+          'SELECT approved_at IS NOT NULL AS approved FROM planning_approvals WHERE question_id = ?',
+        )
         .get(question_id),
     ).toEqual({ approved: 1 });
   });
