@@ -95,6 +95,8 @@ export interface DispatchState {
     failed_machine_id?: string | null;
     /** DKT-686: where the worker was lost that this requested one replaces. */
     lost_on?: { machine_id: string; unreachable: boolean } | null;
+    /** DKT-789: its box is another Docket instance's (a restored row): it holds no machine slot. */
+    other_box?: boolean;
   }[];
   machines: {
     id: string;
@@ -254,8 +256,9 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
       hostUse++;
       add(projectUse, row.project);
       add(epicUse, row.epic);
-      if (row.state !== 'queued') add(machineUse, row.machine_id);
-      else {
+      if (row.state !== 'queued') {
+        if (!row.other_box) add(machineUse, row.machine_id);
+      } else {
         // Placed anew below, so it gives back the hour that the snapshot reserved for it.
         queued.push(row);
         if (!row.cap_wait) spend(row.machine_id, -1);
@@ -520,6 +523,7 @@ type DbActive = {
   failed_machine_id?: string | null;
   lost_machine_id?: string | null;
   lost_unreachable?: number | null;
+  own_box?: number;
 };
 type DbMachine = {
   id: string;
@@ -825,7 +829,8 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
   const lost = lostDispatches(db);
   const active = sql
     .prepare(
-      `SELECT d.id,d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id, d.requested_by, d.box_failures, d.failed_machine_id, lost.machine_id AS lost_machine_id, lost.process_state = 'unreachable' AS lost_unreachable
+      `SELECT d.id,d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id, d.requested_by, d.box_failures, d.failed_machine_id, lost.machine_id AS lost_machine_id, lost.process_state = 'unreachable' AS lost_unreachable,
+         docket_own_box(d.box_name, d.id) AS own_box
        FROM dispatches d JOIN items i ON i.id = d.item_id
        LEFT JOIN dispatches lost ON d.state = 'queued' AND d.requested_by = 'producer' AND d.restarts > 0
          AND lost.id = (SELECT p.id FROM dispatches p WHERE p.project_key = d.project_key AND p.state = 'lost'
@@ -944,6 +949,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       lost_on: r.lost_machine_id
         ? { machine_id: r.lost_machine_id, unreachable: !!r.lost_unreachable }
         : null,
+      ...(r.own_box === 0 ? { other_box: true } : {}),
       cap_wait:
         r.state === 'queued' && r.machine_id !== null
           ? !!cloudCapReason(db, now, r.machine_id, r.id, cloud)
@@ -1265,7 +1271,8 @@ const LEFT_SLOTS_SQL = `SELECT d.machine_id, d.state, d.reason,
     coalesce(r.parked_at, d.updated_at) AS since
   FROM dispatches d LEFT JOIN runs r ON r.id = d.run_id
   WHERE d.state IN ('ended','lost','parked') AND d.box_name IS NOT NULL
-    AND coalesce(d.box_state,'') <> 'deleted' AND d.machine_id IS NOT NULL`;
+    AND coalesce(d.box_state,'') <> 'deleted' AND d.machine_id IS NOT NULL
+    AND docket_own_box(d.box_name, d.id)`;
 export function readWorkers(db: Db, config: Config, now: string, project?: string) {
   const state = dispatchState(db, config, now);
   const plan = planDispatch(state);
@@ -1286,6 +1293,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   for (const active of state.active)
     if (
       active.machine_id &&
+      !active.other_box &&
       !freed.has(active.dispatch_id ?? '') &&
       !active.cap_wait &&
       !(
