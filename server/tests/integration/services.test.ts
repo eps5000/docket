@@ -162,6 +162,7 @@ describe('the service stubs', () => {
       'advisor',
       'epic',
       'messages',
+      'mentions',
       'send',
       'deleteQueued',
       'stop',
