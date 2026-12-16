@@ -5,7 +5,7 @@
  * the read that brought it.
  */
 import type { QuestionEntryItem, QuestionSet } from '@docket/shared';
-import { changeOf, type QuestionChange } from './ChangedNotice';
+import { changeOf, newestReplacement, type QuestionChange } from './ChangedNotice';
 import type { StepError } from './QuestionStep';
 import { keptStepDraft } from './drafts';
 import { mayShow, type FreshAnswer } from './openQuestions';
@@ -53,6 +53,8 @@ export interface WindowEntry {
   notice: StepNotice | null;
   /** What changed while the window was open (DKT-656): until the owner leaves its step. */
   change: QuestionChange | null;
+  /** The questions this one took the place of, each time the agent asked again. */
+  was?: readonly string[];
 }
 
 export interface WindowState {
@@ -221,16 +223,13 @@ function merge(
   own: readonly string[] = [],
 ): WindowState {
   const now = new Map(set.questions.map((q) => [q.id, q]));
-  const successors = new Map(
-    set.questions.flatMap((q) => (q.replaces ? [[q.replaces, q] as const] : [])),
-  );
   const drafts = { ...state.drafts };
   let current = state.current;
   let moved = false;
   const entries = state.entries.map((entry): WindowEntry => {
     const before = entry.question;
     const next = now.get(before.id);
-    const successor = successors.get(before.id);
+    const successor = newestReplacement(before.id, set.questions);
     now.delete(before.id);
     // The question that replaced it belongs to this place, whenever it comes.
     if (successor) now.delete(successor.id);
@@ -247,7 +246,7 @@ function merge(
         current = successor.id;
         moved = true;
       }
-      return { ...entry, question: successor, seq, change };
+      return { ...entry, question: successor, seq, change, was: [...(entry.was ?? []), before.id] };
     }
     if (!next) return entry;
     let notice = entry.notice;
@@ -296,7 +295,12 @@ function merge(
     return { ...entry, question: next, seq, notice, change: said ? change : entry.change };
   });
   // Asked again, its old question is gone for good, also from a read that lands late.
-  const gone = new Set(entries.flatMap((e) => (e.question.replaces ? [e.question.replaces] : [])));
+  const gone = new Set(
+    entries.flatMap((e) => [
+      ...(e.question.replaces ? [e.question.replaces] : []),
+      ...(e.was ?? []),
+    ]),
+  );
   for (const question of now.values()) {
     if (gone.has(question.id) || question.closed) continue;
     const wait = question.state === 'waiting';

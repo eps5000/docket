@@ -28,6 +28,7 @@ import {
   type FreshAnswer,
 } from './openQuestions';
 import { initialDraft, stepAnswer } from './stepDraft';
+import { newestReplacement } from './ChangedNotice';
 import { useQuestionSet } from './useQuestionSet';
 import { openEntries, openWindow, unseenFailures, windowReducer } from './windowState';
 import './questions.css';
@@ -229,7 +230,7 @@ export function QuestionWindow({
     if (closed.current) return notSaved(before.text);
     const after = now?.set.questions.find((q) => q.id === before.id);
     // Withdrawn or asked again: the read says it (DKT-656), with no word of a save.
-    const gone = !!after?.closed || !!now?.set.questions.some((q) => q.replaces === before.id);
+    const gone = !!after?.closed || (!!now && !!newestReplacement(before.id, now.set.questions));
     if (!now || !after || (after.version === before.version && !gone)) {
       dispatch({ type: 'notice', id: before.id, notice: { title: refusal, failed: before.text } });
       return;

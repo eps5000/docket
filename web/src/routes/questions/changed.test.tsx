@@ -357,11 +357,34 @@ describe('the window, while the owner reads a question', () => {
     expect(picked()).toEqual([]);
     expect(listed()[0]).toContain(A3.text);
     expect(listed().some((text) => text?.includes(A.text) || text?.includes(A2.text))).toBe(false);
-    expect(listed()).toHaveLength(4);
+    expect(listed()).toHaveLength(5);
     fireEvent.click(radio(/^Ask the others/));
     press('Save and next');
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0]!.id).toBe(A3.id);
+  });
+
+  it('never brings back the first question from a late read, after it was asked again twice', async () => {
+    await openWindow();
+    const { held, release } = hold();
+    let first = true;
+    reply = (url) => {
+      if (!url.endsWith('/questions') || !first) return undefined;
+      first = false;
+      const before = openSet(A.id);
+      return held.then(() => json({ set: before }));
+    };
+    await docketSays();
+    stored = [replacedA, replacedA2, A3, B, C, D];
+    await docketSays('question.asked');
+    await heading(A3.text);
+    release();
+    await act(async () => {
+      await held;
+    });
+    expect(document.querySelector('h3.qw-question')?.textContent).toBe(A3.text);
+    expect(listed().some((text) => text?.includes(A.text))).toBe(false);
+    expect(listed()).toHaveLength(5);
   });
 
   it('says the question that replaced it was withdrawn, when the agent withdraws that one too', async () => {

@@ -32,6 +32,33 @@ export function changeOf(
   return null;
 }
 
+/**
+ * The newest question in `questions` that took the place of `id`, following
+ * each time the agent asked again: A to B to C, also when B isn't listed
+ * because C replaced it (DKT-656). Undefined when none did.
+ */
+export function newestReplacement(
+  id: string,
+  questions: readonly QuestionEntryItem[],
+): QuestionEntryItem | undefined {
+  const byId = new Map(questions.map((q) => [q.id, q]));
+  const after = new Map(questions.flatMap((q) => (q.replaces ? [[q.replaces, q] as const] : [])));
+  let found: QuestionEntryItem | undefined;
+  const seen = new Set<string>();
+  for (let at: string | null | undefined = id; at && !seen.has(at);) {
+    seen.add(at);
+    const next = after.get(at);
+    if (next) {
+      found = next;
+      at = next.id;
+      continue;
+    }
+    at = byId.get(at)?.closed?.replaced_by;
+    if (at && byId.has(at)) found = byId.get(at);
+  }
+  return found;
+}
+
 /** Who withdrew it, as the start of a sentence. */
 export function withdrawer(question: QuestionEntryItem): string {
   const by = question.closed?.by ?? '';

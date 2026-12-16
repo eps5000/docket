@@ -20,6 +20,7 @@ import {
   ChangedNotice,
   WithdrawnNotice,
   changeOf,
+  newestReplacement,
   withdrawnLine,
   type QuestionChange,
 } from '../questions/ChangedNotice';
@@ -354,7 +355,7 @@ async function sayWhatChanged(itemId: string, before: QuestionEntryItem, typed: 
   const set = await readQuestionSet(itemId, before.id);
   if (!set) return;
   const now = set.questions.find((q) => q.id === before.id);
-  const successor = set.questions.find((q) => q.replaces === before.id);
+  const successor = newestReplacement(before.id, set.questions);
   const change = changeOf(before, now, successor);
   if (change) toastChange(change, before, now, successor, typed, set.item_id);
 }
@@ -445,7 +446,7 @@ function QuestionDialog({
     // A later read wins; nothing changes after the dialog went.
     if (!now || mine !== reads.current || ended.current) return;
     const after = now.questions.find((q) => q.id === before.id);
-    const successor = now.questions.find((q) => q.replaces === before.id);
+    const successor = newestReplacement(before.id, now.questions);
     const found = changeOf(before, after, successor);
     if (found === 'replaced' && successor) {
       const { draft: was } = latest.current.typed;
