@@ -367,10 +367,19 @@ describe('DKT-711 unsaved work of an ended or lost worker', () => {
         )
         .run(now());
       const { lease_token: token } = system((w) =>
-        dispatchesService.claim(w, 'dp_here', 'runner', 'claim-here', KEY, {
-          bindsRuns: true,
-          runsBoxes: true,
-        }),
+        dispatchesService.claim(
+          w,
+          'dp_here',
+          'runner',
+          'claim-here',
+          KEY,
+          {
+            bindsRuns: true,
+            runsBoxes: true,
+          },
+          undefined,
+          s.runtime.secrets.instanceId(),
+        ),
       ) as { lease_token: string };
       const agent = worker();
       const { run_id } = as(agent, (w) =>
