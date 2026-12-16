@@ -1507,7 +1507,9 @@ async function wholeRun(t, { host, on }, { limited = false } = {}) {
     agent.env.FAKE_ACP_LIMIT_FIXTURE = '/repo/tools/docket-chats/tests/fixtures/limits/claude.json';
   }
   const parked = () => tools.some((call) => call.name === 'park_run');
+  const logs = [];
   const loop = createDispatchLoop({
+    log: (text) => logs.push(text),
     baseUrl,
     sshConfigPath,
     home: join(host.root, limited ? 'loop-home-limit' : 'loop-home'),
@@ -1553,14 +1555,15 @@ async function wholeRun(t, { host, on }, { limited = false } = {}) {
     const park = tools.find((call) => call.name === 'park_run');
     assert.deepEqual(park.args.waiting_on, { until: '2030-01-01T01:00:00.000Z' });
   } else worked = true;
-  for (let minute = 0; minute < 8; minute++) {
+  // A parked box is listed again 5 minutes after its delete before it counts as gone.
+  for (let minute = 0; minute < (limited ? 16 : 8); minute++) {
     passed += 60_000;
     await loop.heartbeat();
     await loop.waitForBoxes();
   }
   if (limited) {
     // The fact first, then the box loop's own park: parked, the box deleted, the dispatch kept.
-    assert.deepEqual(heard.slice(5), ['limit', 'parked', 'deleted']);
+    assert.deepEqual(heard.slice(5), ['limit', 'parked', 'deleted'], logs.join('\n'));
     assert.deepEqual(ends, []);
   } else {
     assert.deepEqual(heard.slice(5), ['ended', 'deleted']);
