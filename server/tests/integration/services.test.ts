@@ -149,6 +149,7 @@ describe('the service stubs', () => {
     ],
     workerMachines: [
       'machines',
+      'boxGone',
       'workers',
       'createMachine',
       'updateMachine',

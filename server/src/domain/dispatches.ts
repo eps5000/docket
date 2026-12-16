@@ -1546,6 +1546,8 @@ export const dispatchesService = {
     w: WriteContext,
     input: { dispatch_id: string; box_name: string; provider: string; observed_at?: string },
     instance: string,
+    /** DKT-701: the owner's "This box is gone" says who found it gone. */
+    summary = 'Runner found the box gone',
   ) {
     const id = input.dispatch_id;
     const before = sweptDispatch(w, id, input.box_name, instance);
@@ -1580,7 +1582,7 @@ export const dispatchesService = {
       );
     }
     closeBox(w, before, observedAt);
-    changed(w, before, dispatch(read(w), id), 'Runner found the box gone');
+    changed(w, before, dispatch(read(w), id), summary);
     return answer;
   },
   /** DKT-527: what the sweep found on a box whose record closed; Docket tells the producer. */

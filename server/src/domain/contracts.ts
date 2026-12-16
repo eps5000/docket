@@ -42,6 +42,7 @@ import type { chatTurnsService } from './chat-turns.js';
 import type { workerMachinesService } from './worker-machines.js';
 import type { dispatchesService } from './dispatches.js';
 import type { ownerStart } from './owner-start.js';
+import type { ownerBoxGone } from './left-boxes.js';
 import {
   ToolError,
   type ActivityPhase,
@@ -1426,6 +1427,8 @@ export interface Services {
     workers(r: ReadContext, project?: string): RouteResult<'workers.list'>;
     /** DKT-738: the owner's Start. */
     start(w: WriteContext, itemId: string, overCap?: boolean): ReturnType<typeof ownerStart>;
+    /** DKT-701: the owner's "This box is gone". */
+    boxGone(w: WriteContext, dispatchId: string): ReturnType<typeof ownerBoxGone>;
   };
   dispatches: typeof dispatchesService;
   known: ReturnType<typeof createKnownService>;

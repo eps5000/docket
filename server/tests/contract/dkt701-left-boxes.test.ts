@@ -6,6 +6,7 @@
 import { boxName } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { API_ROUTES } from '@docket/shared';
+// @ts-expect-error The host runner is intentionally shipped as JavaScript.
 import * as core from '../../../tools/docket-chats/lib/workers/box-state.mjs';
 import { boxProviders } from '../../src/domain/provider-health.js';
 import { insertItem, insertProject } from '../helpers.js';
@@ -437,6 +438,40 @@ describe('DKT-701 the line clears once the box is gone', () => {
     for (const id of [parked, working, theirs, ended])
       expect(row(id).box_state, id).toBe('created');
     expect(Object.keys(await lines()).sort()).toEqual(['RCP-2', 'RCP-5']);
+    // A worker that never had a box: nothing to clear.
+    sql()
+      .prepare('UPDATE dispatches SET box_name = NULL, box_state = NULL WHERE id = ?')
+      .run(ended);
+    const none = await gone(ended);
+    expect([none.status, JSON.stringify(none.body)]).toEqual([
+      409,
+      expect.stringContaining("RCP-5's worker has no cloud box to clear"),
+    ]);
+  });
+
+  it('answers again for a box already reported deleted, also while its worker is parked', async () => {
+    const id = await boxWorker(2);
+    const deleted = await host(
+      '/agent/boxes/events',
+      {
+        dispatch_id: id,
+        lease_token: leases.get(id),
+        box_name: boxName(id, instance()),
+        provider: 'fake',
+        event: 'deleted',
+      },
+      leases.get(id),
+    );
+    expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
+    await park(id);
+    later(30);
+    const hours = row(id).box_hours;
+    const answer = await gone(id);
+    expect([answer.status, answer.body]).toEqual([
+      200,
+      expect.objectContaining({ dispatch_id: id, box_state: 'deleted' }),
+    ]);
+    expect(row(id)).toMatchObject({ box_state: 'deleted', box_hours: hours });
   });
 });
 

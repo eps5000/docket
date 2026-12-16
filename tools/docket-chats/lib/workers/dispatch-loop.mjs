@@ -58,7 +58,7 @@ export function createDispatchLoop(options) {
     return saved && { 'x-docket-runner-github-tokens': saved.join(',') };
   };
   tokenHeader(); // The first read starts now, so that the first heartbeats can carry it.
-  /** DKT-563: only tests switch cloud boxes on. An installed runner can't until DKT-701. */
+  /** DKT-701: the installed runner switches cloud boxes on; tests choose. */
   let boxes = null;
   const starts = new Set();
   const backgroundStarts = new Set();

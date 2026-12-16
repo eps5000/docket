@@ -29,7 +29,8 @@ const EPIC = 'RCP-1';
 const maxRetries = 2;
 const KEPT = 'Box kept: work may not be on origin';
 type Workers = RouteResult<'workers.list'>;
-type Json = { [key: string]: Json } & { id: string; run_id: string; version: number };
+/** The fields this spec reads of an answer. */
+type Json = { id: string; run_id: string; version: number; item: Json; settings: Json };
 const out = process.env.DOCKET_E2E_SCREENSHOTS;
 
 const section = (page: Page) => page.getByRole('region', { name: 'Workers', exact: true });
@@ -178,7 +179,7 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       acceptance: [`${title} is tested.`],
     });
     await call('declare_shared_changes', { id: made.item.id, none: true });
-    return made.item.id as unknown as string;
+    return made.item.id;
   };
   /** A worker on a box: claimed, its box made, its run on its branch, working. */
   const start = async (id: string, by = agent) => {
@@ -190,7 +191,7 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
     const { run_id } = await call('claim_lead', lead, by);
     await host.to(dispatch, 'session', { agent: 'codex', acp_session_id: `dkt701-${id}`, run_id });
     await host.to(dispatch, 'state', { state: 'working', reason: 'Agent started' });
-    return { id, dispatch, run_id: run_id as unknown as string, branch };
+    return { id, dispatch, run_id, branch };
   };
   const machine = async (name: string, change: object) => {
     const found = async () => (await read(page)).machines.find((m) => m.name === name);

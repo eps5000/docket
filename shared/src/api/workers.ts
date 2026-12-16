@@ -161,6 +161,24 @@ export const workersRoutes = {
       }),
     ),
   }),
+  /**
+   * DKT-701: the owner says that a box left behind is gone. DKT-527's own function clears it, only
+   * for a dispatch that ended or was lost, and only for this Docket's box.
+   */
+  'workers.boxGone': route({
+    method: 'POST',
+    path: '/api/dispatches/:id/box-gone',
+    group: 'workers',
+    params: input({ id: z.string().regex(/^dp_[A-Za-z0-9_]+$/) }),
+    query: noInput,
+    body: input({ idempotency_key: idempotencyKey }),
+    response: json(
+      ownerMutationOutput({
+        dispatch_id: z.string().regex(/^dp_[A-Za-z0-9_]+$/),
+        box_state: z.literal('deleted'),
+      }),
+    ),
+  }),
   'workers.list': route({
     method: 'GET',
     path: '/api/workers',
@@ -256,6 +274,33 @@ export const workersRoutes = {
             until: z.string().nullable().optional(),
           }),
         ),
+        /**
+         * DKT-701: each box whose worker ended, was lost or is parked (after 15 minutes, or at once
+         * with the runner's notice) and that isn't reported deleted; this Docket's boxes only.
+         */
+        left_boxes: z
+          .array(
+            z.object({
+              dispatch_id: z.string(),
+              item_id: itemId,
+              title: z.string(),
+              project: z.string(),
+              epic: itemId.nullable(),
+              state: z.enum(['ended', 'lost', 'parked']),
+              /** When it ended, was lost or parked. */
+              since: z.string(),
+              /** "branch …", or a requested worker's "commit …"; null when unknown. */
+              work: z.string().nullable(),
+              box_name: z.string(),
+              provider: z.string().nullable(),
+              hourly_price_usd: z.number().nullable(),
+              finding: z
+                .enum(['work_not_on_origin', 'work_unreadable', 'delete_failed'])
+                .nullable(),
+              notice: z.enum(['kept', 'cant_delete', 'cant_list', 'record_unknown']).nullable(),
+            }),
+          )
+          .optional(),
         /** DKT-452: the shown projects that Docket starts workers for. */
         docket_projects: z.array(projectKey).optional(),
         week_cost_usd: z.number(),

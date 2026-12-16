@@ -45,6 +45,7 @@ import {
   type Workers,
 } from './workersModel';
 import { worded } from './workerReasons';
+import { goneConfirm, leftBoxLine, type LeftBox } from './leftBoxes';
 import './workers.css';
 
 const LIMIT = 20;
@@ -88,6 +89,7 @@ export function WorkersSection() {
   const [writing, setWriting] = useState<Row | null>(null);
   const [stopping, setStopping] = useState<Row | null>(null);
   const [pastLimit, setPastLimit] = useState<string | null>(null);
+  const [clearing, setClearing] = useState<LeftBox | null>(null);
   const client = useQueryClient();
   const start = (itemId: string) =>
     void startWorker(client, itemId, false).catch((cause: unknown) =>
@@ -102,6 +104,7 @@ export function WorkersSection() {
       setWriting(null);
       setStopping(null);
       setPastLimit(null);
+      setClearing(null);
     });
     // The button that opened it may be gone with its row.
     if (document.activeElement === document.body) body.current?.focus();
@@ -137,6 +140,7 @@ export function WorkersSection() {
                 onMessage={setWriting}
                 onStop={setStopping}
                 onStart={start}
+                onClear={setClearing}
               />
             )
           }
@@ -145,6 +149,7 @@ export function WorkersSection() {
       {writing && <MessageDialog row={writing} onClose={close} />}
       {stopping && <StopDialog row={stopping} onClose={close} />}
       {pastLimit && <PastLimitDialog itemId={pastLimit} onClose={close} />}
+      {clearing && <BoxGoneDialog box={clearing} onClose={close} />}
     </Section>
   );
 }
@@ -232,8 +237,12 @@ function NotSetUp({ data, project }: { data: Workers; project: string | undefine
   );
 }
 
-type RunningProps = Pick<Context, 'now' | 'onMessage' | 'onStop' | 'onStart'> & { data: Workers };
-function Running({ data, now, onMessage, onStop, onStart }: RunningProps) {
+type RunningProps = Pick<Context, 'now' | 'onMessage' | 'onStop' | 'onStart'> & {
+  data: Workers;
+  /** DKT-701: "This box is gone" on a box left behind. */
+  onClear: (box: LeftBox) => void;
+};
+function Running({ data, now, onMessage, onStop, onStart, onClear }: RunningProps) {
   const view = viewOf(data);
   const waiting = new Set(view.waiting.map((wait) => wait.item_id));
   // A ticket whose worker is open is reached by a message, not by Start.
@@ -259,6 +268,7 @@ function Running({ data, now, onMessage, onStop, onStart }: RunningProps) {
           </Callout>
         )
       )}
+      <LeftBoxes boxes={data.left_boxes ?? []} now={now} onClear={onClear} />
       {data.machines.length ? (
         <div className="wk-machines">
           {data.machines.map((machine) => (
@@ -693,6 +703,99 @@ export function PastLimitDialog({ itemId, onClose }: { itemId: string; onClose: 
         Every worker slot your Settings allow is in use. This worker starts anyway; the others keep
         running.
       </p>
+      {error && (
+        <div className="field-err" role="alert">
+          {error}
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+/**
+ * DKT-701: each cloud box that its worker left behind, in one line, from Docket's own record.
+ * Only a box whose worker ended or was lost has "This box is gone".
+ */
+function LeftBoxes({
+  boxes,
+  now,
+  onClear,
+}: {
+  boxes: LeftBox[];
+  now: number;
+  onClear: (box: LeftBox) => void;
+}) {
+  const id = useId();
+  if (!boxes.length) return null;
+  return (
+    <div>
+      <h4 id={id}>Cloud boxes left behind</h4>
+      <ul className="wk-left" aria-labelledby={id}>
+        {boxes.map((box) => {
+          const line = leftBoxLine(box, now);
+          return (
+            <li key={box.dispatch_id} data-left-box={box.dispatch_id} data-state={box.state}>
+              <span>
+                <Link to={paths.item(box.item_id)}>{box.item_id}</Link>{' '}
+                <span className="ltitle">{box.title}</span>
+                {` · ${line.work} · ${line.why} ${line.cost} ${line.todo}`}
+              </span>
+              {line.canClear && (
+                <Button
+                  size="sm"
+                  aria-label={`This box is gone: ${box.item_id}`}
+                  onClick={() => onClear(box)}
+                >
+                  This box is gone
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** DKT-701: the owner says a box is gone, after a confirm that says what Docket can't check. */
+export function BoxGoneDialog({ box, onClose }: { box: LeftBox; onClose: () => void }) {
+  const client = useQueryClient();
+  const key = useRef(crypto.randomUUID());
+  const [clearing, setClearing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { title, body } = goneConfirm(box);
+  const clear = async () => {
+    if (clearing) return;
+    setClearing(true);
+    setError(null);
+    try {
+      const { mutation_id } = await apiClient['workers.boxGone']({
+        params: { id: box.dispatch_id },
+        body: { idempotency_key: key.current },
+      });
+      toastSuccess(`The box of ${box.item_id} is cleared`, mutation_id);
+      void client.invalidateQueries({ queryKey: queryKeys.workers() });
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The box was not cleared.');
+      setClearing(false);
+    }
+  };
+  return (
+    <Dialog
+      title={title}
+      onClose={onClose}
+      destructive
+      footer={
+        <>
+          <DialogCancel onClick={onClose} />
+          <Button variant="danger" onClick={() => void clear()}>
+            This box is gone
+          </Button>
+        </>
+      }
+    >
+      <p>{body}</p>
       {error && (
         <div className="field-err" role="alert">
           {error}

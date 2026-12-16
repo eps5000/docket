@@ -1197,6 +1197,8 @@ const ROUTINE = new Set([
 const RECENT_WORKERS = 6;
 
 /** The owner view shares the planner's wait reasons and exposes hold versions for owner writes. */
+const LEFT_SLOTS_SQL = `SELECT machine_id FROM dispatches WHERE state IN ('ended','lost')
+  AND box_name IS NOT NULL AND coalesce(box_state,'') <> 'deleted' AND machine_id IS NOT NULL`;
 export function readWorkers(db: Db, config: Config, now: string, project?: string) {
   const state = dispatchState(db, config, now);
   const plan = planDispatch(state);
@@ -1226,6 +1228,10 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       !(active.state === 'queued' && orcaProjects.has(active.project))
     )
       occupied.set(active.machine_id, (occupied.get(active.machine_id) ?? 0) + 1);
+  // DKT-701: a box whose worker ended or was lost holds its slot until it is reported deleted, as
+  // the planner counts it (BOX_PROVIDERS_SQL).
+  for (const { machine_id } of sql.prepare(LEFT_SLOTS_SQL).all() as { machine_id: string }[])
+    occupied.set(machine_id, (occupied.get(machine_id) ?? 0) + 1);
   const machines = workerMachinesService
     .machines({ db, actor: SYSTEM_ACTOR, now }, project)
     .machines.map((m) => {
