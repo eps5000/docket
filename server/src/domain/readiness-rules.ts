@@ -19,9 +19,15 @@
  *   through `ofScope(…, { forAgent: true })`), reaching the project or every
  *   project: "project or wider is a rule" (spec A2). Any other ID, one agents
  *   can't see yet included, gets the same refusal (DKT-570).
- * - **Already passed:** an epic with a readiness pass noted on it that has left
- *   Planning (not Inbox or Planning now) is not checked again, nor are its
- *   tickets. Back in Planning, it is.
+ * - **Already passed:** once an epic has left Planning (not Inbox or Planning
+ *   now), its last readiness pass covers what it saw: a ticket that was in the
+ *   epic, with the same rule parts, when that pass was recorded is not checked
+ *   again. A ticket added later, or whose rule parts were declared or changed
+ *   later, is (event order, `epicPassSeq` against `lastRuleChangeSeq`). Back in
+ *   Planning, the whole epic is checked again.
+ * - **Answers:** "none needed, <why>" is read first, so a decision ID in the
+ *   reason is only text; the reason must not be empty. Only a line that starts
+ *   with a decision ID names rules, and each must be one.
  */
 import { ToolError, type DecisionRecord, type ReadinessResult } from '@docket/shared';
 import type { Db } from '../db/client.js';
@@ -45,52 +51,119 @@ interface RuleChange {
 }
 
 const SHOWN_RULES = 3;
-const REASON_MIN = 10;
 const REASON_MAX = 500;
 const FORMAT = '"Rule for <ticket>: <rule ID>" or "Rule for <ticket>: none needed, <why>"';
 
 const isRulePart = (key: string, kind: string) =>
   kind === 'workflow' || kind === 'agent_file' || key.startsWith('other:workflow-notes-');
+const kindOf = (key: string) => key.slice(0, key.indexOf(':'));
 
-/** An epic that passed and left Planning keeps its pass (FR-027). */
-export function epicAlreadyPassed(db: Db, epicId: string): boolean {
-  return !!db.sqlite
-    .prepare(
-      `SELECT 1 FROM items i WHERE i.id = ? AND i.status NOT IN ('inbox', 'planning')
-       AND EXISTS (SELECT 1 FROM readiness_results r INDEXED BY readiness_results_note_item
-         WHERE r.note_item_id = i.id AND r.result = 'pass')`,
-    )
-    .get(epicId);
-}
-
-/** The declared parts of `ticket` that change workflow rules or agent instructions. */
-export function ruleChangesOf(db: Db, ticket: Pick<ItemRow, 'id' | 'project_key'>): string[] {
-  const declared = declaredKeys(db, ticket.id);
-  if (declared.length === 0) return [];
+/** The project's registered parts, and which of them change rules or agent instructions. */
+function registryOf(db: Db, project: string) {
   const registered = (
     db.sqlite
       .prepare(
         'SELECT key, kind, paths FROM shared_parts WHERE project_key = ? AND archived_at IS NULL',
       )
-      .all(ticket.project_key) as { key: string; kind: string; paths: string }[]
+      .all(project) as { key: string; kind: string; paths: string }[]
   ).map((row): RegisteredTarget => ({
     key: row.key,
     kind: row.kind as RegisteredTarget['kind'],
     paths: JSON.parse(row.paths || '[]') as string[],
-    project: ticket.project_key,
+    project,
   }));
-  const byKey = new Map(registered.map((target) => [target.key, target]));
-  const rules = registered.filter((target) => isRulePart(target.key, target.kind));
-  const kindOf = (key: string) => key.slice(0, key.indexOf(':'));
-  return declared.filter((key) => {
-    if (isRulePart(key, kindOf(key))) return true;
-    const target = byKey.get(key);
-    return (
-      !!target &&
-      target.kind === 'file' &&
-      rules.some((rule) => !declared.includes(rule.key) && targetsOverlap(target, rule))
-    );
-  });
+  return {
+    byKey: new Map(registered.map((target) => [target.key, target])),
+    rules: registered.filter((target) => isRulePart(target.key, target.kind)),
+  };
+}
+type Registry = ReturnType<typeof registryOf>;
+
+/**
+ * Whether a declared key changes rules or agent instructions: a rule part itself,
+ * or a `file:` part whose paths reach a registered rule part not in `declared`.
+ */
+function changesRules(registry: Registry, key: string, declared: readonly string[]): boolean {
+  if (isRulePart(key, kindOf(key))) return true;
+  const target = registry.byKey.get(key);
+  return (
+    !!target &&
+    target.kind === 'file' &&
+    registry.rules.some((rule) => !declared.includes(rule.key) && targetsOverlap(target, rule))
+  );
+}
+
+/** The declared parts of `ticket` that change workflow rules or agent instructions. */
+export function ruleChangesOf(
+  db: Db,
+  ticket: Pick<ItemRow, 'id' | 'project_key'>,
+  registry: Registry = registryOf(db, ticket.project_key),
+): string[] {
+  const declared = declaredKeys(db, ticket.id);
+  return declared.filter((key) => changesRules(registry, key, declared));
+}
+
+/**
+ * Where an epic's last readiness pass sits in the event order, once the epic
+ * has left Planning (not Inbox or Planning now); null otherwise. A result
+ * stored without its note's event counts from the last event before it.
+ */
+export function epicPassSeq(db: Db, epicId: string): number | null {
+  const row = db.sqlite
+    .prepare(
+      `SELECT max(coalesce(r.note_event_seq,
+         (SELECT max(e.seq) FROM events e WHERE e.at <= r.created_at))) AS seq
+       FROM items i JOIN readiness_results r INDEXED BY readiness_results_note_item
+         ON r.note_item_id = i.id
+       WHERE i.id = ? AND i.status NOT IN ('inbox', 'planning') AND r.result = 'pass'`,
+    )
+    .get(epicId) as { seq: number | null } | undefined;
+  return row?.seq ?? null;
+}
+
+/**
+ * The last event that brought `ticket` into its epic, or declared a rule part on
+ * it or changed one: what a pass recorded before it didn't see.
+ */
+export function lastRuleChangeSeq(db: Db, ticket: Pick<ItemRow, 'id'>, registry: Registry): number {
+  const rows = db.sqlite
+    .prepare(
+      `SELECT seq, type, data FROM events INDEXED BY events_item_type_seq
+       WHERE item_id = ? AND (type IN ('item.created', 'shared.declared', 'undeclared.decided')
+         OR (type = 'item.updated' AND json_extract(data, '$.changed.epic_id') IS NOT NULL))
+       ORDER BY seq`,
+    )
+    .all(ticket.id) as { seq: number; type: string; data: string | null }[];
+  let last = 0;
+  for (const row of rows) {
+    if (row.type === 'item.created' || row.type === 'item.updated') {
+      last = row.seq;
+      continue;
+    }
+    const data = JSON.parse(row.data ?? '{}') as {
+      changes?: { part: string; change: string }[];
+      previous?: { part: string; change: string }[];
+      decision?: string;
+      parts?: string[];
+    };
+    const added =
+      row.type === 'undeclared.decided'
+        ? data.decision === 'add'
+          ? (data.parts ?? []).map((part) => ({ part, change: 'change' }))
+          : []
+        : (data.changes ?? []);
+    const before = data.previous ?? [];
+    const keys = added.map((c) => c.part);
+    if (
+      added.some(
+        (c) =>
+          changesRules(registry, c.part, keys) &&
+          !before.some((p) => p.part === c.part && p.change === c.change),
+      )
+    )
+      last = row.seq;
+  }
+  return last;
 }
 
 /** Owner rules agents see in force for the project: its own and those for every project. */
@@ -166,17 +239,22 @@ export function checkRuleChanges(
   tickets: ItemRow[],
   text: string,
 ): RuleChangeAnswer[] {
-  const passed = new Map<string, boolean>();
-  const already = (epicId: string | null) => {
-    if (!epicId) return false;
-    if (!passed.has(epicId)) passed.set(epicId, epicAlreadyPassed(w.db, epicId));
-    return passed.get(epicId)!;
+  // An old pass covers only what it saw: tickets in the epic, with the same rule
+  // parts, when the epic's last pass was recorded after it left Planning.
+  const passSeqs = new Map<string, number | null>();
+  const passSeq = (epicId: string) => {
+    if (!passSeqs.has(epicId)) passSeqs.set(epicId, epicPassSeq(w.db, epicId));
+    return passSeqs.get(epicId)!;
   };
-  if (note.type === 'Epic' && already(note.id)) return [];
+  const registry = registryOf(w.db, note.project_key);
   const changes = tickets
-    .filter((t) => t.type !== 'Epic' && !already(t.epic_id))
-    .map((ticket) => ({ ticket, parts: ruleChangesOf(w.db, ticket) }))
-    .filter((c) => c.parts.length > 0);
+    .filter((t) => t.type !== 'Epic')
+    .map((ticket) => ({ ticket, parts: ruleChangesOf(w.db, ticket, registry) }))
+    .filter((c) => {
+      if (c.parts.length === 0) return false;
+      const seen = c.ticket.epic_id ? passSeq(c.ticket.epic_id) : null;
+      return seen === null || lastRuleChangeSeq(w.db, c.ticket, registry) >= seen;
+    });
   if (changes.length === 0) return [];
   const rules = rulesInForce(w.db, note.project_key);
   const ruleIds = new Set(rules.map((d) => d.id));
@@ -197,25 +275,34 @@ export function checkRuleChanges(
     );
   const answers = changes.map((c): RuleChangeAnswer => {
     const answer = lines.get(c.ticket.id.toUpperCase())!;
-    const named = answer.match(/\bdec_[A-Za-z0-9]+/g);
-    if (named) {
-      const unknown = named.find((id) => !ruleIds.has(id));
-      if (unknown)
+    // "none needed" is read first: a decision ID inside its reason is just text.
+    const none = /^none needed\b[\s,:;.–—-]*(.*)$/i.exec(answer);
+    if (none) {
+      const reason = none[1]!.trim();
+      if (!reason)
         throw refuse(
-          `Cannot record readiness: pass: Rule for ${c.ticket.id} names ${unknown}, which isn't a rule the owner agreed to in force for ${note.project_key}. Name a rule listed, or write "none needed, <why>".`,
+          `Cannot record readiness: pass: Rule for ${c.ticket.id} says none needed but not why. Add the reason after "none needed,".`,
           [lineOf(c)],
           [c],
         );
-      return { ticket: c.ticket.id, parts: c.parts, rules: [...new Set(named)] };
+      return { ticket: c.ticket.id, parts: c.parts, reason: clip(reason, REASON_MAX) };
     }
-    const reason = /^none needed\b[\s,:;.–—-]*(.*)$/i.exec(answer)?.[1]?.trim() ?? '';
-    if (reason.replace(/\s/g, '').length < REASON_MIN)
+    // Only the "<rule ID>" form names decisions, and each one must be a rule.
+    const named = /^dec_/i.test(answer) ? (answer.match(/\bdec_[A-Za-z0-9]+/g) ?? []) : [];
+    if (named.length === 0)
       throw refuse(
         `Cannot record readiness: pass: Rule for ${c.ticket.id} needs a rule ID, or "none needed," followed by why no rule is needed.`,
         [lineOf(c)],
         [c],
       );
-    return { ticket: c.ticket.id, parts: c.parts, reason: clip(reason, REASON_MAX) };
+    const unknown = named.find((id) => !ruleIds.has(id));
+    if (unknown)
+      throw refuse(
+        `Cannot record readiness: pass: Rule for ${c.ticket.id} names ${unknown}, which isn't a rule the owner agreed to in force for ${note.project_key}. Name a rule listed, or write "none needed, <why>".`,
+        [lineOf(c)],
+        [c],
+      );
+    return { ticket: c.ticket.id, parts: c.parts, rules: [...new Set(named)] };
   });
   w.warn(
     `Rule changes recorded: ${answers.map((a) => `${a.ticket} ${a.rules ? a.rules.join(', ') : 'none needed'}`).join('; ')}`,
