@@ -1,0 +1,63 @@
+import { expect, it } from 'vitest';
+import { extractPdfText } from '../../src/domain/pdf-text.js';
+
+// A tiny standards-shaped PDF keeps the parser tests independent of the library's fixtures.
+function pdf(pages: string[]): Buffer {
+  const objects: string[] = ['<< /Type /Catalog /Pages 2 0 R >>'];
+  const firstPage = 3;
+  objects.push(
+    `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${firstPage + i * 2} 0 R`).join(' ')}] >>`,
+  );
+  for (const [index, value] of pages.entries()) {
+    const stream = value ? `BT /F1 12 Tf 20 50 Td (${value}) Tj ET` : '';
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 ${firstPage + pages.length * 2} 0 R >> >> /Contents ${firstPage + index * 2 + 1} 0 R >>`,
+    );
+    objects.push(`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`);
+  }
+  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  let body = '%PDF-1.4\n';
+  const offsets = [0];
+  for (const [index, object] of objects.entries()) {
+    offsets.push(Buffer.byteLength(body));
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  }
+  const start = Buffer.byteLength(body);
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets.slice(1)) body += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`;
+  return Buffer.from(body);
+}
+
+it('extracts ordinary PDF text and identifies a scan with no text', async () => {
+  expect(await extractPdfText(pdf(['only-in-the-PDF marigold']))).toMatchObject({
+    text: expect.stringContaining('only-in-the-PDF marigold'),
+    reason: null,
+  });
+  expect(await extractPdfText(pdf(['']))).toEqual({
+    text: null,
+    reason: 'the PDF has no readable text',
+  });
+});
+
+it('bounds pages, text bytes and extraction time with plain reasons', async () => {
+  expect(await extractPdfText(pdf(['first', 'second']), { maxPages: 1 })).toEqual({
+    text: null,
+    reason: 'the PDF has more than 1 page',
+  });
+  expect(await extractPdfText(pdf(['a long line of text']), { maxTextBytes: 4 })).toEqual({
+    text: null,
+    reason: 'the PDF has too much text',
+  });
+  expect(await extractPdfText(pdf(['small']), { timeoutMs: 0 })).toEqual({
+    text: null,
+    reason: 'reading the PDF took too long',
+  });
+});
+
+it('gives a plain damaged-file reason without returning partial text', async () => {
+  expect(await extractPdfText(Buffer.from('%PDF-1.4\nnot a PDF'))).toEqual({
+    text: null,
+    reason: 'the PDF could not be read',
+  });
+});
