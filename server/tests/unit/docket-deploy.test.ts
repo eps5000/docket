@@ -1541,7 +1541,8 @@ describe('the command line', () => {
       command: 'stage',
       opts: { leaveBoxes: true },
     });
-    expect(parseArgs(['deploy', '--leave-boxes']).opts).toEqual({ leaveBoxes: true });
+    // deploy, the owner's Update, never holds for dev's boxes: it needs no flag.
+    expect(parseArgs(['deploy', '--leave-boxes']).error).toContain('--leave-boxes');
   });
 
   it('routes stage to the dev-copy flow and never swaps production', async () => {
