@@ -150,7 +150,19 @@ describe('DKT-791 the wait says where the ticket is, then who does what', () => 
       "Can't start yet: added mid-flight, waiting for triage. Owner: DKT-2 is held at ready by the owner. Use Clear pin on DKT-2 to release the hold.",
     ],
     // No plain words yet: as the ticket page shows it.
-    ['in_merge', null, null, "Can't start yet: in_merge. Read its workflow state on the ticket."],
+    // A capital and a colon alone don't name who acts.
+    [
+      'shaped',
+      'producer',
+      'Readiness is stale: DKT-2 changed after the pass',
+      "Can't start yet: waiting for its epic's Ready move. Producer: Readiness is stale: DKT-2 changed after the pass.",
+    ],
+    [
+      'in_merge',
+      null,
+      null,
+      "Can't start yet: in_merge. Open the ticket to see what it waits for.",
+    ],
   ])('%s, next %s', (substatus, owner, next, text) => {
     expect(words(substatus, owner, next)).toBe(text);
   });

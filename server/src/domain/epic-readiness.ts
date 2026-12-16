@@ -647,6 +647,9 @@ export function ticketBuildPhaseOpen(
 
 /** DKT-791: what Docket's runner puts before a refused claim's own words (dispatch-loop.mjs). */
 export const CLAIM_REFUSED = 'Docket refused the claim: ';
+/** DKT-791: after three failed starts Docket waits for one of these, whatever the refusal said. */
+export const claimRetry = (id: string) =>
+  `Then claim ${id}, or move it to Planning and back to Ready so Docket tries again.`;
 
 /** DKT-791: why a ticket's workflow doesn't let it start, as claim_lead refuses it. */
 export interface TicketStartRefusal {

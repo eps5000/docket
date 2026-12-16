@@ -8,7 +8,12 @@ import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
 import { BlockIndex, requireItem } from './model.js';
 import { readyStates, transitiveUnlocks } from './next-work.js';
-import { CLAIM_REFUSED, ticketStartRefusal, type TicketStartRefusal } from './epic-readiness.js';
+import {
+  CLAIM_REFUSED,
+  claimRetry,
+  ticketStartRefusal,
+  type TicketStartRefusal,
+} from './epic-readiness.js';
 import { workflowPageDb } from './workflow/engine.js';
 import { projectPauses } from './project-pause.js';
 import { resolveSwitches } from './workflow-switches.js';
@@ -711,12 +716,13 @@ const ACTOR: Record<string, string> = {
   coordinator: 'Coordinator',
   promote_runner: 'Promotion runner',
 };
+/** A next step that already starts with who acts. */
+const NAMED = new RegExp(`^(?:${Object.values(ACTOR).join('|')}): `);
 /** DKT-791: the wait for a ticket claim_lead refuses, from the refusal itself: where, then who does what. */
 export function unclaimableWait(refusal: TicketStartRefusal): string {
   const { substatus, next_owner } = refusal.state;
-  const next = refusal.next_action ?? 'Read its workflow state on the ticket';
-  const who =
-    next_owner && !/^[A-Z][\w ]*: /.test(next) ? `${ACTOR[next_owner] ?? next_owner}: ` : '';
+  const next = refusal.next_action ?? 'Open the ticket to see what it waits for';
+  const who = next_owner && !NAMED.test(next) ? `${ACTOR[next_owner] ?? next_owner}: ` : '';
   return `Can't start yet: ${HELD_AT[substatus] ?? substatus}. ${who}${next}`.replace(/\.?$/, '.');
 }
 /** DKT-791: claim_lead's own workflow gate, as a wait; null when the claim would pass it. */
@@ -1678,7 +1684,10 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     if (!STUCK[w.reason]) return boxWaits.get(w.reason) ?? { reason: w.reason };
     const refused = refusedClaim(w);
     return refused
-      ? { reason: `${STUCK[w.reason]}: ${refused}`, failure: refused }
+      ? {
+          reason: `${STUCK[w.reason]}: ${refused.replace(/\.?$/, '.')} ${claimRetry(w.item_id)}`,
+          failure: refused,
+        }
       : {
           reason: `${STUCK[w.reason]}: Docket won't start it again until somebody claims it, or moves it to Planning and back to Ready`,
         };

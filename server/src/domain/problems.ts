@@ -56,7 +56,7 @@ import { currentWorkflow } from './agent-files.js';
 import type { ReadContext, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { quietDiscussions } from './questions/discuss.js';
-import { CLAIM_REFUSED } from './epic-readiness.js';
+import { CLAIM_REFUSED, claimRetry } from './epic-readiness.js';
 import { callerName, leaseExpired, ms, requireItem, type RunRow } from './model.js';
 import { OVERLAP_REASON_TEXT } from './overlap-policy.js';
 import { transitionTicket } from './reconciliation.js';
@@ -250,7 +250,7 @@ export const explain = {
       what: `Docket won't start ${f.item} again by itself: ${f.what.toLowerCase()}.${f.said ? ` The last one said: ${f.said.replace(/\.?$/, '.')}` : ''} It stays Ready, and nobody works on it.`,
       // DKT-791: a refused claim made no branch, and its own words say what to do first.
       fix: f.said?.startsWith(CLAIM_REFUSED)
-        ? `Do what Docket's refusal says. Then claim ${f.item}, or move it to Planning and back to Ready so Docket tries again.`
+        ? `Do what Docket's refusal says. ${claimRetry(f.item)}`
         : `Fix the cause, then claim ${f.item}, start a takeover on its branch, or move it to Planning and back to Ready so Docket tries again.`,
       who: f.route.who,
       who_text: f.route.who_text,

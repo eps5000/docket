@@ -55,12 +55,20 @@ export const inline = (text: string) =>
     ? text.charAt(0).toLowerCase() + text.slice(1)
     : text;
 
-/** A reason as the server words it. The runner's part of it is its end, or stands apart. */
+/** A reason as the server words it. The runner's part of it is inside it (DKT-791: then a next step), or stands apart. */
 export function worded({ reason, failure }: { reason: string | null; failure?: string }) {
   if (!failure) return { text: reason, detail: null };
+  const at = reason?.lastIndexOf(failure) ?? -1;
   // A failed start or wake that the sentence doesn't name stands whole behind Details.
-  if (!reason?.endsWith(failure)) return { text: reason, detail: failure };
+  if (!reason || at < 0) return { text: reason, detail: failure };
   const { text, detail } = say(failure);
-  const head = reason.slice(0, -failure.length);
-  return { text: head && !text ? head.replace(/: $/, '') : head + inline(text ?? ''), detail };
+  const head = reason.slice(0, at);
+  const tail = reason.slice(at + failure.length);
+  return {
+    text:
+      head && !text
+        ? head.replace(/: $/, tail ? '.' : '') + tail
+        : head + inline(text ?? '') + tail,
+    detail,
+  };
 }

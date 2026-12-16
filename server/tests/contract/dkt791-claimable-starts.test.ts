@@ -217,10 +217,11 @@ it('DKT-791: three refused claims quote the refusal and its next step, in Worker
   pass();
   const [line] = waiting('RCP-3');
   expect(line).toMatchObject({
-    reason: `Three starts failed: Docket refused the claim: ${RACE}`,
+    // The refusal can't say what Docket itself waits for after three tries: the step follows it.
+    reason: `Three starts failed: Docket refused the claim: ${RACE} Then claim RCP-3, or move it to Planning and back to Ready so Docket tries again.`,
     failure: `Docket refused the claim: ${RACE}`,
   });
-  expect(line!.reason).not.toMatch(/somebody claims it|Planning and back to Ready/);
+  expect(line!.reason).not.toMatch(/somebody claims it/);
   const body = (await (await s.request('/api/needs-you?scope=RCP')).json()) as Record<
     'problems' | 'agent_problems',
     { kind: string; item_id: string; explanation: { what: string; fix: string } }[] | undefined
