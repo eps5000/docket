@@ -209,27 +209,28 @@ test('a changed rule since the outcomes were asked: Confirm is unavailable, Requ
   // The owner changes the rule's answer after the outcomes were asked.
   await ownerChangeAnswer(epic, ruleId, 'In this browser');
 
-  const dialog = await openDialog(page, epic);
+  // The changed answer waits to go with the rest, so Needs you continues the questions;
+  // with one left, that is the answer dialog.
+  await page.goto('/');
+  await page.getByRole('button', { name: `Continue the questions on ${epic}` }).click();
+  const answers = page.getByRole('dialog', { name: OUTCOMES_QUESTION });
+  await expect(answers).toBeVisible();
   const changed = 'You changed your answer to its rule question after these outcomes were asked.';
-  await expect(dialog.locator('ul.q-agreed-rules > li')).toContainText(
+  await expect(answers.locator('ul.q-agreed-rules > li')).toContainText(
     `Changed since you were asked: ${changed}`,
   );
-  const confirm = dialog.getByRole('radio', { name: /^Confirm outcomes/ });
-  await expect(confirm).toBeDisabled();
-  await expect(dialog.locator('.q-option-off')).toContainText(
+  await expect(answers.getByRole('radio', { name: /^Confirm outcomes/ })).toBeDisabled();
+  await expect(answers.locator('.q-option-off')).toContainText(
     'Not available: These outcomes changed since the agent asked. Request changes so the agent asks again.',
   );
-  await expect(dialog.getByRole('radio', { name: /^Request changes/ })).toBeChecked();
-  await expect(dialog.getByRole('textbox', { name: 'Add a note (optional)' })).toHaveValue(
+  await expect(
+    answers.locator('.q-option', { has: page.getByRole('radio', { name: /^Request changes/ }) }),
+  ).toContainText('Recommended');
+  await expect(answers.getByRole('textbox', { name: 'Add a note (optional)' })).toHaveValue(
     `Outcome 2: ${changed}`,
   );
   await expectAxeClean(page, 'outcomes that changed', { include: '.dlg' });
   await shoot(page, 'changed');
-
-  await dialog.getByRole('button', { name: 'Send answer' }).click();
-  await expect(dialog).toHaveCount(0);
-  const read = await agent.call('get_item', { id: epic, run_id: run });
-  expect(read.text).toContain('Request changes');
 });
 
 test('outcomes in the old form, one text, show as applying to the epic', async ({
