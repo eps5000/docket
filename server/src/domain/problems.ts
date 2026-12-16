@@ -306,7 +306,7 @@ export const explain = {
       : 'Its worker ended an hour ago, and its runner never reported it removed.';
     return {
       what: `${f.item}'s SSH worktree ${f.folder} on ${f.machine} is still there. ${why}${f.work ? ` The worker worked on ${f.work}.` : ''}`,
-      fix: `Save its work${f.work ? ` to ${f.work}` : ''}, then delete ${f.folder} on ${f.machine} by hand. Its runner reports it gone at its next check, every 10 minutes while it runs; if that runner never runs again, nothing can report it and this stays.`,
+      fix: `Save its work${f.work ? ` to ${f.work}` : ''}, then delete ${f.folder} on ${f.machine} by hand.${f.reason === 'unreadable' ? ` If the folder isn't there, create ${f.folder.replace(/[\\/][^\\/]*$/, '')}.` : ''} Its runner reports it gone at its next check, every 10 minutes while it runs; if that runner never runs again, nothing can report it and this stays.`,
       who: f.route.who,
       who_text: f.route.who_text,
     };

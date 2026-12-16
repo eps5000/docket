@@ -267,6 +267,11 @@ describe('DKT-775 SSH remote worktrees in the resource register', () => {
     expect((await report('kept', { reason: 'not_on_origin' })).status).toBe(200);
     expect(rows()).toMatchObject([{ hold_reason: 'not_on_origin' }]);
     expect((await problems())[0]!.explanation!.what).toContain('not on origin');
+    // Unreadable can be a work folder that isn't there (a disk not mounted).
+    expect((await report('kept', { reason: 'unreadable' })).status).toBe(200);
+    expect((await problems())[0]!.explanation!.fix).toContain(
+      "If the folder isn't there, create /srv/docket.",
+    );
   });
 
   it('raises the Problem an hour after the end when the runner never reported, and "removed" releases the row and clears it', async () => {
