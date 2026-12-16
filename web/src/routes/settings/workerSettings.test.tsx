@@ -382,7 +382,7 @@ describe('the machine editor', () => {
 
 /** DKT-787: the shipped Namespace preset, as the runner sends it (boxes.mjs boxPresets). */
 const shipped = JSON.parse(
-  readFileSync(new URL('../../../../tools/docket-chats/providers.json', import.meta.url), 'utf8'),
+  readFileSync(`${__dirname}/../../../../tools/docket-chats/providers.json`, 'utf8'),
 ) as Record<
   string,
   { slots: number; hourly_price_usd: number; weekly_cap_usd: number; config: object }
