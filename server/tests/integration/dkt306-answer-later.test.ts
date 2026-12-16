@@ -319,6 +319,9 @@ describe('when its ticket is next by the epic’s graph', () => {
       can_wait: 'later',
     });
     expect(entry(q).state).toBe('waiting');
+    expect(refusedPutOff(q, third).message).toBe(
+      'This question already waits until planning is over. Answer it whenever you like. Nothing was changed.',
+    );
     forceStatus(d, epic, 'ready');
     expect(entry(q)).toMatchObject({ state: 'needed', needed_reason: 'no_ticket' });
     expect(set().tickets.map((t) => t.item_id)).toContain(third);
