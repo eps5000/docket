@@ -301,7 +301,13 @@ class Context implements WriteContext {
     private readonly onItemUpdate?: (w: WriteContext, before: Row, set: Row) => void,
     private readonly onEvent?: (w: WriteContext, input: EventInput, seq: number) => void,
     private readonly undoOf?: string | null,
+    private readonly onRowChange?: (w: WriteContext, change: RowChange) => void,
   ) {}
+
+  /** DKT-658: every row this write updates or inserts, for the runtime's hook. */
+  private rowChanged(change: RowChange): void {
+    this.onRowChange?.(this, change);
+  }
 
   maskAgentText(text: string): string {
     return maskSecretLikeText(text, { known: this.knownSecrets() });
@@ -419,6 +425,7 @@ class Context implements WriteContext {
       this.onItemUpdate?.(this, before, set);
     if (table === 'items' && (keys.includes('status') || keys.includes('archived_at')))
       this.syncRoadmap(id, before, this.require(table, id), roadmapBefore);
+    this.rowChanged({ table, id, keys, inserted: false });
     return { op: 'update', table, id, set: Object.fromEntries(keys.map((k) => [k, before[k]])) };
   }
 
@@ -431,6 +438,7 @@ class Context implements WriteContext {
     if (typeof id !== 'string' || !id) throw new Error(`${table}: insert needs ${meta.pk}`);
     this.insertRow(table, meta, full);
     if (table === 'items') this.syncRoadmap(String(id), null, full, null);
+    this.rowChanged({ table, id, keys: Object.keys(full), inserted: true });
     return { op: 'delete', table, id };
   }
 
@@ -719,6 +727,20 @@ export interface WritePathOptions {
   onItemUpdate?: (w: WriteContext, before: Row, set: Row) => void;
   /** Project eligible events inside the source transaction, after their append. */
   onEvent?: (w: WriteContext, input: EventInput, seq: number) => void;
+  /**
+   * DKT-658: called for every row a write updates or inserts, inside its
+   * transaction. Like `onEvent`, it is kept per database, so a write path built
+   * later without it (an import's) calls it too.
+   */
+  onRowChange?: (w: WriteContext, change: RowChange) => void;
+}
+
+/** A row a write updated (`keys` it set) or inserted (every key it has). */
+export interface RowChange {
+  table: string;
+  id: string;
+  keys: readonly string[];
+  inserted: boolean;
 }
 
 /** The idempotency scope of an actor: its client, or `owner` / `system`. */
@@ -780,6 +802,7 @@ const eventProjectors = new WeakMap<
   Db,
   (w: WriteContext, input: EventInput, seq: number) => void
 >();
+const rowChangeHooks = new WeakMap<Db, (w: WriteContext, change: RowChange) => void>();
 
 export class WritePath {
   readonly db: Db;
@@ -788,6 +811,7 @@ export class WritePath {
   private readonly onCommit?: (seqs: number[]) => void;
   private readonly onItemUpdate?: (w: WriteContext, before: Row, set: Row) => void;
   private readonly onEvent?: (w: WriteContext, input: EventInput, seq: number) => void;
+  private readonly onRowChange?: (w: WriteContext, change: RowChange) => void;
 
   constructor(opts: WritePathOptions) {
     this.db = opts.db;
@@ -795,9 +819,11 @@ export class WritePath {
     this.knownSecrets = opts.knownSecrets ?? (() => []);
     if (opts.onCommit) commitListeners.set(opts.db, opts.onCommit);
     if (opts.onEvent) eventProjectors.set(opts.db, opts.onEvent);
+    if (opts.onRowChange) rowChangeHooks.set(opts.db, opts.onRowChange);
     this.onCommit = opts.onCommit;
     this.onItemUpdate = opts.onItemUpdate;
     this.onEvent = opts.onEvent;
+    this.onRowChange = opts.onRowChange;
   }
 
   now(): Date {
@@ -873,6 +899,7 @@ export class WritePath {
             this.onItemUpdate,
             this.onEvent ?? eventProjectors.get(this.db),
             undoTarget(opts),
+            this.onRowChange ?? rowChangeHooks.get(this.db),
           );
           ctx.assertRoadmapUndoRevision();
           const changesBefore = this.totalChanges();

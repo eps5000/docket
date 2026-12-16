@@ -11,6 +11,7 @@
 import { GAP_APPROVE_OPTION } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { computeFacts } from '../../src/domain/workflow/facts.js';
+import { askForm } from '../helpers.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 const GAPS = ['Which retry limit to use', 'Wording of the empty state'];
@@ -408,15 +409,32 @@ for (const several of [false, true]) {
         await start();
         const { id, run_id, q } = await gapsRequest();
         const { revision } = question(q);
+        // The page names every question it takes; the route needs two at least.
+        const other = several
+          ? String(
+              expectOk(
+                await h.call('ask_owner', {
+                  id,
+                  run_id,
+                  reach: 'ticket',
+                  ...askForm('How is nutrition shown?'),
+                }),
+              ).structured.question_id,
+            )
+          : // The route is refused before it reads the questions it names.
+            'q_not_read_while_off';
         expectOk(await changeGaps(id, run_id, [{ gap: NEW_GAP }]));
         const reply = await post(`/api/items/${id}/questions/recommend`, {
-          questions: [{ id: q, expected_version: revision }],
+          questions: [
+            { id: q, expected_version: revision },
+            { id: other, expected_version: several ? question(other).revision : 1 },
+          ],
         });
-        if (!several) {
-          // The route isn't available with several questions off; nothing is saved either way.
-          expect(reply.status).toBe(503);
-        } else refusedWithWhatChanged(reply, NEW_GAP);
+        // With several questions off the route isn't available; nothing is saved either way.
+        if (!several) expect(reply.status).toBe(503);
+        else refusedWithWhatChanged(reply, NEW_GAP);
         expect(question(q).answered_at).toBeNull();
+        if (several) expect(question(other).answered_at).toBeNull();
         expect(decisionsOn('item', id)).toBe(0);
       });
     });

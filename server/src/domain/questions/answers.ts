@@ -24,6 +24,7 @@ import type { InverseOp, Row, WriteContext } from '../write.js';
 import { answerIn, changeUndone, changedFrom, sendsAtOnce } from './delivery.js';
 import { end } from './discuss.js';
 import * as records from './records.js';
+import { isRetired } from './retire.js';
 import { outcomesChangedReason, several } from './rules.js';
 import { kindOf, type StoredQuestion } from './state.js';
 
@@ -85,11 +86,20 @@ export const questionView = (q: StoredQuestion) => ({
 });
 
 /**
+ * DKT-658: why an answer to a request Docket retired is refused: who withdrew
+ * it and what changed. Every save route says it (`save`, `recommend`).
+ */
+export function retiredRefusal(q: Pick<StoredQuestion, 'withdrawn_reason'>): string {
+  return `Docket withdrew this request: ${q.withdrawn_reason ?? ''} Nothing was saved.`;
+}
+
+/**
  * Why the owner can't save an answer to `q`, or change the saved one; null when
  * they can. The window shows it.
  */
 export function answerRefusal(r: Pick<ReadContext, 'db'>, q: StoredQuestion): string | null {
   if (q.answered_at !== null) return records.changeRefusal(r.db, q);
+  if (isRetired(q)) return retiredRefusal(q);
   if (q.withdrawn_at !== null) return 'This question was withdrawn. It no longer needs an answer.';
   return null;
 }
@@ -209,7 +219,10 @@ export function save(
   if (q.withdrawn_at !== null) {
     throw new ToolError(
       'conflict',
-      `This question was withdrawn: ${quote(q.withdrawn_reason ?? '', 200)} It no longer needs an answer.`,
+      // DKT-658: a retired request says what changed, in full.
+      isRetired(q)
+        ? retiredRefusal(q)
+        : `This question was withdrawn: ${quote(q.withdrawn_reason ?? '', 200)} It no longer needs an answer.`,
       { current: questionView(q) },
     );
   }

@@ -1,15 +1,14 @@
 /**
  * DKT-658 (FR-030) in the domain: a changed list of gaps retires Docket's
  * question about them in the same write, through the one withdrawal every
- * other withdrawal uses (DKT-665), so Undo takes the change and the retirement
- * back together; the old answer is refused, and nothing is saved without
- * effect, also when something changed the gaps outside the write path.
+ * other withdrawal uses (DKT-665); the old answer is refused, and nothing is
+ * saved without effect, also when something changed the gaps outside the
+ * write path.
  * Synthetic text only.
  */
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { GAP_APPROVE_OPTION, type Status } from '@docket/shared';
 import { GapsRefusal } from '../../src/domain/epic-readiness.js';
-import { undoMutation } from '../../src/domain/undo.js';
 import { WritePath, type Actor } from '../../src/domain/write.js';
 import {
   addProject,
@@ -87,22 +86,16 @@ function setGaps(id: string, gaps: readonly string[], actor = planner) {
   );
 }
 
-const answer = (id: string, q: string) =>
-  d.write(OWNER, (w, s) =>
-    s.messages.answer(w, { id, question_id: q, option: GAP_APPROVE_OPTION }),
-  );
-
-it('the change and the retirement are one write, and Undo takes both back', () => {
+it('the change and the retirement are one write', () => {
   const id = ticketAsked();
   const q = questionOf(id).id;
-  // The owner's own change, so their Undo may take it back.
-  setGaps(id, ['A different gap'], OWNER);
+  setGaps(id, ['A different gap']);
   expect(questionOf(id)).toMatchObject({ id: q, withdrawn_by: 'Docket' });
   const { mutation_id } = d.row<{ mutation_id: string }>(
     "SELECT mutation_id FROM events WHERE type = 'question.withdrawn' AND item_id = ?",
     id,
   );
-  // The same mutation changed the gaps.
+  // The same mutation changed the gaps; the retirement has its own undo step, as every withdrawal.
   expect(
     d.rows(
       "SELECT seq FROM events WHERE mutation_id = ? AND type = 'item.updated' AND item_id = ?",
@@ -110,12 +103,23 @@ it('the change and the retirement are one write, and Undo takes both back', () =
       id,
     ),
   ).toHaveLength(1);
-  undoMutation(d.server.runtime.write, mutation_id);
-  expect(questionOf(id)).toMatchObject({ id: q, withdrawn_at: null });
-  // The request is as it was, so the owner's answer does what it says.
-  answer(id, q);
-  expect(status(id)).toBe('ready');
-  expect(decisionsOn(id)).toHaveLength(1);
+  expect(
+    d.row<{ inverse: string | null }>(
+      "SELECT inverse FROM events WHERE type = 'question.withdrawn' AND item_id = ?",
+      id,
+    ).inverse,
+  ).not.toBeNull();
+  // The old answer is refused and stores nothing.
+  const err = d.fails(
+    OWNER,
+    (w, s) => s.messages.answer(w, { id, question_id: q, option: GAP_APPROVE_OPTION }),
+    'conflict',
+  );
+  expect(err.message).toContain('Docket withdrew this request');
+  expect(err.message).toContain('A different gap');
+  expect(questionOf(id).answered_at).toBeNull();
+  expect(decisionsOn(id)).toEqual([]);
+  expect(status(id)).toBe('planning');
 });
 
 it('another agent that changes the gaps retires the request too', () => {

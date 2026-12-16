@@ -54,6 +54,8 @@ import { save } from './questions/answers.js';
 import { ownQuestionInTheWay } from './questions/rules.js';
 import { kindOf, type StoredQuestion } from './questions/state.js';
 import { ownReach, storeQuestion } from './questions/store.js';
+import { parseQuestionForm } from './question-form.js';
+import type { OutdatedRequest } from './questions/retire.js';
 
 // ---- Known gaps: storage ----
 
@@ -536,10 +538,47 @@ function answerGapsQuestion(w: WriteContext, deps: ServiceDeps, item: ItemRow): 
   );
 }
 
+/** DKT-658: the gaps the owner was asked about are still the open ones, in order. */
+const sameGaps = (asked: readonly string[], open: readonly string[]) =>
+  asked.length === open.length && asked.every((g, i) => g === open[i]);
+
+/** DKT-658: what changed in the gaps of a request, and what they are now. */
+function gapsChange(open: readonly string[]): Pick<OutdatedRequest, 'changed' | 'now'> {
+  return {
+    changed: 'the known gaps changed',
+    now: open.length
+      ? clip(`They are now: ${open.map((g, i) => `${i + 1}) ${g}`).join('; ')}.`, 1_500)
+      : 'None is open now.',
+  };
+}
+
+/**
+ * DKT-658: Docket's open questions about `itemId`'s gaps that asked about other
+ * open gaps than it has now, with what changed (`questions/retire.ts` retires
+ * them). Approving, settling outside Planning and clearing an approval keep the
+ * open list, so they retire nothing.
+ */
+export function outdatedGapsRequests(w: WriteContext, itemId: string): OutdatedRequest[] {
+  const asked = w.db.sqlite
+    .prepare(
+      `SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL
+       ORDER BY created_at, id`,
+    )
+    .all(itemId) as StoredQuestion[];
+  const open = openGaps(gapsOf(w.db, itemId)).map((g) => g.gap);
+  return asked.flatMap((question) => {
+    const gaps = parseQuestionForm(question.form)?.ready_with_gaps?.gaps;
+    if (!gaps || sameGaps(gaps, open)) return [];
+    return [{ question, ...gapsChange(open) }];
+  });
+}
+
 /**
  * The answer hook: picking "Approve with these gaps" on Docket's question
  * approves them, when the ticket is still in Planning with the same open gaps.
- * Otherwise the answer is just delivered, and the agent asks again.
+ * A question whose gaps changed is retired in the write that changed them
+ * (DKT-658); should the gaps differ anyway, the answer is refused with what
+ * changed, so it is never saved without effect.
  */
 export function onGapsAnswer(
   w: WriteContext,
@@ -553,8 +592,15 @@ export function onGapsAnswer(
   const gaps = gapsOf(w.db, item.id);
   const open = openGaps(gaps).map((g) => g.gap);
   const asked = form.ready_with_gaps.gaps;
+  if (!sameGaps(asked, open)) {
+    const change = gapsChange(open);
+    throw new ToolError(
+      'conflict',
+      `Docket can’t approve these gaps: ${change.changed} after you were asked. ${change.now} Nothing was saved. The agent asks again with the gaps as they are now.`,
+      { details: { known_gaps: open } },
+    );
+  }
   if (item.status !== 'planning' || open.length === 0 || gaps?.approved) return;
-  if (open.length !== asked.length || open.some((g, i) => g !== asked[i])) return;
   approveGaps(w, deps, item, { via: 'question', note: choice.note, move: true });
 }
 
