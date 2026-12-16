@@ -117,6 +117,16 @@ const storedRuleChanges = (epic: string) =>
       .get(epic) as { rc: string | null }
   ).rc;
 
+const storedRuleParts = (id: string) =>
+  (
+    sql()
+      .prepare(
+        `SELECT json_extract(data, '$.rule_parts') AS rp FROM events
+         WHERE item_id = ? AND type = 'note.added' ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(id) as { rp: string | null } | undefined
+  )?.rp ?? null;
+
 describe('DKT-661 rule changes in the readiness check (FR-027)', () => {
   it('lists a declared rule change with the rules that could cover it in the reply to a readiness note', async () => {
     ownerRule('dec_RULEA');
@@ -269,30 +279,158 @@ describe('DKT-661 rule changes in the readiness check (FR-027)', () => {
     );
   });
 
-  it('does not check an epic that already passed', async () => {
+  /** An epic that passed before this check: a pass note and result with no stored set, out of Planning. */
+  async function oldPassEpic(seq: 'note' | 'null') {
     const epic = await create('Epic');
     const ticket = await agentFileTicket(epic);
-    // Stored state of an epic that passed before: a pass noted on the epic (its note is an
-    // event after the ticket's declaration), and the epic out of Planning.
     expectOk(await h.call('add_note', { id: epic, text: 'Readiness check: pass (an old check).' }));
     const at = h.server.runtime.clock().toISOString();
     sql()
       .prepare(
         `INSERT INTO readiness_results (id, item_id, result, label, client, item_version, note_item_id, note_event_seq, created_at, updated_at)
-         VALUES ('rdy_OLDPASS', ?, 'pass', 'old-verifier', 'test', 1, ?, (SELECT max(seq) FROM events), ?, ?)`,
+         VALUES ('rdy_OLDPASS', ?, 'pass', 'old-verifier', 'test', 1, ?, ${seq === 'note' ? '(SELECT max(seq) FROM events)' : 'NULL'}, ?, ?)`,
       )
       .run(ticket, epic, at, at);
     fixtureStatusWrite(sql(), epic, 'progress');
+    return { epic, ticket };
+  }
+
+  it('leaves an epic that passed before this check untouched while no new pass is recorded', async () => {
+    const { ticket } = await oldPassEpic('note');
+    expect(
+      sql()
+        .prepare(
+          `SELECT id, result FROM readiness_results WHERE item_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`,
+        )
+        .get(ticket),
+    ).toEqual({ id: 'rdy_OLDPASS', result: 'pass' });
+    expect(storedRuleParts(ticket)).toBeNull();
+  });
+
+  // Review of a71cd33f: passes without a stored set exempt nothing, whatever their timestamps.
+  it('makes a new pass on an epic that passed before this check answer every listed ticket', async () => {
+    for (const seq of ['null', 'note'] as const) {
+      const { epic, ticket } = await oldPassEpic(seq);
+      const verifier = await verifierOn(epic);
+      const refused = expectToolError(
+        await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'),
+        'validation',
+      );
+      expect(refused.message).toContain(`Rule for ${ticket}`);
+      sql().prepare("DELETE FROM readiness_results WHERE id = 'rdy_OLDPASS'").run();
+    }
+  });
+
+  it('exempts an untouched ticket after a pass that stored its parts, until the epic is back in Planning', async () => {
+    const epic = await create('Epic');
+    const ticket = await agentFileTicket(epic);
     const verifier = await verifierOn(epic);
+    expectOk(
+      await note(
+        epic,
+        verifier,
+        'pass',
+        [ticket],
+        `Readiness check: pass\nRule for ${ticket}: none needed, a fixture agent-file change`,
+      ),
+    );
+    expect(JSON.parse(storedRuleParts(epic) ?? 'null')).toEqual([{ ticket, parts: [AGENT_KEY] }]);
+    fixtureStatusWrite(sql(), epic, 'progress');
     const reply = expectOk(await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'));
     expect(reply.text).not.toContain('Rule for');
     expect(storedRuleChanges(epic)).toBeNull();
-    // Back in Planning, it is checked again.
+    // The exempt ticket's parts are stored again, so the next pass sees them too.
+    expect(JSON.parse(storedRuleParts(epic) ?? 'null')).toEqual([{ ticket, parts: [AGENT_KEY] }]);
+    expectOk(await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'));
     fixtureStatusWrite(sql(), epic, 'planning');
     expectToolError(
       await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'),
       'validation',
     );
+  });
+
+  it('lists a file part that a removed agent-file part no longer hides', async () => {
+    const epic = await create('Epic');
+    const ticket = await create('Task', epic);
+    const reach = `file:${AGENT_PATH}`;
+    expectOk(
+      await h.call('declare_shared_changes', {
+        id: ticket,
+        changes: [
+          { part: AGENT_KEY, change: 'change' },
+          { part: BUDGET, change: 'change', note: 'cap unchanged' },
+          { part: reach, change: 'change' },
+        ],
+        new_parts: [
+          { key: AGENT_KEY, paths: [AGENT_PATH] },
+          { key: BUDGET, paths: ['server/tests/contract/skills-lint.test.ts'] },
+          { key: reach },
+        ],
+      }),
+    );
+    const verifier = await verifierOn(epic);
+    expectOk(
+      await note(
+        epic,
+        verifier,
+        'pass',
+        [ticket],
+        `Readiness check: pass\nRule for ${ticket}: none needed, a fixture agent-file change`,
+      ),
+    );
+    expect(JSON.parse(storedRuleParts(epic) ?? 'null')).toEqual([{ ticket, parts: [AGENT_KEY] }]);
+    fixtureStatusWrite(sql(), epic, 'progress');
+    expectOk(
+      await h.call('declare_shared_changes', {
+        id: ticket,
+        changes: [{ part: reach, change: 'change' }],
+      }),
+    );
+    const refused = expectToolError(
+      await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'),
+      'validation',
+    );
+    expect(refused.message).toContain(`Rule for ${ticket}: changes ${reach}`);
+  });
+
+  it('lists a file part that a registry edit makes reach an agent file', async () => {
+    const epic = await create('Epic');
+    const ticket = await agentFileTicket(epic);
+    const other = 'agent_file:global/skill:docket-worker--waiting';
+    const file = 'file:skills/docket-worker/references/waiting.md';
+    expectOk(
+      await h.call('declare_shared_changes', {
+        id: ticket,
+        changes: [
+          { part: AGENT_KEY, change: 'change' },
+          { part: BUDGET, change: 'change', note: 'cap unchanged' },
+          { part: file, change: 'change' },
+        ],
+        new_parts: [
+          { key: other, paths: ['skills/docket-worker/references/waiting-old.md'] },
+          { key: file },
+        ],
+      }),
+    );
+    const verifier = await verifierOn(epic);
+    expectOk(
+      await note(
+        epic,
+        verifier,
+        'pass',
+        [ticket],
+        `Readiness check: pass\nRule for ${ticket}: none needed, a fixture agent-file change`,
+      ),
+    );
+    fixtureStatusWrite(sql(), epic, 'progress');
+    sql()
+      .prepare("UPDATE shared_parts SET paths = ? WHERE project_key = 'RCP' AND key = ?")
+      .run(JSON.stringify(['skills/docket-worker/references/waiting.md']), other);
+    const refused = expectToolError(
+      await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'),
+      'validation',
+    );
+    expect(refused.message).toContain(file);
   });
 
   // Review of 394919fc, finding 1: an old pass covers only what it saw.
@@ -331,7 +469,7 @@ describe('DKT-661 rule changes in the readiness check (FR-027)', () => {
     ]);
   });
 
-  it('checks a ticket whose rule parts changed after the pass, and not its untouched sibling', async () => {
+  it('checks a ticket that declared a new rule part after the pass, and not its untouched sibling', async () => {
     const epic = await create('Epic');
     const changed = await agentFileTicket(epic);
     const untouched = await agentFileTicket(epic);
@@ -350,8 +488,20 @@ describe('DKT-661 rule changes in the readiness check (FR-027)', () => {
       await h.call('declare_shared_changes', {
         id: changed,
         changes: [
-          { part: AGENT_KEY, change: 'add' },
+          { part: AGENT_KEY, change: 'change' },
           { part: BUDGET, change: 'change', note: 'cap unchanged' },
+          { part: 'agent_file:global/skill:docket-worker--waiting', change: 'change' },
+          { part: 'budget:skill:docket-worker--waiting', change: 'change', note: 'cap unchanged' },
+        ],
+        new_parts: [
+          {
+            key: 'agent_file:global/skill:docket-worker--waiting',
+            paths: ['skills/docket-worker/references/waiting.md'],
+          },
+          {
+            key: 'budget:skill:docket-worker--waiting',
+            paths: ['server/tests/contract/skills-lint.test.ts'],
+          },
         ],
       }),
     );
