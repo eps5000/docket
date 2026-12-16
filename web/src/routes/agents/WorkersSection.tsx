@@ -45,7 +45,7 @@ import {
   type Workers,
 } from './workersModel';
 import { worded } from './workerReasons';
-import { goneConfirm, leftBoxLine, type LeftBox } from './leftBoxes';
+import { goneConfirm, leftBoxesSummary, leftBoxLine, type LeftBox } from './leftBoxes';
 import './workers.css';
 
 const LIMIT = 20;
@@ -725,12 +725,25 @@ function LeftBoxes({
   now: number;
   onClear: (box: LeftBox) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const id = useId();
   if (!boxes.length) return null;
+  const summary = leftBoxesSummary(boxes);
+  // Closed by default, as the epic groups are, so that Workers fits however many boxes are left.
   return (
-    <div>
-      <h4 id={id}>Cloud boxes left behind</h4>
-      <ul className="wk-left" aria-labelledby={id}>
+    <div className="wk-left-grp" data-left-boxes>
+      <p className="wk-left-sum">
+        <IconButton
+          icon="chev"
+          aria-expanded={open}
+          aria-controls={id}
+          aria-label={`${open ? 'Hide' : 'Show'} the cloud boxes left behind`}
+          onClick={() => setOpen(!open)}
+        />{' '}
+        <strong>{summary.count}</strong> {summary.cost}
+        {summary.work && ` ${summary.work}`}
+      </p>
+      <ul id={id} className="wk-left" aria-label="Cloud boxes left behind" hidden={!open}>
         {boxes.map((box) => {
           const line = leftBoxLine(box, now);
           return (

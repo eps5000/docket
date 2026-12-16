@@ -125,6 +125,8 @@ const MACHINES: [string, Partial<Data>, string][] = [
   ['a provider at its cap', { machines: [box({ cap_wait: 'Weekly cloud cap reached ($20.00)' })] }, 'Namespace cloud boxes · $0.25 an hourWeekly cap reached · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
   ['a paused provider', { machines: [box({ health: { state: 'paused', message: 'Quota refused', until: ago(-600) } })] }, `Namespace cloud boxes · $0.25 an hourPaused until ${clock(ago(-600))} · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s agoDetails of NamespaceQuota refused`],
   ['a broken provider whose box still works', { machines: [box({ health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNew boxes fail · 1 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
+  ['a broken provider whose slots only hold boxes left behind (DKT-701)', { machines: [box({ left_slots: 1, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNot working · 1 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
+  ['a broken provider with a running box and one left behind (DKT-701)', { machines: [box({ slots: 2, used_slots: 2, left_slots: 1, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNew boxes fail · 2 of 2 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
   ['a broken provider without a box', { machines: [box({ used_slots: 0, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNot working · 0 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
   ['the runner off', { machines: [machine()], runner: { state: 'off', last_seen_at: null } }, 'This PC this computerRunner not running · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
 ];
@@ -602,7 +604,19 @@ it('lists each box left behind in one line, with This box is gone only once its 
     left({ dispatch_id: 'dp_RCP-10', item_id: 'RCP-10', title: 'Parked one', state: 'parked' }),
   ];
   const section = await show(data({ left_boxes: boxes } as Partial<Data>));
+  // Closed, as the epic groups are: the row says what matters.
+  const summary = section.querySelector('.wk-left-sum')!;
+  expect(summary.textContent?.trim()).toBe(
+    'Cloud boxes left behind: 3. They may still cost money, $0.72 an hour.',
+  );
+  expect(within(section).queryByRole('list', { name: 'Cloud boxes left behind' })).toBeNull();
+  const toggle = within(section).getByRole('button', { name: 'Show the cloud boxes left behind' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(toggle.getAttribute('aria-label')).toBe('Hide the cloud boxes left behind');
   const list = within(section).getByRole('list', { name: 'Cloud boxes left behind' });
+  expect(list.id).toBe(toggle.getAttribute('aria-controls'));
   const items = within(list).getAllByRole('listitem');
   expect(items).toHaveLength(3);
   // A local date and time, as everywhere in Workers.
@@ -617,9 +631,41 @@ it('lists each box left behind in one line, with This box is gone only once its 
   expect(button(items[2]!)).toBeNull();
 });
 
+it.each([
+  ['one box', [left()], 'Cloud boxes left behind: 1. It may still cost money, $0.24 an hour.'],
+  [
+    'a box without a price',
+    [left(), left({ dispatch_id: 'dp_RCP-9', item_id: 'RCP-9', hourly_price_usd: null })],
+    'Cloud boxes left behind: 2. They may still cost money, price unknown.',
+  ],
+  [
+    'boxes kept with their work',
+    [
+      left({ finding: 'work_not_on_origin' }),
+      left({ dispatch_id: 'dp_RCP-9', item_id: 'RCP-9', state: 'parked', notice: 'kept' }),
+      left({ dispatch_id: 'dp_RCP-10', item_id: 'RCP-10', finding: 'work_unreadable' }),
+      left({ dispatch_id: 'dp_RCP-11', item_id: 'RCP-11', finding: 'delete_failed' }),
+    ],
+    'Cloud boxes left behind: 4. They may still cost money, $0.96 an hour. 3 hold work not yet on GitHub.',
+  ],
+  [
+    'one box kept with its work',
+    [left({ finding: 'work_not_on_origin' }), left({ dispatch_id: 'dp_RCP-9', item_id: 'RCP-9' })],
+    'Cloud boxes left behind: 2. They may still cost money, $0.48 an hour. 1 holds work not yet on GitHub.',
+  ],
+])('sums up the boxes left behind while closed: %s', async (_name, boxes, text) => {
+  const section = await show(data({ left_boxes: boxes } as Partial<Data>));
+  expect(section.querySelector('.wk-left-sum')!.textContent?.trim()).toBe(text);
+});
+
+/** Opens the closed list of boxes left behind. */
+const openLeft = () =>
+  fireEvent.click(screen.getByRole('button', { name: 'Show the cloud boxes left behind' }));
+
 it('shows no list when no box is left behind', async () => {
   const section = await show(data({ left_boxes: [] } as Partial<Data>));
   expect(within(section).queryByRole('list', { name: 'Cloud boxes left behind' })).toBeNull();
+  expect(section.querySelector('[data-left-boxes]')).toBeNull();
 });
 
 it("clears a box after a confirm that says what Docket can't check, focus on Cancel", async () => {
@@ -629,6 +675,7 @@ it("clears a box after a confirm that says what Docket can't check, focus on Can
     box_state: 'deleted',
   });
   await show(data({ left_boxes: [left()] } as Partial<Data>));
+  openLeft();
   fireEvent.click(screen.getByRole('button', { name: 'This box is gone: RCP-8' }));
   const dialog = screen.getByRole('dialog', { name: 'Is the box of RCP-8 gone?' });
   expect(dialog.textContent).toContain(
@@ -648,6 +695,7 @@ it('keeps the box dialog open with the reason when Docket refuses it', async () 
     new Error("RCP-8's worker still holds this box. Clear it only once its worker has ended."),
   );
   await show(data({ left_boxes: [left()] } as Partial<Data>));
+  openLeft();
   fireEvent.click(screen.getByRole('button', { name: 'This box is gone: RCP-8' }));
   const dialog = screen.getByRole('dialog', { name: 'Is the box of RCP-8 gone?' });
   fireEvent.click(within(dialog).getByRole('button', { name: 'This box is gone' }));

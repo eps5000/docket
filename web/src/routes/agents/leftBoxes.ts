@@ -79,3 +79,27 @@ export function goneConfirm(box: LeftBox) {
     body: `Docket can't check ${provider} itself. Say so only after you have deleted ${box.box_name} there, or ${provider} no longer lists it. Docket then frees its slot, counts its cost up to now and stops showing it. If the box is still there, it keeps costing money and nothing here shows it again.`,
   };
 }
+
+/** A box the runner kept because its work may not be on GitHub yet. */
+const holdsWork = (box: LeftBox) =>
+  box.notice === 'kept' ||
+  box.finding === 'work_not_on_origin' ||
+  box.finding === 'work_unreadable';
+
+/**
+ * The row the closed list shows: how many boxes, what they may cost together (or that a price is
+ * unknown), and how many hold work not yet on GitHub.
+ */
+export function leftBoxesSummary(boxes: LeftBox[]) {
+  const one = boxes.length === 1;
+  const prices = boxes.map((box) => box.hourly_price_usd);
+  const sum = prices.reduce<number>((total, price) => total + (price ?? 0), 0);
+  const held = boxes.filter(holdsWork).length;
+  return {
+    count: `Cloud boxes left behind: ${boxes.length}.`,
+    cost: prices.some((price) => price === null)
+      ? `${one ? 'It' : 'They'} may still cost money, price unknown.`
+      : `${one ? 'It' : 'They'} may still cost money, $${sum.toFixed(2)} an hour.`,
+    work: held ? `${held} ${held === 1 ? 'holds' : 'hold'} work not yet on GitHub.` : null,
+  };
+}

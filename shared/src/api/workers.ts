@@ -45,6 +45,8 @@ export const workerMachineSchema = z.object({
   config,
   slots: z.number().nullable(),
   used_slots: z.number().int().nonnegative().optional(),
+  /** DKT-701: of used_slots, the boxes whose worker ended or was lost, not reported deleted. */
+  left_slots: z.number().int().nonnegative().optional(),
   sort: z.number(),
   hourly_price_usd: z.number().nullable(),
   weekly_cap_usd: z.number().nullable(),

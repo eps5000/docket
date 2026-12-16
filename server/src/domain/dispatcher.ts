@@ -1230,8 +1230,11 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       occupied.set(active.machine_id, (occupied.get(active.machine_id) ?? 0) + 1);
   // DKT-701: a box whose worker ended or was lost holds its slot until it is reported deleted, as
   // the planner counts it (BOX_PROVIDERS_SQL).
-  for (const { machine_id } of sql.prepare(LEFT_SLOTS_SQL).all() as { machine_id: string }[])
+  const left = new Map<string, number>();
+  for (const { machine_id } of sql.prepare(LEFT_SLOTS_SQL).all() as { machine_id: string }[]) {
     occupied.set(machine_id, (occupied.get(machine_id) ?? 0) + 1);
+    left.set(machine_id, (left.get(machine_id) ?? 0) + 1);
+  }
   const machines = workerMachinesService
     .machines({ db, actor: SYSTEM_ACTOR, now }, project)
     .machines.map((m) => {
@@ -1239,6 +1242,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       return {
         ...m,
         used_slots: occupied.get(m.id) ?? 0,
+        left_slots: left.get(m.id) ?? 0,
         cap_wait: state.cloud ? nextBoxReason(state.cloud, m.id) : null,
         ...(box ? { health: { state: box.state, message: box.message, until: box.until } } : {}),
       };

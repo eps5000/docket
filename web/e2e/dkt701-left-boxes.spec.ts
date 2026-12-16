@@ -37,6 +37,18 @@ const section = (page: Page) => page.getByRole('region', { name: 'Workers', exac
 const list = (page: Page) => section(page).getByRole('list', { name: 'Cloud boxes left behind' });
 const lineOf = (page: Page, ticket: string) =>
   list(page).getByRole('listitem').filter({ hasText: ticket });
+/** The row that the closed list shows. */
+const summary = (page: Page) => section(page).locator('.wk-left-sum');
+/** Opens or closes the list, as the epic groups open. */
+async function toggle(page: Page, open: boolean) {
+  const button = section(page).getByRole('button', {
+    name: `${open ? 'Show' : 'Hide'} the cloud boxes left behind`,
+  });
+  await button.click();
+  await expect(
+    section(page).getByRole('button', { name: /the cloud boxes left behind$/ }),
+  ).toHaveAttribute('aria-expanded', String(open));
+}
 const read = async (page: Page) =>
   (await (await page.request.get(`/api/workers?project=${KEY}`, { maxRetries })).json()) as Workers;
 
@@ -133,8 +145,16 @@ async function ownerOk(page: Page, method: string, path: string, body: object) {
   return JSON.parse(answer.text) as Json;
 }
 
-/** The section fits 1440x900 with no sideways scroll and no cut button; axe is clean in both themes. */
-async function check(page: Page, name: string) {
+/**
+ * No sideways scroll and no cut button; with `fit`, the whole Workers section is on the first
+ * 1440x900 screen. Axe is clean in both themes, with a screenshot of each.
+ */
+async function check(page: Page, name: string, fit = false) {
+  if (fit) {
+    await page.evaluate(() => scrollTo(0, 0));
+    const box = (await section(page).boundingBox())!;
+    expect(box.y + box.height, `${name}: Workers ends within 900px`).toBeLessThanOrEqual(900);
+  }
   const found = await page.evaluate(() => ({
     page: Math.max(0, document.documentElement.scrollWidth - innerWidth),
     cut: [...document.querySelectorAll('#workers .btn, [role="dialog"] .btn')]
@@ -265,7 +285,9 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
     // Ended: the runner's end. Its box isn't reported deleted.
     await call('finish_run', { run_id: ended.run_id, result: 'finished', summary: 'Done.' });
     await host.to(ended.dispatch, 'end', { outcome: 'ended', reason: 'Run finished' });
-    // Ended, and the sweep found work that isn't on origin.
+    // Ended, and the sweep found work that isn't on origin (its run ended first, so its dispatch
+    // ended at once and the sweep may report on it).
+    await call('finish_run', { run_id: kept.run_id, result: 'failed', error: 'Agent exited' });
     await host.to(kept.dispatch, 'end', { outcome: 'failed', reason: 'Agent exited' });
     await host.post('/agent/boxes/findings', {
       dispatch_id: kept.dispatch,
@@ -283,7 +305,7 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
 
     await test.step('every box left behind has its line', async () => {
       await page.goto('/agents');
-      await expect(list(page).getByRole('listitem')).toHaveCount(3);
+      await expect(summary(page)).toContainText('Cloud boxes left behind: 3.');
       // The lost worker's line comes once supervision has counted it lost.
       await expect
         .poll(async () => (await read(page)).left_boxes?.map((box) => box.item_id).sort(), {
@@ -292,6 +314,13 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
         })
         .toEqual(Object.values(ids).sort());
       await page.reload();
+      // Closed, the row says how many, what they may cost and how many hold work.
+      await expect(summary(page)).toHaveText(
+        'Cloud boxes left behind: 4. They may still cost money, $1.00 an hour. 2 hold work not yet on GitHub.',
+      );
+      await expect(list(page)).toHaveCount(0);
+      await check(page, 'four boxes closed');
+      await toggle(page, true);
       await expect(list(page).getByRole('listitem')).toHaveCount(4);
       await expect(lineOf(page, ids.ended)).toContainText(
         `branch ${ended.branch} · Its worker ended at`,
@@ -311,7 +340,7 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       await expect(slots()).toContainText('4 of 4 slots busy');
       // Who must act is in Problems and Needs you, never here.
       await expect(list(page)).not.toContainText(/needs? you/i);
-      await check(page, 'four lines');
+      await check(page, 'four lines open');
     });
 
     await test.step('a parked worker still holds its box, so it has no button and is refused', async () => {
@@ -348,7 +377,13 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       await expect(lineOf(page, ids.ended)).toHaveCount(0);
       await expect(list(page).getByRole('listitem')).toHaveCount(3);
       await expect(slots()).toContainText('3 of 4 slots busy');
-      await check(page, 'three lines');
+      // Three boxes fit the first screen open and closed.
+      await check(page, 'three lines open', true);
+      await toggle(page, false);
+      await expect(summary(page)).toHaveText(
+        'Cloud boxes left behind: 3. They may still cost money, $0.75 an hour. 2 hold work not yet on GitHub.',
+      );
+      await check(page, 'three boxes closed', true);
     });
 
     await test.step('the line also clears when the sweep reports the box gone', async () => {
@@ -358,6 +393,11 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
         provider: 'namespace',
       });
       await page.reload();
+      await expect(summary(page)).toHaveText(
+        'Cloud boxes left behind: 2. They may still cost money, $0.50 an hour. 1 holds work not yet on GitHub.',
+      );
+      await toggle(page, true);
+      await expect(list(page).getByRole('listitem')).toHaveCount(2);
       await expect(lineOf(page, ids.kept)).toHaveCount(0);
       await expect(slots()).toContainText('2 of 4 slots busy');
     });

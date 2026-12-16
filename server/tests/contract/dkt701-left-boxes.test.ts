@@ -88,7 +88,7 @@ async function workers() {
   expect(response.status, await response.clone().text()).toBe(200);
   return API_ROUTES['workers.list'].response.schema.parse(await response.json()) as {
     left_boxes?: Left[];
-    machines: { id: string; used_slots?: number }[];
+    machines: { id: string; used_slots?: number; left_slots?: number }[];
   };
 }
 /** What the page says for each box left behind, by ticket. */
@@ -472,6 +472,26 @@ describe('DKT-701 the line clears once the box is gone', () => {
       expect.objectContaining({ dispatch_id: id, box_state: 'deleted' }),
     ]);
     expect(row(id)).toMatchObject({ box_state: 'deleted', box_hours: hours });
+  });
+});
+
+describe('DKT-701 the strip tells running boxes from boxes left behind', () => {
+  it('counts both in used_slots, and those left behind again in left_slots', async () => {
+    const strip = async () => {
+      const box = (await workers()).machines.find((m) => m.id === 'wm_box')!;
+      return [box.used_slots, box.left_slots];
+    };
+    const ended = await boxWorker(2);
+    end(ended, 'ended');
+    // A provider with only a box left behind: no box of it runs work.
+    expect(await strip()).toEqual([1, 1]);
+    // And one with a running box beside it.
+    const running = await boxWorker(3);
+    expect(await strip()).toEqual([2, 1]);
+    expect((await gone(ended)).status).toBe(200);
+    expect(await strip()).toEqual([1, 0]);
+    end(running, 'lost');
+    expect(await strip()).toEqual([1, 1]);
   });
 });
 

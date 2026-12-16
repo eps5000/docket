@@ -139,7 +139,10 @@
   background: var(--warn);
   border-radius: 1px;
 }
-/* DKT-701: the boxes left behind, one line each, with This box is gone at the end. */
+/* DKT-701: the boxes left behind: a closed summary row, then one line each with This box is gone. */
+.tl .wk-left-sum {
+  margin: 0 0 6px;
+}
 .tl .wk-left {
   list-style: none;
   margin: 0;
