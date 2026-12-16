@@ -213,7 +213,15 @@ function hostSchemas() {
   );
   const names = constants.map((one) => one.declarationList.declarations[0].name.getText());
   const code = `${constants.map((one) => one.getText()).join('\n')}\nreturn { ${names.join()} };`;
-  const schemas = new Function('z', ts.transpile(code))(z);
+  // DKT-750: a box name's pattern comes from shared/src/api/agent-workers.ts, read the same way.
+  const shared = readFileSync(
+    new URL('../../../shared/src/api/agent-workers.ts', import.meta.url),
+    'utf8',
+  );
+  const pattern = shared.match(/export const BOX_NAME = (\/.+\/[a-z]*);/)?.[1];
+  assert.ok(pattern, 'BOX_NAME moved in shared/src/api/agent-workers.ts');
+  const BOX_NAME = new Function(`return ${pattern}`)();
+  const schemas = new Function('z', 'BOX_NAME', ts.transpile(code))(z, BOX_NAME);
   const routes = new Map();
   for (const [, route, name] of text.matchAll(
     /app\.post\('([^']+)'(?:(?!app\.(?:post|get))[\s\S])*?await body\(c, (\w+)\)/g,

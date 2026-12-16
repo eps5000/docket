@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Context, Hono } from 'hono';
-import { ToolError, validationError } from '@docket/shared';
+import { BOX_NAME, ToolError, validationError } from '@docket/shared';
 import type { Runtime } from '../runtime.js';
 import { dispatchesService, type RunnerCan } from '../domain/dispatches.js';
 import { recordAgentLimit } from '../domain/agent-limits.js';
@@ -115,7 +115,7 @@ const box = z.strictObject({
     .optional(),
 });
 /** DKT-527: what the sweep sends. Only Docket-named boxes; the runner never sends another name. */
-const boxNameOnly = z.string().regex(/^docket-[a-z0-9-]{1,56}$/);
+const boxNameOnly = z.string().regex(BOX_NAME);
 const boxLookup = z.strictObject({
   idempotency_key: replayKey.optional(),
   runner_id: z.string().min(1).max(100),
@@ -257,6 +257,7 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
             input.runner_id,
             input.idempotency_key,
             runtime.config.hostReceiptKey!,
+            runtime.secrets.instanceId(),
             runnerCan(c),
             input.machine_id,
           ),
@@ -427,19 +428,31 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
           lease_proof: proof(input.lease_token),
           payload_hash: proof(JSON.stringify(input)),
         },
-        (w) => dispatchesService.boxEvent(w, input.dispatch_id, input.lease_token, input),
+        (w) =>
+          dispatchesService.boxEvent(
+            w,
+            input.dispatch_id,
+            input.lease_token,
+            input,
+            runtime.secrets.instanceId(),
+          ),
         input.idempotency_key,
       );
     }),
   );
   // DKT-527: the sweep's routes. None needs a lease: they read, or act only on ended dispatches.
   app.get('/agent/boxes/machines', (c) =>
-    handle(runtime, c, () => dispatchesService.boxMachines(r())),
+    handle(runtime, c, () => dispatchesService.boxMachines(r(), runtime.secrets.instanceId())),
   );
   app.post('/agent/boxes/lookup', (c) =>
     handle(runtime, c, async () => {
       const input = await body(c, boxLookup);
-      return dispatchesService.boxLookup(r(), input.runner_id, input.names);
+      return dispatchesService.boxLookup(
+        r(),
+        runtime.secrets.instanceId(),
+        input.runner_id,
+        input.names,
+      );
     }),
   );
   app.post('/agent/boxes/deleted', (c) =>
@@ -449,7 +462,7 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
         runtime,
         'agent.boxes.deleted',
         { id: input.dispatch_id, payload_hash: proof(JSON.stringify(input)) },
-        (w) => dispatchesService.boxGone(w, input),
+        (w) => dispatchesService.boxGone(w, input, runtime.secrets.instanceId()),
         input.idempotency_key,
       );
     }),
@@ -461,7 +474,7 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
         runtime,
         'agent.boxes.findings',
         { id: input.dispatch_id, payload_hash: proof(JSON.stringify(input)) },
-        (w) => dispatchesService.boxFinding(w, input),
+        (w) => dispatchesService.boxFinding(w, input, runtime.secrets.instanceId()),
         input.idempotency_key,
       );
     }),

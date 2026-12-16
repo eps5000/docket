@@ -1,6 +1,10 @@
 /** Host runner observations for server-issued worker dispatches. */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { ToolError } from '@docket/shared';
+import {
+  ToolError,
+  boxName as instanceBoxName,
+  dispatchOfBox as instanceDispatchOfBox,
+} from '@docket/shared';
 import type { ReadContext } from './contracts.js';
 import type { Config } from '../config.js';
 import type { WriteContext } from './write.js';
@@ -152,13 +156,13 @@ type Machine = {
 };
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-const boxName = (id: string) => {
-  const name = `docket-${[...id]
-    .map((part) => (part === '_' ? '--' : /[A-Z]/.test(part) ? `-${part.toLowerCase()}` : part))
-    .join('')}`;
-  if (!/^docket-[a-z0-9-]{1,56}$/.test(name))
+/** DKT-750: the box of a dispatch carries this Docket instance (`docket-<instance>-<dispatch>`). */
+const boxName = (id: string, instance: string) => {
+  try {
+    return instanceBoxName(id, instance);
+  } catch {
     throw new ToolError('validation', 'Invalid box dispatch name.');
-  return name;
+  }
 };
 const read = (w: WriteContext): ReadContext => ({ db: w.db, actor: w.actor, now: w.now });
 export type BoxFinding = 'work_not_on_origin' | 'work_unreadable' | 'delete_failed';
@@ -186,9 +190,9 @@ function machineHas(w: WriteContext, row: Dispatch, provider: string) {
   );
 }
 /** The box of an ended or lost dispatch: the sweep may report on it without a lease. */
-function sweptDispatch(w: WriteContext, id: string, name: string): Dispatch {
+function sweptDispatch(w: WriteContext, id: string, name: string, instance: string): Dispatch {
   const row = dispatch(read(w), id);
-  if (name !== boxName(id))
+  if (name !== boxName(id, instance))
     throw new ToolError('forbidden', 'Only the dispatch-owned box can be reported.');
   if (!['ended', 'lost'].includes(row.state))
     throw new ToolError(
@@ -289,19 +293,8 @@ function closeBox(w: WriteContext, before: Dispatch, observedAt: string, boxHour
   });
   boxDeleted(w.db, before.id, observedAt, hours);
 }
-/** The reverse of boxName: `docket-dp--a-b` is `dp_aB`. Null for any other name. */
-export function dispatchOfBox(name: string): string | null {
-  const body = /^docket-([a-z0-9-]{1,56})$/.exec(name)?.[1];
-  if (!body) return null;
-  const id = body.replace(/--|-([a-z])|-/g, (whole, letter: string | undefined) =>
-    whole === '--' ? '_' : letter ? letter.toUpperCase() : '\0',
-  );
-  try {
-    return /^dp_[A-Za-z0-9_]+$/.test(id) && boxName(id) === name ? id : null;
-  } catch {
-    return null;
-  }
-}
+/** The reverse of boxName, for this instance's names only (DKT-750). Null for any other name. */
+export const dispatchOfBox = instanceDispatchOfBox;
 function dispatch(r: ReadContext, id: string): Dispatch {
   const row = r.db.sqlite
     .prepare(`SELECT d.*, ${claimedRunSql('d')} AS claimed_run_id FROM dispatches d WHERE d.id = ?`)
@@ -697,6 +690,8 @@ export const dispatchesService = {
     runner: string,
     request: string,
     hostKey: string,
+    /** DKT-750: this Docket's instance, for the name of a box. */
+    instance: string,
     can?: RunnerCan,
     machineId?: string,
   ) {
@@ -724,6 +719,7 @@ export const dispatchesService = {
         return {
           dispatch: view(current),
           lease_token: token,
+          box_name: current.box_name,
           machine: this.machineConfig(read(w), current.machine_id),
           workspace: workspace(read(w), current),
         };
@@ -812,13 +808,15 @@ export const dispatchesService = {
       lease_token_hash: hash(token),
       lease_until: new Date(Date.parse(w.now) + LEASE_MS).toISOString(),
       start_open: true,
-      ...(box?.kind === 'box' ? { box_name: boxName(id), box_state: 'reserved' } : {}),
+      ...(box?.kind === 'box' ? { box_name: boxName(id, instance), box_state: 'reserved' } : {}),
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner claimed dispatch');
     return {
       dispatch: view(after),
       lease_token: token,
+      // DKT-750 review: the runner makes the box only under this name, so a changed instance shows.
+      box_name: after.box_name,
       machine: selected,
       workspace: workspace(read(w), after),
     };
@@ -1449,6 +1447,7 @@ export const dispatchesService = {
       observed_at?: string;
       box_hours?: number;
     },
+    instance: string,
   ) {
     const before = dispatch(read(w), id);
     if (
@@ -1463,7 +1462,10 @@ export const dispatchesService = {
           before.lease_until <= w.now))
     )
       throw new ToolError('forbidden', 'This runner does not hold the box report lease.');
-    if (input.box_name !== boxName(id) || (before.box_name && before.box_name !== input.box_name))
+    if (
+      input.box_name !== boxName(id, instance) ||
+      (before.box_name && before.box_name !== input.box_name)
+    )
       throw new ToolError('forbidden', 'Only the dispatch-owned box can be reported.');
     runnerCalled(w, before);
     const observedAt = laterOrNow(input.observed_at, w.now);
@@ -1544,9 +1546,10 @@ export const dispatchesService = {
   boxGone(
     w: WriteContext,
     input: { dispatch_id: string; box_name: string; provider: string; observed_at?: string },
+    instance: string,
   ) {
     const id = input.dispatch_id;
-    const before = sweptDispatch(w, id, input.box_name);
+    const before = sweptDispatch(w, id, input.box_name, instance);
     const observedAt = laterOrNow(input.observed_at, w.now);
     const answer = {
       box: { dispatch_id: id, name: input.box_name, state: 'deleted', observed_at: observedAt },
@@ -1585,18 +1588,22 @@ export const dispatchesService = {
   boxFinding(
     w: WriteContext,
     input: { dispatch_id: string; box_name: string; provider: string; finding: BoxFinding },
+    instance: string,
   ) {
-    const before = sweptDispatch(w, input.dispatch_id, input.box_name);
+    const before = sweptDispatch(w, input.dispatch_id, input.box_name, instance);
     if (before.box_finding !== input.finding) {
       w.update('dispatches', before.id, { box_finding: input.finding, box_finding_at: w.now });
       changed(w, before, dispatch(read(w), before.id), 'Runner found a box it cannot delete');
     }
     return { dispatch_id: before.id, finding: input.finding };
   },
-  /** DKT-527: for each listed name, what Docket knows of its dispatch. Other names are never sent. */
-  boxLookup(r: ReadContext, runnerId: string, names: string[]) {
+  /**
+   * DKT-527: for each listed name, what Docket knows of its dispatch. Other names are never sent;
+   * another instance's name, or one from before DKT-750, is not known here.
+   */
+  boxLookup(r: ReadContext, instance: string, runnerId: string, names: string[]) {
     const boxes = [...new Set(names)].map((name) => {
-      const id = dispatchOfBox(name);
+      const id = dispatchOfBox(name, instance);
       const row = id
         ? (r.db.sqlite
             .prepare('SELECT state, runner_id, project_key FROM dispatches WHERE id = ?')
@@ -1640,7 +1647,8 @@ export const dispatchesService = {
     return { boxes };
   },
   /** DKT-527: the box machines, so that the sweep can list their providers before any claim. */
-  boxMachines(r: ReadContext) {
+  /** DKT-527; DKT-750: with this Docket's instance, which the runner puts in its box names. */
+  boxMachines(r: ReadContext, instance: string) {
     const rows = r.db.sqlite
       .prepare("SELECT id, config_json FROM worker_machines WHERE kind = 'box' ORDER BY sort, id")
       .all() as { id: string; config_json: string }[];
@@ -1654,6 +1662,6 @@ export const dispatchesService = {
         return [];
       }
     });
-    return { machines };
+    return { instance, machines };
   },
 };

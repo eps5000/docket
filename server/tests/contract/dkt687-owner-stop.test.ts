@@ -152,7 +152,7 @@ function at(stage: Stage, kind: Kind = 'This PC') {
   if (stage === 'queued') return { id, token: '' };
   if (KINDS[kind][0] === 'box') heartbeatBoxes();
   const { lease_token: token } = system((w) =>
-    dispatchesService.claim(w, id, 'runner', `claim-${id}`, KEY, {
+    dispatchesService.claim(w, id, 'runner', `claim-${id}`, KEY, s.runtime.secrets.instanceId(), {
       bindsRuns: true,
       runsBoxes: true,
     }),

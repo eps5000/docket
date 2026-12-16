@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-750 puts the Docket instance into box names (docket-<instance>-<dispatch>) and adds instance to the GET /agent/boxes/machines answer. An older runner has cloud boxes switched off, never says x-docket-runner-boxes: yes, so it is offered no box dispatch and never makes a name without the instance. A newer runner with an older Docket gets no instance: it never says it runs boxes and its sweep does nothing. The box routes refuse a name of another instance or from before instances, as they refused any name but the dispatch's. Existing requests and fields keep their meaning.",
+  "sources": ["api/agent-workers.ts"]
+}
