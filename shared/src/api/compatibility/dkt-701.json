@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-701 adds the owner route POST /api/dispatches/:id/box-gone (This box is gone), which clears a box left behind through DKT-527's own function, and an optional left_boxes list on GET /api/workers, which older tabs ignore. Existing requests and fields keep their meaning.",
+  "sources": ["api/workers.ts"]
+}

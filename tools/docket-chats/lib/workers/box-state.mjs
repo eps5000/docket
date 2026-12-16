@@ -18,7 +18,8 @@ const VANISHED = 'Box vanished with unpushed or unknown work';
 const SLOW_DELETE = 'Box cannot be deleted after one hour';
 const UNREADABLE = 'Box listing unreadable for more than one hour';
 const RECORD_UNKNOWN = 'Box record not understood; box and slot kept';
-const NOTICE_TEXT = {
+/** DKT-701: Docket reads these at the start of a parked report's reason, so they are its contract. */
+export const NOTICE_TEXT = {
   kept: KEPT,
   work_lost: VANISHED,
   cant_delete: SLOW_DELETE,
