@@ -473,6 +473,31 @@ describe('what goes wrong', () => {
       await stayedOn(C.text);
     });
 
+    it('and the notice waits on its question until the owner has seen it there', async () => {
+      const release = await refusedWithReadHeld();
+      const go = (text: string) =>
+        fireEvent.click(
+          list()
+            .getAllByRole('button')
+            .find((b) => b.textContent?.includes(text))!,
+        );
+      go(C.text);
+      await heading(C.text);
+      release();
+      await stayedOn(C.text);
+      // Back on A: the question as it is now, and why the save didn't go.
+      go('delete a shared list');
+      await heading('Who may change or delete a shared list?');
+      expect((await screen.findByRole('alert')).textContent).toContain('Please choose again.');
+      // Seen there: it doesn't come back.
+      go(B.text);
+      await heading(B.text);
+      expect(screen.queryByRole('alert')).toBeNull();
+      go('delete a shared list');
+      await heading('Who may change or delete a shared list?');
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
     it('with the menu', async () => {
       const release = await refusedWithReadHeld();
       const menu = screen.getByRole('combobox', { name: 'Go to' });

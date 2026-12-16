@@ -113,6 +113,8 @@ let stored: (QuestionEntryItem & { sent?: boolean })[] = [];
 let posts: { path: string; body: Record<string, unknown> }[] = [];
 /** Docket can't be reached when the window reads a question again. */
 let readsFail = false;
+/** Answers a request instead of the store, or holds it back. */
+let hold: ((url: URL) => Promise<Response> | Response | undefined) | null = null;
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
     status,
@@ -151,12 +153,15 @@ beforeEach(() => {
   stored = [A, B, C, RULE, WAIT];
   posts = [];
   readsFail = false;
+  hold = null;
   sessionStorage.clear();
   toasts.reset();
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: unknown, init?: RequestInit) => {
       const url = new URL(String(input), 'http://docket.test');
+      const held = hold?.(url);
+      if (held) return held;
       if (url.pathname === '/api/items/RCP-12/questions') {
         if (readsFail && url.searchParams.has('open')) throw new TypeError('Failed to fetch');
         return json({ set: setNow(url.searchParams.get('open')) });
@@ -398,6 +403,74 @@ describe('Take the recommendation', () => {
     await toLastPage();
     expect(rows('Still needed')).toHaveLength(RECOMMEND_MAX + 1);
     expect(screen.queryByRole('button', { name: /Take the recommendation/ })).toBeNull();
+  });
+
+  describe('an Undo that lands while the owner is on one of those answers', () => {
+    /** The answers taken, then the step `on`, then *Undo* with the read after it held. */
+    const undoHeld = async (reach: () => Promise<void>) => {
+      show();
+      await heading(A.text);
+      await toLastPage();
+      press('Take the recommendation for 3 of these');
+      await waitFor(() => expect(rows('Your answers')).toHaveLength(3));
+      const taken = toasts.snapshot().at(-1)!;
+      await reach();
+      expect(screen.getByRole('dialog').textContent).toContain('Your answer: Chose: Everyone');
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let reading = false;
+      hold = (url) => {
+        if (url.pathname === '/api/mutations/mut_rec/undo') {
+          stored = stored.map((q) =>
+            [A.id, B.id, C.id].includes(q.id)
+              ? { ...q, version: q.version + 2, state: 'needed', answer: null, sent: false }
+              : q,
+          );
+          return json({ undone: true });
+        }
+        if (url.pathname !== '/api/items/RCP-12/questions' || url.searchParams.has('open'))
+          return undefined;
+        reading = true;
+        return held.then(() => json({ set: setNow() }));
+      };
+      act(() => taken.onUndo!());
+      await waitFor(() => expect(reading).toBe(true));
+      release();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    };
+
+    it('from the last page: back there, with the question needed again', async () => {
+      await undoHeld(async () => {
+        press(`Change: ${B.text}`);
+        await focused(B.text);
+      });
+      await focused('Your answers so far');
+      expect(rows('Still needed').some((row) => row?.startsWith(B.text))).toBe(true);
+      expect(screen.getByRole('dialog').textContent).not.toContain('Your answer: Chose: Everyone');
+    });
+
+    it('from another step: the question, unanswered', async () => {
+      const go = (text: string) =>
+        fireEvent.click(
+          within(screen.getByRole('navigation', { name: 'Questions' }))
+            .getAllByRole('button')
+            .find((b) => b.textContent?.includes(text))!,
+        );
+      await undoHeld(async () => {
+        go(A.text);
+        await focused(A.text);
+        go(B.text);
+        await focused(B.text);
+      });
+      expect(screen.getByRole('heading', { level: 3, name: B.text })).toBeTruthy();
+      expect(screen.getByRole('dialog').textContent).not.toContain('Your answer: Chose: Everyone');
+      expect(screen.getByRole<HTMLInputElement>('radio', { name: /^Everyone/ }).checked).toBe(true);
+      expect(screen.getByRole('button', { name: 'Save and next' })).toBeTruthy();
+    });
   });
 
   it('is not offered for questions the server doesn’t include', async () => {
