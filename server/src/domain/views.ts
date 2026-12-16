@@ -264,6 +264,37 @@ type LeftBox = {
   box_finding_at: string | null;
   since: string;
 };
+/**
+ * DKT-775: SSH worktrees still held after their dispatch ended or was lost: kept by the runner (a
+ * hold reason), or not reported removed an hour after the end.
+ */
+const LEFT_WORKTREES_SQL = `
+  SELECT d.id, d.item_id, d.run_id, d.requested_by, rr.hold_reason, rr.updated_at,
+         coalesce(d.ended_at, d.updated_at) AS since, m.name AS machine, m.config_json
+  FROM resource_register rr
+  JOIN dispatches d ON d.id = rr.dispatch_id
+  LEFT JOIN worker_machines m ON m.id = rr.host_id
+  WHERE rr.kind = 'remote_worktree' AND rr.request_key = 'rwt_' || d.id || '_ssh'
+    AND rr.state <> 'released' AND d.state IN ('ended','lost')
+    AND (rr.hold_reason IS NOT NULL OR coalesce(d.ended_at, d.updated_at) <= @before)
+  ORDER BY d.id`;
+type LeftWorktree = Pick<LeftBox, 'id' | 'item_id' | 'run_id' | 'requested_by' | 'since'> & {
+  hold_reason: string | null;
+  updated_at: string;
+  machine: string | null;
+  config_json: string | null;
+};
+/** The folder as the machine's settings place it: <work_dir>/<dispatch id>. */
+function worktreeFolder(tree: LeftWorktree): string {
+  try {
+    const dir = (JSON.parse(tree.config_json ?? '{}') as { work_dir?: unknown }).work_dir;
+    if (typeof dir === 'string' && dir)
+      return `${dir.replace(/[\\/]+$/, '')}${/^[A-Za-z]:[\\/]/.test(dir) ? '\\' : '/'}${tree.id}`;
+  } catch {
+    /* A damaged setting still names the dispatch. */
+  }
+  return tree.id;
+}
 const hourBefore = (now: string) => new Date(Date.parse(now) - 3_600_000).toISOString();
 /** The branch the worker worked on, or a requested worker's commit (it has no branch). DKT-701 too. */
 export function boxWork(db: Db, box: Pick<LeftBox, 'run_id' | 'requested_by'>): string | null {
@@ -1593,6 +1624,44 @@ function problemsOf({
         box: box.box_name,
         work,
         finding: box.box_finding,
+        route,
+      }),
+    });
+  }
+
+  // DKT-775: an SSH worker's worktree left behind, one Problem per dispatch, routed like the box.
+  for (const tree of sql
+    .prepare(LEFT_WORKTREES_SQL)
+    .all({ before: hourBefore(now) }) as LeftWorktree[]) {
+    const item = items.get(tree.item_id);
+    if (!item) continue;
+    const observed = tree.hold_reason ? tree.updated_at : tree.since;
+    const route = checkInRoute({
+      item: item.id,
+      producer: item.epic_id ? producerPresence(s.db, item.epic_id, now) : null,
+      coordinator: projectCoordinators(s.db, item.project_key)[0] ?? null,
+      since: observed,
+      now,
+      graceMs: config.producerGraceMs,
+    });
+    const folder = worktreeFolder(tree);
+    const machine = tree.machine ?? 'its SSH machine';
+    push({
+      ...base,
+      kind: 'dispatch_resources',
+      id: `dispatch_resources:worktree:${tree.id}`,
+      item_id: item.id,
+      title: item.title,
+      run_id: tree.run_id,
+      reason: `${item.id}'s SSH worktree ${folder} on ${machine} is still there after its worker ended · next: ${route.name ?? 'you'}`,
+      reached_you: route.reached,
+      observed_at: observed,
+      explanation: explain.worktree_left({
+        item: item.id,
+        machine,
+        folder,
+        work: boxWork(s.db, tree),
+        reason: tree.hold_reason,
         route,
       }),
     });

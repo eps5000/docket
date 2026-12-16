@@ -124,9 +124,13 @@ export const PROBLEM_RESOLVERS = {
   readonly ['producer' | 'coordinator' | 'docket', string]
 >;
 
-/** DKT-527: a box that a Docket worker left behind is the producer's, like a failed run (DKT-711). */
+/**
+ * DKT-527: a box that a Docket worker left behind is the producer's, like a failed run (DKT-711);
+ * DKT-775: so is an SSH worker's worktree.
+ */
 const leftBox = (problem: Pick<Problem, 'kind' | 'id'>) =>
-  problem.kind === 'dispatch_resources' && !!problem.id?.startsWith('dispatch_resources:box:');
+  problem.kind === 'dispatch_resources' &&
+  /^dispatch_resources:(box|worktree):/.test(problem.id ?? '');
 /** Who resolves a Problem, and what next: by its kind, but a left box goes as a failed run. */
 export const problemResolver = (problem: Pick<Problem, 'kind' | 'id'>) =>
   PROBLEM_RESOLVERS[leftBox(problem) ? 'failed_run' : problem.kind];

@@ -2,6 +2,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import {
   ToolError,
+  type WorktreeKept,
   boxName as instanceBoxName,
   dispatchOfBox as instanceDispatchOfBox,
 } from '@docket/shared';
@@ -239,6 +240,14 @@ function registerBox(w: WriteContext, row: Dispatch, kind: 'box' | 'remote_workt
       w.now,
       w.now,
     );
+}
+/** DKT-775: an SSH worker's one remote worktree, <workDir>/<dispatch id>, in the register. */
+const sshWorktreeKey = (id: string) => `rwt_${id}_ssh`;
+function sshWorktree(r: ReadContext, id: string) {
+  return r.db.sqlite
+    .prepare('SELECT id, state, hold_reason FROM resource_register WHERE request_key = ?')
+    .get(sshWorktreeKey(id)) as
+    { id: string; state: string; hold_reason: string | null } | undefined;
 }
 /** DKT-753: the run a dispatch gets goes on its box rows that have none. */
 function bindBoxRows(w: WriteContext, dispatchId: string, runId: string) {
@@ -1601,6 +1610,113 @@ export const dispatchesService = {
       changed(w, before, dispatch(read(w), before.id), 'Runner found a box it cannot delete');
     }
     return { dispatch_id: before.id, finding: input.finding };
+  },
+  /**
+   * DKT-775: an SSH worker's worktree. "prepared", under the dispatch's lease, registers it once;
+   * "kept" (with its reason) and "removed" come from the runner that ran it, after the end.
+   */
+  worktreeEvent(
+    w: WriteContext,
+    input: { dispatch_id: string; runner_id: string } & (
+      | { event: 'prepared'; lease_token: string }
+      | { event: 'kept'; reason: WorktreeKept }
+      | { event: 'removed' }
+    ),
+  ) {
+    const id = input.dispatch_id;
+    const before = dispatch(read(w), id);
+    if (input.event === 'prepared') {
+      if (
+        !before.lease_token_hash ||
+        !timingSafeEqual(
+          Buffer.from(before.lease_token_hash, 'hex'),
+          Buffer.from(hash(input.lease_token), 'hex'),
+        ) ||
+        ['ended', 'lost', 'queued'].includes(before.state) ||
+        !before.lease_until ||
+        before.lease_until <= w.now
+      )
+        throw new ToolError('forbidden', 'This runner does not hold the worktree report lease.');
+      if (machine(read(w), before.machine_id)?.kind !== 'ssh')
+        throw new ToolError('conflict', 'Only a worker on an SSH machine reports its worktree.');
+      runnerCalled(w, before);
+      w.db.sqlite
+        .prepare(
+          `INSERT INTO resource_register (id,request_key,request_hash,kind,state,custody,item_id,run_id,
+             dispatch_id,host_id,receipt_boundary,lease_holder,lease_expires_at,observed_at,
+             observation_source,created_at,updated_at)
+           VALUES (?,?,'','remote_worktree','active','exact',?,?,?,?,'after_start',?,?,?,'runner',?,?)
+           ON CONFLICT (request_key) DO NOTHING`,
+        )
+        .run(
+          newId('rrg'),
+          sshWorktreeKey(id),
+          before.item_id,
+          before.run_id,
+          id,
+          before.machine_id!.slice(0, 80),
+          id,
+          w.now,
+          w.now,
+          w.now,
+          w.now,
+        );
+    } else {
+      if (!['ended', 'lost'].includes(before.state))
+        throw new ToolError(
+          'conflict',
+          'Its worker still holds this worktree. Report it kept or removed only after its end.',
+        );
+      if (before.runner_id !== input.runner_id)
+        throw new ToolError(
+          'forbidden',
+          'Only the runner that ran this dispatch reports its worktree.',
+        );
+      const row = sshWorktree(read(w), id);
+      const values =
+        input.event === 'removed'
+          ? { state: 'released' as const, released_at: w.now, hold_reason: null }
+          : { hold_reason: input.reason };
+      if (
+        row &&
+        row.state !== 'released' &&
+        (input.event === 'removed' || row.hold_reason !== input.reason)
+      ) {
+        w.update('resource_register', row.id, values);
+        w.event({
+          type: 'resource.register_changed',
+          summary: `SSH worktree of ${id}: ${input.event === 'removed' ? 'released' : `kept (${input.reason})`}`,
+          item_id: before.item_id,
+          project_key: before.project_key,
+          data: {
+            action: input.event === 'removed' ? 'released' : 'held',
+            dispatch_id: id,
+            resource_id: row.id,
+          },
+          objects: [{ kind: 'dispatch', id }],
+        });
+      }
+    }
+    // As the box's "prepared": the report itself is recorded, also when it changes no row.
+    changed(w, before, before, `Runner reported its worktree ${input.event}`);
+    const after = sshWorktree(read(w), id);
+    return { dispatch_id: id, registered: !!after, state: after?.state ?? null };
+  },
+  /** DKT-775: before removing a worktree, the runner asks whether Docket has it registered. */
+  worktreeLookup(r: ReadContext, runnerId: string, ids: string[]) {
+    const worktrees = [...new Set(ids)].map((id) => {
+      const row = r.db.sqlite
+        .prepare('SELECT state, runner_id FROM dispatches WHERE id = ?')
+        .get(id) as { state: string; runner_id: string | null } | undefined;
+      const tree = sshWorktree(r, id);
+      return {
+        dispatch_id: id,
+        registered: !!tree && tree.state !== 'released',
+        // Only the runner that ran it removes it, and only once it ended.
+        ended: !!row && ['ended', 'lost'].includes(row.state) && row.runner_id === runnerId,
+      };
+    });
+    return { worktrees };
   },
   /**
    * DKT-527: for each listed name, what Docket knows of its dispatch. Other names are never sent;

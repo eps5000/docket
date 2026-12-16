@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-775 adds the host routes POST /agent/worktrees/events (an SSH worker's remote worktree reported prepared under the dispatch's lease, then kept with a reason or removed by the runner that ran it, after its end) and POST /agent/worktrees/lookup (whether Docket has it registered), and the reasons a worktree is kept. An older runner never calls them: it registers no SSH worktree and removes none, as before. A newer runner that gets 404 from an older Docket stops reporting and never removes a worktree, since nothing answers that it is registered. Existing requests and fields keep their meaning.",
+  "sources": ["api/agent-workers.ts"]
+}

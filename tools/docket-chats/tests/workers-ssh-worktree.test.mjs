@@ -330,7 +330,7 @@ test('a kept worktree is reported with its reason and checked again every 10 min
   await r.beat('finished');
   await waitFor(() => r.reports('kept').length === 1, 'the kept report');
   assert.equal(r.reports('kept')[0].body.reason, 'uncommitted');
-  assert.equal((await r.saved())[0].worktree.kept, 'uncommitted');
+  await waitFor(async () => (await r.saved())[0].worktree.kept === 'uncommitted', 'kept saved');
   r.advance(9 * MINUTE);
   await r.beat();
   assert.equal(r.removals.length, 1);

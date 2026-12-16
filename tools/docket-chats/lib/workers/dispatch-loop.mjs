@@ -10,6 +10,7 @@ import { createMachineReport, createMachines, workerPermission } from './machine
 import { createWorkerState } from './state.mjs';
 import { createBoxLoop } from './box-loop.mjs';
 import { createCredentials, signInMethod } from './credentials.mjs';
+import { sshCloneUrl } from './ssh.mjs';
 import { earliestReset, nextAgent, turnTokenCounts, usageLimit } from '../fallback.mjs';
 
 const NEVER = new AbortController().signal;
@@ -23,6 +24,8 @@ const requested = (entry) => entry.dispatch?.requested_by === 'producer';
 const claimed = (entry) => Boolean(entry.runId && (!requested(entry) || entry.bound));
 const clockDefault = { now: () => Date.now() };
 const utcClock = (iso) => `${new Date(iso).toISOString().slice(11, 16)} UTC`;
+/** DKT-775: how often a kept SSH worktree is checked again. */
+const WORKTREE_RECHECK_MS = 10 * 60_000;
 
 /** Execute Docket-issued dispatches. Placement is entirely behind the machine adapter. */
 export function createDispatchLoop(options) {
@@ -82,6 +85,9 @@ export function createDispatchLoop(options) {
     ).slice(0, 300);
   const claiming = new Set();
   const cleaning = new Map();
+  /** DKT-775: prepared reports under way, by dispatch, and when kept worktrees are due again. */
+  const reporting = new Set();
+  let worktreesDue = 0;
   let beating = null;
   let replaying = null;
   let replayed = false;
@@ -120,6 +126,7 @@ export function createDispatchLoop(options) {
       primaryAgent: entry.primaryAgent || null,
       usage: entry.usage || null,
       pendingLimits: entry.pendingLimits || [],
+      worktree: entry.worktree || null,
     });
   }
 
@@ -431,6 +438,7 @@ export function createDispatchLoop(options) {
     } catch {
       log('worker teardown failed');
     }
+    await reportPrepared(entry);
     try {
       await endRequest(entry);
       settle(entry);
@@ -447,6 +455,11 @@ export function createDispatchLoop(options) {
   function settle(entry) {
     active.delete(entry.id);
     if (cleaning.has(entry.id)) return;
+    if (entry.machine?.kind === 'ssh' && entry.worktree) {
+      entry.ended = true;
+      persist(entry);
+      return void cleanWorktree(entry);
+    }
     // Without a machine its claim was never answered, so there is no folder yet.
     if (!requested(entry) || !entry.machine) return state.delete(entry.id);
     entry.ended = true;
@@ -460,6 +473,91 @@ export function createDispatchLoop(options) {
       })
       .finally(() => cleaning.delete(entry.id));
     cleaning.set(entry.id, task);
+  }
+  /** DKT-775: Docket registers an SSH worker's worktree. Sent until answered; a start never waits. */
+  async function reportPrepared(entry) {
+    const tree = entry.worktree;
+    if (tree?.reported !== false || reporting.has(entry.id)) return;
+    reporting.add(entry.id);
+    try {
+      await request('/agent/worktrees/events', {
+        idempotency_key: `${runnerId}:${entry.id}:worktree-prepared`,
+        dispatch_id: entry.id,
+        runner_id: runnerId,
+        event: 'prepared',
+        lease_token: entry.lease,
+      });
+      tree.reported = true;
+    } catch (error) {
+      // An older Docket has no such route: this worktree is never registered, so never removed.
+      if (![400, 404].includes(error.status)) return log('worker folder report pending');
+      tree.reported = 'unsupported';
+    } finally {
+      reporting.delete(entry.id);
+    }
+    persist(entry);
+  }
+  /**
+   * DKT-775: an ended SSH dispatch's worktree goes only once Docket answers that it is registered,
+   * and only through the machine's one checked removal. Kept, it stays saved and is checked again.
+   */
+  function cleanWorktree(entry) {
+    if (cleaning.has(entry.id)) return cleaning.get(entry.id);
+    const forget = () => {
+      log(`worker folder kept: ${entry.id}`);
+      state.delete(entry.id);
+    };
+    const report = (body) =>
+      request('/agent/worktrees/events', {
+        idempotency_key: key(),
+        dispatch_id: entry.id,
+        runner_id: runnerId,
+        ...body,
+      });
+    const task = (async () => {
+      const tree = entry.worktree;
+      if (tree.reported === 'unsupported') return forget();
+      let found;
+      try {
+        const look = { runner_id: runnerId, dispatch_ids: [entry.id] };
+        [found] = (await request('/agent/worktrees/lookup', look)).worktrees || [];
+      } catch (error) {
+        if ([400, 404].includes(error.status)) return forget();
+        throw error;
+      }
+      if (!found?.registered) return forget();
+      if (!found.ended) return;
+      const outcome = await machines.ssh
+        .removeWorktree({
+          dispatch: entry.dispatch,
+          machine: entry.machine,
+          folder: tree.folder,
+          repository: tree.repository,
+          start: tree.commit,
+          token: await credentials.token(entry.dispatch.project_key),
+        })
+        .catch(() => ({ result: 'kept', reason: 'unreadable' }));
+      if (outcome.result === 'unreachable') return log('worker folder check pending');
+      if (['removed', 'gone'].includes(outcome.result)) {
+        await report({ event: 'removed' });
+        return state.delete(entry.id);
+      }
+      await report({ event: 'kept', reason: outcome.reason });
+      entry.worktree = { ...tree, kept: outcome.reason };
+      persist(entry);
+      log(`worker folder kept: ${entry.id}`);
+    })()
+      .catch(() => log('worker folder check pending'))
+      .finally(() => cleaning.delete(entry.id));
+    cleaning.set(entry.id, task);
+    return task;
+  }
+  /** DKT-775: at start (replay) and then every 10 minutes, each kept SSH worktree again. */
+  function recheckWorktrees() {
+    if (clock.now() < worktreesDue) return;
+    worktreesDue = clock.now() + WORKTREE_RECHECK_MS;
+    for (const saved of state.claims())
+      if (saved.ended && saved.worktree && !active.has(saved.id)) void cleanWorktree(saved);
   }
   async function endRequest(entry) {
     try {
@@ -904,6 +1002,17 @@ export function createDispatchLoop(options) {
       machine: entry.machine,
       token: await credentials.token(entry.dispatch.project_key),
     });
+    if (entry.machine.kind === 'ssh' && !entry.worktree) {
+      const commit = requested(entry) ? entry.workspace.commit : undefined;
+      entry.worktree = {
+        folder: entry.cwd,
+        repository: sshCloneUrl(entry.workspace.repository),
+        ...(commit && { commit }),
+        reported: false,
+      };
+      persist(entry);
+    }
+    void reportPrepared(entry);
     if (await cancelStoppedStart()) return;
     chooseBranch(entry);
     // The bind stores a requested worker's brief, so its prompt is read back after that.
@@ -1216,8 +1325,10 @@ export function createDispatchLoop(options) {
     boxes?.beat();
     await replay();
     await machineReport.refresh();
+    recheckWorktrees();
     for (const entry of active.values()) {
       if (entry.pendingEnd) continue;
+      void reportPrepared(entry);
       scheduleAcknowledgment(entry);
       if (entry.pendingLimits?.length) void sendLimits(entry);
       if (entry.pendingParkReport && !entry.starting)
