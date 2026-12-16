@@ -311,7 +311,15 @@ describe('the service stubs', () => {
       'decideMove',
       'approveAllMoves',
     ],
-    packets: ['submit', 'getReview', 'deferredReviews', 'screen', 'refresh', 'markStale'],
+    packets: [
+      'submit',
+      'getReview',
+      'deferredReviews',
+      'screen',
+      'refresh',
+      'markStale',
+      'withdraw',
+    ],
     reviewDecisions: ['decide', 'createFollowUp'],
     messages: [
       'listQuestionSuccessors',

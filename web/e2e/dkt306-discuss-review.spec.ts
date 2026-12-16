@@ -66,7 +66,10 @@ async function handOff(more: Record<string, unknown> = {}, declare = true) {
     run_id: run,
     built_from_commit: '7d21aa3',
     estimate: '5 min',
-    how: ['Open the preview build.', 'Share the plan with the second account.'],
+    how: [
+      'Verify target: preview at http://127.0.0.1:5173.',
+      'Share the plan with the second account.',
+    ],
     checked: [{ text: 'Unit and integration tests pass', provenance: 'ci', evidence: 'CI #88' }],
     gaps: [],
     ...more,

@@ -910,10 +910,12 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       const discussed = discussedPacketOf(r.db, item.id);
       const answers = !!discussed && leadsReviewedItem(r.db, r.actor, item.id, r.now);
       if (discussed && answers) markPacketsTold(r, [discussed.id]);
+      const several = severalOn(r.db);
       return {
         rounds: packetRows(r.db, item.id).map((p) => {
           const decisions = decisionsOf(r.db, p.id);
-          const agreed = json<string[]>(p.agreed ?? null, []);
+          // With several questions off a stored list is ignored, as a stored talk is.
+          const agreed = several ? json<string[]>(p.agreed ?? null, []) : [];
           const byHr = new Map(decisions.map((d) => [d.hr_item_id, d]));
           return {
             packet_id: p.id,
@@ -1066,7 +1068,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
              AND json_extract(data, '$.packet_id') = ? ORDER BY seq DESC LIMIT 1`,
         )
         .get(item.id, packet.id) as { reason: string | null; text: string | null } | undefined;
-      const agreed = json<string[]>(packet.agreed ?? null, []);
+      const agreed = several ? json<string[]>(packet.agreed ?? null, []) : [];
       const index = new BlockIndex(db);
       return {
         item: summaryOf({ db, windows: windows(), now: r.now, index }, item.id),
