@@ -606,6 +606,7 @@ const left = (fields: object = {}) => ({
   work: 'branch eps5000/rcp-8-menu',
   box_name: 'docket-k3q7m2xa-01kcv2x9p4t7gq0m5n8r3s6w1y',
   provider: 'namespace',
+  provider_name: 'Namespace',
   hourly_price_usd: 0.24,
   finding: null,
   notice: null,
@@ -636,7 +637,7 @@ it('lists each box left behind in one line, with This box is gone only once its 
   expect(items).toHaveLength(3);
   // A local date and time, as everywhere in Workers.
   expect(items[0]!.textContent?.replace(/[A-Z][a-z]{2} \d{1,2} \d\d:\d\d/, '{time}')).toBe(
-    `RCP-8 Print a menu · branch eps5000/rcp-8-menu · Its worker ended at {time}. The box isn't reported deleted. It may still cost money: $0.24 an hour. The runner deletes it once its work is on origin. If it can't reach namespace any more, delete the box there, then press This box is gone.This box is gone`,
+    `RCP-8 Print a menu · branch eps5000/rcp-8-menu · Its worker ended at {time}. The box isn't reported deleted. It may still cost money: $0.24 an hour. The runner deletes it once its work is on origin. If it can't reach Namespace any more, delete the box there, then press This box is gone.This box is gone`,
   );
   expect(within(items[0]!).getByRole('link', { name: 'RCP-8' })).toBeTruthy();
   const button = (item: HTMLElement) =>
@@ -677,6 +678,32 @@ it.each([
 const openLeft = () =>
   fireEvent.click(screen.getByRole('button', { name: 'Show the cloud boxes left behind' }));
 
+it('keeps the boxes left behind, and This box is gone, while no project starts workers here', async () => {
+  const value = data({
+    machines: [],
+    groups: [group([]), noEpic()],
+    waiting: [],
+    docket_projects: [],
+    left_boxes: [left()],
+  } as Partial<Data>);
+  const section = await show(value, { ...S, started_by: 'orca' });
+  expect(section.querySelector('[data-workers="not-set-up"]')).toBeTruthy();
+  expect(section.querySelector('.wk-left-sum')!.textContent?.trim()).toBe(
+    'Cloud boxes left behind: 1. It may still cost money, $0.24 an hour.',
+  );
+  openLeft();
+  fireEvent.click(screen.getByRole('button', { name: 'This box is gone: RCP-8' }));
+  expect(screen.getByRole('dialog', { name: 'Is the box of RCP-8 gone?' })).toBeTruthy();
+});
+
+it('names the provider by its id when the box is on another machine', async () => {
+  await show(data({ left_boxes: [left({ provider_name: null })] } as Partial<Data>));
+  openLeft();
+  expect(screen.getByRole('listitem').textContent).toContain(
+    "If it can't reach namespace any more",
+  );
+});
+
 it('shows no list when no box is left behind', async () => {
   const section = await show(data({ left_boxes: [] } as Partial<Data>));
   expect(within(section).queryByRole('list', { name: 'Cloud boxes left behind' })).toBeNull();
@@ -694,7 +721,7 @@ it("clears a box after a confirm that says what Docket can't check, focus on Can
   fireEvent.click(screen.getByRole('button', { name: 'This box is gone: RCP-8' }));
   const dialog = screen.getByRole('dialog', { name: 'Is the box of RCP-8 gone?' });
   expect(dialog.textContent).toContain(
-    "Docket can't check namespace itself. Say so only after you have deleted docket-k3q7m2xa-01kcv2x9p4t7gq0m5n8r3s6w1y there, or namespace no longer lists it. Docket then frees its slot, counts its cost up to now and stops showing it. If the box is still there, it keeps costing money and nothing here shows it again.",
+    "Docket can't check Namespace itself. Say so only after you have deleted docket-k3q7m2xa-01kcv2x9p4t7gq0m5n8r3s6w1y there, or Namespace no longer lists it. Docket then frees its slot, counts its cost up to now and stops showing it. If the box is still there, it keeps costing money and nothing here shows it again.",
   );
   expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }));
   fireEvent.click(within(dialog).getByRole('button', { name: 'This box is gone' }));

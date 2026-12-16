@@ -132,7 +132,11 @@ export function WorkersSection() {
         <QueryState query={query}>
           {(d) =>
             notSetUp ? (
-              <NotSetUp data={d} project={project} />
+              // A box left behind may still cost money, also once no project starts workers here.
+              <div className="stack wk">
+                <LeftBoxes boxes={d.left_boxes ?? []} onClear={setClearing} />
+                <NotSetUp data={d} project={project} />
+              </div>
             ) : (
               <Running
                 data={d}
@@ -268,7 +272,7 @@ function Running({ data, now, onMessage, onStop, onStart, onClear }: RunningProp
           </Callout>
         )
       )}
-      <LeftBoxes boxes={data.left_boxes ?? []} now={now} onClear={onClear} />
+      <LeftBoxes boxes={data.left_boxes ?? []} onClear={onClear} />
       {data.machines.length ? (
         <div className="wk-machines">
           {data.machines.map((machine) => (
@@ -716,15 +720,7 @@ export function PastLimitDialog({ itemId, onClose }: { itemId: string; onClose: 
  * DKT-701: each cloud box that its worker left behind, in one line, from Docket's own record.
  * Only a box whose worker ended or was lost has "This box is gone".
  */
-function LeftBoxes({
-  boxes,
-  now,
-  onClear,
-}: {
-  boxes: LeftBox[];
-  now: number;
-  onClear: (box: LeftBox) => void;
-}) {
+function LeftBoxes({ boxes, onClear }: { boxes: LeftBox[]; onClear: (box: LeftBox) => void }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   if (!boxes.length) return null;
@@ -745,7 +741,7 @@ function LeftBoxes({
       </p>
       <ul id={id} className="wk-left" aria-label="Cloud boxes left behind" hidden={!open}>
         {boxes.map((box) => {
-          const line = leftBoxLine(box, now);
+          const line = leftBoxLine(box);
           return (
             <li key={box.dispatch_id} data-left-box={box.dispatch_id} data-state={box.state}>
               <span>

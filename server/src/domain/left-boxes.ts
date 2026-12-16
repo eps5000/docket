@@ -29,7 +29,9 @@ const LEFT_SQL = `
          d.state, d.ended_at, d.updated_at, d.reason, d.run_id, d.requested_by, d.box_name,
          d.box_finding, r.parked_at,
          coalesce(b.provider, json_extract(m.config_json, '$.provider')) AS provider,
-         coalesce(b.hourly_price_usd, m.hourly_price_usd) AS price
+         coalesce(b.hourly_price_usd, m.hourly_price_usd) AS price,
+         CASE WHEN b.provider IS NULL OR b.provider = json_extract(m.config_json, '$.provider')
+              THEN m.name END AS provider_name
   FROM dispatches d JOIN items i ON i.id = d.item_id
   LEFT JOIN worker_boxes b ON b.dispatch_id = d.id AND b.ended_at IS NULL
   LEFT JOIN worker_machines m ON m.id = d.machine_id
@@ -54,11 +56,16 @@ type LeftRow = {
   parked_at: string | null;
   provider: string | null;
   price: number | null;
+  provider_name: string | null;
 };
 
 const noticeOf = (reason: string | null): Notice | null =>
   (Object.keys(BOX_NOTICES) as Notice[]).find((key) => reason?.startsWith(BOX_NOTICES[key])) ??
   null;
+
+/** A parked worker's box is left behind once its runner said it keeps it, or 15 minutes on. */
+export const parkedLeft = (reason: string | null, since: string, now: string) =>
+  !!noticeOf(reason) || Date.parse(now) - Date.parse(since) >= PARKED_GRACE_MS;
 
 /**
  * Each box whose worker ended, was lost or is parked and that isn't reported deleted. A parked
@@ -71,8 +78,7 @@ export function leftBoxes(db: Db, now: string, instance: string, project?: strin
     if (dispatchOfBox(row.box_name, instance) !== row.id) return [];
     const notice = row.state === 'parked' ? noticeOf(row.reason) : null;
     const since = (row.state === 'parked' ? row.parked_at : row.ended_at) ?? row.updated_at ?? now;
-    if (row.state === 'parked' && !notice && Date.parse(now) - Date.parse(since) < PARKED_GRACE_MS)
-      return [];
+    if (row.state === 'parked' && !parkedLeft(row.reason, since, now)) return [];
     return [
       {
         dispatch_id: row.id,
@@ -85,6 +91,7 @@ export function leftBoxes(db: Db, now: string, instance: string, project?: strin
         work: boxWork(db, row),
         box_name: row.box_name,
         provider: row.provider,
+        provider_name: row.provider_name,
         hourly_price_usd: row.price,
         finding: row.box_finding,
         notice,

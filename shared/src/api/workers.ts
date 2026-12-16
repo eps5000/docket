@@ -300,6 +300,8 @@ export const workersRoutes = {
               work: z.string().nullable(),
               box_name: z.string(),
               provider: z.string().nullable(),
+              /** The provider as its machine card names it, when the box is that machine's. */
+              provider_name: z.string().nullable(),
               hourly_price_usd: z.number().nullable(),
               finding: z
                 .enum(['work_not_on_origin', 'work_unreadable', 'delete_failed'])

@@ -318,10 +318,10 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
         `branch ${ended.branch} · Its worker ended at`,
       );
       await expect(lineOf(page, ids.ended)).toContainText(
-        "The box isn't reported deleted. It may still cost money: $0.25 an hour. The runner deletes it once its work is on origin. If it can't reach namespace any more, delete the box there, then press This box is gone.",
+        "The box isn't reported deleted. It may still cost money: $0.25 an hour. The runner deletes it once its work is on origin. If it can't reach Namespace any more, delete the box there, then press This box is gone.",
       );
       await expect(lineOf(page, ids.kept)).toContainText(
-        `The runner kept it: its work isn't all on origin. It may still cost money: $0.25 an hour. Save its work to branch ${kept.branch}, then delete the box at namespace.`,
+        `The runner kept it: its work isn't all on origin. It may still cost money: $0.25 an hour. Save its work to branch ${kept.branch}, then delete the box at Namespace.`,
       );
       await expect(lineOf(page, ids.parked)).toContainText(`Its worker parked at`);
       await expect(lineOf(page, ids.parked)).toContainText(
@@ -354,7 +354,7 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       await button.press('Enter');
       const dialog = page.getByRole('dialog', { name: `Is the box of ${ids.ended} gone?` });
       await expect(dialog).toContainText(
-        `Docket can't check namespace itself. Say so only after you have deleted ${host.boxName(ended.dispatch)} there, or namespace no longer lists it.`,
+        `Docket can't check Namespace itself. Say so only after you have deleted ${host.boxName(ended.dispatch)} there, or Namespace no longer lists it.`,
       );
       await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
       await check(page, 'confirm');

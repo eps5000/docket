@@ -47,7 +47,7 @@ type Line = {
   todo: string;
   canClear: boolean;
 };
-type Words = { leftBoxLine(box: Left, now: number): Line };
+type Words = { leftBoxLine(box: Left): Line };
 const words = async () =>
   (await import(
     new URL('../../../web/src/routes/agents/leftBoxes.ts', import.meta.url).href
@@ -94,10 +94,9 @@ async function workers() {
 /** What the page says for each box left behind, by ticket. */
 async function lines() {
   const { leftBoxLine } = await words();
-  const at = s.clock.now().getTime();
   return Object.fromEntries(
     ((await workers()).left_boxes ?? []).map((box) => {
-      const line = leftBoxLine(box, at);
+      const line = leftBoxLine(box);
       // A local date and time, as everywhere in Workers.
       return [
         box.item_id,
@@ -222,7 +221,7 @@ describe('DKT-701 the line for each box left behind', () => {
       work: 'branch eps5000/rcp-2-work',
       why: `Its worker ended at {time}. The box isn't reported deleted.`,
       cost: 'It may still cost money: $0.24 an hour.',
-      todo: "The runner deletes it once its work is on origin. If it can't reach fake any more, delete the box there, then press This box is gone.",
+      todo: "The runner deletes it once its work is on origin. If it can't reach Boxes any more, delete the box there, then press This box is gone.",
       canClear: true,
     });
     expect(shown['RCP-3']).toMatchObject({
@@ -243,7 +242,7 @@ describe('DKT-701 the line for each box left behind', () => {
       work: 'branch eps5000/rcp-2-work',
       why: `Its worker parked at {time}. The box isn't reported deleted.`,
       cost: 'It may still cost money: $0.24 an hour.',
-      todo: 'It clears when the worker carries on and its runner deletes the box: message the worker to wake it. Or delete the box at fake once its work is on branch eps5000/rcp-2-work; the runner then sees it gone.',
+      todo: 'It clears when the worker carries on and its runner deletes the box: message the worker to wake it. Or delete the box at Boxes once its work is on branch eps5000/rcp-2-work; the runner then sees it gone.',
       canClear: false,
     });
   });
@@ -252,15 +251,15 @@ describe('DKT-701 the line for each box left behind', () => {
     const cases = {
       kept: {
         why: 'The runner kept it: its work may not be on origin.',
-        todo: 'Message the worker to push its work to branch eps5000/rcp-2-work; the runner then deletes the box. Or save the work yourself, then delete the box at fake; the runner sees it gone.',
+        todo: 'Message the worker to push its work to branch eps5000/rcp-2-work; the runner then deletes the box. Or save the work yourself, then delete the box at Boxes; the runner sees it gone.',
       },
       cant_delete: {
         why: 'Deleting it has failed for an hour.',
-        todo: 'Delete the box at fake; the runner sees it gone at its next listing.',
+        todo: 'Delete the box at Boxes; the runner sees it gone at its next listing.',
       },
       cant_list: {
-        why: "The runner can't list fake for more than an hour.",
-        todo: "Check that fake works from this PC: until the runner can list it again, it can't delete the box or see it gone.",
+        why: "The runner can't list Boxes for more than an hour.",
+        todo: "Check that Boxes works from this PC: until the runner can list it again, it can't delete the box or see it gone.",
       },
       record_unknown: {
         why: "The runner can't read its record of the box, so it keeps the box and its slot.",
@@ -293,15 +292,15 @@ describe('DKT-701 the line for each box left behind', () => {
     const cases = {
       work_not_on_origin: {
         why: "The runner kept it: its work isn't all on origin.",
-        todo: "Save its work to branch eps5000/rcp-2-work, then delete the box at fake. The runner sees it gone at its next sweep; if it can't list fake any more, press This box is gone.",
+        todo: "Save its work to branch eps5000/rcp-2-work, then delete the box at Boxes. The runner sees it gone at its next sweep; if it can't list Boxes any more, press This box is gone.",
       },
       work_unreadable: {
         why: "The runner kept it: it couldn't read its work.",
-        todo: "Save its work to branch eps5000/rcp-2-work, then delete the box at fake. The runner sees it gone at its next sweep; if it can't list fake any more, press This box is gone.",
+        todo: "Save its work to branch eps5000/rcp-2-work, then delete the box at Boxes. The runner sees it gone at its next sweep; if it can't list Boxes any more, press This box is gone.",
       },
       delete_failed: {
         why: 'Deleting it has failed for an hour.',
-        todo: "Delete the box at fake. The runner sees it gone at its next sweep; if it can't list fake any more, press This box is gone.",
+        todo: "Delete the box at Boxes. The runner sees it gone at its next sweep; if it can't list Boxes any more, press This box is gone.",
       },
     };
     const id = await boxWorker(2);
@@ -411,6 +410,20 @@ describe('DKT-701 the line clears once the box is gone', () => {
     expect([again.status, row(id).box_hours]).toEqual([200, 0.5]);
   });
 
+  it("clears a lost worker's box the same way", async () => {
+    const id = await boxWorker(2);
+    end(id, 'lost');
+    expect(Object.keys(await lines())).toEqual(['RCP-2']);
+    expect([await usedSlots(), plannerUsed()]).toEqual([1, 1]);
+    const answer = await gone(id);
+    expect([answer.status, answer.body]).toEqual([
+      200,
+      expect.objectContaining({ dispatch_id: id, box_state: 'deleted' }),
+    ]);
+    expect(await lines()).toEqual({});
+    expect([await usedSlots(), plannerUsed()]).toEqual([0, 0]);
+  });
+
   it("is refused while the dispatch still works, for another Docket's box, and without the owner's CSRF", async () => {
     const parked = await boxWorker(2);
     const working = await boxWorker(3);
@@ -492,6 +505,15 @@ describe('DKT-701 the strip tells running boxes from boxes left behind', () => {
     expect(await strip()).toEqual([1, 0]);
     end(running, 'lost');
     expect(await strip()).toEqual([1, 1]);
+    // A parked worker's kept box counts as left behind once its line shows: at once with a
+    // notice, else 15 minutes after it parked.
+    const kept = await boxWorker(4);
+    const quiet = await boxWorker(5);
+    await park(kept, `${NOTICES.kept}; worker parked its run`);
+    await park(quiet);
+    expect(await strip()).toEqual([3, 2]);
+    later(15);
+    expect(await strip()).toEqual([3, 3]);
   });
 });
 

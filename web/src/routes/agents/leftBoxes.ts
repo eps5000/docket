@@ -9,6 +9,8 @@ export type LeftBox = NonNullable<RouteResult<'workers.list'>['left_boxes']>[num
 
 const WHEN = { ended: 'ended', lost: 'was lost', parked: 'parked' } as const;
 const GONE_BUTTON = 'press This box is gone';
+/** The provider as its machine card names it. */
+const providerOf = (box: LeftBox) => box.provider_name ?? box.provider ?? 'its provider';
 
 /** Why the box is still there: what the sweep found or the runner said, else nothing known. */
 function whyOf(box: LeftBox, provider: string): string {
@@ -54,8 +56,8 @@ function todoOf(box: LeftBox, provider: string, work: string): string {
 }
 
 /** One plain line: ticket, branch, why, whether it may still cost money, and what to do. */
-export function leftBoxLine(box: LeftBox, _now: number) {
-  const provider = box.provider ?? 'its provider';
+export function leftBoxLine(box: LeftBox) {
+  const provider = providerOf(box);
   const work = box.work ?? 'its branch';
   return {
     ticket: box.item_id,
@@ -73,7 +75,7 @@ export function leftBoxLine(box: LeftBox, _now: number) {
 
 /** The confirm before "This box is gone": what Docket can't check, and what follows. */
 export function goneConfirm(box: LeftBox) {
-  const provider = box.provider ?? 'its provider';
+  const provider = providerOf(box);
   return {
     title: `Is the box of ${box.item_id} gone?`,
     body: `Docket can't check ${provider} itself. Say so only after you have deleted ${box.box_name} there, or ${provider} no longer lists it. Docket then frees its slot, counts its cost up to now and stops showing it. If the box is still there, it keeps costing money and nothing here shows it again.`,
