@@ -21,39 +21,18 @@ function setUp(env: Record<string, string> = {}) {
   const machine = db.prepare(
     'INSERT INTO worker_machines (id,project_key,name,kind,config_json,slots,sort) VALUES (?,?,?,?,?,?,?)',
   );
-  machine.run('wm_local', null, 'This PC', 'local', '{}', null, 0);
-  machine.run(
-    'wm_home',
-    null,
-    'Home',
-    'ssh',
-    JSON.stringify({ target: 'homebox', work_dir: '/srv/workers' }),
-    2,
-    1,
-  );
-  machine.run(
-    'wm_rcp',
-    'RCP',
-    'RCP box',
-    'box',
-    JSON.stringify({
-      provider: 'fakecloud',
-      create: ['fakecloud', 'create', '{name}'],
-      reach: ['fakecloud', 'reach', '{name}'],
-      list: ['fakecloud', 'list'],
-      delete: ['fakecloud', 'delete', '{name}'],
-    }),
-    1,
-    2,
-  );
-  machine.run(
-    'wm_old',
-    'OLD',
-    'Old',
-    'ssh',
-    JSON.stringify({ target: 'oldbox', work_dir: '/w' }),
-    1,
-    3,
+  const cloud = ['create', 'reach', 'list', 'delete'].map((kind) => [
+    kind,
+    ['fakecloud', kind, ...(kind === 'list' ? [] : ['{name}'])],
+  ]);
+  const rows: [string, string | null, string, string, object, number | null][] = [
+    ['wm_local', null, 'This PC', 'local', {}, null],
+    ['wm_home', null, 'Home', 'ssh', { target: 'homebox', work_dir: '/srv/workers' }, 2],
+    ['wm_rcp', 'RCP', 'RCP box', 'box', { provider: 'fakecloud', ...Object.fromEntries(cloud) }, 1],
+    ['wm_old', 'OLD', 'Old', 'ssh', { target: 'oldbox', work_dir: '/w' }, 1],
+  ];
+  rows.forEach(([id, project, name, kind, config, slots], sort) =>
+    machine.run(id, project, name, kind, JSON.stringify(config), slots, sort),
   );
 }
 afterEach(async () => server.cleanup());
@@ -89,12 +68,13 @@ describe('GET /agent/workers/machines', () => {
     const body = (await response.json()) as { machines: Record<string, unknown>[] };
     expect(Object.keys(body)).toEqual(['machines']);
     expect(body.machines.map((machine) => Object.keys(machine).sort())).toEqual(
-      body.machines.map(() => ['agents', 'config', 'id', 'kind', 'project_key']),
+      body.machines.map(() => ['agents', 'config', 'id', 'kind', 'name', 'project_key']),
     );
     expect(body.machines).toEqual([
-      { id: 'wm_local', kind: 'local', project_key: null, config: {}, agents: [] },
+      { id: 'wm_local', name: 'This PC', kind: 'local', project_key: null, config: {}, agents: [] },
       {
         id: 'wm_home',
+        name: 'Home',
         kind: 'ssh',
         project_key: null,
         config: { target: 'homebox', work_dir: '/srv/workers' },
@@ -103,13 +83,22 @@ describe('GET /agent/workers/machines', () => {
       },
       {
         id: 'wm_rcp',
+        // Its name, as Settings shows it, goes into a box provider's reason.
+        name: 'RCP box',
         kind: 'box',
         project_key: 'RCP',
         config: expect.objectContaining({ provider: 'fakecloud', list: ['fakecloud', 'list'] }),
         agents: ['claude', 'codex'],
       },
       // Its project's workers are Orca's: nothing to check there.
-      { id: 'wm_old', kind: 'ssh', project_key: 'OLD', config: expect.any(Object), agents: [] },
+      {
+        id: 'wm_old',
+        name: 'Old',
+        kind: 'ssh',
+        project_key: 'OLD',
+        config: expect.any(Object),
+        agents: [],
+      },
     ]);
   });
 
@@ -173,6 +162,29 @@ describe("a machine report's reason", () => {
     const home = await stored('wm_home');
     expect(home.state).toBe('ready');
     expect(home.facts).toEqual({ free_memory_mb: 3072 });
+  });
+
+  it('is stored masked', async () => {
+    // A made-up token in the shape of a GitHub one, as an agent might print it.
+    const token = `ghp_${'Fake0123456789'.repeat(2)}`;
+    const sent = await heartbeat([
+      {
+        id: 'wm_home',
+        state: 'unavailable',
+        reason: `codex didn't start on homebox: bad token ${token}`,
+        facts: {},
+      },
+    ]);
+    expect(sent.status).toBe(200);
+    const reason = (await stored('wm_home')).facts.reason as string;
+    expect(reason).toContain('[masked secret]');
+    expect(reason).not.toContain(token);
+  });
+
+  it('is refused beside a machine that works', async () => {
+    expect(
+      (await heartbeat([{ id: 'wm_home', state: 'ready', reason: 'Fine.', facts: {} }])).status,
+    ).toBe(400);
   });
 
   it('is bounded like any runner text', async () => {

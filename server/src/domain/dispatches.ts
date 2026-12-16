@@ -1673,8 +1673,12 @@ export const dispatchesService = {
       );
     }
     const rows = r.db.sqlite
-      .prepare('SELECT id, kind, project_key, config_json FROM worker_machines ORDER BY sort, id')
-      .all() as { id: string; kind: string; project_key: string | null; config_json: string }[];
+      .prepare(
+        'SELECT id, name, kind, project_key, config_json FROM worker_machines ORDER BY sort, id',
+      )
+      .all() as (Pick<Machine, 'id' | 'name' | 'kind' | 'config_json'> & {
+      project_key: string | null;
+    })[];
     const machines = rows.map((row) => {
       const names =
         row.kind === 'local'
@@ -1684,6 +1688,7 @@ export const dispatchesService = {
             : (roles.get(row.project_key) ?? []);
       return {
         id: row.id,
+        name: row.name,
         kind: row.kind,
         project_key: row.project_key,
         config: parsed(row.config_json, {}) ?? {},

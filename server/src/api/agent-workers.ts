@@ -97,7 +97,14 @@ const worker = z.strictObject({
 const heartbeat = z.strictObject({
   idempotency_key: replayKey,
   runner_id: z.string().min(1).max(100),
-  machines: z.array(machine).max(100),
+  machines: z
+    .array(
+      machine.refine((m) => m.reason === undefined || m.state !== 'ready', {
+        message: 'A machine that works has no reason.',
+        path: ['reason'],
+      }),
+    )
+    .max(100),
   workers: z.array(worker).max(100),
 });
 const box = z.strictObject({

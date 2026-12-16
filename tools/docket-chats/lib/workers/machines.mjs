@@ -239,7 +239,14 @@ export function createMachineReport({
   let closed = false;
   const record = (id) => {
     if (!records.has(id))
-      records.set(id, { key: null, pending: null, result: null, memoryAt: 0, read: null });
+      records.set(id, {
+        key: null,
+        pending: null,
+        result: null,
+        memoryAt: 0,
+        read: null,
+        reached: false,
+      });
     return records.get(id);
   };
   const said = (text) => mask(String(text)).slice(0, 300);
@@ -298,14 +305,23 @@ export function createMachineReport({
       : failed
         ? `${failed.name} didn't start on ${target}${why ? `: ${why}` : '.'}`
         : null;
-    return { state: reason ? 'unavailable' : 'ready', reason, memory };
+    // It reached Node there, so its memory can be read again even when an agent didn't start.
+    return { state: reason ? 'unavailable' : 'ready', reason, memory, reached: true };
   }
 
   async function checkBox(machine, signal) {
-    const provider = machine.config?.provider || machine.id;
+    const provider = machine.name || machine.config?.provider || machine.id;
+    let words = '';
+    // boxes.mjs logs the command's own words, masked and cut to 300 characters; the reason
+    // ends with them.
+    const heard = (line) => {
+      const said = /^Box list \w+ \(\w+\): (".*")$/s.exec(line)?.[1];
+      if (said) words = JSON.parse(said).replace(/\s+/g, ' ').trim();
+      return log(line);
+    };
     let commands;
     try {
-      commands = boxCommands(machine.config, { log, mask });
+      commands = boxCommands(machine.config, { log: heard, mask });
     } catch (error) {
       return {
         state: 'unavailable',
@@ -317,7 +333,7 @@ export function createMachineReport({
       ? { state: 'ready', reason: null }
       : {
           state: 'unavailable',
-          reason: `The box provider ${provider}'s list command ${LIST_WORDS[answer.why] || 'failed'}.`,
+          reason: `The box provider ${provider}'s list command ${LIST_WORDS[answer.why] || 'failed'}.${words && ` ${words}`}`,
         };
   }
 
@@ -347,6 +363,7 @@ export function createMachineReport({
         one.result = { state: result.state, reason: result.reason ? said(result.reason) : null };
         one.memory = result.memory;
         one.memoryAt = clock.now();
+        one.reached = result.reached === true;
         log(`machine ${machine.id} checked: ${result.state}`);
       })
       .catch(() => log('machine check failed'));
@@ -375,7 +392,7 @@ export function createMachineReport({
       );
   }
 
-  /** Memory reads for idle SSH machines that work; a machine with a worker is never read. */
+  /** Memory reads for idle SSH machines whose check reached Node; one with a worker is never read. */
   function readMemories(busy) {
     const now = clock.now();
     for (const machine of machines) {
@@ -393,7 +410,7 @@ export function createMachineReport({
         one.memoryAt = 0;
         continue;
       }
-      if (one.result.state !== 'ready' || one.read || one.pending) continue;
+      if (!one.reached || one.read || one.pending) continue;
       if (now - one.memoryAt >= MACHINE_REPORT_EVERY) readMemory(machine, one);
     }
   }
@@ -444,16 +461,19 @@ export function createMachineReport({
         if (machine.kind === 'local')
           report = { id: machine.id, state: 'ready', facts: { free_memory_mb: freeMemory() } };
         else if (!one.result) continue;
-        else
+        else {
+          // Review 1: a value older than 5 minutes is sent only while its read is under way.
+          const fresh = now - one.memoryAt < MACHINE_REPORT_EVERY || one.read;
           report = {
             id: machine.id,
             state: one.result.state,
             ...(one.result.reason && { reason: one.result.reason }),
             facts:
-              machine.kind === 'ssh' && one.memory !== undefined
+              machine.kind === 'ssh' && one.memory !== undefined && fresh
                 ? { free_memory_mb: one.memory }
                 : {},
           };
+        }
         // This PC's memory moves all the time: it alone never makes a report.
         const seen = JSON.stringify([
           report.state,

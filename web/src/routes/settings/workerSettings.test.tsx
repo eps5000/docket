@@ -224,10 +224,10 @@ describe('machine state', () => {
       state: 'unavailable',
       used_slots: 0,
       health: undefined,
-      facts: { reason: "The box provider namespace's list command failed." },
+      facts: { reason: "The box provider Namespace's list command failed. Error: not signed in." },
     });
     expect(machineWords(list, data, NOW).state).toBe(
-      "Not working: the box provider namespace's list command failed.",
+      "Not working: the box provider Namespace's list command failed. Error: not signed in.",
     );
     // Docket's own record of failed box starts still comes first.
     const both = {
@@ -244,6 +244,15 @@ describe('machine state', () => {
       state: 'Not working',
       detail: "codex didn't start on homebox: exit 3 at 2026-12-16T09:00:00Z",
     });
+    // An ID stands behind Details too, but a word with an underscore in it is shown as it is.
+    const id = (reason: string) => machineWords({ ...ssh, facts: { reason } }, data, NOW);
+    expect(id("codex didn't start on homebox: run_01M9YWKP12BWDDXVY5GNDJ7GXN")).toMatchObject({
+      state: 'Not working',
+      detail: "codex didn't start on homebox: run_01M9YWKP12BWDDXVY5GNDJ7GXN",
+    });
+    expect(id("codex didn't start on homebox: spawn codex_acp ENOENT").state).toBe(
+      "Not working: codex didn't start on homebox: spawn codex_acp ENOENT",
+    );
   });
   it('says what kind each machine is and its slots', () => {
     const pc = machineWords(fx.machine({ slots: null }), data, NOW);

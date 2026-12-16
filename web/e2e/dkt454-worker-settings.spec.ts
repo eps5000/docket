@@ -351,17 +351,10 @@ test('Settings > Workers: settings, machines, agents, cost and sign-ins', async 
         { timeout: 30_000 },
       );
       // DKT-757: the runner's idle check says why, and memory it couldn't read is unknown.
+      const down = (reason: string) => ({ state: 'unavailable', reason, memory: null });
       await host.beat({
-        'Home server': {
-          state: 'unavailable',
-          reason: "Can't reach homebox over SSH.",
-          memory: null,
-        },
-        Namespace: {
-          state: 'unavailable',
-          reason: "The box provider namespace's list command failed.",
-          memory: null,
-        },
+        'Home server': down("Can't reach homebox over SSH."),
+        Namespace: down("The box provider Namespace's list command failed. Error: not signed in."),
       });
       await expect(machineRow(page, 'Home server')).toContainText(
         "Not working: can't reach homebox over SSH.",
@@ -369,7 +362,7 @@ test('Settings > Workers: settings, machines, agents, cost and sign-ins', async 
       );
       await expect(machineRow(page, 'Home server')).toContainText('Memory unknown');
       await expect(machineRow(page, 'Namespace')).toContainText(
-        "Not working: the box provider namespace's list command failed.",
+        "Not working: the box provider Namespace's list command failed. Error: not signed in.",
       );
       await expect(page.getByRole('region', { name: 'Machines', exact: true })).toContainText(
         'The runner checks a machine when it starts and when you change the machine.',

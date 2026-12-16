@@ -3,11 +3,12 @@
 // workers-ssh.integration.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
 import { createMachineReport } from '../lib/workers/machines.mjs';
+import { maskText } from '../lib/workers/box-record.mjs';
 
 const MINUTE = 60_000;
 const settle = () => new Promise((done) => setImmediate(() => setImmediate(done)));
@@ -43,6 +44,14 @@ const box = {
   agents: ['codex'],
 };
 
+/** What a fake SSH check answers: Node, Git, free memory and codex, or why codex didn't start. */
+const answer = (free_memory_mb, why) => async () => ({
+  node: 'v22.12.0',
+  git: 'git version 2.47',
+  free_memory_mb,
+  agents: { codex: why ? 'unavailable' : 'ready' },
+  ...(why && { reasons: { codex: why } }),
+});
 /** A runner with fake Docket, SSH and box commands; heartbeats are run by the test. */
 async function runner(t, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'docket-757-'));
@@ -56,14 +65,7 @@ async function runner(t, options = {}) {
   const ssh = {
     checks: [],
     reads: [],
-    check:
-      options.check ??
-      (async () => ({
-        node: 'v22.12.0',
-        git: 'git version 2.47',
-        free_memory_mb: 6144,
-        agents: { codex: 'ready' },
-      })),
+    check: options.check ?? answer(6144),
     readMemory: options.readMemory ?? (async () => ({ free_memory_mb: 5120 })),
   };
   const boxCalls = [];
@@ -186,9 +188,40 @@ test('a box provider whose list fails is Not working with its reason, in the mac
   await x.beat();
   const report = reportOf(await x.beat(), 'wm_box');
   assert.equal(report.state, 'unavailable');
-  assert.match(report.reason, /fakecloud's list command/);
-  assert.match(report.reason, /didn't print a list of boxes/);
+  assert.equal(
+    report.reason,
+    "The box provider fakecloud's list command didn't print a list of boxes.",
+  );
   assert.deepEqual(report.facts, {}, 'a box provider reports no memory');
+});
+
+test("a box provider's reason has its name and the list command's own words, masked", async (t) => {
+  // A real list command: a script that fails, with or without words of its own.
+  const dir = await mkdtemp(join(tmpdir(), 'docket-757-list-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const token = `ghp_${'Fake0123456789'.repeat(2)}`;
+  const failing = async (name, text) => {
+    const script = `process.stderr.write(${JSON.stringify(text)}); process.exit(1);`;
+    await writeFile(join(dir, name), script);
+    const list = [process.execPath, join(dir, name)];
+    const machine = { ...box, name: 'Fake Cloud', config: { ...box.config, list } };
+    const report = createMachineReport({
+      request: async () => ({ machines: [machine] }),
+      agents: new Map(),
+      mask: (words) => maskText(words),
+    });
+    await report.refresh();
+    await report.idle();
+    return report.reports()[0].reason;
+  };
+  assert.equal(
+    await failing('words.mjs', `Error: not signed in\n  token ${token} expired\n`),
+    "The box provider Fake Cloud's list command failed. Error: not signed in token [masked secret] expired",
+  );
+  assert.equal(
+    await failing('quiet.mjs', ''),
+    "The box provider Fake Cloud's list command failed.",
+  );
 });
 
 test('an unavailable SSH machine comes with its reason', async (t) => {
@@ -215,13 +248,7 @@ test('an unavailable SSH machine comes with its reason', async (t) => {
     assert.deepEqual(report.facts, {}, 'a machine that answered nothing has unknown memory');
   }
   const failing = await runner(t, {
-    check: async () => ({
-      node: 'v22.12.0',
-      git: 'git version 2.47',
-      free_memory_mb: 2048,
-      agents: { codex: 'unavailable' },
-      reasons: { codex: 'npx: command not found' },
-    }),
+    check: answer(2048, 'npx: command not found'),
   });
   await failing.beat();
   const report = reportOf(await failing.beat(), 'wm_home');
@@ -260,15 +287,12 @@ test('the check key: config or an agent command re-checks once; heartbeats never
     await x.beat();
   }
   assert.equal(x.ssh.checks.length, 1, 'reports and their version bumps never re-check');
-  x.docket.machines = [local, { ...home, config: { ...home.config, work_dir: '/srv/other' } }, box];
+  const other = { ...home, config: { ...home.config, work_dir: '/srv/other' } };
+  x.docket.machines = [local, other, box];
   await x.beat();
   await x.beat();
   assert.equal(x.ssh.checks.length, 2, 'a changed machine is checked once');
-  x.docket.machines = [
-    local,
-    { ...home, config: { ...home.config, work_dir: '/srv/other' }, agents: ['claude'] },
-    box,
-  ];
+  x.docket.machines = [local, { ...other, agents: ['claude'] }, box];
   await x.beat();
   await x.beat();
   assert.equal(x.ssh.checks.length, 3, 'a changed agent command is checked once');
@@ -291,7 +315,7 @@ test('a failed check is not repeated until its machine changes', async (t) => {
     await x.beat();
   }
   assert.equal(x.ssh.checks.length, 1);
-  assert.equal(x.ssh.reads.length, 0, 'a machine that is Not working gets no memory read');
+  assert.equal(x.ssh.reads.length, 0, "no memory read: the check didn't reach Node");
 });
 
 test('an idle SSH machine re-reads only its free memory every 5 minutes', async (t) => {
@@ -323,12 +347,7 @@ test('a failed or timed-out memory read makes memory unknown, never the last low
       new Promise((_, fail) => signal.addEventListener('abort', () => fail(new Error('stopped')))),
   ]) {
     const x = await runner(t, {
-      check: async () => ({
-        node: 'v22.12.0',
-        git: 'git version 2.47',
-        free_memory_mb: 512,
-        agents: { codex: 'ready' },
-      }),
+      check: answer(512),
       readMemory,
     });
     await x.beat();
@@ -340,6 +359,80 @@ test('a failed or timed-out memory read makes memory unknown, never the last low
     assert.equal(report.state, 'ready', 'a failed memory read changes no state');
     assert.deepEqual(report.facts, {}, 'unknown, so a memory rule never holds it');
   }
+});
+
+test("an SSH machine whose agent didn't start still has its memory read, never its old value", async (t) => {
+  // Review 1: Node answered, so memory can be read even though the machine is Not working.
+  for (const [readMemory, facts] of [
+    [async () => ({ free_memory_mb: 5120 }), { free_memory_mb: 5120 }],
+    [
+      async () => {
+        throw Object.assign(new Error('SSH machine command failed'), { code: 'ssh_unavailable' });
+      },
+      {},
+    ],
+  ]) {
+    const x = await runner(t, {
+      check: answer(512, 'npx: command not found'),
+      readMemory,
+    });
+    await x.beat();
+    assert.deepEqual(reportOf(await x.beat(), 'wm_home').facts, { free_memory_mb: 512 });
+    let report;
+    for (let i = 0; i < 12; i++) {
+      x.pass(5 * MINUTE);
+      report = reportOf(await x.beat(), 'wm_home') ?? report;
+    }
+    assert.equal(x.ssh.checks.length, 1, 'no agent was started again');
+    assert.ok(x.ssh.reads.length >= 6, `memory read ${x.ssh.reads.length} times in an hour`);
+    assert.equal(report.state, 'unavailable');
+    assert.deepEqual(report.facts, facts, 'never the 512 MB from the check an hour ago');
+  }
+});
+
+test('memory older than 5 minutes is unknown while no read of it is under way', async () => {
+  // A changed machine is checked again; while that check runs, no memory read starts.
+  const clock = { at: 0, now: () => clock.at };
+  let machines = [home];
+  const checks = [];
+  const report = createMachineReport({
+    request: async () => ({ machines }),
+    ssh: {
+      check: ({ signal }) =>
+        checks.push(signal) === 1
+          ? answer(512)()
+          : new Promise((_, fail) =>
+              signal.addEventListener('abort', () => fail(new Error('stopped'))),
+            ),
+      readMemory: async () => ({ free_memory_mb: 5120 }),
+    },
+    agents: new Map([['codex', codex]]),
+    clock,
+  });
+  await report.refresh();
+  await report.idle();
+  assert.deepEqual(report.reports()[0].facts, { free_memory_mb: 512 });
+  machines = [{ ...home, config: { ...home.config, target: 'homebox2' } }];
+  await report.refresh();
+  await settle();
+  assert.equal(checks.length, 2, 'the changed machine is being checked again');
+  clock.at += 4 * MINUTE;
+  assert.deepEqual(report.reports(), [], 'unchanged, and not yet due');
+  clock.at += MINUTE;
+  const [late] = report.reports();
+  assert.equal(late.state, 'ready', "the last check's result stands until the new one answers");
+  assert.deepEqual(late.facts, {}, 'the 512 MB is 5 minutes old, so it is unknown');
+  report.close();
+});
+
+test('a reason is masked before it leaves the runner', async (t) => {
+  // A made-up token in the shape of a GitHub one, as an agent might print it at its start.
+  const token = `ghp_${'Fake0123456789'.repeat(2)}`;
+  const x = await runner(t, { check: answer(2048, `bad token ${token}`) });
+  await x.beat();
+  const { reason } = reportOf(await x.beat(), 'wm_home');
+  assert.equal(reason, "codex didn't start on homebox: bad token [masked secret]");
+  assert.doesNotMatch(JSON.stringify(x.docket.heartbeats), new RegExp(token));
 });
 
 test('idle machines are reported when their result changes, else every 5 minutes', async (t) => {
@@ -377,12 +470,7 @@ test("a machine with a worker is left to its worker's report and its memory isn'
   const report = createMachineReport({
     request: async () => ({ machines: [local, home] }),
     ssh: {
-      check: async () => ({
-        node: 'v22',
-        git: 'git',
-        free_memory_mb: 900,
-        agents: { codex: 'ready' },
-      }),
+      check: answer(900),
       readMemory: async (input) => (reads.push(input), { free_memory_mb: 800 }),
     },
     agents: new Map([['codex', codex]]),

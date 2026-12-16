@@ -21,6 +21,8 @@ const workerLoop = config.workerMode
   ? (await import('./lib/workers/dispatch-loop.mjs')).createDispatchLoop({
       ...config,
       boxes: true, // DKT-701: after the settings, so that no setting turns it off or on (G39).
+      machineChecks: true, // DKT-757: likewise; only a test turns the idle checks off.
+      sweep: true, // DKT-757 review: likewise for the cleanup of what a runner left behind.
       log: (line) => process.stderr.write(`docket-workers: ${line}\n`),
     })
   : null;

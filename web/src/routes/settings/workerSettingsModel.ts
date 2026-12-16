@@ -35,7 +35,8 @@ const CHECK_REASON = new RegExp(
     "The box provider .+'s (?:list command|commands can't be used).+",
   ].join('|')})$`,
 );
-const RAW = /\d{4}-\d\d-\d\dT|\w_\w/;
+/** A time, or an ID such as run_01M9… or dp_check_1f2e…; a word like codex_acp is shown as it is. */
+const RAW = /\d{4}-\d\d-\d\dT|\b[a-z]{1,8}_(?:[a-z]+_)?[0-9A-Za-z]{16,}\b/;
 /** The runner's reason for a machine it checked, as `say` gives a reason. */
 function checkReason(reason: unknown): { text: string | null; detail: string | null } | null {
   if (typeof reason !== 'string' || !reason.trim()) return null;

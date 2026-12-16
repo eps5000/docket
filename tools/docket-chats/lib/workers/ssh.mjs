@@ -553,7 +553,8 @@ export function createSshAdapter(settings) {
             config.home || process.cwd(),
             () => {},
             undefined,
-            { wire: createLink({ launchId, ...linkLimits }).wire },
+            // DKT-757: close() mid-check stops the probe, so finally removes its folder.
+            { wire: createLink({ launchId, ...linkLimits }).wire, signal },
           );
           states[agent.name] = 'ready';
         } catch (error) {
