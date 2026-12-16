@@ -103,13 +103,15 @@
 .tl .wk-table td.wk-kid {
   padding-left: 36px;
 }
-.tl .wk-epic .iconbtn {
+.tl .wk-epic .iconbtn,
+.tl .wk-left-sum .iconbtn {
   display: inline-grid;
   vertical-align: middle;
   width: 24px;
   height: 24px;
 }
-.tl .wk-epic .iconbtn[aria-expanded='false'] svg {
+.tl .wk-epic .iconbtn[aria-expanded='false'] svg,
+.tl .wk-left-sum .iconbtn[aria-expanded='false'] svg {
   transform: rotate(-90deg);
 }
 .tl .wk-state {
@@ -138,6 +140,26 @@
 .tl .wk-state.bad::before {
   background: var(--warn);
   border-radius: 1px;
+}
+/* DKT-701: the boxes left behind: a closed summary row, then one line each with This box is gone. */
+.tl .wk-left-sum {
+  margin: 0 0 6px;
+}
+.tl .wk-left {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tl .wk-left li {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tl .wk-left li .btn {
+  flex: none;
 }
 .tl .wk-waiting {
   list-style: none;

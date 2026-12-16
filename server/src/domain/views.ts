@@ -265,8 +265,8 @@ type LeftBox = {
   since: string;
 };
 const hourBefore = (now: string) => new Date(Date.parse(now) - 3_600_000).toISOString();
-/** The branch the worker worked on, or a requested worker's commit (it has no branch). */
-function boxWork(db: Db, box: LeftBox): string | null {
+/** The branch the worker worked on, or a requested worker's commit (it has no branch). DKT-701 too. */
+export function boxWork(db: Db, box: Pick<LeftBox, 'run_id' | 'requested_by'>): string | null {
   if (!box.run_id) return null;
   if (box.requested_by === 'producer') {
     const sha = requestedCheckout(db, box.run_id).head_sha;
