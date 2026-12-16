@@ -104,7 +104,7 @@ const NEW = {
     decision_id: null,
     revision: 1,
   },
-  // DKT-657 (0091): this test migrates to the latest schema.
+  // DKT-657 (0092): this test migrates to the latest schema.
   packets: { discussion_at: null, discussion_text: null, agreed: null, discussion_told_at: null },
   decision_records: { question_id: null, all_projects: 0 },
 };
