@@ -376,7 +376,11 @@ export const finishRunInput = mutationInput({
  * Finishing with unreleased resources or unpushed commits succeeds but warns
  * (`warnings`, from `mutationOutput`): `1 resource still declared: dev server :5173`.
  */
-export const finishRunOutput = mutationOutput({ run_state: runStateSchema });
+export const finishRunOutput = mutationOutput({
+  run_state: runStateSchema,
+  /** DKT-783: the ticket closed first and Docket ended the run; nothing to fix. */
+  ended_by: z.literal('ticket_closed').optional(),
+});
 
 // ---- park_run ----
 

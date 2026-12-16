@@ -1395,6 +1395,16 @@ describe('recovery (MCP_SPEC §3 "Workspaces, briefs and resources", §5.4, §5.
       'Run run_A finished\n! 1 resource still declared: dev server :5173\n! 2 commits not pushed',
     );
   });
+
+  it('finish_run says when the ticket closed first (DKT-783)', () => {
+    expect(
+      renderResult(
+        'finish_run',
+        { run_state: 'finished', ended_by: 'ticket_closed' },
+        { args: { run_id: 'run_A' }, ...opts },
+      ),
+    ).toBe('Run run_A finished · ended by Docket when its ticket closed');
+  });
 });
 
 describe('step details (MCP_SPEC §5.12; decision 33)', () => {

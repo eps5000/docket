@@ -1346,9 +1346,11 @@ export function workflowProblems(db: Db, inScope: (project: string | null) => bo
             ? 'end its silent child run'
             : failure.phase === 'parks'
               ? 'end its coordinator park'
-              : failure.phase === 'holds'
-                ? 'release its producer hold'
-                : 'release its expired lead claim';
+              : failure.phase === 'closed'
+                ? "end its closed ticket's leftover lead run"
+                : failure.phase === 'holds'
+                  ? 'release its producer hold'
+                  : 'release its expired lead claim';
     out.push({
       ...base,
       kind: 'cleanup_failed',
