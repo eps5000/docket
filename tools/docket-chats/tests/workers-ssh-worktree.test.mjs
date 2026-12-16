@@ -494,7 +494,7 @@ async function running(t, command, args, cwd) {
 
 test(
   'a process that only holds a file open in the worktree counts as running in it',
-  { skip: !linux },
+  { skip: !linux, timeout: 60_000 },
   async (t) => {
     const c = await clones(t);
     await c.push();
@@ -507,7 +507,7 @@ test(
 
 test(
   'a process whose current folder is a subfolder of the worktree counts as running in it',
-  { skip: !linux },
+  { skip: !linux, timeout: 60_000 },
   async (t) => {
     const c = await clones(t);
     await c.push();
@@ -520,7 +520,7 @@ test(
 
 test(
   'a process that starts in the worktree during the Git checks keeps it',
-  { skip: !linux },
+  { skip: !linux, timeout: 60_000 },
   async (t) => {
     const c = await clones(t);
     await c.push();
@@ -608,7 +608,7 @@ test(
 
 test(
   'keeps a worktree while a process runs in it, and never stops that process',
-  { skip: !linux },
+  { skip: !linux, timeout: 60_000 },
   async (t) => {
     const c = await clones(t);
     const sleeper = spawn('sleep', ['30'], { cwd: c.folder, stdio: 'ignore' });
