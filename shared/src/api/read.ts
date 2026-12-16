@@ -144,6 +144,8 @@ export const forYouRowSchema = z.discriminatedUnion('kind', [
     project: z.string(),
     item_type: z.string().optional(),
     question_id: z.string(),
+    /** DKT-656: the question's version as read here; an answer names it. */
+    version: z.number().int().optional(),
     /** The bound asking run, even after it releases or ends. */
     run_id: z.string().nullable().optional(),
     /** Derived from the stored run state, never from the ID being present. */
@@ -722,6 +724,11 @@ export const itemDetailResponse = jsonResponse({
   answer_pick: z.strictObject({ question_id: z.string(), item_id: z.string() }).optional(),
   /** Decision 47: the open question's answer dialog content; null on an older question. */
   question_form: questionFormSchema.nullable().optional(),
+  /** DKT-656: the open question's version as read here; an answer names it. */
+  question_version: z
+    .strictObject({ question_id: z.string(), version: z.number().int() })
+    .nullable()
+    .optional(),
   /** Exact planning-document versions linked from an open epic question. */
   documents: z.array(planningDocumentLinkSchema).optional(),
   notes_unread: z.number().int(),

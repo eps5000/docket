@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "compatible_reason": "DKT-656 adds an optional expected_version to the items.answer body. A tab that sends none is answered as before; a sent one is checked against the question's version and an older one is refused with conflict. Existing fields and responses keep their meaning.",
-  "sources": ["api/steer.ts"]
+  "compatible_reason": "DKT-656 adds an optional expected_version to the items.answer body, and an optional version to the Needs you question row and question_version to the item read, which the owner's pages send back with an answer. An older version is refused with conflict. With several questions off, an answer that names none is accepted as before; with it on, it comes from a tab older than the questions it answers and is refused with conflict, telling it to reload, and nothing is stored. Existing fields and responses keep their meaning.",
+  "sources": ["api/read.ts", "api/steer.ts"]
 }

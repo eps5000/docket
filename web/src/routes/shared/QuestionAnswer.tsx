@@ -14,7 +14,7 @@ import type {
   QuestionSet,
 } from '@docket/shared';
 import { Button, Dialog, DialogCancel } from '../../components/kit';
-import { apiClient } from '../../app/queryClient';
+import { answerQuestion } from './answerQuestion';
 import { showToast } from '../../lib/undo';
 import {
   ChangedNotice,
@@ -511,13 +511,10 @@ function QuestionDialog({
     // asked again or answered since (DKT-656); this route keeps today's Undo.
     const res = await steer(
       () =>
-        apiClient['items.answer']({
-          params: { id: itemId },
-          body: {
-            question_id: entry?.id ?? questionId,
-            ...(follows && entry ? { expected_version: entry.version } : {}),
-            ...answer.fields,
-          },
+        answerQuestion(itemId, {
+          question_id: entry?.id ?? questionId,
+          expected_version: entry?.version ?? null,
+          ...answer.fields,
         }),
       `Answer posted to ${itemId}. Delivery is pending.`,
     );

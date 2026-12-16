@@ -684,6 +684,14 @@ describe('today’s single answer dialog, while the owner reads its question (DK
     expect(within(dialog()).queryByRole('button', { name: 'Send answer' })).toBeNull();
   });
 
+  it('names the version it read when it sends', async () => {
+    await openDialog();
+    fireEvent.click(radio(/^Only the maker/));
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Send answer' }));
+    await waitFor(() => expect(oldSaves).toHaveLength(1));
+    expect(oldSaves[0]).toMatchObject({ question_id: A.id, expected_version: A.version });
+  });
+
   it('saves with the version it read: an older one is refused, the text stays, nothing shows as saved', async () => {
     await openDialog();
     type('Tell people.');
