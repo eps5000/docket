@@ -2,6 +2,7 @@ import { useId, useRef, useState, type KeyboardEvent, type RefObject } from 'rea
 import { NONE_OF_THESE, QUESTION_FORM, type QuestionEntryItem } from '@docket/shared';
 import { Button, Callout, Chip } from '../../components/kit';
 import { formatClock, isoTitle } from '../../lib/format';
+import { neededWords } from '../needs-you/QuestionEntry';
 import { PlanningDocumentLinks } from '../shared/PlanningDocumentLinks';
 import { QuestionFields } from '../shared/QuestionFields';
 import { ChangedNotice, WithdrawnNotice, type QuestionChange } from './ChangedNotice';
@@ -51,6 +52,15 @@ function StateChip({ question }: { question: QuestionEntryItem }) {
   const ticket = question.waits_for;
   return (
     <Chip>{ticket?.item_id ? `Can wait until ${ticket.item_id} ${ticket.title}` : 'Can wait'}</Chip>
+  );
+}
+
+/** DKT-655: a question that could wait and is needed now says which ticket, and why. */
+function NeededWhy({ question }: { question: QuestionEntryItem }) {
+  if (question.state !== 'needed' || !question.needed_reason) return null;
+  if (question.answer || question.closed) return null;
+  return (
+    <p className="src qw-needed-why">{neededWords(question.waits_for, question.needed_reason)}</p>
   );
 }
 
@@ -139,6 +149,7 @@ function Step({
           </time>
         </span>
       </div>
+      <NeededWhy question={question} />
       <PlanningDocumentLinks itemId={question.item_id} documents={question.documents} />
       <h4>Background</h4>
       <LongText text={question.form.context} />
@@ -201,6 +212,7 @@ function Step({
         <StateChip question={question} />
         <span>On {question.item_id}</span>
       </div>
+      <NeededWhy question={question} />
     </>
   );
 

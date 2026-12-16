@@ -96,7 +96,8 @@ describe('the set', () => {
       item_id: 'RCP-1',
       title: 'Meal planning MVP',
       project: 'RCP',
-      can: { several: true, later: false, discuss: true },
+      // DKT-655: *Answer later* comes with several questions.
+      can: { several: true, later: true, discuss: true },
       unsent: 0,
       next_ready_at: null,
     });

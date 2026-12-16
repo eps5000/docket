@@ -213,6 +213,8 @@ export function QuestionWindow({
         about: [id],
         ...landed(at, now.set),
         fresh: now.fresh,
+        // Undo of *Answer later* puts it back among those needed now (DKT-655).
+        regroup: [id],
       });
     // The toast took the focus with it; without one in the window, Esc and Tab do nothing.
     if (document.activeElement === document.body) headingRef.current?.focus();
@@ -614,7 +616,7 @@ export function QuestionWindow({
                   params: { id: question.id },
                   body: { expected_version: question.version, ticket_id: ticketId },
                 }),
-              `Docket asks you again when ${ticketId} is next.`,
+              `Docket asks you again when ${[ticketId, set.tickets.find((t) => t.item_id === ticketId)?.title].filter(Boolean).join(' ')} is next.`,
             )
           }
         />

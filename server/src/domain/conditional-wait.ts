@@ -107,6 +107,16 @@ function itemDecision(runtime: Runtime, r: ReadContext, item: string, since: num
   return { ref: `${item}_${since}`, done: ready || !!sent, recheckAt: firstReady(r, unready) };
 }
 
+/** DKT-655: the owner put `question` off until a ticket after event `since` (*Answer later*). */
+function putOffSince(r: ReadContext, question: StoredQuestion, since: number): boolean {
+  return !!r.db.sqlite
+    .prepare(
+      `SELECT 1 FROM events WHERE item_id = ? AND seq > ? AND type = 'question.wait_set'
+       AND actor_kind = 'owner' AND json_extract(data, '$.question_id') = ? LIMIT 1`,
+    )
+    .get(question.item_id, since, question.id);
+}
+
 function decision(
   runtime: Runtime,
   item: string,
@@ -126,10 +136,14 @@ function decision(
       if (question.withdrawn_at)
         throw new ToolError('conflict', 'That question was withdrawn. Read the item again.');
       // A named question: its answer, once it is ready (at once with the switch off), or
-      // the owner's wish to discuss it (DKT-608): its agent has to talk, not wait.
+      // the owner's wish to discuss it (DKT-608): its agent has to talk, not wait. Or the
+      // owner put it off until a ticket since the wait began (DKT-655): it can go on.
       return {
         ref,
-        done: isReady(r, deps, question) || questionTalkStarted(question),
+        done:
+          isReady(r, deps, question) ||
+          questionTalkStarted(question) ||
+          putOffSince(r, question, since),
         recheckAt: firstReady(r, [question]),
       };
     }
@@ -243,6 +257,8 @@ export async function waitForCondition(
       'question.answered',
       'question.answers_sent',
       'question.discussion_started',
+      // DKT-655: the owner put a question off until a ticket.
+      'question.wait_set',
       ...(severalOn(runtime.db) ? ['packet.discussion_started'] : []),
       'packet.withdrawn',
       'question.withdrawn',

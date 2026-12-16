@@ -113,16 +113,20 @@ function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): 
       asked_by: q.asked_by,
       asked_at: q.created_at,
     };
+    const waitsFor = () =>
+      q.waits_for === null || q.waits_for === WAITS_FOR_LATER
+        ? { item_id: null, title: null }
+        : { item_id: q.waits_for, title: titleOf(q.waits_for) };
     if (status.state === 'needed')
-      group.needed.push({ ...line, kind: kindOf(q), reach: q.reach, needed_reason: status.reason });
-    else if (status.state === 'waiting')
-      group.waiting.push({
+      group.needed.push({
         ...line,
-        waits_for:
-          q.waits_for === null || q.waits_for === WAITS_FOR_LATER
-            ? { item_id: null, title: null }
-            : { item_id: q.waits_for, title: titleOf(q.waits_for) },
+        kind: kindOf(q),
+        reach: q.reach,
+        needed_reason: status.reason,
+        // DKT-655: "This could wait until RCP-19 Print a list." names the ticket it waited for.
+        ...(status.reason ? { waits_for: waitsFor() } : {}),
       });
+    else if (status.state === 'waiting') group.waiting.push({ ...line, waits_for: waitsFor() });
     else if (status.state === 'discussion')
       group.discussion.push({
         kind: 'question',
