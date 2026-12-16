@@ -937,6 +937,34 @@ describe('the screen', () => {
     });
   });
 
+  it('refuses an SSH machine whose target or working folder the runner refuses (DKT-796)', async () => {
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a machine…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add a machine' });
+    const type = (label: string, text: string) =>
+      fireEvent.change(within(dialog).getByLabelText(label), { target: { value: text } });
+    const refused = async (target: string, work_dir: string, words: string) => {
+      // The runner's own placement() refuses the machine as Settings would have saved it.
+      expect(() => placement({ config: { target, work_dir } }), `${target} ${work_dir}`).toThrow();
+      type('SSH target', target);
+      type('Working folder', work_dir);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Add machine' }));
+      await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe(words));
+    };
+    type('Name', 'Home server');
+    await refused(
+      'me@homebox',
+      '/srv/work',
+      'The SSH target is a host alias from your SSH config: letters, digits, dots, dashes and underscores, starting with a letter or digit. Put a user or port in the SSH config, not here.',
+    );
+    await refused(
+      'homebox',
+      'srv/work',
+      "The working folder is a full path on that machine, such as /home/me/workers: not a drive or / alone, with no '..' and no double quote.",
+    );
+    expect(api.create).not.toHaveBeenCalled();
+  });
+
   it('keeps the editor open with the server’s words on a refusal', async () => {
     api.create.mockRejectedValue(
       Object.assign(new Error('Set the box hourly price and weekly cap before saving it.'), {
