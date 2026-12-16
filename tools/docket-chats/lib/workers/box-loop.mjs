@@ -301,7 +301,11 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     persist(entry);
     // DKT-750 review: Docket's instance changed under this runner. A box under the name it knows
     // would belong to no Docket, so none is made, and the runner asks for the instance again.
+    // Review 2: the reservation is released under Docket's own name (none was made), and the end
+    // is an interruption, which counts against neither the provider nor the ticket.
     if (answer.box_name !== entry.name) {
+      entry.box.reservedAs = answer.box_name ?? entry.name;
+      persist(entry);
       log(
         `Box ${entry.name} is not started: Docket names it ${answer.box_name ?? 'nothing'}, so its instance changed; the runner asks for it again`,
       );
@@ -652,7 +656,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     },
     async report_deleted(entry, { body }) {
       if (!entry.record.ended) await runNow(entry);
-      return report(entry, '/agent/boxes/events', { ...body, lease_token: entry.lease });
+      const box_name = entry.box.reservedAs ?? body.box_name;
+      return report(entry, '/agent/boxes/events', { ...body, box_name, lease_token: entry.lease });
     },
     tell: (entry, { key, body }) =>
       report(entry, path(entry.id, 'state'), {
@@ -689,7 +694,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       if (kind === 'end_dispatch') await bindBeforeEnd(entry);
       const { countsFor } = entry.box;
       const blame = body.outcome === 'failed' && countsFor && { counts_for: countsFor };
-      return report(entry, path(entry.id, operation), { ...body, ...blame });
+      const renamed = kind === 'end_dispatch' && entry.box.reservedAs && { outcome: 'interrupted' };
+      return report(entry, path(entry.id, operation), { ...body, ...(renamed || blame) });
     };
 
   function forget(entry) {

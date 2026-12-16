@@ -1251,16 +1251,22 @@ describe('the offer', () => {
     expect(w.logs.filter((line) => line.includes("doesn't name its instance"))).toHaveLength(1);
   });
 
-  it('makes no box when the claim names it with another instance, and asks for the instance again (DKT-750)', async () => {
-    const w = await world();
+  it('with a stale instance makes no box, ends as interrupted, releases the reservation and asks again (DKT-750)', async () => {
+    // The runner learned an instance that is no longer this Docket's (its volume changed).
+    const w = await world({
+      edit: { machines: (answer) => ({ ...answer, instance: 'cccccccc' }) },
+    });
     const asked = () => w.sent.filter((one) => one.name === 'machines').length;
+    delete w.edit.machines;
     const before = asked();
-    w.edit.claim = (answer) => ({ ...answer, box_name: 'docket-cccccccc-01k' });
     await w.beat();
+    await w.pass(2);
     expect([w.steps, w.cloud(), w.did()]).toEqual([[], [], []]);
-    expect(w.logs.some((line) => line.includes('Docket names it docket-cccccccc-01k'))).toBe(true);
-    delete w.edit.claim;
-    await w.pass(1);
+    expect(w.logs.some((line) => line.includes(`Docket names it ${w.box}`))).toBe(true);
+    expect(w.of('box:deleted').map((one) => one.body.box_name)).toEqual([w.box]);
+    expect(w.row()).toMatchObject({ state: 'ended', outcome: 'interrupted', box_state: 'deleted' });
+    const row = w.get('SELECT box_failures FROM dispatches WHERE id=?', w.dispatch)!;
+    expect([w.failures(), row.box_failures]).toEqual([0, 0]);
     expect(asked()).toBeGreaterThan(before);
   });
 });
