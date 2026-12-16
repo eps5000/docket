@@ -21,14 +21,15 @@ import { ORIGIN, parseSetCookies } from './harness.js';
 let d: Domain;
 let lead: Actor;
 
-beforeEach(() => {
-  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+function setUp(several: 'on' | 'off') {
+  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: several } });
   const actor = d.agent('claude');
   const { run_id } = d.write(actor, (w, s) =>
     s.runs.claim(w, { id: 'RCP-17', agent_label: 'dkt656-w1' } as In<'claim_lead'>),
   );
   lead = { ...actor, run_id };
-});
+}
+beforeEach(() => setUp('on'));
 afterEach(() => d.cleanup());
 
 const ask = (text: string, more: Partial<In<'ask_owner'>> = {}) =>
@@ -79,11 +80,20 @@ async function browser() {
     'x-docket-csrf': csrf,
     'content-type': 'application/json',
   };
-  return async (path: string, body: unknown) => {
-    const res = await request(path, { method: 'POST', headers, body: JSON.stringify(body) });
+  return async (path: string, body?: unknown) => {
+    const res = await request(
+      path,
+      body === undefined
+        ? { method: 'GET', headers }
+        : { method: 'POST', headers, body: JSON.stringify(body) },
+    );
     return {
       status: res.status,
-      body: (await res.json()) as { error?: { code: string; message: string } },
+      body: (await res.json()) as {
+        error?: { code: string; message: string };
+        for_you_now?: { kind: string; question_id?: string; version?: number }[];
+        question_version?: { question_id: string; version: number } | null;
+      },
     };
   };
 }
@@ -231,11 +241,46 @@ describe('today’s answer route', () => {
       const before = written();
       const res = await post('/api/items/RCP-17/answer', {
         question_id: id,
+        expected_version: question(id).revision,
         option: 'Per 100 g',
       });
       expect(res.status, id).toBe(409);
       expect(written(), id).toBe(before);
     }
+  });
+});
+
+describe('an answer that names no version (an older tab)', () => {
+  it('is refused with several questions on, telling the tab to reload; nothing is stored', async () => {
+    const id = ask('Which amount does the card show?');
+    const post = await browser();
+    const before = written();
+    const res = await post('/api/items/RCP-17/answer', { question_id: id, option: 'Per 100 g' });
+    expect(res.status).toBe(409);
+    expect(res.body.error?.message).toMatch(/Reload/);
+    expect(written()).toBe(before);
+  });
+
+  it('is accepted as today with several questions off', async () => {
+    d.cleanup();
+    setUp('off');
+    const id = ask('Which amount does the card show?');
+    const post = await browser();
+    const res = await post('/api/items/RCP-17/answer', { question_id: id, option: 'Per 100 g' });
+    expect(res.status).toBe(200);
+    expect(question(id).answered_at).not.toBeNull();
+  });
+});
+
+describe('the version each answer names, as the owner’s pages read it', () => {
+  it('is on the question’s Needs you row and on its item', async () => {
+    const id = ask('Which amount does the card show?');
+    const get = await browser();
+    const needsYou = await get('/api/needs-you?scope=all');
+    const row = needsYou.body.for_you_now?.find((r) => r.question_id === id);
+    expect(row?.version).toBe(question(id).revision);
+    const item = await get('/api/items/RCP-17');
+    expect(item.body.question_version).toEqual({ question_id: id, version: question(id).revision });
   });
 });
 
