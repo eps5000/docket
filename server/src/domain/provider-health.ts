@@ -41,7 +41,7 @@ type HealthRow = {
  */
 export const OPEN_TRIAL_SQL = `SELECT 1 FROM worker_machines m
   CROSS JOIN dispatches d ON d.machine_id=m.id AND d.start_open=1 AND d.lease_until > ?
-    AND d.state IN ('starting','waiting','stalled','ending')
+    AND d.state IN ('starting','waiting','stalled','ending') AND docket_own_box(d.box_name, d.id)
   CROSS JOIN worker_boxes b ON b.dispatch_id=d.id AND b.reserved_at > ?
   WHERE m.kind='box' AND b.provider=? LIMIT 1`;
 
@@ -50,6 +50,7 @@ export const BOX_PROVIDERS_SQL = `SELECT json_extract(m.config_json,'$.provider'
   FROM worker_machines m
   LEFT JOIN dispatches d ON d.machine_id = m.id AND coalesce(d.box_state,'') <> 'deleted'
     AND (d.state NOT IN ('queued','ended','lost') OR d.box_name IS NOT NULL)
+    AND docket_own_box(d.box_name, d.id)
   WHERE m.kind = 'box' GROUP BY 1`;
 
 const RUNS_BOXES_KEY = 'worker_runner_boxes';

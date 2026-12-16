@@ -75,7 +75,8 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
     );
   }
   const secrets = new SecretStore(config);
-  const db = openDb(config.paths.db);
+  // DKT-789: the box reads count only this instance's boxes.
+  const db = openDb(config.paths.db, { instance: secrets.instanceId() });
   migrateDb(db, { now: clock().toISOString(), log });
 
   const bus = new EventEmitter();

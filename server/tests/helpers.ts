@@ -74,10 +74,13 @@ export interface TestDb extends TempDir {
   db: Db;
 }
 
+/** DKT-789: the made-up Docket instance of a test database, for its box reads. */
+export const TEST_INSTANCE = 'testbox2';
+
 /** A fresh, migrated database in its own temporary directory. */
 export function createTestDb(): TestDb {
   const tmp = tempDir('docket-db-');
-  const db = openDb(join(tmp.dir, 'docket.db'));
+  const db = openDb(join(tmp.dir, 'docket.db'), { instance: TEST_INSTANCE });
   migrateDb(db);
   installStatusWriteGuard(db.sqlite);
   return {

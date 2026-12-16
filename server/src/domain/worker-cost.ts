@@ -20,14 +20,18 @@ type BoxRow = {
   hourly_price_usd: number | null;
 };
 
+/** DKT-789: only this instance's boxes cost money here; another instance's rows stay as they are. */
+const OWN_BOXES = `SELECT b.id,b.dispatch_id,b.reserved_at,b.started_at,b.ended_at,b.hours,b.provider,
+    b.hourly_price_usd
+  FROM worker_boxes b JOIN dispatches d ON d.id = b.dispatch_id
+  WHERE docket_own_box(d.box_name, d.id)`;
+
 function boxRows(db: Db, start: string): BoxRow[] {
   return db.sqlite
     .prepare(
-      `SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
-       FROM worker_boxes WHERE ended_at IS NULL
+      `${OWN_BOXES} AND b.ended_at IS NULL
        UNION ALL
-       SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
-       FROM worker_boxes WHERE ended_at >= ?`,
+       ${OWN_BOXES} AND b.ended_at >= ?`,
     )
     .all(start) as BoxRow[];
 }
@@ -333,10 +337,7 @@ export function workerCosts(
   // DKT-452: one read for all boxes, not one per dispatch.
   const boxesByDispatch = new Map<string, BoxRow[]>();
   for (const box of db.sqlite
-    .prepare(
-      `SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
-       FROM worker_boxes ORDER BY dispatch_id,generation`,
-    )
+    .prepare(`${OWN_BOXES} ORDER BY b.dispatch_id,b.generation`)
     .all() as BoxRow[]) {
     const list = boxesByDispatch.get(box.dispatch_id) ?? [];
     list.push(box);

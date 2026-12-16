@@ -249,7 +249,7 @@ const LEFT_BOXES_SQL = `
   SELECT d.id, d.item_id, d.run_id, d.requested_by, d.box_name, d.box_finding, d.box_finding_at,
          coalesce(d.ended_at, d.updated_at) AS since
   FROM dispatches d
-  WHERE d.state IN ('ended','lost')
+  WHERE d.state IN ('ended','lost') AND docket_own_box(d.box_name, d.id)
     AND (d.box_finding IS NOT NULL
       OR (coalesce(d.ended_at, d.updated_at) <= @before
         AND EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id = d.id AND b.ended_at IS NULL)))

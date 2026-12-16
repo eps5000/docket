@@ -698,9 +698,9 @@ describe('DKT-530 next free machine', () => {
       // A kept box whose dispatch ended still fills the other provider.
       sql()
         .prepare(
-          "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at,box_name,box_state) VALUES ('dp_kept','RCP','RCP-9','verifier','wm_full','codex','ended','Kept','docket',?,'docket-dp--kept','setup')",
+          "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at,box_name,box_state) VALUES ('dp_kept','RCP','RCP-9','verifier','wm_full','codex','ended','Kept','docket',?,?,'setup')",
         )
-        .run(now());
+        .run(now(), boxName('dp_kept'));
       await step('claim:2', `${how}:2`);
       expect(await next()).toBeNull();
       expect(await waiting(2)).toBe(

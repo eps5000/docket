@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { API_COMPATIBILITY_HISTORY, API_ROUTES, IDLE_AFTER_MS } from '@docket/shared';
+import { API_COMPATIBILITY_HISTORY, API_ROUTES, boxName, IDLE_AFTER_MS } from '@docket/shared';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
 
@@ -203,7 +203,7 @@ it('DKT-452 counts a parked worker whose box is kept, and says when the weekly c
   dispatch('dp_2', 'RCP-2', {
     machine_id: 'wm_box',
     state: 'parked',
-    box_name: 'docket-a',
+    box_name: boxName('dp_2', s.runtime.secrets.instanceId()),
     box_state: 'created',
   });
   const box = async () => (await workers()).machines.find((m) => m.id === 'wm_box');
@@ -477,7 +477,11 @@ const failedThenGone = (how = '') => ({
 const refusedBox = { box_failures: 1, reason: COMMAND };
 const full = () => {
   ticket('RCP-9', 'Other', 'progress', null);
-  dispatch('dp_9', 'RCP-9', { ...box({ slots: 1 }), box_name: 'docket-9', box_state: 'created' });
+  dispatch('dp_9', 'RCP-9', {
+    ...box({ slots: 1 }),
+    box_name: boxName('dp_9', s.runtime.secrets.instanceId()),
+    box_state: 'created',
+  });
   return { machine_id: 'wm_box' };
 };
 

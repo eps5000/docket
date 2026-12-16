@@ -6,7 +6,7 @@
  */
 import { boxName } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readWorkers } from '../../src/domain/dispatcher.js';
+import { dispatchState, planDispatch, readWorkers } from '../../src/domain/dispatcher.js';
 import { boxProviders } from '../../src/domain/provider-health.js';
 import { cloudMoney, workerCosts } from '../../src/domain/worker-cost.js';
 import { insertItem, insertProject } from '../helpers.js';
@@ -206,6 +206,17 @@ describe('DKT-789 another instance box rows hold no slot', () => {
     boxRow(5, 'older', 'ended');
     boxRow(6, 'older', 'working');
     expect([plannerUsed(), strip()]).toEqual([0, { used: 0, left: 0 }]);
+  });
+
+  it("the planner places a Ready ticket on the box machine that another instance's worker is on", () => {
+    boxRow(2, 'theirs', 'working');
+    insertItem(s.runtime.db, { id: 'RCP-3', title: 'Ticket 3', status: 'ready' });
+    sql().prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-3'").run();
+    const plan = planDispatch(dispatchState(s.runtime.db, s.runtime.config, now()));
+    expect([
+      plan.starts.find((start) => start.item_id === 'RCP-3')?.machine_id,
+      plan.waits.find((wait) => wait.item_id === 'RCP-3')?.reason,
+    ]).toEqual(['wm_box', undefined]);
   });
 
   it('a parked kept box of this instance counts as left, of another instance not', () => {
