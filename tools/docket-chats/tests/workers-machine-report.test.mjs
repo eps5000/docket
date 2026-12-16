@@ -222,6 +222,10 @@ test("a box provider's reason has its name and the list command's own words, mas
     await failing('quiet.mjs', ''),
     "The box provider Fake Cloud's list command failed.",
   );
+  // The whole reason stays within the server's 300 characters, or it refuses the heartbeat.
+  const long = await failing('long.mjs', `Error: ${'quota exceeded; '.repeat(40)}`);
+  assert.ok(long.startsWith("The box provider Fake Cloud's list command failed. Error: quota"));
+  assert.equal(long.length, 300);
 });
 
 test('an unavailable SSH machine comes with its reason', async (t) => {

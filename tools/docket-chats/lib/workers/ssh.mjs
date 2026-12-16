@@ -566,7 +566,9 @@ export function createSshAdapter(settings) {
               .slice(0, 200);
         } finally {
           await started?.close().catch(() => {});
-          await removePrivate(config, machine, probe).catch(() => {});
+          // DKT-757: not with the check's signal, which close() may have aborted already.
+          const cleanup = { ...config, signal: AbortSignal.timeout(30_000) };
+          await removePrivate(cleanup, machine, probe).catch(() => {});
         }
       }
       return { ...versions, agents: states, ...(Object.keys(reasons).length && { reasons }) };
