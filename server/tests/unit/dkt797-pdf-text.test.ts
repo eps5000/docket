@@ -1,21 +1,24 @@
 import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { extractPdfText } from '../../src/domain/pdf-text.js';
 
 // A tiny standards-shaped PDF keeps the parser tests independent of the library's fixtures.
-function pdf(pages: string[]): Buffer {
+function pdf(pages: string[], compressedStream?: string): Buffer {
   const objects: string[] = ['<< /Type /Catalog /Pages 2 0 R >>'];
   const firstPage = 3;
   objects.push(
     `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${firstPage + i * 2} 0 R`).join(' ')}] >>`,
   );
   for (const [index, value] of pages.entries()) {
-    const stream = value ? `BT /F1 12 Tf 20 50 Td (${value}) Tj ET` : '';
+    const stream = compressedStream ?? (value ? `BT /F1 12 Tf 20 50 Td (${value}) Tj ET` : '');
     objects.push(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 ${firstPage + pages.length * 2} 0 R >> >> /Contents ${firstPage + index * 2 + 1} 0 R >>`,
     );
-    objects.push(`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`);
+    objects.push(
+      `<< /Length ${Buffer.byteLength(stream)}${compressedStream ? ' /Filter [/ASCIIHexDecode /FlateDecode]' : ''} >>\nstream\n${stream}\nendstream`,
+    );
   }
   objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
   let body = '%PDF-1.4\n';
@@ -55,6 +58,15 @@ it('bounds pages, text bytes and extraction time with plain reasons', async () =
     text: null,
     reason: 'reading the PDF took too long',
   });
+});
+
+it('stops a small compressed PDF before its decoded stream consumes server memory', async () => {
+  const compressed = deflateSync(Buffer.alloc(320 * 1024 * 1024, 0x20));
+  const bytes = pdf([''], `${compressed.toString('hex')}>`);
+  expect(bytes.byteLength).toBeLessThan(1024 * 1024);
+  expect(
+    await extractPdfText(bytes, { maxMemoryBytes: 128 * 1024 * 1024, timeoutMs: 5_000 }),
+  ).toEqual({ text: null, reason: 'the PDF is too large to read' });
 });
 
 it('gives a plain damaged-file reason without returning partial text', async () => {
