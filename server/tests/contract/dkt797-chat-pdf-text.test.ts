@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createTestServer, type TestServer } from '../integration/harness.js';
@@ -35,12 +35,29 @@ it('retains a PDF text rendition with the attachment and serves it only to its l
     pdf_text: expect.stringContaining('PDFONLYMARIGOLD'),
     pdf_reason: null,
   });
+  const timedOut = vi
+    .spyOn(server.runtime.services.chatAttachments, 'pdfRendition')
+    .mockResolvedValue({ text: null, reason: 'reading the PDF took too long' });
+  const retryForm = new FormData();
+  retryForm.append('file', new File([bytes], 'retry.pdf', { type: 'application/pdf' }));
+  const retryUpload = await server.request('/api/chats/ch_a_TST/attachments', {
+    method: 'POST',
+    body: retryForm,
+  });
+  timedOut.mockRestore();
+  expect(retryUpload.status).toBe(200);
+  const retryAttachment = (await retryUpload.json()) as { attachment: { id: string } };
+  expect(
+    server.runtime.db.sqlite
+      .prepare('SELECT pdf_text,pdf_reason FROM chat_attachments WHERE id=?')
+      .get(retryAttachment.attachment.id),
+  ).toEqual({ pdf_text: null, pdf_reason: null });
   const sent = await server.request('/api/chats/ch_a_TST/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       body: 'What is the word?',
-      attachment_ids: [attachment.attachment.id],
+      attachment_ids: [attachment.attachment.id, retryAttachment.attachment.id],
       agent: 'codex',
       expected_version: 0,
       idempotency_key: 'pdf-send',
@@ -61,6 +78,12 @@ it('retains a PDF text rendition with the attachment and serves it only to its l
   const text = await server.request(`${path}/text`, { headers: leasedHeaders });
   expect(text.status).toBe(200);
   expect(await text.json()).toEqual({ text: stored.pdf_text, reason: null });
+  const retryText = await server.request(
+    `/agent/chats/turns/${turn.turn.id}/attachments/${retryAttachment.attachment.id}/text`,
+    { headers: leasedHeaders },
+  );
+  expect(retryText.status).toBe(200);
+  expect(await retryText.json()).toEqual({ text: stored.pdf_text, reason: null });
   const original = await server.request(`${path}/content`, { headers: leasedHeaders });
   expect(Buffer.from(await original.arrayBuffer())).toEqual(bytes);
   server.runtime.db.sqlite

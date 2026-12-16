@@ -172,7 +172,9 @@ export function createChatAttachmentsService(deps: ServiceDeps) {
         pdf_reason:
           info.kind === 'pdf'
             ? pdfRendition
-              ? pdfRendition.reason
+              ? pdfRendition.reason === 'reading the PDF took too long'
+                ? null
+                : pdfRendition.reason
               : 'the PDF could not be read'
             : null,
         created_at: w.now,

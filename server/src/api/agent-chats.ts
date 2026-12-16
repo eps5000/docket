@@ -226,20 +226,22 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
       if (file.kind !== 'pdf') throw new ToolError('validation', 'This file is not a PDF.');
       let rendition = { text: file.pdf_text, reason: file.pdf_reason };
       if (rendition.text === null && rendition.reason === null) {
-        // Legacy PDF uploaded before this migration: extract once and retain it.
+        // Legacy PDF or a timed-out upload: retry and retain a lasting result.
         rendition = await extractPdfText(readFileSync(file.path));
         leasedAttachment(runtime, c);
-        write(runtime, 'agent.chats.pdf-text', { id: file.id }, (w) => {
-          w.update('chat_attachments', file.id, {
-            pdf_text: rendition.text,
-            pdf_reason: rendition.reason,
+        if (rendition.reason !== 'reading the PDF took too long') {
+          write(runtime, 'agent.chats.pdf-text', { id: file.id }, (w) => {
+            w.update('chat_attachments', file.id, {
+              pdf_text: rendition.text,
+              pdf_reason: rendition.reason,
+            });
+            w.event({
+              type: 'chat.updated',
+              summary: 'Stored PDF text for a chat file',
+              objects: [{ kind: 'chat', id: file.chat_id }],
+            });
           });
-          w.event({
-            type: 'chat.updated',
-            summary: 'Stored PDF text for a chat file',
-            objects: [{ kind: 'chat', id: file.chat_id }],
-          });
-        });
+        }
       }
       leasedAttachment(runtime, c);
       return chatPdfTextResponse.parse(rendition);
