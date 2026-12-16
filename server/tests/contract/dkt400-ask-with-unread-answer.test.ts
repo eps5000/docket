@@ -72,43 +72,41 @@ async function grantMetadataRead(): Promise<void> {
 }
 
 describe('ask_owner with an unread answer', () => {
-  it('tells only the asking run that it can withdraw its open question', async () => {
+  // DKT-662: with several questions on, another question is asked beside the open one
+  // (FR-001), so nobody is told to withdraw it first. Asking the same question another
+  // way is refused, and only the run that may withdraw it is told to replace it (DKT-666).
+  it('tells only the asking run that it can replace its open question', async () => {
     h = await startHarness();
     const run_id = String(
       expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'asking agent' }, h.a))
         .structured.run_id,
     );
-    expectOk(
-      await h.call(
-        'ask_owner',
-        {
-          id: 'RCP-17',
-          run_id,
-          ...askForm('Which layout should we use?'),
-        },
-        h.a,
-      ),
+    const first = String(
+      expectOk(
+        await h.call(
+          'ask_owner',
+          {
+            id: 'RCP-17',
+            run_id,
+            ...askForm('Which layout should we use?'),
+          },
+          h.a,
+        ),
+      ).structured.question_id,
     );
-    const withoutRun = expectToolError(
+    const otherWay = {
+      ...askForm('Which layout should we use?'),
+      context: 'The layout decides how many recipes fit on one phone screen.',
+    };
+    const withoutRun = expectOk(
       await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which export format?') }, h.a),
-      'validation',
     );
-    expect(withoutRun.message).toContain('have its coordinator withdraw it');
+    expect(withoutRun.structured.question_id).not.toBe(first);
     const own = expectToolError(
-      await h.call(
-        'ask_owner',
-        {
-          id: 'RCP-17',
-          run_id,
-          ...askForm('Which export format?'),
-        },
-        h.a,
-      ),
+      await h.call('ask_owner', { id: 'RCP-17', run_id, ...otherWay }, h.a),
       'validation',
     );
-    expect(own.message).toContain(
-      'withdraw it with withdraw_decision (question_id, reason, run_id)',
-    );
+    expect(own.message).toContain(`ask again with replaces: "${first}"`);
     const other_run_id = String(
       expectOk(
         await h.call(
@@ -122,24 +120,17 @@ describe('ask_owner with an unread answer', () => {
         ),
       ).structured.run_id,
     );
-    const other = expectToolError(
-      await h.call(
-        'ask_owner',
-        {
-          id: 'RCP-17',
-          run_id: other_run_id,
-          ...askForm('Which export format?'),
-        },
-        h.b,
-      ),
-      'validation',
+    const other = expectOk(
+      await h.call('ask_owner', { id: 'RCP-17', run_id: other_run_id, ...otherWay }, h.b),
     );
-    expect(other.message).toContain('have its coordinator withdraw it');
-    expect(other.message).not.toContain(', or withdraw it with withdraw_decision');
+    expect(other.structured.question_id).not.toBe(first);
+    expect(other.text).not.toContain('replaces');
   });
 
   it.each([false, true])(
-    'keeps a run waiting and its grant held after reading Q1 with Q2 answered = %s',
+    // DKT-662: with several questions on, the run waits only while Q2 is open, and Q2's
+    // unread answer holds the grant instead (DKT-650, DKT-654).
+    'keeps its grant held, and the run waiting while Q2 is open, after reading Q1 with Q2 answered = %s',
     async (answerSecond) => {
       h = await startHarness();
       await grantMetadataRead();
@@ -168,8 +159,13 @@ describe('ask_owner with an unread answer', () => {
       );
       const read = expectOk(await h.call('get_item', { id: 'RCP-17', run_id })).structured.item as {
         open_question: { id: string };
+        questions?: { id: string; answer: string | null }[];
       };
-      expect(read.open_question.id).toBe(first);
+      // DKT-662: with several questions on, the read shows the most urgent open question
+      // and gives the ready answer in its list (DKT-649).
+      expect(read.open_question.id).toBe(second);
+      expect(read.questions?.find((q) => q.id === first)?.answer).toBe('Use the compact layout.');
+      expect(readAt(first)).not.toBeNull();
       if (answerSecond) await answer(second);
       expect(readAt(second)).toBeNull();
       expectToolError(
@@ -182,16 +178,17 @@ describe('ask_owner with an unread answer', () => {
           role: 'agent',
           action_key: `read-with-q2-${answerSecond ? 'answered' : 'open'}`,
         }),
-        'forbidden',
+        answerSecond ? 'conflict' : 'forbidden',
       );
       const state = h.server.runtime.db.sqlite
         .prepare('SELECT state FROM runs WHERE id = ?')
         .get(run_id) as { state: string };
-      expect(state.state).toBe('needs_input');
+      expect(state.state).toBe(answerSecond ? 'open' : 'needs_input');
     },
   );
 
-  it('delivers several unread answers to their agent oldest first, the next one per read', async () => {
+  // DKT-662: with several questions on, a read gives every ready answer, each once (DKT-649).
+  it('delivers several unread answers to their agent oldest first, all in one read', async () => {
     h = await startHarness();
     const first = String(
       expectOk(
@@ -206,16 +203,17 @@ describe('ask_owner with an unread answer', () => {
     );
     await answer(second);
     const context = expectOk(await h.call('get_context', { id: 'RCP-17' })).structured.context as {
-      item: { open_question: { id: string } };
+      item: { open_question: { id: string }; questions?: { id: string }[] };
     };
     expect(context.item.open_question.id).toBe(first);
+    expect(context.item.questions?.map((q) => q.id)).toEqual([first, second]);
     expect(readAt(first)).not.toBeNull();
-    expect(readAt(second)).toBeNull();
-    const delivered = expectOk(await h.call('get_item', { id: 'RCP-17' })).structured.item as {
-      open_question: { id: string };
-    };
-    expect(delivered.open_question.id).toBe(second);
     expect(readAt(second)).not.toBeNull();
+    const delivered = expectOk(await h.call('get_item', { id: 'RCP-17' })).structured.item as {
+      open_question: { id: string } | null;
+    };
+    // Each answer is given once: the next read has nothing more.
+    expect(delivered.open_question).toBeNull();
   });
 
   it('shows an older undelivered answer on the owner page after a newer answer was read', async () => {
@@ -336,8 +334,16 @@ describe('ask_owner with an unread answer', () => {
     expect(readAt(first)).toBeNull();
 
     const received = expectOk(await h.call('get_item', { id: 'RCP-17', run_id }, h.a)).structured
-      .item as { open_question: { id: string; answer: string | null } };
-    expect(received.open_question).toMatchObject({ id: first, answer: 'Use the compact layout.' });
+      .item as {
+      open_question: { id: string; answer: string | null };
+      questions?: { id: string; answer: string | null }[];
+    };
+    // DKT-662: with several questions on, the open question comes first and the answer is
+    // in the list (DKT-649).
+    expect(received.open_question).toMatchObject({ id: second, answer: null });
+    expect(received.questions?.find((q) => q.id === first)).toMatchObject({
+      answer: 'Use the compact layout.',
+    });
     expect(readAt(first)).not.toBeNull();
 
     const next = expectOk(await h.call('get_item', { id: 'RCP-17', run_id }, h.a)).structured
@@ -444,7 +450,11 @@ describe('ask_owner with an unread answer', () => {
     };
     const held = expectToolError(await h.call('ask_owner', coveredAsk), 'conflict');
     expect(held.message).toContain('unresolved');
-    expectToolError(await h.call('reserve_grant_action', action), 'forbidden');
+    // DKT-662: with several questions on, the run goes on once nothing needed is open
+    // (DKT-650); the unread answer holds the grant, as a conflict (DKT-654).
+    expect(
+      expectToolError(await h.call('reserve_grant_action', action), 'conflict').message,
+    ).toContain('unresolved');
     expect(readAt(first)).toBeNull();
     expectOk(await h.call('get_item', { id: 'RCP-17', run_id }));
     expect(readAt(first)).not.toBeNull();

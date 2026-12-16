@@ -418,7 +418,7 @@ describe('DKT-181 computed owner routing', () => {
       const run = d.write(actor, (w, s) =>
         s.runs.claim(w, { id: 'RCP-17', agent_label: 'choice-worker' }),
       ).run_id;
-      d.write({ ...actor, run_id: run }, (w, s) =>
+      const { question_id } = d.write({ ...actor, run_id: run }, (w, s) =>
         s.messages.askOwner(w, {
           id: 'RCP-17',
           ...askForm('Which scope?'),
@@ -441,17 +441,23 @@ describe('DKT-181 computed owner routing', () => {
         }),
       );
       const settled = () => d.services.views.needsYou(d.read(OWNER_ACTOR), { scope: 'all' });
+      // DKT-662: with several questions on, the questions of an epic and its tickets are one
+      // owner action, questions:<epic> (DKT-659); this question routes as one of its sources.
+      const routed = () =>
+        !!settled().owner_actions?.some(
+          (a) => a.id === 'questions:RCP-1' && (a.sources ?? []).includes(question_id!),
+        );
       expect(settled().for_you_now.find((r) => r.item_id === 'RCP-17')).toMatchObject({
         settled_by: 'decision',
       });
-      expect(settled().owner_actions?.some((a) => a.id === 'ticket:RCP-17')).toBe(false);
+      expect(routed()).toBe(false);
       d.sql
         .prepare('UPDATE decision_records SET decision_md = ? WHERE id = ?')
         .run('Which scope? Choose Per serving is still open.', decision.id);
       expect(settled().for_you_now.find((r) => r.item_id === 'RCP-17')).not.toHaveProperty(
         'settled_by',
       );
-      expect(settled().owner_actions?.some((a) => a.id === 'ticket:RCP-17')).toBe(true);
+      expect(routed()).toBe(true);
       d.sql
         .prepare("UPDATE decision_records SET status = 'withdrawn' WHERE id = ?")
         .run(decision.id);
@@ -486,7 +492,7 @@ describe('DKT-181 computed owner routing', () => {
       expect(settled().for_you_now.find((r) => r.item_id === 'RCP-17')).toMatchObject({
         settled_by: 'delegation',
       });
-      expect(settled().owner_actions?.some((a) => a.id === 'ticket:RCP-17')).toBe(false);
+      expect(routed()).toBe(false);
     } finally {
       d.cleanup();
     }

@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { GrantProposalFields } from '@docket/shared';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -82,7 +83,9 @@ async function answer(question_id: string, option: string, grant?: GrantProposal
   return h!.server.request('/api/items/RCP-17/answer', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ question_id, option, ...(grant ? { grant } : {}) }),
+    body: JSON.stringify(
+      asRead(h!.server.runtime.db.sqlite, { question_id, option, ...(grant ? { grant } : {}) }),
+    ),
   });
 }
 
@@ -203,7 +206,9 @@ describe('DKT-334 one-answer typed grant', () => {
     const freeText = await h.server.request('/api/items/RCP-17/answer', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question_id, text: 'I approve.', grant: proposal }),
+      body: JSON.stringify(
+        asRead(h!.server.runtime.db.sqlite, { question_id, text: 'I approve.', grant: proposal }),
+      ),
     });
     expect(freeText.status).toBe(400);
     const row = h.server.runtime.db.sqlite
@@ -310,7 +315,13 @@ describe('DKT-334 one-answer typed grant', () => {
         authorization: `Bearer ${h.server.runtime.secrets.agentToken()}`,
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ question_id, option: 'Approve one Dev apply', grant: proposal }),
+      body: JSON.stringify(
+        asRead(h!.server.runtime.db.sqlite, {
+          question_id,
+          option: 'Approve one Dev apply',
+          grant: proposal,
+        }),
+      ),
     });
     expect(response.status).toBeGreaterThanOrEqual(400);
     expect(h.server.runtime.db.sqlite.prepare('SELECT id FROM owner_grants').all()).toEqual([]);

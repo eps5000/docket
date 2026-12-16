@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '../../src/domain/write.js';
 import * as sweeper from '../../src/jobs/sweeper.js';
 import { addProject, forceStatus, minutes, startDomain, type Domain } from '../us1-helpers.js';
+import { asRead } from './harness.js';
 
 const COORDINATOR = 'pilot-coordinator';
 const OWNER: Actor = { kind: 'owner', client: null, label: null, session_id: null, run_id: null };
@@ -325,7 +326,10 @@ describe('the five-hour stall, replayed (decision 45)', () => {
     // Answered, it stays cleared: the decision was asked for.
     at('2026-11-22T21:50:00.000Z');
     d.write(OWNER, (w, s) =>
-      s.messages.answer(w, { id: gf382, question_id, text: 'Use the first option.' }),
+      s.messages.answer(
+        w,
+        asRead(w.db.sqlite, { id: gf382, question_id, text: 'Use the first option.' }),
+      ),
     );
     at('2026-11-22T22:30:00.000Z');
     check();

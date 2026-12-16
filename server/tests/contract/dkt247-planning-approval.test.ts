@@ -10,6 +10,7 @@ import { personWaitNextStep } from '../../src/domain/person-wait.js';
 import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -109,10 +110,14 @@ async function preparedPlanningEpic() {
   );
   expect(
     (
-      await owner('POST', `/api/items/${id}/answer`, {
-        question_id: outcomesQuestion,
-        option: 'Confirm outcomes',
-      })
+      await owner(
+        'POST',
+        `/api/items/${id}/answer`,
+        asRead(h.server.runtime.db.sqlite, {
+          question_id: outcomesQuestion,
+          option: 'Confirm outcomes',
+        }),
+      )
     ).status,
   ).toBe(200);
   expectOk(await h.call('get_item', { id, run_id: runId }));
@@ -141,10 +146,14 @@ async function preparedPlanningEpic() {
 async function approvedPlanningEpic() {
   const prepared = await preparedPlanningEpic();
   const { id, owner, setQuestion } = prepared;
-  const approval = await owner('POST', `/api/items/${id}/answer`, {
-    question_id: setQuestion,
-    option: 'Approve planning set',
-  });
+  const approval = await owner(
+    'POST',
+    `/api/items/${id}/answer`,
+    asRead(h.server.runtime.db.sqlite, {
+      question_id: setQuestion,
+      option: 'Approve planning set',
+    }),
+  );
   expect(approval.status).toBe(200);
   return {
     ...prepared,
@@ -166,10 +175,14 @@ describe('DKT-290 approved design and mutable work plan', () => {
     ).structured.document_version_id;
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: setQuestion,
-          option: 'Approve planning set',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: setQuestion,
+            option: 'Approve planning set',
+          }),
+        )
       ).status,
     ).toBe(200);
     expect(facts(id).approval_current).toBe(true);
@@ -439,10 +452,14 @@ describe('DKT-626 ordinary questions after planning', () => {
     const afterClaim = [id, ...tickets].map(status);
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: question,
-          option: 'Use plain wording',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: question,
+            option: 'Use plain wording',
+          }),
+        )
       ).status,
     ).toBe(200);
     reconcile();
@@ -477,10 +494,14 @@ describe('DKT-626 ordinary questions after planning', () => {
     });
     expect(
       (
-        await planning.owner('POST', `/api/items/${planning.id}/answer`, {
-          question_id: question,
-          option: 'Use plain wording',
-        })
+        await planning.owner(
+          'POST',
+          `/api/items/${planning.id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: question,
+            option: 'Use plain wording',
+          }),
+        )
       ).status,
     ).toBe(200);
     reconcile();
@@ -531,10 +552,14 @@ describe('DKT-626 ordinary questions after planning', () => {
     });
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: question,
-          option: 'Use plain wording',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: question,
+            option: 'Use plain wording',
+          }),
+        )
       ).status,
     ).toBe(200);
     reconcile();
@@ -629,10 +654,14 @@ describe('DKT-289 planning verification exit', () => {
     expect(facts(id).verifier_pass_current).toBe(false);
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: setQuestion,
-          option: 'Approve planning set',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: setQuestion,
+            option: 'Approve planning set',
+          }),
+        )
       ).status,
     ).toBe(200);
     expect(facts(id).approval_current).toBe(true);
@@ -683,10 +712,14 @@ describe('DKT-289 planning verification exit', () => {
     expect(facts(id).verifier_pass_current).toBe(false);
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: question,
-          option: 'Confirm outcomes',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: question,
+            option: 'Confirm outcomes',
+          }),
+        )
       ).status,
     ).toBe(200);
     expect(facts(id).verifier_pass_current).toBe(true);
@@ -715,10 +748,14 @@ describe('DKT-289 planning verification exit', () => {
     ).structured.question_id as string;
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: question,
-          option: 'Use approved order',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: question,
+            option: 'Use approved order',
+          }),
+        )
       ).status,
     ).toBe(200);
     expect(facts(id).verifier_pass_current).toBe(true);
@@ -916,10 +953,14 @@ describe('DKT-304 legacy planning verification exit', () => {
     ).toBe('owner');
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: outcomesQuestion,
-          option: 'Confirm outcomes',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: outcomesQuestion,
+            option: 'Confirm outcomes',
+          }),
+        )
       ).status,
     ).toBe(200);
     expectOk(await h.call('get_item', { id, run_id: runId }));
@@ -931,10 +972,14 @@ describe('DKT-304 legacy planning verification exit', () => {
     );
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: setQuestion,
-          option: 'Approve planning set',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: setQuestion,
+            option: 'Approve planning set',
+          }),
+        )
       ).status,
     ).toBe(200);
     expect(facts(id).approval_current).toBe(true);
@@ -988,10 +1033,14 @@ describe('DKT-258 planning approval records', () => {
       { kind: 'confirm_outcomes', outcomes },
       'Confirm outcomes',
     );
-    const answer = await owner('POST', `/api/items/${id}/answer`, {
-      question_id: questionId,
-      option: 'Confirm outcomes',
-    });
+    const answer = await owner(
+      'POST',
+      `/api/items/${id}/answer`,
+      asRead(h.server.runtime.db.sqlite, {
+        question_id: questionId,
+        option: 'Confirm outcomes',
+      }),
+    );
     expect(answer.status).toBe(200);
     const row = h.server.runtime.db.sqlite
       .prepare(
@@ -1021,10 +1070,14 @@ describe('DKT-258 planning approval records', () => {
     );
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: outcomesQuestion,
-          option: 'Confirm outcomes',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: outcomesQuestion,
+            option: 'Confirm outcomes',
+          }),
+        )
       ).status,
     ).toBe(200);
     expectOk(await h.call('get_item', { id, run_id: runId }));
@@ -1060,10 +1113,14 @@ describe('DKT-258 planning approval records', () => {
     );
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: questionId,
-          option: 'Approve planning set',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: questionId,
+            option: 'Approve planning set',
+          }),
+        )
       ).status,
     ).toBe(200);
     const row = h.server.runtime.db.sqlite
@@ -1374,10 +1431,14 @@ describe('DKT-258 planning approval records', () => {
     );
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: outcomesQuestion,
-          option: 'Confirm outcomes',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: outcomesQuestion,
+            option: 'Confirm outcomes',
+          }),
+        )
       ).status,
     ).toBe(200);
     expectOk(await h.call('get_item', { id, run_id: runId }));
@@ -1407,10 +1468,14 @@ describe('DKT-258 planning approval records', () => {
     );
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: setQuestion,
-          option: 'Approve planning set',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: setQuestion,
+            option: 'Approve planning set',
+          }),
+        )
       ).status,
     ).toBe(200);
     expect(steps().find((step) => step.key === 'technical_plan')?.state).toBe('done');
@@ -1520,10 +1585,14 @@ describe('DKT-258 planning approval records', () => {
     );
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: question,
-          option: 'Approve planning set',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: question,
+            option: 'Approve planning set',
+          }),
+        )
       ).status,
     ).toBe(200);
     expect(facts(id).approval_current).toBe(true);
@@ -1592,7 +1661,9 @@ describe('DKT-258 planning approval records', () => {
         authorization: `Bearer ${h.server.runtime.secrets.agentToken()}`,
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ question_id: question, option: 'Confirm outcomes' }),
+      body: JSON.stringify(
+        asRead(h.server.runtime.db.sqlite, { question_id: question, option: 'Confirm outcomes' }),
+      ),
     });
     expect(response.status).toBeGreaterThanOrEqual(400);
     expect(facts(id).owner_outcomes_confirmed).toBe(false);
@@ -1623,10 +1694,14 @@ describe('DKT-258 planning approval records', () => {
     );
     expect(
       (
-        await owner('POST', `/api/items/${id}/answer`, {
-          question_id: question,
-          option: 'Request changes',
-        })
+        await owner(
+          'POST',
+          `/api/items/${id}/answer`,
+          asRead(h.server.runtime.db.sqlite, {
+            question_id: question,
+            option: 'Request changes',
+          }),
+        )
       ).status,
     ).toBe(200);
     expect(facts(id).planning_set_submitted).toBe(false);

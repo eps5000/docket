@@ -17,12 +17,12 @@ import {
   expectForbidden,
   expectToolError,
   expectOk,
-  expectValidation,
   startHarness,
   textOf,
   type ContractHarness,
 } from './harness.js';
 import { askForm } from '../helpers.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -100,6 +100,19 @@ const openQuestion = (s: S) => (s.item as { open_question: Question }).open_ques
 const forYou = (body: S) =>
   body.for_you_now as { kind: string; item_id: string; question_id?: string; text?: string }[];
 
+/** DKT-662: a second question on DOC-4 is accepted beside the open one, then withdrawn. */
+async function secondQuestion(runId: string, text: string) {
+  const { question_id } = (
+    await step('ask_owner', { id: 'DOC-4', run_id: runId, ...askForm(text) }, h!.b)
+  ).structured as { question_id: string };
+  await step(
+    'withdraw_decision',
+    { question_id, run_id: runId, reason: 'The owner can answer this one later.' },
+    h!.b,
+  );
+  expect(runState(runId)).toBe('needs_input');
+}
+
 describe('flow §7.5: question round trip', () => {
   it('runs end to end: ask, needs input, the owner answers, get_item delivers the answer once', async () => {
     h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
@@ -111,24 +124,23 @@ describe('flow §7.5: question round trip', () => {
     ).session_id;
     sql().prepare('UPDATE runs SET session_id = ? WHERE id = ?').run(sessionId, runId);
 
-    // The seed already has codex's open question on DOC-4: one open question per item.
+    // The seed already has codex's open question on DOC-4. DKT-662: with several
+    // questions on, another one is asked beside it (FR-001); withdrawn again here.
     const seeded = (await owner('GET', '/api/needs-you?scope=all')).body;
     const q0 = forYou(seeded).find((r) => r.kind === 'question' && r.item_id === 'DOC-4')!;
     expect(q0).toBeDefined();
-    expectValidation(
-      await fails(
-        'ask_owner',
-        { id: 'DOC-4', run_id: runId, ...askForm('Another question?') },
-        codex,
-      ),
-    );
+    await secondQuestion(runId, 'Another question?');
     expect(runState(runId)).toBe('needs_input');
     expect(
       (
-        await owner('POST', '/api/items/DOC-4/answer', {
-          question_id: q0.question_id,
-          text: 'Per serving.',
-        })
+        await owner(
+          'POST',
+          '/api/items/DOC-4/answer',
+          asRead(h!.server.runtime.db.sqlite, {
+            question_id: q0.question_id,
+            text: 'Per serving.',
+          }),
+        )
       ).status,
     ).toBe(200);
     // Reading it puts the run back to open.
@@ -150,14 +162,13 @@ describe('flow §7.5: question round trip', () => {
     expect(questionId).toMatch(/^q_/);
     expect(asked.text).toBe(`Asked the owner on DOC-4 · ${questionId} · your run needs input`);
     expect(runState(runId)).toBe('needs_input');
-    // The run shows as needs input; a second question while it is open is refused.
+    // The run shows as needs input; a second question while it is open is asked beside
+    // it (DKT-662, FR-001), and withdrawn again here.
     const summary = await step('get_item', { id: 'DOC-4', view: 'summary' }, codex);
     expect((summary.structured.item as { lead: { run_state: string } }).lead.run_state).toBe(
       'needs_input',
     );
-    expectValidation(
-      await fails('ask_owner', { id: 'DOC-4', run_id: runId, ...askForm('Also: units?') }, codex),
-    );
+    await secondQuestion(runId, 'Also: units?');
     await step(
       'finish_run',
       {
@@ -177,10 +188,14 @@ describe('flow §7.5: question round trip', () => {
     expect(forYou(needs)).toContainEqual(
       expect.objectContaining({ kind: 'question', item_id: 'DOC-4', question_id: questionId }),
     );
-    const answered = await owner('POST', '/api/items/DOC-4/answer', {
-      question_id: questionId,
-      text: 'Per serving; put 100 g in a footnote.',
-    });
+    const answered = await owner(
+      'POST',
+      '/api/items/DOC-4/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: questionId,
+        text: 'Per serving; put 100 g in a footnote.',
+      }),
+    );
     expect(answered.status).toBe(200);
     expect(answered.body).toMatchObject({
       question: { id: questionId, answer: 'Per serving; put 100 g in a footnote.' },
@@ -220,19 +235,27 @@ describe('flow §7.5: question round trip', () => {
 
     // Unread: undo takes the answer back, and the question is open again.
     const q1 = await ask('Keep the week in the URL or in local storage?');
-    const first = await owner('POST', '/api/items/RCP-17/answer', {
-      question_id: q1,
-      text: 'In the URL.',
-    });
+    const first = await owner(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: q1,
+        text: 'In the URL.',
+      }),
+    );
     const undone = await owner('POST', `/api/mutations/${first.body.mutation_id as string}/undo`);
     expect(undone.status).toBe(200);
     expect((await owner('GET', '/api/items/RCP-17')).body.answer_unread).toBe(false);
 
     // Read by the agent: the undo is refused, and the answer stays.
-    const second = await owner('POST', '/api/items/RCP-17/answer', {
-      question_id: q1,
-      text: 'In local storage.',
-    });
+    const second = await owner(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: q1,
+        text: 'In local storage.',
+      }),
+    );
     const got = await step('get_item', { id: 'RCP-17', run_id: runId });
     expect(openQuestion(got.structured)?.answer).toBe('In local storage.');
     const refused = await owner('POST', `/api/mutations/${second.body.mutation_id as string}/undo`);
@@ -245,7 +268,9 @@ describe('flow §7.5: question round trip', () => {
     });
   });
 
-  it('a lead that asks goes to needs input, and back to open when get_item delivers the answer', async () => {
+  // DKT-662: with several questions on, the run goes back to open when the owner saves the
+  // last answer it needs, before its agent reads it (DKT-650).
+  it('a lead that asks goes to needs input, and back to open once answered; get_item delivers the answer', async () => {
     h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const owner = await ownerApi();
     const claimed = await step('claim_lead', { id: 'RCP-17', agent_label: 'orca-w3' });
@@ -256,14 +281,22 @@ describe('flow §7.5: question round trip', () => {
       ...askForm('Keep the week in the URL or in local storage?'),
     });
     expect(runState(runId)).toBe('needs_input');
-    await owner('POST', '/api/items/RCP-17/answer', {
-      question_id: structured.question_id,
-      text: 'In the URL.',
-    });
-    // Answered but unread: still needs input. The summary view doesn't deliver.
-    expect(runState(runId)).toBe('needs_input');
+    await owner(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: structured.question_id,
+        text: 'In the URL.',
+      }),
+    );
+    // Answered but unread: the run goes on. The summary view doesn't deliver.
+    expect(runState(runId)).toBe('open');
     await step('get_item', { id: 'RCP-17', view: 'summary', run_id: runId });
-    expect(runState(runId)).toBe('needs_input');
+    expect(runState(runId)).toBe('open');
+    expect(
+      (await owner('GET', '/api/items/RCP-17')).body.answer_unread,
+      'the summary read delivered the answer',
+    ).toBe(true);
     const got = await step('get_item', { id: 'RCP-17', run_id: runId });
     expect(openQuestion(got.structured)?.answer).toBe('In the URL.');
     expect(runState(runId)).toBe('open');
@@ -279,10 +312,14 @@ describe('flow §7.5: question round trip', () => {
       run_id: runId,
       ...askForm('Keep the week in the URL or in local storage?'),
     });
-    await owner('POST', '/api/items/RCP-17/answer', {
-      question_id: first.structured.question_id,
-      text: 'In the URL.',
-    });
+    await owner(
+      'POST',
+      '/api/items/RCP-17/answer',
+      asRead(h!.server.runtime.db.sqlite, {
+        question_id: first.structured.question_id,
+        text: 'In the URL.',
+      }),
+    );
     const second = await step('ask_owner', {
       id: 'RCP-17',
       run_id: runId,
@@ -294,7 +331,14 @@ describe('flow §7.5: question round trip', () => {
     expect(runState(runId)).toBe('needs_input');
 
     const got = await step('get_item', { id: 'RCP-17', run_id: runId });
-    expect(openQuestion(got.structured)?.answer).toBe('In the URL.');
+    // DKT-662: with several questions on, the open question comes first and the answer
+    // is in the list (DKT-649).
+    expect(openQuestion(got.structured)?.id).toBe(second.structured.question_id);
+    expect(
+      (got.structured.item as { questions?: Question[] }).questions?.find(
+        (q) => q?.id === first.structured.question_id,
+      )?.answer,
+    ).toBe('In the URL.');
     const again = await step('ask_owner', {
       id: 'RCP-17',
       run_id: runId,

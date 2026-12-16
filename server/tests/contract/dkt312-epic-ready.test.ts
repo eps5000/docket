@@ -9,6 +9,7 @@ import {
   reconcileWorkflowBatch,
   startWorkflowReconciler,
 } from '../../src/jobs/workflow-reconcile.js';
+import { asRead } from '../integration/harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -125,10 +126,13 @@ async function confirm(
   ).structured.question_id as string;
   await (
     await ownerApi()
-  )(`/api/items/${epic}/answer`, {
-    question_id: question,
-    option,
-  });
+  )(
+    `/api/items/${epic}/answer`,
+    asRead(h.server.runtime.db.sqlite, {
+      question_id: question,
+      option,
+    }),
+  );
   expectOk(await h.call('get_item', { id: epic, run_id }));
 }
 

@@ -25,6 +25,7 @@ import {
   goSilent,
   producerAndWorker,
 } from './silent-worker.js';
+import { asRead } from '../integration/harness.js';
 
 const KEY = 'test-host-capability-at-least-thirty-two-chars';
 const ANSWER = 'Use the smaller scope.';
@@ -63,7 +64,10 @@ async function askedOwner(id: string, label: string, form: object = askForm('Whi
 }
 
 async function answer(id: string, question_id: string) {
-  const response = await post(`/api/items/${id}/answer`, { question_id, text: ANSWER });
+  const response = await post(
+    `/api/items/${id}/answer`,
+    asRead(h.server.runtime.db.sqlite, { question_id, text: ANSWER }),
+  );
   expect(response.status).toBe(200);
 }
 
@@ -300,11 +304,14 @@ describe('DKT-550 the answer after a takeover', () => {
       },
       proposed_grant: { approve_option: APPROVE, grant },
     });
-    const approved = await post(`/api/items/${TICKET}/answer`, {
-      question_id: questionId,
-      option: APPROVE,
-      grant,
-    });
+    const approved = await post(
+      `/api/items/${TICKET}/answer`,
+      asRead(h.server.runtime.db.sqlite, {
+        question_id: questionId,
+        option: APPROVE,
+        grant,
+      }),
+    );
     expect(approved.status, await approved.clone().text()).toBe(200);
     const action = {
       item_id: TICKET,
@@ -362,11 +369,13 @@ describe('DKT-550 the answer after a takeover', () => {
 
   it('reading an answer that gave a permission leaves the permission as it was', async () => {
     const { oldRun, action } = await permissionGiven();
-    // Its asker hasn't read the answer, so its run still waits and can't use the grant.
-    expect(runState(oldRun)).toBe('needs_input');
+    // Its asker hasn't read the answer, so it can't use the grant. DKT-662: with several
+    // questions on, its run goes on once answered (DKT-650) and the unread answer holds
+    // the grant, as a conflict (DKT-654).
+    expect(runState(oldRun)).toBe('open');
     expectToolError(
       await h.call('reserve_grant_action', { ...action, run_id: oldRun, action_key: 'early' }, h.b),
-      'forbidden',
+      'conflict',
     );
     const lead = await takenOver(oldRun);
     const before = permissions();

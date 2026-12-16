@@ -12,7 +12,7 @@ import { projectPause } from '../../src/domain/project-pause.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { minutes, startDomain, type Domain } from '../us1-helpers.js';
-import { ORIGIN, parseSetCookies } from './harness.js';
+import { ORIGIN, SEVERAL_QUESTIONS_OFF, parseSetCookies } from './harness.js';
 
 let d: Domain;
 let lead: Actor;
@@ -339,7 +339,7 @@ describe('a rule without a choice', () => {
   });
 
   it('keeps today’s answer with several questions off', () => {
-    start({});
+    start(SEVERAL_QUESTIONS_OFF);
     const id = askRule('project');
     owner((w, s) => s.messages.answer(w, { id: 'RCP-17', question_id: id, text: 'Per serving.' }));
     expect(row(id)).toMatchObject({ answer: 'Per serving.', answer_reach: null });

@@ -230,89 +230,100 @@ it.each([
   expect(row?.headline).toEqual(listHeadline(page));
 });
 
-it('keeps Work query count independent of the number of epics', async () => {
-  const counts: number[] = [];
-  for (const size of [2, 12]) {
-    d = startDomain({ seed: false });
-    addProject(d, 'AL');
-    for (let n = 0; n < size; n++) epic('AL', `Measured epic ${size}-${n}`);
-    const read = () => {
-      let executed = 0;
-      const probe = d!.sql.prepare('SELECT 1');
-      const prototype = Object.getPrototypeOf(probe) as typeof probe;
-      const spies = (['all', 'get', 'iterate', 'run'] as const).map((method) => {
-        const original = prototype[method];
-        return vi.spyOn(prototype, method).mockImplementation(function (
-          this: typeof probe,
-          ...args: unknown[]
-        ) {
-          executed++;
-          return Reflect.apply(original, this, args);
-        } as never);
-      });
-      try {
-        return { response: work('all'), executed };
-      } finally {
-        for (const spy of spies) spy.mockRestore();
-      }
-    };
-    work('all'); // Compare steady reads after each fixture set.
-    const { response, executed } = read();
-    counts.push(executed);
-    expect(response.epics).toHaveLength(size);
-    expect(response.epics.every((row) => !!row.headline)).toBe(true);
-    const now = d.clock.now().toISOString();
-    const insert = d.sql.prepare(
-      `INSERT INTO items (id, project_key, type, title, description_md, outcome_md,
+/**
+ * DKT-662: with several questions on, a Work read makes four more statements, each once:
+ * the open discussions for problems (DKT-608), and the question entries of the epic
+ * headlines with their review talks and item tops (DKT-659, DKT-657). Off stays at 65.
+ */
+it.each([
+  ['off', 65],
+  ['on', 69],
+] as const)(
+  'keeps Work query count independent of the number of epics (switch %s)',
+  async (several, ceiling) => {
+    const counts: number[] = [];
+    for (const size of [2, 12]) {
+      d = startDomain({ seed: false, env: { DOCKET_SEVERAL_QUESTIONS: several } });
+      addProject(d, 'AL');
+      for (let n = 0; n < size; n++) epic('AL', `Measured epic ${size}-${n}`);
+      const read = () => {
+        let executed = 0;
+        const probe = d!.sql.prepare('SELECT 1');
+        const prototype = Object.getPrototypeOf(probe) as typeof probe;
+        const spies = (['all', 'get', 'iterate', 'run'] as const).map((method) => {
+          const original = prototype[method];
+          return vi.spyOn(prototype, method).mockImplementation(function (
+            this: typeof probe,
+            ...args: unknown[]
+          ) {
+            executed++;
+            return Reflect.apply(original, this, args);
+          } as never);
+        });
+        try {
+          return { response: work('all'), executed };
+        } finally {
+          for (const spy of spies) spy.mockRestore();
+        }
+      };
+      work('all'); // Compare steady reads after each fixture set.
+      const { response, executed } = read();
+      counts.push(executed);
+      expect(response.epics).toHaveLength(size);
+      expect(response.epics.every((row) => !!row.headline)).toBe(true);
+      const now = d.clock.now().toISOString();
+      const insert = d.sql.prepare(
+        `INSERT INTO items (id, project_key, type, title, description_md, outcome_md,
         status, priority, imported, version, created_at, updated_at)
        VALUES (?, 'AL', 'Epic', ?, '', '', ?, 2, 0, 1, ?, ?)`,
-    );
-    d.sql.transaction(() => {
-      for (const status of ['done', 'inbox', 'planning'])
-        for (let n = 0; n < 50; n++)
-          insert.run(
-            `AL-${size * 10000 + ['done', 'inbox', 'planning'].indexOf(status) * 100 + n}`,
-            `Additional ${status} epic ${n}`,
-            status,
-            now,
-            now,
-          );
-    })();
-    work('all');
-    const expanded = read();
-    expect(expanded.executed).toBe(executed);
-    const activeCosts: number[] = [];
-    let prior = expanded.executed;
-    for (const [index, status] of ['progress', 'review', 'ready'].entries()) {
-      const id = `AL-${size * 10000 + 500 + index}`;
-      insert.run(id, `Live ${status} epic ${size}`, status, now, now);
-      if (status === 'ready')
-        d.sql
-          .prepare(
-            `INSERT INTO runs (id, item_id, client, is_lead, state, last_signal_at,
+      );
+      d.sql.transaction(() => {
+        for (const status of ['done', 'inbox', 'planning'])
+          for (let n = 0; n < 50; n++)
+            insert.run(
+              `AL-${size * 10000 + ['done', 'inbox', 'planning'].indexOf(status) * 100 + n}`,
+              `Additional ${status} epic ${n}`,
+              status,
+              now,
+              now,
+            );
+      })();
+      work('all');
+      const expanded = read();
+      expect(expanded.executed).toBe(executed);
+      const activeCosts: number[] = [];
+      let prior = expanded.executed;
+      for (const [index, status] of ['progress', 'review', 'ready'].entries()) {
+        const id = `AL-${size * 10000 + 500 + index}`;
+        insert.run(id, `Live ${status} epic ${size}`, status, now, now);
+        if (status === 'ready')
+          d.sql
+            .prepare(
+              `INSERT INTO runs (id, item_id, client, is_lead, state, last_signal_at,
               last_signal_kind, lease_expires_at, created_at, updated_at)
              VALUES (?, ?, 'test', 1, 'open', ?, 'report', ?, ?, ?)`,
-          )
-          .run(
-            `run_${id}`,
-            id,
-            now,
-            new Date(Date.parse(now) + 60 * 60_000).toISOString(),
-            now,
-            now,
-          );
-      work('all');
-      const next = read().executed;
-      activeCosts.push(next - prior);
-      prior = next;
+            )
+            .run(
+              `run_${id}`,
+              id,
+              now,
+              new Date(Date.parse(now) + 60 * 60_000).toISOString(),
+              now,
+              now,
+            );
+        work('all');
+        const next = read().executed;
+        activeCosts.push(next - prior);
+        prior = next;
+      }
+      // Only these live states ask the workflow engine for more facts. The
+      // three increments are fixed for either size of the epic page.
+      expect(activeCosts).toEqual([50, 40, 47]);
+      await d.cleanup();
+      d = undefined;
     }
-    // Only these live states ask the workflow engine for more facts. The
-    // three increments are fixed for either size of the epic page.
-    expect(activeCosts).toEqual([50, 40, 47]);
-    await d.cleanup();
-    d = undefined;
-  }
-  console.log(`Work executed statements for 2/12 epics: ${counts.join('/')}`);
-  expect(counts[1]).toBe(counts[0]);
-  expect(counts[1]).toBeLessThanOrEqual(65);
-});
+    console.log(`Work executed statements for 2/12 epics (switch ${several}): ${counts.join('/')}`);
+    expect(counts[1]).toBe(counts[0]);
+    expect(counts[1]).toBeLessThanOrEqual(ceiling);
+  },
+);

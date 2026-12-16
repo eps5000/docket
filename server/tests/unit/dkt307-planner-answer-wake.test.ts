@@ -6,6 +6,7 @@ import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { addProject, startDomain } from '../us1-helpers.js';
 import { registerChatSession } from '../../src/domain/write.js';
 import { decisionChatSources } from '../../src/domain/decisions.js';
+import { asRead } from '../integration/harness.js';
 
 let server: TestServer | undefined;
 afterEach(async () => {
@@ -124,6 +125,8 @@ function askAndAnswer(
       server!.runtime.services.messages.askOwner(w, {
         id: 'RCP-1',
         run_id: 'run_lead',
+        // DKT-662: with several questions on, a question names its reach (FR-002).
+        reach: 'epic',
         ...base,
         ...(planning
           ? {
@@ -139,11 +142,14 @@ function askAndAnswer(
       } as never),
   ).result.question_id!;
   server!.runtime.write.run({ actor: OWNER_ACTOR, operation: 'answer', args: { question } }, (w) =>
-    server!.runtime.services.messages.answer(w, {
-      id: 'RCP-1',
-      question_id: question,
-      ...(planning ? { option: choice } : { option: 'Per serving' }),
-    }),
+    server!.runtime.services.messages.answer(
+      w,
+      asRead(w.db.sqlite, {
+        id: 'RCP-1',
+        question_id: question,
+        ...(planning ? { option: choice } : { option: 'Per serving' }),
+      }),
+    ),
   );
 }
 

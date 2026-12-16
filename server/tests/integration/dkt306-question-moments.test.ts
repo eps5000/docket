@@ -21,7 +21,7 @@ import { openScopeQuestion } from '../../src/domain/workflow/scope.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
 import { askForm, readVersion } from '../helpers.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
-import { ORIGIN, parseSetCookies } from './harness.js';
+import { ORIGIN, SEVERAL_QUESTIONS_OFF, parseSetCookies } from './harness.js';
 
 /** The real modules, with every function counted. */
 const counted = vi.hoisted(
@@ -70,7 +70,8 @@ async function calls(moment: () => unknown): Promise<Record<string, number>> {
 
 let d: Domain;
 let lead: Actor;
-const start = (env?: Record<string, string>) => {
+// Written when tests ran with several questions off: today's rules stay off (DKT-662).
+const start = (env: Record<string, string> = SEVERAL_QUESTIONS_OFF) => {
   d = startDomain({ env });
   const actor = d.agent('claude');
   const { run_id } = d.write(actor, (w, s) =>

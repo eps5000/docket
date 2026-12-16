@@ -7,7 +7,7 @@ import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import type { ToolHandlers } from '../../src/mcp/register.js';
 import { createRuntime, type Runtime } from '../../src/runtime.js';
-import { TestClock, tempDir } from '../helpers.js';
+import { TestClock, readVersion, tempDir } from '../helpers.js';
 import { installStatusWriteGuard } from '../status-write-guard.js';
 
 export const ORIGIN = 'http://127.0.0.1:7420';
@@ -19,6 +19,17 @@ export const ORIGIN = 'http://127.0.0.1:7420';
  * its own tests (contract/result-modes.test.ts), which pass their own list.
  */
 export const STRUCTURED_FOR_ALL = { DOCKET_TEXT_ONLY_CLIENTS: 'none' } as const;
+
+/**
+ * DKT-662: test servers run with several questions on (FR-034), so the tests
+ * that were there before prove that what Docket did with one question still
+ * works. A test that needs it off says so (`DOCKET_SEVERAL_QUESTIONS: 'off'`),
+ * as dkt306-switched-off.test.ts does. DKT-663 removes the switch.
+ */
+export const SEVERAL_QUESTIONS_ON = { DOCKET_SEVERAL_QUESTIONS: 'on' } as const;
+
+/** The switch off, for the tests that prove Docket with it off (SC-006). */
+export const SEVERAL_QUESTIONS_OFF = { DOCKET_SEVERAL_QUESTIONS: 'off' } as const;
 
 /**
  * Protected mode (owner decision 32): the owner session on /api and the bearer
@@ -35,6 +46,27 @@ export interface TestServer {
   /** `app.request` with an absolute URL on the allowed host. */
   request(path: string, init?: RequestInit): Promise<Response>;
   cleanup(): Promise<void>;
+}
+
+/** The reach of a question about the item itself: its epic, or only the ticket. */
+export function itemReach(sql: Runtime['db']['sqlite'], id: string): 'epic' | 'ticket' {
+  const row = sql.prepare('SELECT type FROM items WHERE id = ?').get(id) as
+    { type: string } | undefined;
+  return row?.type === 'Epic' ? 'epic' : 'ticket';
+}
+
+/**
+ * DKT-662: an owner page sends the version of the question it read with every
+ * answer, and with several questions on Docket refuses an answer that names
+ * none (DKT-656, decision dec_01M9ZBP55AJBCNGBRDKXXT06HG). `body` as a current
+ * page sends it: with the question's version unless the test names one.
+ */
+export function asRead<T extends { question_id?: unknown; expected_version?: unknown }>(
+  sql: Runtime['db']['sqlite'],
+  body: T,
+): T {
+  if (body.expected_version !== undefined || typeof body.question_id !== 'string') return body;
+  return { ...body, ...readVersion(sql, body.question_id) };
 }
 
 export function createTestServer(
@@ -61,7 +93,7 @@ export function createTestServer(
   const clock = opts.clock ?? new TestClock();
   const runtime = createRuntime({
     dataDir,
-    env: { ...STRUCTURED_FOR_ALL, ...opts.env },
+    env: { ...STRUCTURED_FOR_ALL, ...SEVERAL_QUESTIONS_ON, ...opts.env },
     clock: clock.now,
     streamKeepAliveMs: opts.keepAliveMs,
     toolHandlers: opts.toolHandlers,

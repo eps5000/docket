@@ -7,6 +7,7 @@ import { undoMutation } from '../../src/domain/undo.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { askForm } from '../helpers.js';
 import type { In, LiveQuestionSession } from '../../src/domain/contracts.js';
+import { asRead } from '../integration/harness.js';
 
 let d: Domain;
 beforeEach(() => {
@@ -30,11 +31,14 @@ const ask = () => {
     }),
   ) as { question_id: string };
   d.write(OWNER_ACTOR, (w, s) =>
-    s.messages.answer(w, {
-      id: 'RCP-17',
-      question_id,
-      text: 'Per serving.',
-    }),
+    s.messages.answer(
+      w,
+      asRead(w.db.sqlite, {
+        id: 'RCP-17',
+        question_id,
+        text: 'Per serving.',
+      }),
+    ),
   );
   return question_id;
 };
@@ -378,11 +382,14 @@ describe('lost no-claim question successor', () => {
       }),
     ) as { question_id: string };
     d.write(OWNER_ACTOR, (w, s) =>
-      s.messages.answer(w, {
-        id: 'RCP-17',
-        question_id,
-        text: 'Per serving.',
-      }),
+      s.messages.answer(
+        w,
+        asRead(w.db.sqlite, {
+          id: 'RCP-17',
+          question_id,
+          text: 'Per serving.',
+        }),
+      ),
     );
     const epic = d.row<{ epic_id: string }>('SELECT epic_id FROM items WHERE id = ?', 'RCP-17');
     const producerRun = d.row<{ id: string }>(
