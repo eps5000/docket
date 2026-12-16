@@ -221,7 +221,15 @@ function hostSchemas() {
   const pattern = shared.match(/export const BOX_NAME = (\/.+\/[a-z]*);/)?.[1];
   assert.ok(pattern, 'BOX_NAME moved in shared/src/api/agent-workers.ts');
   const BOX_NAME = new Function(`return ${pattern}`)();
-  const schemas = new Function('z', 'BOX_NAME', ts.transpile(code))(z, BOX_NAME);
+  // DKT-775: why an SSH worktree is kept, from the same file.
+  const kept = shared.match(/export const WORKTREE_KEPT = (\[[^\]]+\]) as const;/)?.[1];
+  assert.ok(kept, 'WORKTREE_KEPT moved in shared/src/api/agent-workers.ts');
+  const WORKTREE_KEPT = new Function(`return ${kept}`)();
+  const schemas = new Function('z', 'BOX_NAME', 'WORKTREE_KEPT', ts.transpile(code))(
+    z,
+    BOX_NAME,
+    WORKTREE_KEPT,
+  );
   const routes = new Map();
   for (const [, route, name] of text.matchAll(
     /app\.post\('([^']+)'(?:(?!app\.(?:post|get))[\s\S])*?await body\(c, (\w+)\)/g,

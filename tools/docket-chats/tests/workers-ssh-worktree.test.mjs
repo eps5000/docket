@@ -35,6 +35,7 @@ async function runner(t, options = {}) {
   const docket = {
     runState: 'open',
     registered: true,
+    ended: true,
     instructions: [],
     events: options.events || (() => ({ status: 200 })),
     lookup: options.lookup || (() => ({ status: 200 })),
@@ -101,7 +102,7 @@ async function runner(t, options = {}) {
         worktrees: body.dispatch_ids.map((id) => ({
           dispatch_id: id,
           registered: docket.registered,
-          ended: true,
+          ended: docket.ended,
         })),
       });
     }
@@ -297,7 +298,30 @@ test('an older Docket without the routes: nothing is reported again, checked or 
   await r.beat('finished');
   await waitFor(async () => (await r.saved()).length === 0, 'the claim forgotten');
   assert.equal(r.reports('prepared').length, 1);
+  assert.equal(r.lookups().length, 0);
   assert.equal(r.removals.length, 0);
+});
+
+test('a Docket without the lookup route: the worktree is never removed', async (t) => {
+  const r = await runner(t, { lookup: () => ({ status: 404 }) });
+  await r.start();
+  await waitFor(() => r.reports('prepared').length === 1, 'prepared');
+  await r.beat('finished');
+  await waitFor(() => r.lookups().length === 1, 'the lookup');
+  await waitFor(async () => (await r.saved()).length === 0, 'the claim forgotten');
+  assert.equal(r.removals.length, 0);
+});
+
+test('never removes a worktree before Docket answers that its dispatch ended for this runner', async (t) => {
+  const r = await runner(t);
+  await r.start();
+  await waitFor(() => r.reports('prepared').length === 1, 'prepared');
+  r.docket.ended = false;
+  await r.beat('finished');
+  await waitFor(() => r.lookups().length === 1, 'the lookup');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(r.removals.length, 0);
+  assert.equal((await r.saved())[0]?.worktree?.folder, '/srv/docket/dp_ssh');
 });
 
 test('a parked worker, also one the owner stopped, keeps its worktree', async (t) => {
@@ -400,6 +424,27 @@ test('a folder already gone is reported gone', async (t) => {
   await rm(c.folder, { recursive: true, force: true });
   assert.deepEqual(await c.remove(), { gone: true });
 });
+
+test('a folder that is no repository of its own is kept as unreadable', async (t) => {
+  const c = await clones(t);
+  await rm(c.folder, { recursive: true, force: true });
+  await mkdir(c.folder);
+  await writeFile(join(c.folder, 'notes.txt'), 'draft\n');
+  assert.deepEqual(await c.remove(), { clean: false, reason: 'unreadable' });
+  assert.ok(existsSync(join(c.folder, 'notes.txt')));
+});
+
+test(
+  'a worktree whose Git state is unclear (a lock left behind) is kept as unreadable',
+  { skip: !linux },
+  async (t) => {
+    const c = await clones(t);
+    await c.git(c.folder, 'push', '-q', 'origin', 'HEAD:refs/heads/eps5000/rcp-1-meals');
+    await writeFile(join(c.folder, '.git', 'index.lock'), '');
+    assert.deepEqual(await c.remove(), { clean: false, reason: 'unreadable' });
+    assert.ok(existsSync(join(c.folder, '.git')));
+  },
+);
 
 test('only <workDir>/<dispatch id>: another dispatch ID or path is refused and nothing is removed', async (t) => {
   const c = await clones(t);

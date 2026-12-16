@@ -145,19 +145,18 @@ const boxFinding = z.strictObject({
   finding: z.enum(['work_not_on_origin', 'work_unreadable', 'delete_failed']),
 });
 /** DKT-775: an SSH worker's remote worktree: prepared under the lease, then kept or removed. */
-const worktreeReport = {
+const worktreeReport = z.strictObject({
   idempotency_key: replayKey,
   dispatch_id: id,
   runner_id: z.string().min(1).max(100),
-};
+});
 const worktreeEvent = z.discriminatedUnion('event', [
-  z.strictObject({
-    ...worktreeReport,
+  worktreeReport.extend({
     event: z.literal('prepared'),
     lease_token: z.string().regex(/^[a-f0-9]{64}$/),
   }),
-  z.strictObject({ ...worktreeReport, event: z.literal('kept'), reason: z.enum(WORKTREE_KEPT) }),
-  z.strictObject({ ...worktreeReport, event: z.literal('removed') }),
+  worktreeReport.extend({ event: z.literal('kept'), reason: z.enum(WORKTREE_KEPT) }),
+  worktreeReport.extend({ event: z.literal('removed') }),
 ]);
 const worktreeLookup = z.strictObject({
   idempotency_key: replayKey.optional(),
