@@ -1,7 +1,7 @@
 import { useAgentsNow, useNoProjects } from '../../app/useBootstrap';
 import { NoProjectsPointer } from '../needs-you/Welcome';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { Skeleton } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
@@ -12,7 +12,7 @@ import { plural } from '../../lib/format';
 import { paths } from '../../lib/paths';
 import '../screens.css';
 import { ActiveRunsSection, RecentRunsSection, stateFilter } from './RunsCard';
-import { WorkersSection } from './WorkersSection';
+import { WorkersSection, workersQuery } from './WorkersSection';
 import { WorkspacesCard } from './WorkspacesCard';
 
 /**
@@ -46,22 +46,42 @@ function StoriesLine() {
   );
 }
 
+/** What the owner does to move the page; after one, the hash no longer scrolls it. */
+const OWNER_SCROLLS = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const;
+
 export function Agents() {
   const { scope } = useShell();
   const [params] = useSearchParams();
   const only = stateFilter(params.get('state'));
-  const { hash } = useLocation();
+  const { hash, key } = useLocation();
   const query = useQuery({
     queryKey: queryKeys.agents({ scope }),
     queryFn: () => apiClient['agents.list']({ query: { scope } }),
     refetchInterval: 30_000,
     refetchOnMount: 'always',
   });
+  const workers = useQuery(workersQuery(scope));
 
-  // Overview's at-risk worktrees line links to `/agents#workspaces`.
+  // Overview's at-risk worktrees line links to `/agents#workspaces` (DKT-790). Agents
+  // mounts before its lists arrive, so scroll once the lists above Workspaces have
+  // rendered: once per navigation, and not at all if the owner scrolled first.
+  const scrolled = useRef<string | null>(null);
+  const settled = !query.isPending && !workers.isPending;
   useEffect(() => {
-    if (hash === '#workspaces') document.getElementById('workspaces')?.scrollIntoView();
-  }, [hash]);
+    if (hash !== '#workspaces' || scrolled.current === key) return;
+    const ownerMoved = () => {
+      scrolled.current = key;
+    };
+    for (const e of OWNER_SCROLLS) window.addEventListener(e, ownerMoved, { passive: true });
+    return () => {
+      for (const e of OWNER_SCROLLS) window.removeEventListener(e, ownerMoved);
+    };
+  }, [hash, key]);
+  useEffect(() => {
+    if (!settled || hash !== '#workspaces' || scrolled.current === key) return;
+    scrolled.current = key;
+    document.getElementById('workspaces')?.scrollIntoView?.();
+  }, [settled, hash, key]);
   const noProjects = useNoProjects();
 
   if (noProjects) {
