@@ -1,5 +1,7 @@
 // A cloud box provider that does what plan.json says. Same behaviour on Windows and Linux.
 // Usage: node fake-provider.mjs <folder> <command> [name]
+// Every spawn sets windowsHide: a detached process has no console on Windows, so a console
+// program it starts would open a visible window that takes the focus (DKT-782).
 import { spawn } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,15 +15,19 @@ if (command === 'lost') {
   const child = spawn(process.execPath, [process.argv[1], folder, 'child', '0'], {
     stdio: 'inherit',
     detached: true,
+    windowsHide: true,
   });
   child.unref();
 } else if (command === 'child') {
   // rest: how many more generations to start, each holding or leaving the output.
   note('pids', process.pid);
   if (Number(rest[0]) > 0) {
-    const options =
-      rest[1] === 'apart' ? { stdio: 'ignore', detached: true } : { stdio: 'inherit' };
-    spawn(process.execPath, [process.argv[1], folder, 'child', Number(rest[0]) - 1], options);
+    const apart = rest[1] === 'apart';
+    spawn(process.execPath, [process.argv[1], folder, 'child', Number(rest[0]) - 1], {
+      stdio: apart ? 'ignore' : 'inherit',
+      detached: apart,
+      windowsHide: true,
+    });
   }
   stay();
 } else {
@@ -42,6 +48,7 @@ if (command === 'lost') {
   if (plan.lost) {
     const between = spawn(process.execPath, [process.argv[1], folder, 'lost'], {
       stdio: 'inherit',
+      windowsHide: true,
     });
     await new Promise((done) => between.on('exit', done));
     while (!started()) await new Promise((done) => setTimeout(done, 20));
@@ -51,7 +58,7 @@ if (command === 'lost') {
       process.execPath,
       [process.argv[1], folder, 'child', plan.children - 1, plan.apart ? 'apart' : 'held'],
       // On Windows, Node ends its own children with itself; other programs, like a real CLI, don't.
-      { stdio: 'inherit', detached: process.platform === 'win32' },
+      { stdio: 'inherit', detached: process.platform === 'win32', windowsHide: true },
     );
     child.unref();
     while (started() < plan.children) await new Promise((done) => setTimeout(done, 20));
