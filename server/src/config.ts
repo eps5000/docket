@@ -12,7 +12,7 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { EPIC_RUN_CAP_RANGE, LEGACY_DB_FILE, withLegacyEnv } from '@docket/shared';
+import { BOX_INSTANCE, EPIC_RUN_CAP_RANGE, LEGACY_DB_FILE, withLegacyEnv } from '@docket/shared';
 
 export interface Config {
   dataDir: string;
@@ -478,6 +478,7 @@ export class SecretStore {
   private token: string;
   private key: string;
   private browserId: string;
+  private instance: string;
 
   constructor(private readonly config: Config) {
     ensureDataDirs(config);
@@ -488,6 +489,20 @@ export class SecretStore {
     this.browserId = readOrCreate(join(config.paths.secrets, 'browser-instance-id'), () =>
       randomBytes(16).toString('hex'),
     );
+    // DKT-750: the instance in this Docket's box names. Backups leave the secrets folder out, so a
+    // restore into another volume never copies it, and a restore into this one keeps it.
+    const instanceFile = join(config.paths.secrets, 'instance-id');
+    // Made only when the file is missing, never replaced (an empty file too): a new id would leave
+    // every box of this instance with no owner.
+    if (existsSync(instanceFile)) {
+      chmodSync(instanceFile, 0o600);
+      this.instance = readFileSync(instanceFile, 'utf8').trim();
+    } else {
+      this.instance = base32(randomBytes(5)).toLowerCase();
+      writeSecretFile(instanceFile, this.instance);
+    }
+    if (!BOX_INSTANCE.test(this.instance))
+      throw new Error(`${instanceFile} does not hold a Docket instance id; restore the file`);
   }
 
   agentToken(): string {
@@ -500,6 +515,11 @@ export class SecretStore {
 
   browserInstanceId(): string {
     return this.browserId;
+  }
+
+  /** DKT-750: this Docket instance's id, in every box name it makes. */
+  instanceId(): string {
+    return this.instance;
   }
 
   /** Replace the owner key on disk and in memory. Callers end all owner sessions. */

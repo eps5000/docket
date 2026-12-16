@@ -1,3 +1,4 @@
+import { boxName } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
@@ -54,7 +55,7 @@ function dispatch(
       machine,
       state,
       fields.created_at ?? now(),
-      fields.box_state ? `docket-${id.replaceAll('_', '--')}` : null,
+      fields.box_state ? boxName(id, s.runtime.secrets.instanceId()) : null,
       fields.box_state ?? null,
       fields.box_observed_at ?? null,
       fields.box_hours ?? null,
@@ -331,7 +332,7 @@ describe('DKT-450 weekly cloud money cap', () => {
         await post('/agent/boxes/events', {
           dispatch_id: 'dp_wake',
           lease_token: lease,
-          box_name: 'docket-dp--wake',
+          box_name: boxName('dp_wake', s.runtime.secrets.instanceId()),
           provider: 'fake',
           event: 'deleted',
           box_hours: 0.25,
@@ -373,7 +374,7 @@ describe('DKT-450 weekly cloud money cap', () => {
           await post('/agent/boxes/events', {
             dispatch_id: id,
             lease_token: lease,
-            box_name: `docket-${id.replaceAll('_', '--')}`,
+            box_name: boxName(id, s.runtime.secrets.instanceId()),
             provider: 'fake',
             event: 'deleted',
             box_hours: 0,
@@ -419,7 +420,7 @@ describe('DKT-450 weekly cloud money cap', () => {
       post('/agent/boxes/events', {
         dispatch_id: 'dp_cost',
         lease_token: lease,
-        box_name: 'docket-dp--cost',
+        box_name: boxName('dp_cost', s.runtime.secrets.instanceId()),
         provider: 'fake',
         event: 'deleted',
         box_hours: 2,
@@ -470,7 +471,7 @@ describe('DKT-450 weekly cloud money cap', () => {
       post('/agent/boxes/events', {
         dispatch_id: 'dp_late',
         lease_token: lateLease,
-        box_name: 'docket-dp--late',
+        box_name: boxName('dp_late', s.runtime.secrets.instanceId()),
         provider: 'fake',
         event: 'deleted',
         box_hours: 1,
@@ -591,7 +592,7 @@ describe('DKT-450 weekly cloud money cap', () => {
         await post('/agent/boxes/events', {
           dispatch_id: 'dp_old',
           lease_token: lease,
-          box_name: 'docket-dp--old',
+          box_name: boxName('dp_old', s.runtime.secrets.instanceId()),
           provider: 'fake',
           event: 'deleted',
           box_hours: 4,
@@ -789,7 +790,7 @@ describe('DKT-450 weekly cloud money cap', () => {
         await post('/agent/boxes/events', {
           dispatch_id: 'dp_week',
           lease_token: lease,
-          box_name: 'docket-dp--week',
+          box_name: boxName('dp_week', s.runtime.secrets.instanceId()),
           provider: 'fake',
           event: 'created',
         })
@@ -801,7 +802,7 @@ describe('DKT-450 weekly cloud money cap', () => {
         await post('/agent/boxes/events', {
           dispatch_id: 'dp_week',
           lease_token: lease,
-          box_name: 'docket-dp--week',
+          box_name: boxName('dp_week', s.runtime.secrets.instanceId()),
           provider: 'fake',
           event: 'deleted',
           box_hours: 0.1,
@@ -903,7 +904,7 @@ describe('DKT-450 weekly cloud money cap', () => {
         await post('/agent/boxes/events', {
           dispatch_id: 'dp_price',
           lease_token: lease,
-          box_name: 'docket-dp--price',
+          box_name: boxName('dp_price', s.runtime.secrets.instanceId()),
           provider: 'fake',
           event: 'created',
         })
@@ -914,7 +915,7 @@ describe('DKT-450 weekly cloud money cap', () => {
         await post('/agent/boxes/events', {
           dispatch_id: 'dp_price',
           lease_token: lease,
-          box_name: 'docket-dp--price',
+          box_name: boxName('dp_price', s.runtime.secrets.instanceId()),
           provider: 'fake',
           event: 'deleted',
           box_hours: 2,
@@ -942,7 +943,7 @@ describe('DKT-450 weekly cloud money cap', () => {
         await post('/agent/boxes/events', {
           dispatch_id: 'dp_repair',
           lease_token: lease,
-          box_name: 'docket-dp--repair',
+          box_name: boxName('dp_repair', s.runtime.secrets.instanceId()),
           provider: 'fake',
           event: 'created',
         })
@@ -954,7 +955,7 @@ describe('DKT-450 weekly cloud money cap', () => {
         await post('/agent/boxes/events', {
           dispatch_id: 'dp_repair',
           lease_token: lease,
-          box_name: 'docket-dp--repair',
+          box_name: boxName('dp_repair', s.runtime.secrets.instanceId()),
           provider: 'fake',
           event: 'deleted',
           box_hours: 2,

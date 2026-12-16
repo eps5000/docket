@@ -4,7 +4,7 @@
  * README.md has the stages, the settings and what each hold means.
  *
  *   node docket-deploy.mjs deploy [--sha <commit>] [--own-run <run_id>] [--config <file>]
- *   node docket-deploy.mjs stage  [--sha <commit>] [--own-run <run_id>] [--config <file>]
+ *   node docket-deploy.mjs stage  [--sha <commit>] [--own-run <run_id>] [--leave-boxes] [--config <file>]
  *   node docket-deploy.mjs check  [--sha <commit>] [--own-run <run_id>] [--config <file>]
  *   node docket-deploy.mjs config [--config <file>]
  *   node docket-deploy.mjs watch  [--seconds <n>] [--config <file>]
@@ -44,6 +44,9 @@ const HELP = `docket-deploy: deploy Docket on this host through the dev copy, ga
                      proves it survived the restart.
   --config <file>    Settings file (default %LOCALAPPDATA%\\docket-deploy\\config.json,
                      or ~/.config/docket-deploy/config.json; or DOCKET_DEPLOY_CONFIG).
+  --leave-boxes      stage: replace the dev copy even while it has cloud boxes that
+                     its runner hasn't reported deleted. deploy always does. Boxes
+                     left with no owner are named in the report (DKT-750).
   --seconds <n>      watch only: how long to sample.
   --report           releases only: report offers or a timed check failure.
 `;
@@ -61,6 +64,7 @@ export function parseArgs(argv) {
     const key = names[rest[i]];
     if (key && rest[i + 1] && !rest[i + 1].startsWith('--')) opts[key] = rest[++i];
     else if (rest[i] === '--json') opts.json = true;
+    else if (rest[i] === '--leave-boxes' && command === 'stage') opts.leaveBoxes = true;
     else if (rest[i] === '--report' && command === 'releases') opts.report = true;
     else return { command, error: `unknown or incomplete option ${rest[i]}` };
   }
@@ -140,6 +144,7 @@ export async function main(argv, sys = createSys()) {
       ownRun: opts.ownRun,
       checkOnly: command === 'check',
       stageOnly: command === 'stage',
+      leaveBoxes: opts.leaveBoxes,
       configErrors: config.errors,
     });
   }

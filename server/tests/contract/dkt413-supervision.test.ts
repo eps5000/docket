@@ -220,7 +220,15 @@ describe('DKT-413 worker supervision', () => {
       );
       const claim = server.runtime.write.run(
         { actor: SYSTEM_ACTOR, operation: 'test.takeover-claim', args: {} },
-        (w) => dispatchesService.claim(w, next.id as string, 'runner', 'takeover', 'host-secret'),
+        (w) =>
+          dispatchesService.claim(
+            w,
+            next.id as string,
+            'runner',
+            'takeover',
+            'host-secret',
+            'aaaaaaaa',
+          ),
       ).result;
       expect(claim.workspace.branch_hint).toBe(branch);
       pass();
