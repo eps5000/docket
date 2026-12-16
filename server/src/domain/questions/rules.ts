@@ -9,8 +9,11 @@ import {
   ToolError,
   WAITS_FOR_LATER,
   findInternalRef,
+  isAgreedRule,
   isRuleReach,
   type ActionGap,
+  type OutcomeEntry,
+  type OutcomeEntryInput,
   type QuestionKind,
   type QuestionReach,
 } from '@docket/shared';
@@ -336,6 +339,102 @@ function replacedQuestion(
   return old;
 }
 
+/** When a rule question that `epic`'s agent may cite was answered: kept as a rule, and given. */
+function agreedRule(
+  r: ReadContext,
+  epic: ItemRow,
+  questionId: string,
+  reach: 'project' | 'all',
+): string | null {
+  // DKT-570: an answer not given yet is no answer to an agent, so it reads as a made-up ID.
+  const question = r.db.sqlite
+    .prepare(
+      `SELECT q.*, i.project_key FROM questions q JOIN items i ON i.id = q.item_id
+       WHERE q.id = ? AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL
+         AND q.read_by_agent_at IS NOT NULL`,
+    )
+    .get(questionId) as (StoredQuestion & { project_key: string }) | undefined;
+  if (!question || kindOf(question) !== 'rule') return null;
+  // An answer the owner limited to its epic set no rule (DKT-653).
+  if ((question.answer_reach ?? question.reach) !== reach) return null;
+  if (reach === 'project' && question.project_key !== epic.project_key) return null;
+  return question.answered_at;
+}
+
+/**
+ * The outcomes to confirm, checked (DKT-648, FR-004): each applies to `epic` or one
+ * of its tickets. A wider one is refused with "ask this as its own question", unless
+ * it names a rule question the owner answered, given to the agent already; it is
+ * stored with when that was decided, and shown apart. The old form, one text,
+ * applies to the epic and is returned as it is (FR-034).
+ */
+export function outcomesToConfirm(
+  r: ReadContext,
+  epic: ItemRow,
+  outcomes: string | readonly OutcomeEntryInput[],
+): string | OutcomeEntry[] {
+  if (typeof outcomes === 'string') return outcomes;
+  const checked = outcomes.map((entry, i): OutcomeEntry => {
+    const at = `form.outcomes[${i}]`;
+    const outcome = `Outcome ${i + 1}`;
+    const { text, reach, ticket, question } = entry;
+    if (ticket !== undefined && reach !== 'ticket')
+      refuse(
+        `${at}.ticket`,
+        'is only for reach "ticket"',
+        `${outcome} has reach "${reach}" and names ${ticket}. Use reach "ticket" for an outcome of one ticket, or leave out ticket.`,
+      );
+    if (question !== undefined && !isRuleReach(reach))
+      refuse(
+        `${at}.question`,
+        'is only for reach "project" or "all"',
+        `${outcome} has reach "${reach}" and names a question. question is for a rule the owner answered in its own question, with reach "project" or "all"; leave it out here.`,
+      );
+    if (reach === 'epic') return { text, reach };
+    if (reach === 'ticket') {
+      if (ticket === undefined)
+        refuse(
+          `${at}.ticket`,
+          'is required with reach "ticket"',
+          `${outcome} is for one ticket: add ticket with the ID of a ticket of ${epic.id}, or use reach "epic".`,
+        );
+      const row = r.db.sqlite
+        .prepare('SELECT type, epic_id FROM items WHERE id = ?')
+        .get(ticket) as { type: string; epic_id: string | null } | undefined;
+      if (!row || row.type === 'Epic' || row.epic_id !== epic.id)
+        refuse(
+          `${at}.ticket`,
+          'is not a ticket of this epic',
+          `${outcome} names ${ticket}, which is not a ticket of ${epic.id}. An outcome applies to ${epic.id} or one of its tickets: name one of them, or ask this as its own question.`,
+        );
+      return { text, reach, ticket };
+    }
+    const where = reach === 'all' ? 'every project' : `all of ${epic.project_key}`;
+    const instead = `An outcome applies to ${epic.id} or one of its tickets, so ask this as its own question (ask_owner with reach "${reach}" and rule), then list only the outcomes here.`;
+    if (question === undefined)
+      refuse(
+        `${at}.reach`,
+        'is wider than the epic',
+        `${outcome} reaches ${where}. ${instead} If the owner already answered that rule in its own question, name that question in question.`,
+      );
+    const decidedAt = agreedRule(r, epic, question, reach);
+    if (decidedAt === null)
+      refuse(
+        `${at}.question`,
+        'names no rule question the owner answered',
+        `${outcome} reaches ${where}, and its question names no rule for ${where} that the owner answered and you have read. ${instead}`,
+      );
+    return { text, reach, question, decided_at: decidedAt };
+  });
+  if (checked.every(isAgreedRule))
+    refuse(
+      'form.outcomes',
+      'needs an outcome',
+      `List at least one outcome for ${epic.id} or one of its tickets. Rules agreed on the way are only shown beside them.`,
+    );
+  return checked;
+}
+
 /** What DKT-306 adds to the question, or a refusal that says what to change. */
 function newFields(
   r: ReadContext,
@@ -344,6 +443,17 @@ function newFields(
   ask: Ask,
   by: QuestionCaller,
 ): { fields: QuestionFields; replace: StoredQuestion | null } {
+  // DKT-648: outcomes as a list come with several questions; the old form stays.
+  if (
+    !several(deps) &&
+    ask.form?.kind === 'confirm_outcomes' &&
+    typeof ask.form.outcomes !== 'string'
+  )
+    refuse(
+      'form.outcomes',
+      'is not available yet',
+      "Outcomes as a list aren't available yet. Send them as one text in outcomes.",
+    );
   const replace = replacedQuestion(r, deps, item, ask, by);
   const reach = reachOf(deps, item, ask);
   if (several(deps)) {

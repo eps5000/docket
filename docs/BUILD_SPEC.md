@@ -1977,6 +1977,7 @@ A question is stored with its `reach`: this ticket, this epic, this project or e
 | `reach` that fits the item | Stored | Stored |
 | `project` or `all` without a rule, or a rule with a smaller reach | Refused | Refused |
 | A permission or planning request with a wider reach or a rule | Refused | Refused |
+| Outcomes as a list (`form.outcomes`, DKT-648) | Refused as not available | Each checked, below; the old form, one text, stays |
 | `can_wait` | Refused as not available | Stored in `waits_for` if it names an open ticket of the epic, or `later` during planning |
 | `replaces`, `agreed` | Refused as not available | Replace an open question of the item in the same write (DKT-666, below) |
 | An option named "None of these" | Accepted, as before | Refused |
@@ -1986,6 +1987,14 @@ A question is stored with its `reach`: this ticket, this epic, this project or e
 - **Permission is never an ordinary answer.** It comes only from a proposed grant with an exact action gap, approved through its option with the reviewed limits (§5.7, Proposed action grant). A question without an action gap can't carry a grant, so a "yes" to it leaves the action refused. `dkt306-plain-yes-no-permission.test.ts` asks for one protected action in each way.
 - **A permission question always holds the permissions of its item,** also when it can wait.
 - **Every question is stored by `storeQuestion`** (`questions/store.ts`), which needs a reach. Docket's own questions, the scope choice and the known gaps, get the reach of the item they are on. `rights.ts` says which kinds Docket asks, and a question of the wrong side isn't stored.
+
+<a id="dkt648"></a>
+
+**Outcomes and how far each reaches (DKT-648).** The fields and refusals are in [MCP_SPEC §5.7](MCP_SPEC.md#dkt648).
+
+- **One check, before anything is written.** `preparePlanningForm` (`workflow/planning-approval.ts`) passes the outcomes to `outcomesToConfirm` in `questions/rules.ts`. Each entry applies to the epic or to one of its tickets (`items.epic_id` is the epic). A wider one (`project`, `all`) is refused with "ask this as its own question", unless `question` names a rule question (`kindOf` is `rule`) that the owner answered, not withdrawn, with the answer given to an agent (`read_by_agent_at`), its answer's reach (`answer_reach`, else `reach`) the entry's, and for `project` in the epic's project. An answer not given yet gets the refusal a made-up ID gets (DKT-570). Such an entry is stored with `decided_at`, the answer's time, and shown apart as a rule agreed on the way; a list needs at least one outcome. With the switch off a list is refused in `acceptQuestion` as not available.
+- **The old form,** one text, is stored and recorded as before and applies to the epic (FR-034); `outcomeList` in `shared/src/mcp/question-form.ts` reads either form as a list.
+- **The record.** When the owner confirms, the epic's decision lists each outcome with where it applies ("(for RCP-2)", "(for RCP-21 only)") and, apart, each agreed rule with its reach and question. It is still bounded by `DECISION_MD_MAX`: a list whose record would be longer is refused when asked.
 
 <a id="dkt666"></a>
 

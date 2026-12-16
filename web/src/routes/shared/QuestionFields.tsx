@@ -13,7 +13,7 @@ import { Button } from '../../components/kit';
 import { paths } from '../../lib/paths';
 import { formatClock, isoTitle } from '../../lib/format';
 import { HelpLink } from '../../help/HelpLink';
-import { OutcomeReach } from '../questions/OutcomeReach';
+import { OutcomesToConfirm } from '../questions/OutcomeReach';
 import { ReachLine } from '../questions/ReachLine';
 import { PlanningDocumentLinks } from './PlanningDocumentLinks';
 import './question-answer.css';
@@ -151,11 +151,7 @@ export function QuestionFields({
         </>
       )}
       {form?.form?.kind === 'confirm_outcomes' && (
-        <>
-          <h3 className="q-head">Outcomes to confirm</h3>
-          <p className="q-text">{form.form.outcomes}</p>
-          {entry && <OutcomeReach entry={{ text: form.form.outcomes, reach: entry.reach }} />}
-        </>
+        <OutcomesToConfirm outcomes={form.form.outcomes} itemId={itemId} />
       )}
       {form?.form?.kind === 'approve_planning_set' && (
         <>

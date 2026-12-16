@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-648 lets the stored outcomes of a confirm_outcomes form be a list of entries (text, reach, and a ticket, or the rule question and when it was decided) beside the old single text, which stays valid and means the epic. Owner routes read and write the same fields; only a question asked with the list form, which ask_owner accepts only while several questions are on (off until DKT-663), carries the new shape, so pages from before the update never meet it.",
+  "sources": ["mcp/limits.ts", "mcp/question-form.ts"]
+}

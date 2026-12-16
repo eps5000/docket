@@ -5,6 +5,7 @@ import { apiClient } from '../../app/queryClient';
 import { Button } from '../../components/kit';
 import { queryKeys } from '../../lib/api';
 import { runOwnerMutation, showToast } from '../../lib/undo';
+import { OutcomesToConfirm } from '../questions/OutcomeReach';
 import { AnswerBox } from '../shared/AnswerBox';
 import { QuestionAnswer } from '../shared/QuestionAnswer';
 import { useSteer } from '../shared/steer';
@@ -164,7 +165,7 @@ function QuestionCardAction({ card, chat }: { card: ChatCard; chat: ChatRead['ch
     return (
       <div className="chat-record-form">
         {form.kind === 'confirm_outcomes' ? (
-          <p>{form.outcomes}</p>
+          <OutcomesToConfirm outcomes={form.outcomes} itemId={itemId} Heading="p" />
         ) : (
           <ul aria-label="Planning set documents">
             {form.documents.map((document) => (

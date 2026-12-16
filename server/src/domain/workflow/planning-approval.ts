@@ -1,5 +1,7 @@
 import {
   ToolError,
+  isAgreedRule,
+  type OutcomeEntry,
   type PlanningFormInput,
   type PlanningQuestionForm,
   type QuestionChoice,
@@ -11,6 +13,7 @@ import { DECISION_MD_MAX } from '../../db/schema.js';
 import type { ServiceDeps } from '../contracts.js';
 import { newId } from '../ids.js';
 import { ms, requireItem } from '../model.js';
+import { outcomesToConfirm } from '../questions/rules.js';
 import type { InverseOp, WriteContext } from '../write.js';
 
 export interface PinnedDocument {
@@ -396,7 +399,9 @@ export function preparePlanningForm(
   const item = requireItem(w.db, epicId);
   if (item.type !== 'Epic' || !['planning', 'progress', 'ready', 'review'].includes(item.status))
     throw new ToolError('validation', 'Planning approval questions belong on an open epic.');
-  if (form.kind === 'confirm_outcomes') return form;
+  // DKT-648: each outcome applies to the epic or one of its tickets (FR-004).
+  if (form.kind === 'confirm_outcomes')
+    return { kind: form.kind, outcomes: outcomesToConfirm(w, item, form.outcomes) };
   const facts = planningApprovalFacts(w.db, epicId);
   if (!facts.owner_outcomes_confirmed)
     throw new ToolError(
@@ -501,7 +506,7 @@ export function recordPlanningQuestion(
   questionId: string,
   form: PlanningQuestionForm,
 ): InverseOp {
-  const decisionText = planningDecisionText(form, questionId);
+  const decisionText = planningDecisionText(form, questionId, epicId);
   if (decisionText.length > DECISION_MD_MAX)
     throw new ToolError(
       'validation',
@@ -523,7 +528,36 @@ export function recordPlanningQuestion(
 }
 
 /** Keep decision reads useful while the question and approval row retain the complete payloads. */
-function planningDecisionText(form: PlanningQuestionForm, questionId: string): string {
+/** DKT-648: how far one confirmed outcome reaches, in the record. */
+function outcomeLine(entry: OutcomeEntry, epicId: string): string {
+  if (entry.reach === 'ticket') return `${entry.text} (for ${entry.ticket} only)`;
+  if (!isAgreedRule(entry)) return `${entry.text} (for ${epicId})`;
+  const where =
+    entry.reach === 'all' ? 'every project' : `all of ${epicId.slice(0, epicId.lastIndexOf('-'))}`;
+  return `${entry.text} (a rule for ${where}, question ${entry.question})`;
+}
+
+function planningDecisionText(
+  form: PlanningQuestionForm,
+  questionId: string,
+  epicId: string,
+): string {
+  if (form.kind === 'confirm_outcomes' && typeof form.outcomes !== 'string') {
+    // Each outcome with its reach; the rules agreed on the way apart (FR-004).
+    const outcomes = form.outcomes.filter((entry) => !isAgreedRule(entry));
+    const rules = form.outcomes.filter(isAgreedRule);
+    return [
+      `The owner confirmed the outcomes in question ${questionId}:`,
+      ...outcomes.map((entry, i) => `${i + 1}. ${outcomeLine(entry, epicId)}`),
+      ...(rules.length > 0
+        ? [
+            '',
+            'Rules agreed on the way, each in its own question; confirming the outcomes does not change them:',
+            ...rules.map((entry) => `- ${outcomeLine(entry, epicId)}`),
+          ]
+        : []),
+    ].join('\n');
+  }
   if (form.kind === 'confirm_outcomes') {
     const prefix = `The owner confirmed the outcomes in question ${questionId}: `;
     const full = prefix + form.outcomes;
@@ -600,7 +634,7 @@ export function onPlanningAnswer(
       form.kind === 'confirm_outcomes'
         ? `Confirmed outcomes for ${epicId}`
         : `Approved planning set for ${epicId}`,
-    decision: planningDecisionText(form, questionId),
+    decision: planningDecisionText(form, questionId, epicId),
   });
   const inverse = w.update('planning_approvals', row.id, {
     decision_id: decision.id,

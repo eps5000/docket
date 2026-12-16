@@ -334,7 +334,10 @@ function QuestionDialog({
   };
   const [typed, setTyped] = useState(() => keptFormDraft(kept));
   const { draft, grant } = typed;
+  const [busy, setBusy] = useState(false);
+  /** While the answer is sent its fields are read only, so nothing typed then is lost (DKT-648). */
   const type = (next: typeof typed) => {
+    if (busy) return;
     setTyped(next);
     keepFormDraft(kept, next);
   };
@@ -342,7 +345,6 @@ function QuestionDialog({
   const formRef = useRef<HTMLFormElement>(null);
   const otherRef = useRef<HTMLTextAreaElement>(null);
   const checkedRef = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
   const [editingGrant, setEditingGrant] = useState(false);
   /** Where *Let's discuss* opens its fields: under the question. */
   const [panel, setPanel] = useState<HTMLElement | null>(null);
@@ -425,6 +427,7 @@ function QuestionDialog({
             form={form}
             entry={entry}
             draft={draft}
+            locked={busy}
             onDraft={(next) => type({ draft: next, grant })}
             grant={grant}
             onGrant={(next) => type({ draft, grant: next })}

@@ -24,7 +24,8 @@ afterEach(() => h.close());
 
 type Json = Record<string, unknown>;
 const sql = () => h.server.runtime.db.sqlite;
-const { gap: _gap, ...FORM } = askForm('Do these outcomes say what you want?');
+// Its plain gap is accepted and ignored (DKT-647).
+const FORM = askForm('Do these outcomes say what you want?');
 const OPTIONS = [
   { ...FORM.options[0], label: 'Confirm outcomes' },
   { ...FORM.options[1], label: 'Request changes' },
