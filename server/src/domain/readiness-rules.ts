@@ -20,11 +20,13 @@
  *   through `ofScope(…, { forAgent: true })`), reaching the project or every
  *   project: "project or wider is a rule" (spec A2). Any other ID, one agents
  *   can't see yet included, gets the same refusal (DKT-570).
- * - **Already passed:** each pass stores the rule parts it saw per ticket
- *   (`rule_parts`, exempt tickets too). Once the epic has left Planning (not
- *   Inbox or Planning now), a ticket is exempt only if every rule part it has
- *   now was in the set stored with the epic's last pass. A new ticket, a new
- *   declaration, a removal that exposes a file part, or a registry edit lists it
+ * - **Already passed:** each pass stores the rule parts it saw per ticket, each
+ *   with its declared change (`rule_parts`, exempt tickets too). Once the epic
+ *   has left Planning (not Inbox or Planning now), a ticket is exempt only if
+ *   every rule part and change it has now was in the set stored with the epic's
+ *   last pass, found through `readiness_results` so a pass sent to the producer
+ *   counts too. A new ticket, a new declaration, a changed kind (change to
+ *   remove), a removal that exposes a file part, or a registry edit lists it
  *   again; a part that leaves needs nothing. A pass recorded before this check
  *   stored no set: it stays valid and nothing re-checks it, but a new pass on
  *   its epic answers every listed ticket. Back in Planning, nothing is exempt.
@@ -112,31 +114,56 @@ export function ruleChangesOf(
   return declared.filter((key) => changesRules(registry, key, declared));
 }
 
+/** A rule part as a pass saw it: its key and the change declared for it. */
+export interface SeenPart {
+  key: string;
+  change: string;
+}
+
 /** The rule parts a pass saw for one ticket, stored with it (`rule_parts`). */
 export interface RuleParts {
   ticket: string;
-  parts: string[];
+  parts: SeenPart[];
+}
+
+const seenKey = (part: SeenPart) => `${part.key} ${part.change}`;
+
+/** Each of `keys` with every change `ticketId` declares for it (a member's counts for its part). */
+function seenPartsOf(db: Db, ticketId: string, keys: readonly string[]): SeenPart[] {
+  const rows = db.sqlite
+    .prepare('SELECT part_key, member, change FROM item_shared_changes WHERE item_id = ?')
+    .all(ticketId) as { part_key: string; member: string | null; change: string }[];
+  const seen = new Map<string, SeenPart>();
+  for (const r of rows) {
+    // The registered part a member belongs to, as shared-changes reads it.
+    const key = r.member === null ? r.part_key : r.part_key.slice(0, -(r.member.length + 1));
+    if (keys.includes(key)) seen.set(seenKey({ key, change: r.change }), { key, change: r.change });
+  }
+  return [...seen.values()].sort((a, b) => seenKey(a).localeCompare(seenKey(b)));
 }
 
 /**
- * What the epic's last readiness pass saw, by ticket: the rule parts stored with
- * it. Null when the epic is in Inbox or Planning, or its last pass stored none
- * (any pass recorded before this check): then nothing is exempt.
+ * What the epic's last readiness pass saw, by ticket: the rule parts and changes
+ * stored with it. The pass is found through `readiness_results`, which both note
+ * paths write (to the epic, or to its producer), and the set is read from the
+ * note event the result points to. Null when the epic is in Inbox or Planning,
+ * or its last pass stored none (any pass recorded before this check): then
+ * nothing is exempt.
  */
 export function lastPassSaw(db: Db, epicId: string): Map<string, Set<string>> | null {
   const row = db.sqlite
     .prepare(
       `SELECT json_extract(e.data, '$.rule_parts') AS parts
-       FROM items i JOIN events e INDEXED BY events_item_type_seq
-         ON e.item_id = i.id AND e.type = 'note.added'
+       FROM items i
+         JOIN readiness_results rr ON rr.note_item_id = i.id AND rr.result = 'pass'
+         LEFT JOIN events e ON e.seq = rr.note_event_seq
        WHERE i.id = ? AND i.status NOT IN ('inbox', 'planning')
-         AND json_extract(e.data, '$.readiness') = 'pass'
-       ORDER BY e.seq DESC LIMIT 1`,
+       ORDER BY coalesce(rr.note_event_seq, 0) DESC, rr.created_at DESC, rr.id DESC LIMIT 1`,
     )
     .get(epicId) as { parts: string | null } | undefined;
   if (!row?.parts) return null;
   const stored = JSON.parse(row.parts) as RuleParts[];
-  return new Map(stored.map((s) => [s.ticket, new Set(s.parts)]));
+  return new Map(stored.map((s) => [s.ticket, new Set(s.parts.map(seenKey))]));
 }
 
 /** Owner rules agents see in force for the project: its own and those for every project. */
@@ -223,12 +250,16 @@ export function checkRuleChanges(
   const registry = registryOf(w.db, note.project_key);
   const effective = tickets
     .filter((t) => t.type !== 'Epic')
-    .map((ticket) => ({ ticket, parts: ruleChangesOf(w.db, ticket, registry) }))
+    .map((ticket) => {
+      const parts = ruleChangesOf(w.db, ticket, registry);
+      return { ticket, parts, seen: seenPartsOf(w.db, ticket.id, parts) };
+    })
     .filter((c) => c.parts.length > 0);
-  const rule_parts = effective.map((c) => ({ ticket: c.ticket.id, parts: c.parts }));
+  const rule_parts = effective.map((c) => ({ ticket: c.ticket.id, parts: c.seen }));
+  // A changed kind is a new entry: only a part and change the last pass saw is exempt.
   const changes = effective.filter((c) => {
     const seen = c.ticket.epic_id ? sawFor(c.ticket.epic_id)?.get(c.ticket.id) : undefined;
-    return !seen || c.parts.some((part) => !seen.has(part));
+    return !seen || c.seen.some((part) => !seen.has(seenKey(part)));
   });
   if (changes.length === 0)
     return { rule_changes: [], rule_parts: result === 'pass' ? rule_parts : [] };
