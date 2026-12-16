@@ -4,8 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -177,8 +177,10 @@ async function runner(t, options = {}) {
   const reports = (event) =>
     calls.filter((one) => one.path === '/agent/worktrees/events' && one.body.event === event);
   const lookups = () => calls.filter((one) => one.path === '/agent/worktrees/lookup');
+  // DKT-792: read in one step, as the runner saves: an async read in this process could hold
+  // state.json open across a save, which Windows refuses (and the save then waits out its bound).
   const saved = async () =>
-    JSON.parse(await readFile(join(home, 'workers', 'state.json'), 'utf8')).claims;
+    JSON.parse(readFileSync(join(home, 'workers', 'state.json'), 'utf8')).claims;
   return {
     docket,
     calls,

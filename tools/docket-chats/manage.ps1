@@ -15,7 +15,7 @@ param(
 
 $script:TopFiles = @('docket-chats.mjs', 'agents.json', 'providers.json', 'check-ssh.mjs', 'save-github-token.mjs', 'launch.ps1', 'launch.sh', 'manage.ps1', 'README.md')
 $script:LibFiles = @('acp-client.mjs', 'agent-checks.mjs', 'bridge.mjs', 'config.mjs', 'docket.mjs', 'fallback.mjs', 'mcp-stdio.cjs', 'mention-files.mjs', 'node-requirement.mjs', 'permissions.mjs', 'runner.mjs', 'worktree.mjs')
-$script:WorkerFiles = @('dispatch-loop.mjs', 'machines.mjs', 'state.mjs', 'ssh.mjs', 'gateway.mjs', 'remote-agent.cjs', 'remote-proxy.cjs', 'remote-bridge.cjs', 'box-record.mjs', 'box-state.mjs', 'boxes.mjs', 'box-loop.mjs', 'box-sweep.mjs', 'credentials.mjs')
+$script:WorkerFiles = @('dispatch-loop.mjs', 'machines.mjs', 'state.mjs', 'ssh.mjs', 'gateway.mjs', 'remote-agent.cjs', 'remote-proxy.cjs', 'remote-bridge.cjs', 'box-record.mjs', 'box-state.mjs', 'boxes.mjs', 'box-loop.mjs', 'box-sweep.mjs', 'credentials.mjs', 'held-rename.mjs')
 $script:VendorFiles = @('acp-sdk.mjs', 'LICENSE', 'README.md')
 
 function Get-Paths {

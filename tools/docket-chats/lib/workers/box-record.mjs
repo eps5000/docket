@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
-import { access, mkdir, open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises';
+import { access, mkdir, open, readFile, readdir, realpath, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BOX_RECORD_ENUMS, decideBox, newBoxRecord } from './box-state.mjs';
+import { HELD_PAUSE_MS, heldAgain, renameHeld } from './held-rename.mjs';
 
 export const BOX_RECORD_VERSION = 1;
 // Any change to these saved facts or their values needs a new version and a conversion.
@@ -95,8 +96,6 @@ const plain = (value) =>
   Object.getPrototypeOf(value) === Object.prototype;
 const integer = (value) => Number.isSafeInteger(value) && value >= 0;
 const time = (value) => typeof value === 'number' && Number.isFinite(value);
-// How often a file that another program holds is tried: 100 times, about 3 seconds on Windows.
-const HELD_TRIES = 100;
 const fail = (code) => {
   throw new BoxRecordError(code);
 };
@@ -295,17 +294,18 @@ function validateEnvelope(envelope, knownSecrets) {
   return envelope;
 }
 
-async function readEnvelope(file, knownSecrets = [], tries = HELD_TRIES) {
+async function readEnvelope(file, knownSecrets = [], tries) {
   let bytes;
+  const started = performance.now();
   for (let attempt = 1; ; attempt++) {
     try {
       bytes = await readFile(file, 'utf8');
       break;
     } catch (error) {
       if (error.code === 'ENOENT') throw error;
-      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= tries)
-        fail('unreadable');
-      await delay(20);
+      // DKT-792: the shared held-file rule (held-rename.mjs), here on every platform as before.
+      if (!heldAgain(error, started, attempt, { tries, anyPlatform: true })) fail('unreadable');
+      await delay(HELD_PAUSE_MS);
     }
   }
   let envelope;
@@ -335,24 +335,7 @@ export async function readBoxRecord(dir, dispatchId) {
   return structuredClone(envelope.record);
 }
 
-/** Windows refuses to replace a file while another program has it open, such as a virus scanner. */
-export async function renameHeld(from, to, tries = HELD_TRIES) {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await rename(from, to);
-    } catch (error) {
-      if (
-        process.platform !== 'win32' ||
-        !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) ||
-        attempt >= tries
-      )
-        throw error;
-      await delay(20);
-    }
-  }
-}
-
-async function saveEnvelope(file, envelope, onStage, tries = HELD_TRIES) {
+async function saveEnvelope(file, envelope, onStage, tries) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   let handle;
   let replaced = false;
