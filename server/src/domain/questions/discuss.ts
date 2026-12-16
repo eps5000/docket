@@ -26,6 +26,14 @@ import {
 } from './rights.js';
 import { DISCUSSION_QUIET_MS, kindOf, type StoredQuestion } from './state.js';
 import { severalOn } from './switch.js';
+import {
+  endPacketTalk,
+  markPacketTalkTold,
+  packetTalkRefusal,
+  startPacketTalk,
+  untoldPacketTalks,
+  type PacketTalk,
+} from '../packet-talk.js';
 
 /** How a discussion ends. A talk by itself never ends it. */
 export type DiscussionEnd =
@@ -100,42 +108,22 @@ export function start(
   });
 }
 
-/** A review packet as a discussion reads it (DKT-657). */
-export interface DiscussedPacket {
-  id: string;
-  item_id: string;
-  round: number;
-  state: 'open' | 'decided' | 'withdrawn';
-  discussion_at: string | null;
-  discussion_text: string | null;
-  discussion_told_at: string | null;
-}
-
-/** Why the review `p` can't be discussed now, or null when it can: open, not discussed yet. */
-export function packetDiscussRefusal(
-  p: Pick<DiscussedPacket, 'state' | 'discussion_at'>,
-): string | null {
-  if (p.state === 'withdrawn') return 'This review was withdrawn. It no longer needs a decision.';
-  if (p.state === 'decided') return 'You already decided this review.';
-  if (p.discussion_at !== null) return 'You are already discussing this review.';
-  return null;
-}
-
 /**
  * *Let's discuss* on a review (DKT-657): the packet stays open, so it still holds
  * its ticket or release and its items stay undecided; it only stops counting.
  * Nothing about the item moves. As on a question, it can't be undone.
  */
 function startPacket(w: WriteContext, id: string, text: string | null): void {
-  const p = w.require('packets', id) as unknown as DiscussedPacket;
-  const refusal = packetDiscussRefusal(p);
+  const p = w.require('packets', id) as unknown as {
+    id: string;
+    item_id: string;
+    round: number;
+    state: string;
+  };
+  const refusal = packetTalkRefusal(w.db, p);
   if (refusal) throw new ToolError('conflict', `${refusal} Nothing was changed.`);
   // `version` rises with the write, so a page that read the review before sees that it changed.
-  w.update('packets', p.id, {
-    discussion_at: w.now,
-    discussion_text: text,
-    discussion_told_at: null,
-  });
+  startPacketTalk(w, p.id, text);
   const item = requireItem(w.db, p.item_id);
   w.event({
     type: 'packet.discussion_started',
@@ -155,10 +143,10 @@ function startPacket(w: WriteContext, id: string, text: string | null): void {
  * closing an item has none to give. What the owner wrote stays stored.
  */
 export function end(w: WriteContext, request: DiscussRequest, _how: DiscussionEnd): InverseOp[] {
-  const table = request.kind === 'question' ? 'questions' : 'packets';
-  const row = w.get(table, request.id) as { discussion_at: string | null } | undefined;
-  if (!row || row.discussion_at === null) return [];
-  return [w.update(table, request.id, { discussion_at: null, discussion_told_at: null })];
+  if (request.kind === 'packet') return endPacketTalk(w, request.id);
+  const question = w.get('questions', request.id) as { discussion_at: string | null } | undefined;
+  if (!question || question.discussion_at === null) return [];
+  return [w.update('questions', request.id, { discussion_at: null, discussion_told_at: null })];
 }
 
 const clip = (text: string, max: number) =>
@@ -229,13 +217,11 @@ export function markTold(
 }
 
 /** What a mutating call tells the agent when the owner chose *Let's discuss* on its review (DKT-657). */
-export function packetDiscussionNotice(
-  p: Pick<DiscussedPacket, 'id' | 'item_id' | 'round' | 'discussion_text'>,
-): string {
-  const words = p.discussion_text ? ` They wrote: “${p.discussion_text}”.` : '';
+export function packetDiscussionNotice(talk: PacketTalk): string {
+  const words = talk.text ? ` They wrote: “${talk.text}”.` : '';
   return (
-    `The owner wants to talk about the review of ${p.item_id} (round ${p.round}) before deciding it.${words}` +
-    ` Talk in the epic's chat if you have one, then submit a new packet with agreed, or withdraw this one with withdraw_decision (packet_id ${p.id}, reason).`
+    `The owner wants to talk about the review of ${talk.item_id} (round ${talk.round}) before deciding it.${words}` +
+    ` Talk in the epic's chat if you have one, then submit a new packet with agreed, or withdraw this one with withdraw_decision (packet_id ${talk.packet_id}, reason).`
   );
 }
 
@@ -244,35 +230,19 @@ export function packetDiscussionNotice(
  * (`rights.leadsReviewedItem`) and wasn't told of: of its run's item and that
  * item's tickets.
  */
-function untoldPackets(r: ReadContext, caller: QuestionCaller): DiscussedPacket[] {
+function untoldPackets(r: ReadContext, caller: QuestionCaller): PacketTalk[] {
   const run = caller.run;
-  if (!run || !severalOn(r.db)) return [];
-  return (
-    r.db.sqlite
-      .prepare(
-        `SELECT p.id, p.item_id, p.round, p.state, p.discussion_at, p.discussion_text,
-                p.discussion_told_at
-         FROM packets p JOIN items i ON i.id = p.item_id
-         WHERE p.state = 'open' AND p.discussion_at IS NOT NULL AND p.discussion_told_at IS NULL
-           AND (i.id = ? OR i.epic_id = ?)
-         ORDER BY p.discussion_at, p.id`,
-      )
-      .all(run.item_id, run.item_id) as DiscussedPacket[]
-  ).filter((p) => leadsReviewedItem(r.db, r.actor, p.item_id, r.now));
+  if (!run) return [];
+  return untoldPacketTalks(r.db, run.item_id).filter((talk) =>
+    leadsReviewedItem(r.db, r.actor, talk.item_id, r.now),
+  );
 }
 
 /** Mark these reviews' discussions as told, each once, to the run that answers for them. */
-export function markPacketsTold(r: ReadContext, ids: readonly string[]): void {
-  const sql = r.db.sqlite;
-  const get = sql.prepare(
-    `SELECT item_id FROM packets WHERE id = ? AND state = 'open'
-     AND discussion_at IS NOT NULL AND discussion_told_at IS NULL`,
-  );
-  const mark = sql.prepare('UPDATE packets SET discussion_told_at = ? WHERE id = ?');
-  for (const id of ids) {
-    const p = get.get(id) as { item_id: string } | undefined;
-    if (p && leadsReviewedItem(r.db, r.actor, p.item_id, r.now)) mark.run(r.now, id);
-  }
+export function markPacketsTold(r: ReadContext, talks: readonly PacketTalk[]): void {
+  for (const talk of talks)
+    if (leadsReviewedItem(r.db, r.actor, talk.item_id, r.now))
+      markPacketTalkTold(r.db, talk.packet_id, r.now);
 }
 
 /**
@@ -294,11 +264,7 @@ export function tellDiscussions(
       due.map((q) => q.id),
       caller,
     );
-  if (reviews.length > 0)
-    markPacketsTold(
-      r,
-      reviews.map((p) => p.id),
-    );
+  if (reviews.length > 0) markPacketsTold(r, reviews);
   return [...due.map(discussionNotice), ...reviews.map(packetDiscussionNotice)];
 }
 

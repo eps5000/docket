@@ -8,6 +8,8 @@ import { readContext, type ReadContext } from './contracts.js';
 import { isReady, itemAnswers, readyAt, unreadAnswers } from './questions/delivery.js';
 import { neededNow, type StoredQuestion } from './questions/state.js';
 import { SYSTEM_ACTOR } from './write.js';
+import { packetTalk } from './packet-talk.js';
+import { severalOn } from './questions/switch.js';
 
 export interface ConditionalInput {
   until_production?: string;
@@ -87,11 +89,13 @@ function firstReady(r: ReadContext, answers: StoredQuestion[]): number | undefin
 function itemDecision(runtime: Runtime, r: ReadContext, item: string, since: number): Decision {
   const deps = { services: () => runtime.services };
   const { ready } = itemAnswers(r, deps, item);
+  // A review's talk counts only while several questions are on (packet-talk.ts).
   const sent = runtime.db.sqlite
     .prepare(
       `SELECT 1 FROM events WHERE item_id = ? AND seq > ?
-       AND type IN ('question.answers_sent', 'question.discussion_started',
-         'packet.discussion_started') LIMIT 1`,
+       AND type IN ('question.answers_sent', 'question.discussion_started'${
+         severalOn(runtime.db) ? ", 'packet.discussion_started'" : ''
+       }) LIMIT 1`,
     )
     .get(item, since);
   const unready = unreadAnswers(r, item).filter((q) => !isReady(r, deps, q));
@@ -125,13 +129,16 @@ function decision(
       };
     }
     const packet = sql
-      .prepare('SELECT id, state, discussion_at FROM packets WHERE id = ? AND item_id = ?')
-      .get(ref, item) as { id: string; state: string; discussion_at: string | null } | undefined;
+      .prepare('SELECT id, state FROM packets WHERE id = ? AND item_id = ?')
+      .get(ref, item) as { id: string; state: string } | undefined;
     if (packet) {
       if (packet.state === 'withdrawn')
         throw new ToolError('conflict', 'That packet was withdrawn. Read the item again.');
       // DKT-657: the owner wants to discuss the review: its agent has to talk, not wait.
-      return { ref, done: packet.state === 'decided' || packet.discussion_at !== null };
+      return {
+        ref,
+        done: packet.state === 'decided' || packetTalk(runtime.db, packet.id) !== null,
+      };
     }
     throw new ToolError('not_found', 'That decision is not on this item. Read the item again.');
   }
@@ -143,10 +150,10 @@ function decision(
   if (itemAnswers(r, deps, item).waits) return itemDecision(runtime, r, item, since);
   const packet = sql
     .prepare(
-      "SELECT id, discussion_at FROM packets WHERE item_id = ? AND state = 'open' ORDER BY round DESC LIMIT 1",
+      "SELECT id FROM packets WHERE item_id = ? AND state = 'open' ORDER BY round DESC LIMIT 1",
     )
-    .get(item) as { id: string; discussion_at: string | null } | undefined;
-  if (packet) return { ref: packet.id, done: packet.discussion_at !== null };
+    .get(item) as { id: string } | undefined;
+  if (packet) return { ref: packet.id, done: packetTalk(runtime.db, packet.id) !== null };
   // Only a question that can wait or is being discussed is open: wait for it, as before. One
   // the owner discusses ends the wait at once (DKT-608): its agent has to talk.
   const question = sql
@@ -235,7 +242,7 @@ export async function waitForCondition(
       'question.answered',
       'question.answers_sent',
       'question.discussion_started',
-      'packet.discussion_started',
+      ...(severalOn(runtime.db) ? ['packet.discussion_started'] : []),
       'packet.withdrawn',
       'question.withdrawn',
     ],

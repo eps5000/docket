@@ -210,6 +210,7 @@ import { quietLeadsOf } from './quiet-lead.js';
 import { producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
 import { questionEntries, questionEntryOf } from './questions/entries.js';
 import { severalOn } from './questions/switch.js';
+import { packetTalk } from './packet-talk.js';
 import { QuestionFactsCache } from './questions/state.js';
 import { typeFields } from './ticket-types.js';
 import type { LiveQuestionSession } from './contracts.js';
@@ -3914,19 +3915,10 @@ export function createViewsService(
 
       const packet = item.packets.find((p) => p.state === 'open');
       const packetRow = packet
-        ? (sql
-            .prepare(
-              'SELECT estimate, how, discussion_at, discussion_text FROM packets WHERE id = ?',
-            )
-            .get(packet.packet_id) as
-            | {
-                estimate: string | null;
-                how: string | null;
-                discussion_at: string | null;
-                discussion_text: string | null;
-              }
-            | undefined)
+        ? (sql.prepare('SELECT estimate, how FROM packets WHERE id = ?').get(packet.packet_id) as
+            { estimate: string | null; how: string | null } | undefined)
         : undefined;
+      const talk = packet ? packetTalk(r.db, packet.packet_id) : null;
       const firstPacketStep = packetRow?.how
         ? (JSON.parse(packetRow.how) as string[])[0]
         : undefined;
@@ -3941,14 +3933,7 @@ export function createViewsService(
             verify_target:
               firstPacketStep?.match(/^(?:1\.\s*)?Verify target:\s*(.+)$/i)?.[1]?.trim() ?? null,
             // DKT-659: the owner is discussing this review (several questions on).
-            ...(severalOn(r.db) && packetRow?.discussion_at
-              ? {
-                  discussion: {
-                    started_at: packetRow.discussion_at,
-                    text: packetRow.discussion_text,
-                  },
-                }
-              : {}),
+            ...(talk ? { discussion: { started_at: talk.started_at, text: talk.text } } : {}),
           }
         : null;
       // Only the owner PATCH Bug path can use this control. Keep the read-side

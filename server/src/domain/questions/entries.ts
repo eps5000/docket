@@ -13,6 +13,7 @@ import { WAITS_FOR_LATER, type QuestionGroup } from '@docket/shared';
 import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { several } from './rules.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
+import { packetTalk, packetTalkWhere, type PacketTalk } from '../packet-talk.js';
 
 type Row = StoredQuestion & {
   /** The epic, or the item itself without one (switched off: always the item). */
@@ -133,31 +134,37 @@ function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): 
   }
   if (on) {
     // A review the owner is discussing is listed with the questions, and not counted.
-    for (const p of sql
+    const rows = sql
       .prepare(
-        `SELECT p.id, p.item_id, p.discussion_at, i.title, t.id AS top_id, t.title AS top_title,
+        `SELECT p.id, p.item_id, i.title, t.id AS top_id, t.title AS top_title,
                 t.project_key AS top_project, t.type AS top_type
          FROM packets p JOIN items i ON i.id = p.item_id JOIN items t ON t.id = ${top}
-         WHERE p.state = 'open' AND p.discussion_at IS NOT NULL AND i.archived_at IS NULL
-           AND ${scope}
-         ORDER BY p.discussion_at, p.id`,
+         WHERE ${packetTalkWhere(r.db, 'p')} AND i.archived_at IS NULL
+           AND ${scope}`,
       )
       .all(params) as {
       id: string;
       item_id: string;
-      discussion_at: string;
       title: string;
       top_id: string;
       top_title: string;
       top_project: string;
       top_type: string;
-    }[])
+    }[];
+    const talks = rows
+      .map((p) => ({ p, talk: packetTalk(r.db, p.id) }))
+      .filter((x): x is { p: (typeof rows)[number]; talk: PacketTalk } => x.talk !== null)
+      .sort(
+        (a, b) =>
+          a.talk.started_at.localeCompare(b.talk.started_at) || a.p.id.localeCompare(b.p.id),
+      );
+    for (const { p, talk } of talks)
       groupOf(p.top_id, p.top_title, p.top_project, p.top_type).discussion.push({
         kind: 'packet',
         id: p.id,
         item_id: p.item_id,
         text: discussedReviewText(p.title),
-        started_at: p.discussion_at,
+        started_at: talk.started_at,
       });
   }
   // Saved answers alone don't make an entry: they go by themselves.

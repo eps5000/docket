@@ -6,6 +6,7 @@ import { epicChatHosted } from './epic-chat.js';
 import { projectPause } from './project-pause.js';
 import { queueTurn } from './chat-turns.js';
 import { producerWakeProblem } from './needs-you-routing.js';
+import { severalOn } from './questions/switch.js';
 import { SYSTEM_ACTOR, type EventInput, type WriteContext, type WritePath } from './write.js';
 
 const QUIET_MS = 60_000;
@@ -61,8 +62,10 @@ function eligibleType(w: WriteContext, input: EventInput): boolean {
   if (input.type === 'question.answered') return w.actor.kind === 'owner' && !input.data?.held;
   if (input.type === 'question.answers_sent') return w.actor.kind === 'owner';
   // DKT-608: the owner wants to talk; its summary carries none of the owner's words.
-  if (input.type === 'question.discussion_started' || input.type === 'packet.discussion_started')
-    return w.actor.kind === 'owner';
+  if (input.type === 'question.discussion_started') return w.actor.kind === 'owner';
+  // DKT-657: a review's talk counts only while several questions are on (packet-talk.ts).
+  if (input.type === 'packet.discussion_started')
+    return w.actor.kind === 'owner' && severalOn(w.db);
   if (input.type === 'item.updated') {
     const changed = input.data?.changed as Record<string, { new?: unknown }> | undefined;
     return typeof changed?.epic_id?.new === 'string';
