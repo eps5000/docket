@@ -2,8 +2,9 @@
  * DKT-656 (FR-014): an answer to a question that changed after the owner read
  * it is never accepted, on any route the owner's pages save through. The
  * window's routes name the version read and are refused with `conflict` and
- * the question as it is now; today's answer route has no version, and refuses
- * a question that was withdrawn, asked again or answered meanwhile. Nothing is
+ * the question as it is now; today's answer route refuses the older version
+ * its dialog names, and a question that was withdrawn, asked again or answered
+ * meanwhile. Nothing is
  * stored by a refusal. The set says who withdrew a question and why, what
  * replaced it, and when the agent that asked has ended (FR-018). All content
  * is synthetic.
@@ -176,7 +177,37 @@ describe('a save against an older version', () => {
   });
 });
 
-describe('today’s answer route, which names no version', () => {
+describe('today’s answer route', () => {
+  it('refuses an older version the dialog names, and stores nothing; the one read is saved', async () => {
+    const id = ask('Which amount does the card show?');
+    const read = question(id).revision;
+    // Answered and taken back elsewhere: open again, at a later version.
+    owner((w, s) =>
+      s.questions.answer(w, { question_id: id, expected_version: read, option: 'Per serving' }),
+    );
+    owner((w, s) =>
+      s.questions.undo(w, { question_id: id, expected_version: question(id).revision }),
+    );
+    expect(question(id).answered_at).toBeNull();
+    const post = await browser();
+    const before = written();
+    const refused = await post('/api/items/RCP-17/answer', {
+      question_id: id,
+      expected_version: read,
+      option: 'Per 100 g',
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error?.message).toMatch(/changed while you read it/);
+    expect(written()).toBe(before);
+    const saved = await post('/api/items/RCP-17/answer', {
+      question_id: id,
+      expected_version: question(id).revision,
+      option: 'Per 100 g',
+    });
+    expect(saved.status).toBe(200);
+    expect(question(id).answered_at).not.toBeNull();
+  });
+
   it('refuses a question the agent asked again, a withdrawn one and an answered one', async () => {
     const first = ask('Which unit should cards use?');
     const second = ask('Which metric unit should cards use?', { replaces: first });

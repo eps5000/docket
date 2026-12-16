@@ -178,7 +178,9 @@ beforeEach(() => {
       if (url.pathname === '/api/items/RCP-12/answer') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         const now = stored.find((q) => q.id === body.question_id);
-        // Docket refuses an answer to a question withdrawn, asked again or answered since.
+        // Docket refuses an older version, and a question withdrawn, asked again or answered since.
+        if (body.expected_version !== undefined && now?.version !== body.expected_version)
+          return refusal('This question changed while you read it. Your text is kept.');
         if (!now || now.closed || now.answer)
           return refusal('This question was withdrawn. Your text is kept.');
         oldSaves.push(body);
@@ -562,6 +564,7 @@ describe('today’s single answer dialog, while the owner reads its question (DK
     await waitFor(() => expect(oldSaves).toHaveLength(1));
     expect(oldSaves[0]).toEqual({
       question_id: A2.id,
+      expected_version: 1,
       option: 'Ask the others',
       note: 'Tell people.',
     });
@@ -578,6 +581,19 @@ describe('today’s single answer dialog, while the owner reads its question (DK
     expect(dialog().textContent).toContain('Your answer: Chose: Only the maker');
     expect(within(dialog()).getByRole('button', { name: 'Change' })).toBeTruthy();
     expect(within(dialog()).queryByRole('button', { name: 'Send answer' })).toBeNull();
+  });
+
+  it('saves with the version it read: an older one is refused, the text stays, nothing shows as saved', async () => {
+    await openDialog();
+    type('Tell people.');
+    // Answered and taken back elsewhere: still open, at a later version, not streamed yet.
+    stored = [{ ...A, version: 2 }];
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Send answer' }));
+    await waitFor(() => expect(toastsSaid().length).toBeGreaterThan(0));
+    expect(oldSaves).toEqual([]);
+    expect(screen.getByRole('dialog', { name: A.text })).toBeTruthy();
+    expect(box().value).toBe('Tell people.');
+    expect(toastsSaid().some((said) => /posted/.test(said ?? ''))).toBe(false);
   });
 
   it('is refused for a question withdrawn before the change came: the text stays, nothing shows as saved', async () => {
