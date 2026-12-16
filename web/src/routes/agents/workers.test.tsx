@@ -687,7 +687,9 @@ it('keeps the boxes left behind, and This box is gone, while no project starts w
     left_boxes: [left()],
   } as Partial<Data>);
   const section = await show(value, { ...S, started_by: 'orca' });
-  expect(section.querySelector('[data-workers="not-set-up"]')).toBeTruthy();
+  expect(section.querySelector('[data-workers="not-set-up"] .wk-left-sum')).toBeTruthy();
+  // One .wk container: a nested one doubles its padding and moves what follows down.
+  expect(section.querySelector('.wk .wk')).toBeNull();
   expect(section.querySelector('.wk-left-sum')!.textContent?.trim()).toBe(
     'Cloud boxes left behind: 1. It may still cost money, $0.24 an hour.',
   );

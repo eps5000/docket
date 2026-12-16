@@ -132,11 +132,7 @@ export function WorkersSection() {
         <QueryState query={query}>
           {(d) =>
             notSetUp ? (
-              // A box left behind may still cost money, also once no project starts workers here.
-              <div className="stack wk">
-                <LeftBoxes boxes={d.left_boxes ?? []} onClear={setClearing} />
-                <NotSetUp data={d} project={project} />
-              </div>
+              <NotSetUp data={d} project={project} onClear={setClearing} />
             ) : (
               <Running
                 data={d}
@@ -200,7 +196,15 @@ function HoldStarts({ project, settings }: { project: string; settings: HoldStat
   );
 }
 
-function NotSetUp({ data, project }: { data: Workers; project: string | undefined }) {
+function NotSetUp({
+  data,
+  project,
+  onClear,
+}: {
+  data: Workers;
+  project: string | undefined;
+  onClear: (box: LeftBox) => void;
+}) {
   const chats = useQuery({
     queryKey: [...queryKeys.workers(), 'agents', project],
     queryFn: () => apiClient['chats.settings']({ params: { key: project! } }),
@@ -211,6 +215,8 @@ function NotSetUp({ data, project }: { data: Workers; project: string | undefine
     .map((agent) => agentName(agent.name));
   return (
     <div className="stack wk" data-workers="not-set-up">
+      {/* A box left behind may still cost money, also once no project starts workers here. */}
+      <LeftBoxes boxes={data.left_boxes ?? []} onClear={onClear} />
       <p>Docket starts workers here once it has a machine and an agent to use.</p>
       <ol>
         <li>
