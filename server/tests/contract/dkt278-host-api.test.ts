@@ -1,4 +1,7 @@
 // DKT-757: the runner's machine list for idle checks, and a machine report's reason on its row.
+// DKT-787: the runner's box presets, in a heartbeat header, kept as the local machine's fact.
+import { pathToFileURL } from 'node:url';
+import { BOX_PRESET_HEADER, BOX_PRESET_KEYS } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
@@ -38,10 +41,10 @@ function setUp(env: Record<string, string> = {}) {
 afterEach(async () => server.cleanup());
 
 const host = { 'x-docket-host-capability': capability };
-async function heartbeat(machines: unknown[]) {
+async function heartbeat(machines: unknown[], headers: Record<string, string> = {}) {
   const response = await server.request('/agent/workers/heartbeat', {
     method: 'POST',
-    headers: { ...host, 'content-type': 'application/json' },
+    headers: { ...host, 'content-type': 'application/json', ...headers },
     body: JSON.stringify({
       idempotency_key: `hb-${++sequence}`,
       runner_id: 'runner-757',
@@ -198,5 +201,128 @@ describe("a machine report's reason", () => {
     expect(
       (await heartbeat([{ id: 'wm_home', state: 'unavailable', reason: '', facts: {} }])).status,
     ).toBe(400);
+  });
+});
+
+describe('the runner’s box presets (DKT-787)', () => {
+  beforeEach(() => setUp());
+  const SECRET = `ghp_${'Made0Up1Token2'.repeat(3)}`;
+  const namespace = {
+    name: 'namespace',
+    provider: 'namespace',
+    create: ['devbox', 'create', '--name', '{name}'],
+    reach: ['devbox', 'configure-ssh', '{name}'],
+    list: ['devbox', 'list', '--output', 'json'],
+    delete: ['devbox', 'delete', '{name}', '--force'],
+    stop: ['devbox', 'stop', '{name}', '--force'],
+    stop_keeps_files: true,
+    target: '{name}.devbox.namespace',
+    work_dir: '/workspaces/workers',
+    slots: 3,
+    hourly_price_usd: 0.24,
+    weekly_cap_usd: 20,
+  };
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const presetsHeader = (value: unknown) => ({ [BOX_PRESET_HEADER]: encode(value) });
+  async function listed() {
+    const response = await server.request('/api/workers?project=RCP');
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    const { machines } = JSON.parse(text) as {
+      machines: { id: string; facts: Record<string, unknown> }[];
+    };
+    return { text, local: machines.find((machine) => machine.id === 'wm_local')! };
+  }
+
+  it('reach GET /api/workers as the local machine’s box_presets fact', async () => {
+    expect(BOX_PRESET_HEADER).toBe('x-docket-runner-box-presets');
+    const sent = await heartbeat([], presetsHeader([namespace]));
+    expect(sent.status).toBe(200);
+    expect((await listed()).local.facts.box_presets).toEqual([namespace]);
+    // Only the runner's own PC: no other machine gets them.
+    for (const id of ['wm_home', 'wm_rcp'])
+      expect((await stored(id)).facts.box_presets).toBe(undefined);
+  });
+
+  it('keeps only allow-listed keys, stores a secret-shaped value masked, and never shows it', async () => {
+    const leaky = {
+      ...namespace,
+      name: 'leaky',
+      create: ['devbox', 'create', '{name}', '--token', SECRET],
+      api_key: 'an-unknown-key-made-up-value',
+      name_prefix: 'not-on-the-list',
+    };
+    expect((await heartbeat([], presetsHeader([leaky]))).status).toBe(200);
+    const { text, local } = await listed();
+    expect(text).not.toContain(SECRET);
+    expect(text).not.toContain('an-unknown-key-made-up-value');
+    const [kept] = local.facts.box_presets as Record<string, unknown>[];
+    expect(
+      Object.keys(kept!).every((key) => (BOX_PRESET_KEYS as readonly string[]).includes(key)),
+    ).toBe(true);
+    expect(kept!.create).toEqual(['devbox', 'create', '{name}', '--token', '[masked secret]']);
+    const row = server.runtime.db.sqlite
+      .prepare("SELECT facts_json FROM worker_machines WHERE id = 'wm_local'")
+      .get() as { facts_json: string };
+    expect(row.facts_json).not.toContain(SECRET);
+    expect(row.facts_json).not.toContain('api_key');
+  });
+
+  it('drops a preset outside its bounds, and keeps at most ten', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...namespace, name: `p${i}` }));
+    const wrong = [
+      { ...namespace, name: 'long', create: ['devbox', 'x'.repeat(501), '{name}'] },
+      { ...namespace, name: 'slots', slots: 0 },
+      { ...namespace, name: 'keeps', stop_keeps_files: 'yes' },
+      { ...namespace, name: 'nolist', list: [] },
+    ];
+    await heartbeat([], presetsHeader([...wrong, ...many]));
+    const names = ((await listed()).local.facts.box_presets as { name: string }[]).map(
+      (preset) => preset.name,
+    );
+    expect(names).toEqual(many.slice(0, 10).map((preset) => preset.name));
+  });
+
+  it('an older runner sends none: nothing is stored, and what was stored stays', async () => {
+    await heartbeat([]);
+    expect((await listed()).local.facts).not.toHaveProperty('box_presets');
+    await heartbeat([], presetsHeader([namespace]));
+    await heartbeat([]);
+    expect((await listed()).local.facts.box_presets).toEqual([namespace]);
+    // An empty list is said, and stored.
+    await heartbeat([], presetsHeader([]));
+    expect((await listed()).local.facts.box_presets).toEqual([]);
+  });
+
+  it('a report of This PC keeps them, as it keeps the GitHub token projects', async () => {
+    await heartbeat([], presetsHeader([namespace]));
+    await heartbeat([{ id: 'wm_local', state: 'ready', facts: { free_memory_mb: 2048 } }]);
+    expect((await listed()).local.facts).toMatchObject({
+      free_memory_mb: 2048,
+      box_presets: [namespace],
+    });
+  });
+
+  it('a header that is too long or not JSON is ignored, and the heartbeat accepted', async () => {
+    await heartbeat([], presetsHeader([namespace]));
+    const tooLong = encode([
+      { ...namespace, setup: ['s'.repeat(400), ...Array(29).fill('x'.repeat(200))] },
+    ]);
+    expect(tooLong.length).toBeGreaterThan(8192);
+    for (const value of ['not base64 json!', encode({ not: 'a list' }), tooLong]) {
+      const sent = await heartbeat([], { [BOX_PRESET_HEADER]: value });
+      expect(sent.status).toBe(200);
+      expect((await listed()).local.facts.box_presets).toEqual([namespace]);
+    }
+  });
+
+  it('has the same allow-list as the runner', async () => {
+    const runner = (await import(
+      pathToFileURL(
+        `${process.cwd().replace(/[\\/]server$/, '')}/tools/docket-chats/lib/workers/boxes.mjs`,
+      ).href
+    )) as { BOX_PRESET_KEYS: string[]; BOX_PRESET_HEADER: string };
+    expect([...runner.BOX_PRESET_KEYS]).toEqual([...BOX_PRESET_KEYS]);
+    expect(runner.BOX_PRESET_HEADER).toBe(BOX_PRESET_HEADER);
   });
 });
