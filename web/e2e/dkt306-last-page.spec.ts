@@ -80,6 +80,9 @@ async function agentAnswers(): Promise<string[]> {
 
 test.beforeEach(async ({ ownerPage: page }) => {
   await resetSeededContainer();
+  // The current server's routed Needs you, not the older fallback the fixture serves.
+  await page.unroute('**/api/needs-you**');
+  await page.context().addInitScript(() => localStorage.setItem('docket.notifications', 'off'));
   runs = {};
   codex = await connectAgent('codex');
   await page.setViewportSize({ width: 1440, height: 900 });
