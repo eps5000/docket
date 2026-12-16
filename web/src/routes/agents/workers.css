@@ -103,13 +103,15 @@
 .tl .wk-table td.wk-kid {
   padding-left: 36px;
 }
-.tl .wk-epic .iconbtn {
+.tl .wk-epic .iconbtn,
+.tl .wk-left-sum .iconbtn {
   display: inline-grid;
   vertical-align: middle;
   width: 24px;
   height: 24px;
 }
-.tl .wk-epic .iconbtn[aria-expanded='false'] svg {
+.tl .wk-epic .iconbtn[aria-expanded='false'] svg,
+.tl .wk-left-sum .iconbtn[aria-expanded='false'] svg {
   transform: rotate(-90deg);
 }
 .tl .wk-state {

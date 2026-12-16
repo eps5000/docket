@@ -180,9 +180,9 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
   ownerPage: page,
 }) => {
   test.setTimeout(600_000);
+  // A box worker is lost only 40 minutes after its process exits (DKT-730: its runner settles it
+  // first), so the lost line is the contract test's; here the lines are ended, kept and parked.
   const agent = await connectAgent('codex');
-  // An open session is a sign of life, so the worker that is lost has its own.
-  const mortal = await connectAgent('codex');
   const host = runner(page);
   const call = async (tool: string, args: object, by = agent) => {
     const answer = await by.call(tool, args as Record<string, unknown>);
@@ -202,13 +202,13 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
     return made.item.id;
   };
   /** A worker on a box: claimed, its box made, its run on its branch, working. */
-  const start = async (id: string, by = agent) => {
+  const start = async (id: string) => {
     const dispatch = await host.claim(id);
     await host.created(dispatch);
     const branch = `agent/${id.toLowerCase()}`;
     const workspace = { path: `/w/${id.toLowerCase()}`, branch, base_ref: 'origin/main' };
     const lead = { id, agent_label: `${id.toLowerCase()}-worker`, branch, workspace };
-    const { run_id } = await call('claim_lead', lead, by);
+    const { run_id } = await call('claim_lead', lead);
     await host.to(dispatch, 'session', { agent: 'codex', acp_session_id: `dkt701-${id}`, run_id });
     await host.to(dispatch, 'state', { state: 'working', reason: 'Agent started' });
     return { id, dispatch, run_id, branch };
@@ -269,25 +269,24 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       ended: await ticket('Print a menu'),
       kept: await ticket('Scale a recipe'),
       parked: await ticket('Share a list'),
-      lost: await ticket('Fix a typo'),
     };
     await ownerReady(...Object.values(ids));
     const ended = await start(ids.ended);
     const kept = await start(ids.kept);
     const parked = await start(ids.parked);
-    const lost = await start(ids.lost, mortal);
-    await host.beat([ended.dispatch, kept.dispatch, parked.dispatch, lost.dispatch]);
-
-    // Its process is gone now, so that the two minutes until it is lost pass beside the next steps.
-    await mortal.close();
-    await host.beat([ended.dispatch, kept.dispatch, parked.dispatch], [lost.dispatch]);
+    await host.beat([ended.dispatch, kept.dispatch, parked.dispatch]);
 
     // Ended: the runner's end. Its box isn't reported deleted.
     await call('finish_run', { run_id: ended.run_id, result: 'finished', summary: 'Done.' });
     await host.to(ended.dispatch, 'end', { outcome: 'ended', reason: 'Run finished' });
     // Ended, and the sweep found work that isn't on origin (its run ended first, so its dispatch
     // ended at once and the sweep may report on it).
-    await call('finish_run', { run_id: kept.run_id, result: 'failed', error: 'Agent exited' });
+    await call('finish_run', {
+      run_id: kept.run_id,
+      result: 'failed',
+      error: 'Agent exited',
+      summary: 'Agent exited.',
+    });
     await host.to(kept.dispatch, 'end', { outcome: 'failed', reason: 'Agent exited' });
     await host.post('/agent/boxes/findings', {
       dispatch_id: kept.dispatch,
@@ -305,23 +304,15 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
 
     await test.step('every box left behind has its line', async () => {
       await page.goto('/agents');
-      await expect(summary(page)).toContainText('Cloud boxes left behind: 3.');
-      // The lost worker's line comes once supervision has counted it lost.
-      await expect
-        .poll(async () => (await read(page)).left_boxes?.map((box) => box.item_id).sort(), {
-          timeout: 240_000,
-          intervals: [10_000],
-        })
-        .toEqual(Object.values(ids).sort());
-      await page.reload();
       // Closed, the row says how many, what they may cost and how many hold work.
       await expect(summary(page)).toHaveText(
-        'Cloud boxes left behind: 4. They may still cost money, $1.00 an hour. 2 hold work not yet on GitHub.',
+        'Cloud boxes left behind: 3. They may still cost money, $0.75 an hour. 2 hold work not yet on GitHub.',
       );
       await expect(list(page)).toHaveCount(0);
-      await check(page, 'four boxes closed');
+      // Three boxes fit the first screen closed and open.
+      await check(page, 'three boxes closed', true);
       await toggle(page, true);
-      await expect(list(page).getByRole('listitem')).toHaveCount(4);
+      await expect(list(page).getByRole('listitem')).toHaveCount(3);
       await expect(lineOf(page, ids.ended)).toContainText(
         `branch ${ended.branch} · Its worker ended at`,
       );
@@ -335,17 +326,16 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       await expect(lineOf(page, ids.parked)).toContainText(
         `The runner kept it: its work may not be on origin. It may still cost money: $0.25 an hour. Message the worker to push its work to branch ${parked.branch}`,
       );
-      await expect(lineOf(page, ids.lost)).toContainText('Its worker was lost at');
-      // The four boxes hold four slots, as the planner counts them.
-      await expect(slots()).toContainText('4 of 4 slots busy');
+      // The three boxes hold three slots, as the planner counts them.
+      await expect(slots()).toContainText('3 of 4 slots busy');
       // Who must act is in Problems and Needs you, never here.
       await expect(list(page)).not.toContainText(/needs? you/i);
-      await check(page, 'four lines open');
+      await check(page, 'three lines open', true);
     });
 
     await test.step('a parked worker still holds its box, so it has no button and is refused', async () => {
       await expect(lineOf(page, ids.parked).getByRole('button')).toHaveCount(0);
-      for (const id of [ids.ended, ids.kept, ids.lost])
+      for (const id of [ids.ended, ids.kept])
         await expect(
           lineOf(page, id).getByRole('button', { name: `This box is gone: ${id}` }),
         ).toBeVisible();
@@ -369,21 +359,19 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       await check(page, 'confirm');
       await dialog.getByRole('button', { name: 'Cancel' }).press('Enter');
       await expect(button).toBeFocused();
-      await expect(list(page).getByRole('listitem')).toHaveCount(4);
+      await expect(list(page).getByRole('listitem')).toHaveCount(3);
 
       await button.press('Enter');
       await dialog.getByRole('button', { name: 'This box is gone' }).click();
       await expect(page.getByText(`The box of ${ids.ended} is cleared`)).toBeVisible();
       await expect(lineOf(page, ids.ended)).toHaveCount(0);
-      await expect(list(page).getByRole('listitem')).toHaveCount(3);
-      await expect(slots()).toContainText('3 of 4 slots busy');
-      // Three boxes fit the first screen open and closed.
-      await check(page, 'three lines open', true);
+      await expect(list(page).getByRole('listitem')).toHaveCount(2);
+      await expect(slots()).toContainText('2 of 4 slots busy');
+      await check(page, 'two lines open');
       await toggle(page, false);
       await expect(summary(page)).toHaveText(
-        'Cloud boxes left behind: 3. They may still cost money, $0.75 an hour. 2 hold work not yet on GitHub.',
+        'Cloud boxes left behind: 2. They may still cost money, $0.50 an hour. 2 hold work not yet on GitHub.',
       );
-      await check(page, 'three boxes closed', true);
     });
 
     await test.step('the line also clears when the sweep reports the box gone', async () => {
@@ -394,15 +382,14 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       });
       await page.reload();
       await expect(summary(page)).toHaveText(
-        'Cloud boxes left behind: 2. They may still cost money, $0.50 an hour. 1 holds work not yet on GitHub.',
+        'Cloud boxes left behind: 1. It may still cost money, $0.25 an hour. 1 holds work not yet on GitHub.',
       );
       await toggle(page, true);
-      await expect(list(page).getByRole('listitem')).toHaveCount(2);
+      await expect(list(page).getByRole('listitem')).toHaveCount(1);
       await expect(lineOf(page, ids.kept)).toHaveCount(0);
-      await expect(slots()).toContainText('2 of 4 slots busy');
+      await expect(slots()).toContainText('1 of 4 slots busy');
     });
   } finally {
-    await mortal.close().catch(() => {});
     await agent.close();
   }
 });
