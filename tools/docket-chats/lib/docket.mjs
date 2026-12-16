@@ -120,6 +120,21 @@ export function createDocket({
     }
     return Buffer.concat(chunks, size);
   }
+  async function attachmentText(turnId, attachmentId) {
+    const result = await request(
+      turnPath(turnId, `attachments/${encodeURIComponent(attachmentId)}/text`),
+      undefined,
+      held(turnId),
+    );
+    if (
+      !result ||
+      (result.text !== null &&
+        (typeof result.text !== 'string' || Buffer.byteLength(result.text) > 256 * 1024)) ||
+      (result.reason !== null && typeof result.reason !== 'string')
+    )
+      throw new DocketError('bad_response');
+    return result;
+  }
   const turnPath = (id, operation) => `/agent/chats/turns/${encodeURIComponent(id)}/${operation}`;
   const held = (id) => {
     const token = leases.get(id);
@@ -142,6 +157,7 @@ export function createDocket({
     renew: (id) => request(turnPath(id, 'renew'), {}, held(id)),
     output: (id, body) => request(turnPath(id, 'output'), body, held(id)),
     attachment,
+    attachmentText,
     async finish(id, body) {
       const result = await request(
         turnPath(id, 'finish'),

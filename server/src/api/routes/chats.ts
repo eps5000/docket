@@ -66,9 +66,10 @@ export function chatsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
       services.chats.messages(read, params.id, query.before, query.cards_after),
     ),
   );
-  defineRoute(api, 'chats.uploadAttachment', deps, ({ mutate, params, staged, services }) => {
+  defineRoute(api, 'chats.uploadAttachment', deps, async ({ mutate, params, staged, services }) => {
+    const pdfRendition = await services.chatAttachments.pdfRendition(staged!);
     const { result, mutation_id } = mutate((w) =>
-      services.chatAttachments.upload(w, params.id, staged!),
+      services.chatAttachments.upload(w, params.id, staged!, pdfRendition),
     );
     return { mutation_id, attachment: result };
   });
