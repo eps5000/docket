@@ -8,6 +8,7 @@
 import {
   ToolError,
   formatChoice,
+  withChangeNote,
   type QuestionChoice,
   type QuestionKind,
   type SaveAnswerInput,
@@ -23,7 +24,7 @@ import type { InverseOp, Row, WriteContext } from '../write.js';
 import { answerIn, changeUndone, changedFrom, sendsAtOnce } from './delivery.js';
 import { end } from './discuss.js';
 import * as records from './records.js';
-import { several } from './rules.js';
+import { outcomesChangedReason, several } from './rules.js';
 import { kindOf, type StoredQuestion } from './state.js';
 
 /**
@@ -214,7 +215,10 @@ export function save(
   }
   if (q.answered_at !== null) return change(w, deps, q, item, input);
   const narrowed = narrowedReach(deps, q, item, input);
-  const { answer, choice, none } = resolveAnswer(q, input);
+  // DKT-648: outcomes that changed since the agent asked go back with why, before the owner's words.
+  const reason = outcomesChangedReason(w, q, input.option);
+  const said = reason ? { ...input, note: withChangeNote(reason, input.note ?? '') } : input;
+  const { answer, choice, none } = resolveAnswer(q, said);
   const stored = choice ?? none;
   const questionForm = parseQuestionForm(q.form);
   const proposal = questionForm?.proposed_grant;

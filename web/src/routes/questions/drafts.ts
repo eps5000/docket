@@ -15,6 +15,8 @@ import {
   type QuestionSet,
 } from '@docket/shared';
 import { OTHER, recommendedOption, type Draft } from '../shared/QuestionFields';
+import { withChangeNote } from '@docket/shared';
+import { changedOutcomes, suggestedOption, unavailableOption } from './outcomesChanged';
 import { NONE, draftAfterChange, hasOwnStep, initialDraft, type StepDraft } from './stepDraft';
 
 const PREFIX = 'docket.question-answer.';
@@ -226,7 +228,8 @@ export function keptStepDraft(q: QuestionEntryItem): StepDraft | null {
     hasOwnStep(q) && label === undefined ? { note: joined(other, note), other: '' } : kept.draft;
   const draft: StepDraft = {
     ...initialDraft(q),
-    note: texts.note,
+    // DKT-648: what changed in the outcomes since goes first; the owner's words stay.
+    note: withChangeNote(changedOutcomes(q.form), texts.note),
     other: texts.other,
     onlyEpic: !!q.rule && kept.onlyEpic,
   };
@@ -244,6 +247,8 @@ export function keptStepDraft(q: QuestionEntryItem): StepDraft | null {
 export interface FormDraft {
   draft: Draft;
   grant: GrantProposalFields | undefined;
+  /** DKT-648: the kept pick, Confirm outcomes, can't be taken now, so it was dropped. */
+  dropped?: true;
 }
 /** The question as the dialog has it. */
 export interface FormQuestion {
@@ -255,14 +260,24 @@ export interface FormQuestion {
 }
 
 const startOfForm = (form: QuestionForm | null): FormDraft => ({
-  draft: { picked: form ? recommendedOption(form).label : OTHER, note: '', other: '' },
+  // DKT-648: a changed outcomes form starts on Docket's suggestion, and says what changed.
+  draft: {
+    picked: form ? (suggestedOption(form) ?? recommendedOption(form).label) : OTHER,
+    note: changedOutcomes(form),
+    other: '',
+  },
   grant: form?.proposed_grant?.grant,
 });
 
 export function keepFormDraft(q: FormQuestion, { draft, grant }: FormDraft): void {
   const start = startOfForm(q.form);
   const edited = !sameGrant(grant, start.grant);
-  if (!edited && !draft.note && !draft.other && draft.picked === start.draft.picked)
+  if (
+    !edited &&
+    draft.note === start.draft.note &&
+    !draft.other &&
+    draft.picked === start.draft.picked
+  )
     return forgetDraft(q.id);
   write(q.id, {
     version: q.version,
@@ -274,8 +289,28 @@ export function keepFormDraft(q: FormQuestion, { draft, grant }: FormDraft): voi
   });
 }
 
-/** What was kept for this question, else the recommendation, as the dialog always starts. */
-export function keptFormDraft({ id, form, version }: FormQuestion): FormDraft {
+/**
+ * What was kept for this question, else the recommendation, as the dialog always
+ * starts. When outcomes changed since (DKT-648), a kept pick that can't be taken now
+ * is dropped, and what changed goes first in the note; the owner's words stay.
+ */
+export function keptFormDraft(q: FormQuestion): FormDraft {
+  const kept = keptOrStart(q);
+  const reason = changedOutcomes(q.form);
+  if (!reason) return kept;
+  const dropped = kept.draft.picked === unavailableOption(q.form);
+  return {
+    ...kept,
+    draft: {
+      ...kept.draft,
+      picked: dropped ? null : kept.draft.picked,
+      note: withChangeNote(reason, kept.draft.note),
+    },
+    ...(dropped ? { dropped: true as const } : {}),
+  };
+}
+
+function keptOrStart({ id, form, version }: FormQuestion): FormDraft {
   const start = startOfForm(form);
   const kept = read(id);
   if (!kept) return start;

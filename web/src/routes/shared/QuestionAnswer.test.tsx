@@ -5,7 +5,7 @@
  * Undo, axe and real focus order are covered in e2e/b57-questions.spec.ts.
  */
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QuestionForm } from '@docket/shared';
@@ -610,6 +610,202 @@ describe('the answer dialog', () => {
     expect(dialog.getByRole('link', { name: 'spec.md current' }).getAttribute('href')).toBe(
       '/documents/dv_current/view?name=spec.md',
     );
+  });
+  const outcomesForm = (
+    outcomes: NonNullable<QuestionForm['form']> & { kind: 'confirm_outcomes' },
+  ) =>
+    ({
+      ...form,
+      options: [
+        { ...form.options[0]!, label: 'Confirm outcomes', recommended: true },
+        { ...form.options[1]!, label: 'Request changes', recommended: undefined },
+      ],
+      form: outcomes,
+    }) as QuestionForm;
+  it('shows each outcome with where it applies, and the agreed rules apart below (DKT-648)', async () => {
+    const user = setup(
+      outcomesForm({
+        kind: 'confirm_outcomes',
+        outcomes: [
+          { text: 'You can send a list to anyone.', reach: 'epic' },
+          { text: 'Ticked-off items move to the bottom.', reach: 'ticket', ticket: 'RCP-15' },
+          {
+            text: 'Deleted things are kept for 30 days.',
+            reach: 'project',
+            question: 'q_9',
+            decided_at: '2026-12-14T14:06:00.000Z',
+          },
+        ],
+      }),
+    );
+    const dialog = within(await open(user));
+    const [outcomes, rules] = dialog.getAllByRole('list');
+    expect(
+      within(outcomes!)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual([
+      'You can send a list to anyone. Applies to this epic only',
+      'Ticked-off items move to the bottom. Applies to RCP-15 only',
+    ]);
+    const heading = dialog.getByText('Rules you already agreed to on the way');
+    // Apart, and below the outcomes.
+    expect(
+      outcomes!.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(heading.compareDocumentPosition(rules!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const rule = within(rules!).getByRole('listitem');
+    expect(rule.textContent).toContain(
+      'Deleted things are kept for 30 days. Rule for everything in RCP',
+    );
+    expect(rule.textContent).toContain('You decided this in its own question at');
+    expect(rule.textContent).toContain('Confirming the outcomes doesn’t change it.');
+    expect(rule.querySelector('time')?.getAttribute('dateTime')).toBe('2026-12-14T14:06:00.000Z');
+  });
+  it('shows what changed at an outcome since it was asked, with its reach now', async () => {
+    const user = setup(
+      outcomesForm({
+        kind: 'confirm_outcomes',
+        outcomes: [
+          { text: 'You can send a list to anyone.', reach: 'epic' },
+          {
+            text: 'Deleted things are kept for 30 days.',
+            reach: 'epic',
+            question: 'q_9',
+            changed:
+              'You answered its rule question for this epic only, so it applies to this epic now.',
+          },
+        ],
+      }),
+    );
+    const dialog = within(await open(user));
+    const items = within(dialog.getByRole('list')).getAllByRole('listitem');
+    expect(items[1]!.textContent).toContain(
+      'Deleted things are kept for 30 days. Applies to this epic only',
+    );
+    expect(items[1]!.textContent).toContain(
+      'Changed since you were asked: You answered its rule question for this epic only, so it applies to this epic now.',
+    );
+    expect(dialog.queryByText('Rules you already agreed to on the way')).toBeNull();
+  });
+  describe('outcomes that changed since the agent asked', () => {
+    const narrowed =
+      'You answered its rule question for this epic only, so it applies to this epic now.';
+    const unavailable =
+      'These outcomes changed since the agent asked. Request changes so the agent asks again.';
+    const reason = `These outcomes changed since the agent asked.\nOutcome 2: ${narrowed}`;
+    const outcomes = (changed?: string) =>
+      outcomesForm({
+        kind: 'confirm_outcomes',
+        outcomes: [
+          { text: 'You can send a list to anyone.', reach: 'epic' },
+          changed
+            ? { text: 'Deleted things are kept for 30 days.', reach: 'epic', changed }
+            : { text: 'Deleted things are kept for 30 days.', reach: 'project', question: 'q_9' },
+        ],
+      });
+    const noteBox = (dialog: ReturnType<typeof within>) =>
+      dialog.getByRole('textbox', { name: 'Add a note (optional)' }) as HTMLTextAreaElement;
+
+    it('offers no Confirm: Request changes is suggested, not recommended, with why written', async () => {
+      // As Docket reads it: the agent's form, Confirm still its recommendation.
+      const user = setup(outcomes(narrowed));
+      const dialog = within(await open(user));
+      const confirm = dialog.getByRole<HTMLInputElement>('radio', { name: /^Confirm outcomes/ });
+      expect(confirm.disabled).toBe(true);
+      expect(confirm.closest('label')!.textContent).toContain(`Not available: ${unavailable}`);
+      const change = dialog.getByRole<HTMLInputElement>('radio', { name: /^Request changes/ });
+      expect(change.checked).toBe(true);
+      expect(change.closest('label')!.textContent).toContain(
+        'Suggested because the outcomes changed',
+      );
+      expect(change.closest('label')!.textContent).not.toContain('Recommended');
+      expect(noteBox(dialog).value).toBe(reason);
+      await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+      await waitFor(() => expect(bodies.length).toBe(1));
+      expect(bodies[0]).toMatchObject({ option: 'Request changes', note: reason });
+    });
+
+    it('a kept Confirm is dropped with a notice; the words stay, the reason goes first', async () => {
+      // Confirm picked, and words written, while the outcomes were as asked.
+      let user = setup(outcomes());
+      let dialog = within(await open(user));
+      expect(
+        dialog.getByRole<HTMLInputElement>('radio', { name: /^Confirm outcomes/ }).checked,
+      ).toBe(true);
+      await user.type(noteBox(dialog), 'Looks right to me.');
+      await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+      cleanup();
+      // A reach changed since; the owner opens it again.
+      user = setup(outcomes(narrowed));
+      dialog = within(await open(user));
+      const confirm = dialog.getByRole<HTMLInputElement>('radio', { name: /^Confirm outcomes/ });
+      expect(confirm.checked).toBe(false);
+      expect(confirm.disabled).toBe(true);
+      expect(noteBox(dialog).value).toBe(`${reason}\n\nLooks right to me.`);
+      const notice = dialog.getByRole('status');
+      expect(notice.textContent).toContain(
+        'These outcomes changed since you picked Confirm outcomes',
+      );
+      expect(notice.textContent).toContain('What you wrote is still here');
+    });
+  });
+  it('shows outcomes in the old form, one text, as applying to the epic (FR-034)', async () => {
+    const user = setup(
+      outcomesForm({
+        kind: 'confirm_outcomes',
+        outcomes: 'Share a list.\nKeep it when its maker leaves.',
+      }),
+    );
+    const dialog = within(await open(user));
+    expect(dialog.getByText(/Keep it when its maker leaves/)).toBeTruthy();
+    expect(dialog.getByText('Applies to this epic only')).toBeTruthy();
+    expect(dialog.queryByText('Rules you already agreed to on the way')).toBeNull();
+  });
+  it('locks its fields while the answer is sent, and opens them again when that fails', async () => {
+    let end = (_: Response) => {};
+    const answered = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: unknown, init?: RequestInit) => {
+        if (init?.method !== 'POST')
+          return Promise.resolve(
+            new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
+          );
+        answered();
+        return new Promise<Response>((resolve) => {
+          end = resolve;
+        });
+      }),
+    );
+    const user = setup();
+    const dialog = within(await open(user));
+    const note = dialog.getByLabelText<HTMLTextAreaElement>('Add a note (optional)');
+    await user.type(note, 'Tell people.');
+    fireEvent.click(dialog.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() => expect(answered).toHaveBeenCalledTimes(1));
+    expect(note.readOnly).toBe(true);
+    fireEvent.change(note, { target: { value: 'Tell people. And me.' } });
+    expect(note.value).toBe('Tell people.');
+    const other = dialog.getByRole<HTMLInputElement>('radio', { name: /Per 100 g/ });
+    expect(other.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(other);
+    expect(other.checked).toBe(false);
+    expect(dialog.getByRole<HTMLInputElement>('radio', { name: /Per serving/ }).checked).toBe(true);
+
+    await act(async () => {
+      end(
+        new Response(JSON.stringify({ code: 'conflict', message: 'Try again.' }), {
+          status: 409,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    await waitFor(() => expect(note.readOnly).toBe(false));
+    expect(other.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.change(note, { target: { value: 'Tell people. And me.' } });
+    expect(note.value).toBe('Tell people. And me.');
   });
   it('shows the typed uncovered boundary before the owner sends an answer', async () => {
     const user = setup({

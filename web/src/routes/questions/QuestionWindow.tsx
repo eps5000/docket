@@ -232,6 +232,15 @@ export function QuestionWindow({
     // Withdrawn or asked again: the read says it (DKT-656), with no word of a save.
     const gone = !!after?.closed || (!!now && !!newestReplacement(before.id, now.set.questions));
     if (!now || !after || (after.version === before.version && !gone)) {
+      // DKT-648: the same version reads differently when an outcome's reach changed since.
+      if (now && after && JSON.stringify(after.form) !== JSON.stringify(before.form))
+        dispatch({
+          type: 'set',
+          set: now.set,
+          about: [before.id],
+          ...landed(at, now.set),
+          fresh: now.fresh,
+        });
       dispatch({ type: 'notice', id: before.id, notice: { title: refusal, failed: before.text } });
       return;
     }

@@ -5,6 +5,8 @@ import { apiClient } from '../../app/queryClient';
 import { Button } from '../../components/kit';
 import { queryKeys } from '../../lib/api';
 import { runOwnerMutation, showToast } from '../../lib/undo';
+import { OutcomesToConfirm } from '../questions/OutcomeReach';
+import { OUTCOMES_CHANGED, changedOutcomes } from '../questions/outcomesChanged';
 import { AnswerBox } from '../shared/AnswerBox';
 import { answerQuestion } from '../shared/answerQuestion';
 import { QuestionAnswer } from '../shared/QuestionAnswer';
@@ -151,14 +153,18 @@ function QuestionCardAction({ card, chat }: { card: ChatCard; chat: ChatRead['ch
     const changeOption = row.form.options.find(
       (candidate) => candidate.label === 'Request changes',
     );
+    // DKT-648: outcomes that changed since they were asked can't be confirmed.
+    const changed = form.kind === 'confirm_outcomes' ? changedOutcomes(row.form) : '';
     const choose = (picked: string) => {
       setBusy(true);
+      const note = changed && picked !== option ? { note: changed } : {};
       void steer(
         () =>
           answerQuestion(itemId, {
             question_id: card.record_id,
             expected_version: row.version ?? null,
             option: picked,
+            ...note,
           }),
         `${picked} recorded on ${itemId}.`,
       ).finally(() => setBusy(false));
@@ -166,7 +172,7 @@ function QuestionCardAction({ card, chat }: { card: ChatCard; chat: ChatRead['ch
     return (
       <div className="chat-record-form">
         {form.kind === 'confirm_outcomes' ? (
-          <p>{form.outcomes}</p>
+          <OutcomesToConfirm outcomes={form.outcomes} itemId={itemId} Heading="p" />
         ) : (
           <ul aria-label="Planning set documents">
             {form.documents.map((document) => (
@@ -180,12 +186,23 @@ function QuestionCardAction({ card, chat }: { card: ChatCard; chat: ChatRead['ch
             ))}
           </ul>
         )}
+        {changed && <p>{OUTCOMES_CHANGED}</p>}
         <div className="chat-record-choice-actions">
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => choose(option)}>
+          <Button
+            size="sm"
+            variant={changed ? 'default' : 'primary'}
+            disabled={busy || !!changed}
+            onClick={() => choose(option)}
+          >
             {option}
           </Button>
           {changeOption && (
-            <Button size="sm" disabled={busy} onClick={() => choose(changeOption.label)}>
+            <Button
+              size="sm"
+              variant={changed ? 'primary' : 'default'}
+              disabled={busy}
+              onClick={() => choose(changeOption.label)}
+            >
               Request changes
             </Button>
           )}

@@ -55,6 +55,9 @@ export const QUESTION_FORM = {
   /** DKT-666: each thing agreed in a talk, and how many. */
   agreed: 300,
   agreed_max: 10,
+  /** DKT-648: one outcome in a list to confirm, and how many. */
+  outcome: 1_000,
+  outcomes_max: 20,
 } as const;
 
 export const TEXT_LIMITS = {

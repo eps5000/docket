@@ -168,7 +168,6 @@ import {
   type RunWindows,
   type StoredEvent,
 } from './model.js';
-import { parseQuestionForm } from './question-form.js';
 import { epicWaits } from './epic-picks.js';
 import { epicReadiness, readinessOf, unshapedByEpic } from './epic-readiness.js';
 import {
@@ -209,6 +208,7 @@ import { checkInRoute, checkInScan, checkInText, type OverdueCheckIn } from './c
 import { quietLeadsOf } from './quiet-lead.js';
 import { producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
 import { questionEntries, questionEntryOf } from './questions/entries.js';
+import { questionFormNow } from './questions/rules.js';
 import { severalOn } from './questions/switch.js';
 import { packetTalk } from './packet-talk.js';
 import { QuestionFactsCache } from './questions/state.js';
@@ -2288,7 +2288,8 @@ export function createViewsService(
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .map((q) => {
         const item = s.items.get(q.item_id)!;
-        const form = parseQuestionForm(q.form);
+        // DKT-648: outcomes to confirm as they stand now.
+        const form = questionFormNow(r, q);
         const choices = form?.options.map((o) => o.label) ?? [];
         const gap = form?.gap?.kind === 'action' ? form.gap : null;
         // Only an exact active authority or a still-valid, unexhausted grant
@@ -4183,7 +4184,10 @@ export function createViewsService(
           group: severalOn(r.db) ? questionEntryOf(r, deps, row.id) : null,
           answers: itemAnswers(r, row.id),
         },
-        question_form: question && !question.answered_at ? parseQuestionForm(question.form) : null,
+        question_form:
+          question && !question.answered_at
+            ? questionFormNow(r, { ...question, item_id: row.id })
+            : null,
         // DKT-656: the version an answer to it names.
         question_version:
           question && !question.answered_at

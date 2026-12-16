@@ -8,7 +8,8 @@
  * allowed. Shared contract file (tasks.md, Slice rules).
  */
 import { z } from 'zod';
-import { text } from './common.js';
+import { QUESTION_REACHES } from '../enums.js';
+import { itemId, objectId, text } from './common.js';
 import { ID_PREFIXES, QUESTION_FORM } from './limits.js';
 import { grantProposalFields } from './grant-proposal.js';
 
@@ -54,10 +55,70 @@ export const ownerGapSchema = z.discriminatedUnion('kind', [
 
 export type ActionGap = Extract<z.infer<typeof ownerGapSchema>, { kind: 'action' }>;
 
+/**
+ * DKT-648: one outcome to confirm and how far it applies: the epic, or one of its
+ * tickets (`ticket`). A wider one (`project`, `all`) is refused unless `question`
+ * names the rule question the owner answered; it is then shown apart, as a rule
+ * agreed on the way. The service checks all of this.
+ */
+export const outcomeEntryInput = z.strictObject({
+  text: text(QUESTION_FORM.outcome),
+  reach: z.enum(QUESTION_REACHES),
+  ticket: itemId.optional(),
+  question: objectId.optional(),
+});
+export type OutcomeEntryInput = z.infer<typeof outcomeEntryInput>;
+
+/**
+ * An outcome as it is stored and shown; a rule agreed on the way says when it was
+ * decided. `changed` is never stored: reads add it, in the owner's words, when the
+ * outcome's reach is no longer what it was when asked, and then it can't be confirmed.
+ */
+export const outcomeEntrySchema = z.object({
+  text: z.string(),
+  reach: z.enum(QUESTION_REACHES),
+  ticket: z.string().optional(),
+  question: z.string().optional(),
+  decided_at: z.string().optional(),
+  changed: z.string().optional(),
+});
+export type OutcomeEntry = z.infer<typeof outcomeEntrySchema>;
+
+/** The outcomes as a list. The old form, one text, applies to the epic (FR-034). */
+export const outcomeList = (outcomes: string | readonly OutcomeEntry[]): OutcomeEntry[] =>
+  typeof outcomes === 'string' ? [{ text: outcomes, reach: 'epic' }] : [...outcomes];
+
+/** A rule the owner agreed to in its own question, not one of the outcomes. */
+export const isAgreedRule = (entry: Pick<OutcomeEntry, 'reach'>): boolean =>
+  entry.reach === 'project' || entry.reach === 'all';
+
+/** How the note of an answer to outcomes that changed since the agent asked begins (DKT-648). */
+export const OUTCOMES_CHANGED_LEAD = 'These outcomes changed since the agent asked.';
+
+/**
+ * Why outcomes can't be confirmed as they are: the lead, then what changed at each,
+ * "Outcome 2: …"; empty when nothing changed. Docket puts it at the start of the
+ * owner's note when they request changes.
+ */
+export function outcomesChangedNote(outcomes: string | readonly OutcomeEntry[]): string {
+  if (typeof outcomes === 'string') return '';
+  const lines = outcomes.flatMap((entry, i) =>
+    entry.changed ? [`Outcome ${i + 1}: ${entry.changed}`] : [],
+  );
+  return lines.length > 0 ? [OUTCOMES_CHANGED_LEAD, ...lines].join('\n') : '';
+}
+
+/** `reason` at the start of the owner's `note`, unless it is there already; their words stay. */
+export const withChangeNote = (reason: string, note: string): string =>
+  !reason || note.includes(reason) ? note : note ? `${reason}\n\n${note}` : reason;
+
 export const planningFormInputSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('confirm_outcomes'),
-    outcomes: z.string().trim().min(1).max(4000),
+    outcomes: z.union([
+      z.string().trim().min(1).max(4000),
+      z.array(outcomeEntryInput).min(1).max(QUESTION_FORM.outcomes_max),
+    ]),
   }),
   z.strictObject({
     kind: z.literal('approve_planning_set'),
@@ -75,7 +136,10 @@ export const planningFormInputSchema = z.discriminatedUnion('kind', [
 export type PlanningFormInput = z.infer<typeof planningFormInputSchema>;
 
 export const planningQuestionFormSchema = z.discriminatedUnion('kind', [
-  planningFormInputSchema.options[0],
+  z.object({
+    kind: z.literal('confirm_outcomes'),
+    outcomes: z.union([z.string(), z.array(outcomeEntrySchema)]),
+  }),
   planningFormInputSchema.options[1].extend({
     diff: z.string().max(4000).optional(),
     full_versions: z.array(z.object({ name: z.string(), url: z.string() })).optional(),
