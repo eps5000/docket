@@ -2,7 +2,14 @@
  * DKT-454: the rules and words of Settings > Workers, kept pure so that each one has a test.
  * Machine states are DKT-452's (`machineOf`), so Agents and Settings say the same.
  */
-import { safeAcpCommand, type RouteBody, type RouteResult } from '@docket/shared';
+import {
+  BOX_PRESET_KEYS,
+  boxPresetList,
+  safeAcpCommand,
+  type BoxPreset,
+  type RouteBody,
+  type RouteResult,
+} from '@docket/shared';
 import { machineOf, money, type Group, type Machine, type Workers } from '../agents/workersModel';
 import { inline, say } from '../agents/workerReasons';
 import { formatUsd } from '../usage/usageText';
@@ -270,7 +277,12 @@ export type MachineForm = {
   provider?: string;
   price?: string;
   cap?: string;
+  /** DKT-787: the preset the form was filled from, and the box fields it carries unseen. */
+  filled?: { preset: string; carried: Partial<Record<CarriedKey, unknown>> };
 } & Partial<Record<(typeof BOX_COMMANDS)[number], string>>;
+/** DKT-787: what Fill carries into the saved config without a field of its own (DKT-794). */
+const CARRIED = ['stop', 'stop_keeps_files', 'target', 'work_dir'] as const;
+type CarriedKey = (typeof CARRIED)[number];
 
 const number = (text: string | undefined) => {
   const value = text?.trim();
@@ -304,6 +316,13 @@ export function machineBody(
     if (args) kept[key] = args;
     else delete kept[key];
   }
+  // DKT-787: a fill makes these the preset's; one the preset lacks goes.
+  if (form.filled)
+    for (const key of CARRIED) {
+      const value = form.filled.carried[key];
+      if (value === undefined) delete kept[key];
+      else kept[key] = value;
+    }
   return {
     ...base,
     config: { ...kept, provider: form.provider?.trim() ?? '' } as MachineInput['config'],
@@ -354,4 +373,67 @@ export function formProblem(form: MachineForm): string | null {
         return 'Set the hourly price and the weekly cap in dollars, up to 100,000.';
   }
   return null;
+}
+
+/** DKT-787: the runner's box presets, from This PC's facts; none from an older runner. */
+export function boxPresets(machines: readonly Machine[]): BoxPreset[] {
+  return boxPresetList(machines.find((machine) => machine.kind === 'local')?.facts.box_presets);
+}
+
+const MASKED = '[masked secret]';
+/** Why Fill can't use a preset: a value the runner or Docket masked would make a broken command. */
+export function presetProblem(preset: BoxPreset): string | null {
+  const key = BOX_PRESET_KEYS.find((one) => {
+    const value: unknown = preset[one];
+    return Array.isArray(value)
+      ? value.some((part) => String(part).includes(MASKED))
+      : typeof value === 'string' && value.includes(MASKED);
+  });
+  return key ? `providers.json has a secret-shaped value in ${key}: remove it there.` : null;
+}
+
+/** The form filled from a preset: provider, commands, slots, price and cap; nothing is saved. */
+export function fillFromPreset(form: MachineForm, preset: BoxPreset): MachineForm {
+  const filled: MachineForm = {
+    ...form,
+    kind: 'box',
+    provider: preset.provider,
+    slots: preset.slots === undefined ? form.slots : String(preset.slots),
+    price: preset.hourly_price_usd === undefined ? form.price : String(preset.hourly_price_usd),
+    cap: preset.weekly_cap_usd === undefined ? form.cap : String(preset.weekly_cap_usd),
+    filled: {
+      preset: preset.name,
+      carried: Object.fromEntries(CARRIED.map((key) => [key, preset[key]])),
+    },
+  };
+  for (const key of BOX_COMMANDS) filled[key] = formatCommand(preset[key]);
+  return filled;
+}
+
+const CARRIED_WORDS: Record<CarriedKey, string> = {
+  target: 'SSH target',
+  work_dir: 'working folder',
+  stop: 'stop command',
+  stop_keeps_files: 'stop command',
+};
+const listed = (words: string[]) =>
+  words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+/** What a fill set and removed that the editor doesn't show, or null before any fill. */
+export function carriedWords(form: MachineForm, stored: Machine | null): string | null {
+  if (!form.filled) return null;
+  const had = stored?.kind === 'box' ? (stored.config as Record<string, unknown>) : {};
+  const order: CarriedKey[] = ['target', 'work_dir', 'stop', 'stop_keeps_files'];
+  const words = (keep: (key: CarriedKey) => boolean) => [
+    ...new Set(order.filter(keep).map((key) => CARRIED_WORDS[key])),
+  ];
+  const sets = words((key) => form.filled!.carried[key] !== undefined);
+  const removes = words((key) => form.filled!.carried[key] === undefined && had[key] !== undefined);
+  const parts = [
+    sets.length ? `sets the box's ${listed(sets)}` : '',
+    removes.length ? `removes the ${listed(removes)} this box had` : '',
+  ].filter(Boolean);
+  const also = parts.length
+    ? ` It ${parts.length === 2 ? `also ${parts[0]}, and ${parts[1]}` : sets.length ? `also ${parts[0]}` : parts[0]}.`
+    : '';
+  return `Filled from ${form.filled.preset}.${also} Nothing is saved until ${stored ? 'Save machine' : 'Add machine'}.`;
 }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { hostCapabilityPath } from '../docket.mjs';
 import { bridgeServerForAgent } from '../bridge.mjs';
 import { RepositoryError } from '../worktree.mjs';
@@ -9,6 +10,7 @@ import { allowsKind, readOnlyMode } from '../permissions.mjs';
 import { createMachineReport, createMachines, workerPermission } from './machines.mjs';
 import { createWorkerState } from './state.mjs';
 import { createBoxLoop } from './box-loop.mjs';
+import { BOX_PRESET_HEADER, createPresetReader } from './boxes.mjs';
 import { createCredentials, signInMethod } from './credentials.mjs';
 import { placement, sshCloneUrl } from './ssh.mjs';
 import { earliestReset, nextAgent, turnTokenCounts, usageLimit } from '../fallback.mjs';
@@ -65,6 +67,17 @@ export function createDispatchLoop(options) {
     return saved && { 'x-docket-runner-github-tokens': saved.join(',') };
   };
   tokenHeader(); // The first read starts now, so that the first heartbeats can carry it.
+  /** DKT-787: providers.json's box presets, masked, for Settings; an older Docket ignores them. */
+  const presets = createPresetReader({
+    path: options.providersPath || fileURLToPath(new URL('../../providers.json', import.meta.url)),
+    mask: credentials.mask,
+    log,
+  });
+  const presetHeader = () => {
+    const value = presets.now();
+    return value === undefined ? {} : { [BOX_PRESET_HEADER]: value };
+  };
+  presetHeader();
   /** DKT-757: idle machine checks and their reports, created once request() exists. */
   let machineReport = null;
   /** DKT-701: the installed runner switches cloud boxes on; tests choose. */
@@ -149,6 +162,7 @@ export function createDispatchLoop(options) {
         ...(lease ? { 'x-docket-dispatch-lease': lease } : {}),
         // DKT-451: which projects have a GitHub token here; an older Docket ignores it.
         ...(path === '/agent/workers/heartbeat' && tokenHeader()),
+        ...(path === '/agent/workers/heartbeat' && presetHeader()),
         ...extra,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },

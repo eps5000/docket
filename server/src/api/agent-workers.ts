@@ -2,7 +2,16 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Context, Hono } from 'hono';
-import { BOX_NAME, ToolError, WORKTREE_KEPT, validationError } from '@docket/shared';
+import {
+  BOX_NAME,
+  BOX_PRESET_HEADER,
+  BOX_PRESET_LIMITS,
+  ToolError,
+  WORKTREE_KEPT,
+  boxPresetList,
+  validationError,
+  type BoxPreset,
+} from '@docket/shared';
 import type { Runtime } from '../runtime.js';
 import { dispatchesService, type RunnerCan } from '../domain/dispatches.js';
 import { recordAgentLimit } from '../domain/agent-limits.js';
@@ -225,6 +234,21 @@ const githubTokens = (value: string | undefined) =>
         .slice(0, 50)
         .sort();
 /**
+ * DKT-787: the runner's box presets. No header (an older runner) is undefined: Docket keeps what it
+ * had. A header over its bound, or not base64url JSON of a list, is ignored the same way, never
+ * refused; a list keeps the presets that parse (allow-listed keys only), at most ten.
+ */
+function boxPresets(value: string | undefined): BoxPreset[] | undefined {
+  if (value === undefined || value.length > BOX_PRESET_LIMITS.header_chars) return undefined;
+  if (!/^[A-Za-z0-9_-]*$/.test(value)) return undefined;
+  try {
+    const list: unknown = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+    return Array.isArray(list) ? boxPresetList(list) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+/**
  * An older runner can't bind a requested worker's run (DKT-531) or run a box (DKT-563), so it is
  * never offered one. The first header is compared as a whole, so boxes have their own.
  */
@@ -233,6 +257,7 @@ const runnerCan = (c: Context): RunnerCan => ({
   runsBoxes: c.req.header('x-docket-runner-boxes') === 'yes',
   skips: skips(c.req.header('x-docket-runner-skip')),
   githubTokens: githubTokens(c.req.header('x-docket-runner-github-tokens')),
+  boxPresets: boxPresets(c.req.header(BOX_PRESET_HEADER)),
 });
 function write<T>(
   runtime: Runtime,

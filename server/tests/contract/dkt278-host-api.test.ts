@@ -269,14 +269,18 @@ describe('the runner’s box presets (DKT-787)', () => {
   });
 
   it('drops a preset outside its bounds, and keeps at most ten', async () => {
-    const many = Array.from({ length: 12 }, (_, i) => ({ ...namespace, name: `p${i}` }));
+    // Small presets, so that all of them fit in one header.
+    const small = { provider: 'c', create: ['c'], reach: ['c'], list: ['c'], delete: ['c'] };
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...small, name: `p${i}` }));
     const wrong = [
-      { ...namespace, name: 'long', create: ['devbox', 'x'.repeat(501), '{name}'] },
-      { ...namespace, name: 'slots', slots: 0 },
-      { ...namespace, name: 'keeps', stop_keeps_files: 'yes' },
-      { ...namespace, name: 'nolist', list: [] },
+      { ...small, name: 'long', create: ['c', 'x'.repeat(501)] },
+      { ...small, name: 'slots', slots: 0 },
+      { ...small, name: 'keeps', stop_keeps_files: 'yes' },
+      { ...small, name: 'nolist', list: [] },
     ];
-    await heartbeat([], presetsHeader([...wrong, ...many]));
+    const sent = presetsHeader([...wrong, ...many]);
+    expect(sent[BOX_PRESET_HEADER]!.length).toBeLessThan(8192);
+    await heartbeat([], sent);
     const names = ((await listed()).local.facts.box_presets as { name: string }[]).map(
       (preset) => preset.name,
     );
