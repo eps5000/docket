@@ -26,7 +26,7 @@ import { applicableGrants } from '../owner-grants.js';
 import { agentStatus, seenByAgents } from '../decisions.js';
 import { settledQuestion } from '../settled-question.js';
 import type { InverseOp, WriteContext } from '../write.js';
-import { quote, saved } from './answers.js';
+import { assertCurrent, quote, saved } from './answers.js';
 import { end } from './discuss.js';
 import { askedBy, callingRun, mayWithdraw, withdrawnBy, type QuestionCaller } from './rights.js';
 import { factsOf, holding, kindOf, openOfForm, type StoredQuestion } from './state.js';
@@ -37,6 +37,25 @@ import { withdrawQuestion } from './withdraw.js';
 /** An item can hold several open questions. Off until DKT-663. */
 export function several(deps: Pick<ServiceDeps, 'config'>): boolean {
   return deps.config.severalQuestions;
+}
+
+/**
+ * DKT-656: an answer from today's route names the version the owner read; an
+ * older one is refused. With several questions on, an answer that names none
+ * comes from a tab older than the questions it answers: refused, to reload.
+ */
+export function assertAnswerVersion(
+  deps: Pick<ServiceDeps, 'config'>,
+  question: StoredQuestion,
+  version: number | undefined,
+): void {
+  if (version !== undefined) return assertCurrent(question, version);
+  if (!several(deps)) return;
+  throw new ToolError(
+    'conflict',
+    'This page is older than Docket. Reload it to answer; nothing was saved.',
+    { current: { id: question.id, version: question.revision } },
+  );
 }
 
 type Ask = Omit<In<'ask_owner'>, 'gap'> & { gap?: ActionGap | undefined };

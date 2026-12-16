@@ -2978,3 +2978,27 @@ test('the installed runner never says it runs boxes to a Docket that names no in
   assert.deepEqual([...new Set(said)], [undefined]);
   assert.match(stderr(), /Cloud boxes wait: this Docket doesn't name its instance; update Docket/);
 });
+
+test('DKT-791: a claim Docket refuses ends the worker with the refusal, not "could not start"', async (t) => {
+  const h = await harness(t);
+  const open = h.bridge.open;
+  const message =
+    'RCP-2 cannot start while its workflow phase is inbox. Owner: RCP-2 is held at ready by the owner. Use Clear pin on RCP-2 to release the hold.';
+  h.bridge.open = async (args) => {
+    const bridge = await open(args);
+    const call = bridge.call;
+    bridge.call = async (name, body) => {
+      if (name !== 'claim_lead') return call(name, body);
+      // As bridge.mjs throws a refused tool call: its words travel with it.
+      throw Object.assign(new Error('Docket claim_lead refused'), {
+        refusal: { code: 'epic_not_ready', message },
+      });
+    };
+    return bridge;
+  };
+  await assert.rejects(h.loop.dispatchOnce());
+  assert.deepEqual(
+    ends(h).map((call) => [call.body.outcome, call.body.reason]),
+    [['failed', `Docket refused the claim: ${message}`]],
+  );
+});

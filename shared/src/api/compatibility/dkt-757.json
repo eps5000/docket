@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-757 adds the host route GET /agent/workers/machines (every machine with its stored config and the role agents to check), an optional reason on a heartbeat's machine report, kept on the machine row, and changes the memory rule so that unknown free memory never holds a start. An older runner never calls the route and sends no reason or memory: its machines read as before and a memory rule holds nothing. A newer runner that gets 404 from an older Docket makes no idle checks and never sends a reason, so its heartbeat is the one an older Docket accepts. Existing requests and fields keep their meaning.",
+  "sources": ["api/agent-workers.ts"]
+}

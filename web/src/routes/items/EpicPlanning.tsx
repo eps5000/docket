@@ -9,6 +9,7 @@ import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { formatAge, isoTitle } from '../../lib/format';
 import { runOwnerMutation, showErrorToast } from '../../lib/undo';
+import { answerQuestion } from '../shared/answerQuestion';
 import { useSteer } from '../shared/steer';
 import { DocumentList } from './details/DocumentsSection';
 import { paths } from '../../lib/paths';
@@ -302,9 +303,13 @@ function PlanningBody({ data, planning }: { data: ItemDetailResponse; planning: 
     try {
       await steer(
         () =>
-          apiClient['items.answer']({
-            params: { id: data.item.id },
-            body: { question_id: approvalQuestion.id, option: approveOption.label },
+          answerQuestion(data.item.id, {
+            question_id: approvalQuestion.id,
+            expected_version:
+              data.question_version?.question_id === approvalQuestion.id
+                ? data.question_version.version
+                : null,
+            option: approveOption.label,
           }),
         `Approved ${data.item.id}'s planning set.`,
       );

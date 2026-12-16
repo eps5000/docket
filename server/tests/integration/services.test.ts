@@ -146,6 +146,8 @@ describe('the service stubs', () => {
       'boxFinding',
       'boxLookup',
       'boxMachines',
+      // DKT-757: the machines the runner checks while no worker runs there.
+      'checkMachines',
     ],
     workerMachines: [
       'machines',

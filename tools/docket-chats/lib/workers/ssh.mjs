@@ -513,10 +513,13 @@ export function createSshAdapter(settings) {
         `
         const cp=require('node:child_process');
         const run=(cmd,args)=>cp.execFileSync(cmd,args,{encoding:'utf8',timeout:10000}).trim();
-        process.stdout.write(JSON.stringify({node:run('node',['--version']),git:run('git',['--version'])}));
+        process.stdout.write(JSON.stringify({node:run('node',['--version']),git:run('git',['--version']),
+          free_memory_mb:Math.floor(require('node:os').freemem()/1048576)}));
       `,
       );
       const states = {};
+      /** DKT-757: why each agent didn't start, in the agent's own plain startup words. */
+      const reasons = {};
       for (const agent of agents) {
         const probe = { id: `dp_check_${randomUUID().replace(/-/g, '')}` };
         let started;
@@ -550,17 +553,38 @@ export function createSshAdapter(settings) {
             config.home || process.cwd(),
             () => {},
             undefined,
-            { wire: createLink({ launchId, ...linkLimits }).wire },
+            // DKT-757: close() mid-check stops the probe, so finally removes its folder.
+            { wire: createLink({ launchId, ...linkLimits }).wire, signal },
           );
           states[agent.name] = 'ready';
-        } catch {
+        } catch (error) {
           states[agent.name] = 'unavailable';
+          if (agent?.name)
+            reasons[agent.name] = String(error?.startReason || 'Agent could not start')
+              .split('\n')[0]
+              .trim()
+              .slice(0, 200);
         } finally {
           await started?.close().catch(() => {});
-          await removePrivate(config, machine, probe).catch(() => {});
+          // DKT-757: not with the check's signal, which close() may have aborted already.
+          const cleanup = { ...config, signal: AbortSignal.timeout(30_000) };
+          await removePrivate(cleanup, machine, probe).catch(() => {});
         }
       }
-      return { ...versions, agents: states };
+      return { ...versions, agents: states, ...(Object.keys(reasons).length && { reasons }) };
+    },
+    /** DKT-757: an idle machine's free memory alone. It starts no agent, so it spends nothing. */
+    async readMemory({ machine, signal }) {
+      const { free_memory_mb } = await remoteJson(
+        { ...settings, signal },
+        machine,
+        `process.stdout.write(JSON.stringify({free_memory_mb:Math.floor(require('node:os').freemem()/1048576)}));`,
+        {},
+        30_000,
+      );
+      if (!Number.isInteger(free_memory_mb) || free_memory_mb < 0)
+        throw new Error('The machine gave no free memory');
+      return { free_memory_mb };
     },
     async prepare({ dispatch, workspace, machine, signal, token }) {
       const config = { ...settings, signal };

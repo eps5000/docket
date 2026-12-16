@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { answersOnce } from '../../src/jobs/sweeper.js';
-import { askForm, tempDir, type TempDir } from '../helpers.js';
+import { askForm, readVersion, tempDir, type TempDir } from '../helpers.js';
 import { ORIGIN } from '../integration/harness.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
@@ -112,7 +112,11 @@ async function ask(text: string, run_id = lead, client: Client = h.a) {
   return String(expectOk(asked).structured.question_id);
 }
 const answer = (question_id: string) =>
-  post(`/api/items/${ITEM}/answer`, { question_id, text: SECRET });
+  post(`/api/items/${ITEM}/answer`, {
+    question_id,
+    ...readVersion(h.server.runtime.db.sqlite, question_id),
+    text: SECRET,
+  });
 const sendNow = () => post(`/api/items/${ITEM}/questions/send`);
 
 const relayed = () =>

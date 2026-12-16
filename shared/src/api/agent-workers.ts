@@ -9,6 +9,8 @@ export const HOST_DISPATCH_ROUTES = [
   // DKT-447: an agent's usage limit, under the reporting dispatch's lease.
   { method: 'POST', path: '/agent/dispatches/:id/limit' },
   { method: 'POST', path: '/agent/workers/heartbeat' },
+  // DKT-757: every machine and the role agents to check, so the runner checks idle machines.
+  { method: 'GET', path: '/agent/workers/machines' },
   { method: 'GET', path: '/agent/dispatches/:id/messages' },
   { method: 'GET', path: '/agent/dispatches/:id/brief' },
   { method: 'POST', path: '/agent/boxes/events' },

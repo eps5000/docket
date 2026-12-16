@@ -26,6 +26,7 @@ import {
   type QuestionForm,
   type Status,
   type UnshapedTicket,
+  type WorkflowState,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { Config } from '../config.js';
@@ -690,6 +691,66 @@ export function ticketBuildPhaseOpen(
   );
 }
 
+/** DKT-791: what Docket's runner puts before a refused claim's own words (dispatch-loop.mjs). */
+export const CLAIM_REFUSED = 'Docket refused the claim: ';
+/** DKT-791: after three failed starts Docket waits for one of these, whatever the refusal said. */
+export const claimRetry = (id: string) =>
+  `Then claim ${id}, or move it to Planning and back to Ready so Docket tries again.`;
+
+/** DKT-791: why a ticket's workflow doesn't let it start, as claim_lead refuses it. */
+export interface TicketStartRefusal {
+  state: WorkflowState;
+  next_action: string | null;
+  message: string;
+  details: {
+    epic: string;
+    epic_status: Status;
+    ticket_type: ItemRow['type'];
+    phase: WorkflowState['phase'];
+    next_action: string | null;
+  };
+}
+
+/**
+ * DKT-791: the one workflow gate for a ticket's start. claim_lead, a resume and the dispatcher
+ * all read it, so Docket never offers a worker a ticket its claim refuses. Null: it may start.
+ */
+export function ticketStartRefusal(
+  db: Db,
+  ticket: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
+  config?: Config,
+  now?: string,
+): TicketStartRefusal | null {
+  if (!ticket.epic_id) return null;
+  if (config?.engineWrites.length === 0) return null;
+  const epic = requireItem(db, ticket.epic_id);
+  const state = evaluate(db, ticket.id, now ?? new Date().toISOString(), { config });
+  if (state.phase === 'build' || state.phase === 'release') return null;
+  const verificationReason =
+    epic.status === 'planning'
+      ? epicPlanningOf(db, epic, config)?.steps.find((step) => step.key === 'verification')?.reason
+      : null;
+  const nextAction = verificationReason?.startsWith('Readiness is stale:')
+    ? verificationReason
+    : state.next_action;
+  return {
+    state,
+    next_action: nextAction,
+    message:
+      `${ticket.id} cannot start while its workflow phase is ${state.phase}. ${nextAction ?? 'Read the epic workflow state.'}.`.replace(
+        /\.\.$/,
+        '.',
+      ),
+    details: {
+      epic: epic.id,
+      epic_status: epic.status,
+      ticket_type: ticket.type,
+      phase: state.phase,
+      next_action: nextAction,
+    },
+  };
+}
+
 export function assertTicketStartAllowed(
   db: Db,
   ticket: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
@@ -698,31 +759,6 @@ export function assertTicketStartAllowed(
 ): void {
   if (!ticket.epic_id) return;
   assertNoCrossEpicTicketLinks(db, ticket, 'work');
-  if (config?.engineWrites.length === 0) return;
-  const epic = requireItem(db, ticket.epic_id);
-  const state = evaluate(db, ticket.id, now ?? new Date().toISOString(), { config });
-  if (state.phase === 'build' || state.phase === 'release') return;
-  const verificationReason =
-    epic.status === 'planning'
-      ? epicPlanningOf(db, epic, config)?.steps.find((step) => step.key === 'verification')?.reason
-      : null;
-  const nextAction = verificationReason?.startsWith('Readiness is stale:')
-    ? verificationReason
-    : state.next_action;
-  throw new ToolError(
-    'epic_not_ready',
-    `${ticket.id} cannot start while its workflow phase is ${state.phase}. ${nextAction ?? 'Read the epic workflow state.'}.`.replace(
-      /\.\.$/,
-      '.',
-    ),
-    {
-      details: {
-        epic: epic.id,
-        epic_status: epic.status,
-        ticket_type: ticket.type,
-        phase: state.phase,
-        next_action: nextAction,
-      },
-    },
-  );
+  const refusal = ticketStartRefusal(db, ticket, config, now);
+  if (refusal) throw new ToolError('epic_not_ready', refusal.message, { details: refusal.details });
 }
