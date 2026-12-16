@@ -105,3 +105,50 @@ export function leftBoxesSummary(boxes: LeftBox[]) {
     work: held ? `${held} ${held === 1 ? 'holds' : 'hold'} work not yet on GitHub.` : null,
   };
 }
+
+/** DKT-793: a box that another Docket instance named, or that was named before instances. */
+export type OtherBox = NonNullable<RouteResult<'workers.list'>['other_boxes']>[number];
+
+/**
+ * What the open list says first. Never an instance id rebuilt from the box names: one wrong copy
+ * onto docket-dev would make two Dockets act on the same boxes, and the sweep deletes boxes.
+ */
+export const OTHER_BOXES_EXPLAIN =
+  "Their names don't carry this Docket's instance, so this Docket never checks, deletes or counts them: they hold no slot or weekly budget here. On docket-dev after a restage, they are production's boxes: production looks after them, and there is nothing to do here. On a production restored onto a new volume, they may be its own boxes from before the restore, still costing money: stop Docket, copy secrets/instance-id from the old volume or its backup into this one, and start it again, so that its runner looks after them. If that copy is gone, check each box at its provider and delete it there.";
+
+/** One line: ticket, box and provider, what its worker did, and that it may still cost money. */
+export function otherBoxLine(box: OtherBox) {
+  const provider = box.provider_name ?? box.provider ?? 'its provider';
+  const at = formatStamp(box.since);
+  // Only an ended or lost worker left its box behind; a parked one may still use it.
+  const why =
+    box.state === 'parked'
+      ? `Its worker parked at ${at}; it may still be in use by the other Docket.`
+      : `Its worker ${WHEN[box.state]} at ${at} and left it behind.`;
+  return {
+    ticket: box.item_id,
+    box: `box ${box.box_name} at ${provider}`,
+    why:
+      box.instance === null
+        ? `${why} It was named before Docket instances, so no Docket's runner deletes it: delete it at ${provider}.`
+        : why,
+    cost:
+      box.hourly_price_usd === null
+        ? 'It may still cost money (no hourly price is set).'
+        : `It may still cost money: $${box.hourly_price_usd.toFixed(2)} an hour.`,
+  };
+}
+
+/** The row the closed list shows: how many, what they may cost an hour, and what Docket can't do. */
+export function otherBoxesSummary(boxes: OtherBox[]) {
+  const one = boxes.length === 1;
+  const prices = boxes.map((box) => box.hourly_price_usd);
+  const sum = prices.reduce<number>((total, price) => total + (price ?? 0), 0);
+  return {
+    count: `Cloud boxes of another Docket: ${boxes.length}.`,
+    cost: prices.some((price) => price === null)
+      ? `${one ? 'It' : 'They'} may still cost money, price unknown.`
+      : `${one ? 'It' : 'They'} may still cost money, $${sum.toFixed(2)} an hour.`,
+    cant: `This Docket can't check or delete ${one ? 'it' : 'them'}.`,
+  };
+}

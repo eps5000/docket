@@ -310,6 +310,31 @@ export const workersRoutes = {
             }),
           )
           .optional(),
+        /**
+         * DKT-793: each box that this Docket can't own (another instance's name, or one from before
+         * instances) and that isn't reported deleted, of a worker that ended, was lost or is
+         * parked. Named only: it holds no slot, cost or cap here, and has no This box is gone.
+         */
+        other_boxes: z
+          .array(
+            z.object({
+              dispatch_id: z.string(),
+              item_id: itemId,
+              title: z.string(),
+              project: z.string(),
+              state: z.enum(['ended', 'lost', 'parked']),
+              /** When it ended, was lost or parked. */
+              since: z.string(),
+              box_name: z.string(),
+              /** The instance its name carries; null for a name from before instances. */
+              instance: z.string().nullable(),
+              provider: z.string().nullable(),
+              /** The provider as its machine card names it, when the box is that machine's. */
+              provider_name: z.string().nullable(),
+              hourly_price_usd: z.number().nullable(),
+            }),
+          )
+          .optional(),
         /** DKT-452: the shown projects that Docket starts workers for. */
         docket_projects: z.array(projectKey).optional(),
         week_cost_usd: z.number(),

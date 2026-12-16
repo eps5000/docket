@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-793 adds an optional other_boxes list on GET /api/workers: the boxes of another Docket instance that aren't reported deleted, named only. Older tabs ignore it. Existing requests and fields keep their meaning.",
+  "sources": ["api/workers.ts"]
+}

@@ -718,6 +718,58 @@
   color: var(--warn);
   font-size: 12.5px;
 }
+/* DKT-660: questions asked together, one card (UI_SPEC §6.1). */
+.tl .chat-questions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 4px;
+  padding: 13px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--ink);
+}
+.tl .chat-questions.chat-record-open {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+.tl .chat-questions .chat-record-main {
+  display: grid;
+  gap: 6px;
+}
+.tl .chat-questions-head {
+  margin: 0;
+}
+.tl .chat-questions-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tl .chat-questions-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+/* On a narrow chat the text goes under its chip rather than into a thin column. */
+.tl .chat-questions-list li > span:last-child {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tl .chat-questions-list .chip {
+  flex: none;
+}
+@media (max-width: 520px) {
+  .tl .chat-questions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .tl .chat-record-open .chat-record-title {
   font-weight: 600;
   color: var(--ink);

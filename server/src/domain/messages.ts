@@ -60,6 +60,7 @@ import {
   acceptQuestion,
   assertAnswerVersion,
   grantVersions,
+  askGroup as groupOfAsk,
   holdsPermission,
   replaced,
 } from './questions/rules.js';
@@ -350,6 +351,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         ...(planningForm ? [recordPlanningQuestion(w, item.id, id, planningForm)] : []),
         ...asked(w, deps, w.require('questions', id) as StoredQuestion),
       ];
+      const askGroup = groupOfAsk(w, deps);
       w.event({
         type: 'question.asked',
         summary: `${who} asks: ${quote(input.question, 200)}`,
@@ -359,6 +361,9 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           question_id: id,
           run_id: boundRunId,
           ...(midEpicCause ? { mid_epic_cause: midEpicCause } : {}),
+          // DKT-660: questions asked in one chat turn while several questions are on
+          // are asked together. Only this stored group joins them on one card.
+          ...(askGroup ? { ask_group: askGroup } : {}),
         },
         inverse: inverses.length > 0 ? [questionInverse, ...inverses] : undefined,
         objects: [

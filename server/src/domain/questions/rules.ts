@@ -25,7 +25,7 @@ import { parseQuestionForm } from '../question-form.js';
 import { applicableGrants } from '../owner-grants.js';
 import { agentStatus, seenByAgents } from '../decisions.js';
 import { settledQuestion } from '../settled-question.js';
-import type { InverseOp, WriteContext } from '../write.js';
+import { runningChatTurn, type InverseOp, type WriteContext } from '../write.js';
 import { assertCurrent, assertNotRetired, quote, saved } from './answers.js';
 import { end } from './discuss.js';
 import { askedBy, callingRun, mayWithdraw, withdrawnBy, type QuestionCaller } from './rights.js';
@@ -37,6 +37,16 @@ import { withdrawQuestion } from './withdraw.js';
 /** An item can hold several open questions. Off until DKT-663. */
 export function several(deps: Pick<ServiceDeps, 'config'>): boolean {
   return deps.config.severalQuestions;
+}
+
+/**
+ * The group a question asked now joins (DKT-660): the running chat turn of the
+ * caller, only while several questions are on; null otherwise. `askOwner` stores
+ * it in the `question.asked` event once, and the chat shows the questions that
+ * share it as one card. A question without one keeps its own card for ever.
+ */
+export function askGroup(w: WriteContext, deps: Pick<ServiceDeps, 'config'>): string | null {
+  return several(deps) ? (runningChatTurn(w.db, w.actor, w.now)?.id ?? null) : null;
 }
 
 /**
