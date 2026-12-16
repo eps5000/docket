@@ -13,8 +13,10 @@
  */
 import {
   ToolError,
+  WAITS_FOR_LATER,
   type QuestionEntryItem,
   type QuestionKind,
+  type QuestionNeededReason,
   type QuestionSet,
   type QuestionState,
 } from '@docket/shared';
@@ -76,19 +78,28 @@ export function laterTickets(
 }
 
 /**
- * Why a question that has waited for a ticket can't be put off again, or null.
- * Needed again, it stays tied to that ticket: putting it off until a later one
- * would let the first go on unanswered. One rule for the offer and the write.
+ * A question tied to a ticket, by the owner (*Answer later*) or by the agent
+ * (`can_wait`), stays tied to it: putting it off until a later ticket would let
+ * the first go on without its answer. "later" (planning only) is no ticket, so
+ * such a question can be put off once planning is over. One rule for the offer
+ * and the write.
  */
-function putOffBefore(q: Pick<StoredQuestion, 'waits_for'>): string | null {
-  return q.waits_for === null
-    ? null
-    : `This was already put off until ${q.waits_for}. Answer it now.`;
-}
+const tiedToTicket = (q: Pick<StoredQuestion, 'waits_for'>): boolean =>
+  q.waits_for !== null && q.waits_for !== WAITS_FOR_LATER;
+
+/** What became of the ticket a question needed again waits for. */
+const TIED_TICKET: Partial<Record<QuestionNeededReason, string>> = {
+  ticket_next: 'is next now',
+  ticket_unblocked: 'is next now',
+  ticket_started: 'has started',
+  ticket_done: 'is done',
+  ticket_canceled: 'was canceled',
+  ticket_left_epic: 'is no longer a ticket of this epic',
+};
 
 /**
  * *Answer later* is offered for `q`: several questions are on, it is open, not
- * discussed, needed now, a kind that can wait, and never put off before.
+ * discussed, needed now, a kind that can wait, and not tied to a ticket.
  */
 export function laterOffered(
   q: Pick<
@@ -105,7 +116,7 @@ export function laterOffered(
     q.discussion_at === null &&
     state === 'needed' &&
     LATER_KINDS.includes(kindOf(q)) &&
-    putOffBefore(q) === null
+    !tiedToTicket(q)
   );
 }
 
@@ -156,9 +167,15 @@ function putOffRefusal(
     );
   const status = stateOf(q, factsOf(w, q), w.now);
   if (status.state !== 'needed')
-    return conflict(`This question already waits for ${q.waits_for}. Answer it whenever you like.`);
-  const before = putOffBefore(q);
-  if (before) return conflict(before);
+    return conflict(
+      q.waits_for === WAITS_FOR_LATER
+        ? 'This question already waits until planning is over. Answer it whenever you like.'
+        : `This question already waits for ${q.waits_for}. Answer it whenever you like.`,
+    );
+  if (tiedToTicket(q))
+    return conflict(
+      `This waits for ${q.waits_for}, which ${(status.reason && TIED_TICKET[status.reason]) ?? 'is next now'}. Answer it now.`,
+    );
   const top = topOf(w, q.item_id);
   if (top.type !== 'Epic')
     return conflict(
