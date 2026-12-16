@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { deflateSync } from 'node:zlib';
+import { spawn } from 'node:child_process';
 import { extractPdfText } from '../../src/domain/pdf-text.js';
 
 // A tiny standards-shaped PDF keeps the parser tests independent of the library's fixtures.
@@ -81,6 +82,34 @@ it('stops a small compressed PDF before its decoded stream consumes server memor
   expect(rendition).toEqual({ text: null, reason: 'the PDF is too large to read' });
   expect(largestParentGrowth).toBeLessThan(128 * 1024 * 1024);
 });
+
+// The deployed server and CI run on Linux with /usr/bin/prlimit. Windows
+// development runs the child-isolation regression above; its RSS check is a
+// fallback, not an OS hard limit.
+it.skipIf(process.platform !== 'linux')(
+  'Linux refuses allocation beyond the PDF child data limit',
+  async () => {
+    const result = await new Promise<{ code: number | null; stdout: string }>((resolve, reject) => {
+      const child = spawn(
+        '/usr/bin/prlimit',
+        [
+          '--data=402653184',
+          '--',
+          process.execPath,
+          '-e',
+          'Buffer.alloc(512 * 1024 * 1024, 1); process.stdout.write("allocated")',
+        ],
+        { stdio: ['ignore', 'pipe', 'ignore'] },
+      );
+      let stdout = '';
+      child.stdout.setEncoding('utf8').on('data', (part: string) => (stdout += part));
+      child.once('error', reject);
+      child.once('close', (code) => resolve({ code, stdout }));
+    });
+    expect(result.code).not.toBe(0);
+    expect(result.stdout).not.toContain('allocated');
+  },
+);
 
 it('counts separators between pages against the final UTF-8 text limit', async () => {
   const pages = Array.from({ length: 100 }, () => 'a'.repeat(2620));

@@ -582,6 +582,8 @@ describe('DKT-424 chat store and owner API', () => {
           ? [path]
           : [];
       });
-    expect(scan(root)).toEqual([]);
+    // DKT-797 isolates untrusted PDF decoding in this one bounded child.
+    // Every other server source file remains barred from child processes.
+    expect(scan(root)).toEqual([resolve(root, 'domain/pdf-text.ts')]);
   });
 });

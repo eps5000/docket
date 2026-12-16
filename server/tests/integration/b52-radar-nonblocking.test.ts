@@ -352,6 +352,11 @@ describe('B52, B76: nothing in the server runs a child process', () => {
           readFileSync(join(src, f), 'utf8'),
         ),
       );
-    expect(offenders).toEqual([]);
+    // DKT-797's async PDF child is the single exception; B52/B76's ban on
+    // blocking server child work remains in force for every other file.
+    expect(offenders.map((file) => file.replaceAll('\\', '/'))).toEqual(['domain/pdf-text.ts']);
+    const pdfSource = readFileSync(join(src, 'domain/pdf-text.ts'), 'utf8');
+    expect(pdfSource).toMatch(/\bfork\s*\(/);
+    expect(pdfSource).not.toMatch(/\b(?:spawnSync|execSync|execFileSync)\s*\(/);
   });
 });
