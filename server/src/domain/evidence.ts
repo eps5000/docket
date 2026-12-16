@@ -322,6 +322,14 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
             ? {
                 readiness: readiness.result,
                 tickets: readiness.tickets.map((t) => t.id),
+                // DKT-661: the rule or reason the pass gave for each rule change, and
+                // the rule parts it saw, which the next pass compares with.
+                ...(readiness.rules.rule_changes.length
+                  ? { rule_changes: readiness.rules.rule_changes }
+                  : {}),
+                ...(readiness.rules.rule_parts.length
+                  ? { rule_parts: readiness.rules.rule_parts }
+                  : {}),
                 ...(w.actor.session_id
                   ? { readiness_session: sessionFingerprint(w.actor.session_id) }
                   : {}),

@@ -339,7 +339,14 @@ describe("DKT-365 an epic's Ready names its unestimated tickets", () => {
     expectOk(
       await h.call(
         'add_note',
-        { id: epic, text: 'Checked.', readiness: 'pass', tickets: [child], run_id: verifier },
+        {
+          id: epic,
+          // DKT-661: the child changes an agent file, so the pass answers it.
+          text: `Checked.\nRule for ${child}: none needed, a fixture agent-file change`,
+          readiness: 'pass',
+          tickets: [child],
+          run_id: verifier,
+        },
         h.b,
       ),
     );
