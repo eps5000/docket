@@ -86,8 +86,21 @@ export function QuestionWindow({
   const inFlight = useRef(false);
   /** DKT-652: an answered step couldn't be read again, so the owner stays where they are. */
   const [notRead, setNotRead] = useState<{ id: string; busy: boolean } | null>(null);
-  /** Counts the moves: only the last one asked for goes ahead. */
-  const asked = useRef(0);
+  /**
+   * One sequence for every move and every read that can move or redraw the
+   * step: only the latest goes ahead. `move` starts one (*Change*, *Back*, the
+   * list, the menu, *Next*, *Skip*, a save); `since` lets a read that doesn't
+   * move (Undo) redraw the step only while nothing moved meanwhile.
+   */
+  const moves = useRef(0);
+  const move = () => {
+    const mine = ++moves.current;
+    return () => !closed.current && mine === moves.current;
+  };
+  const since = () => {
+    const at = moves.current;
+    return () => !closed.current && at === moves.current;
+  };
   const closed = useRef(false);
   const sent = useRef(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -167,15 +180,31 @@ export function QuestionWindow({
     if (!(await undoMutation(mutationId))) return;
     sent.current = Math.max(0, sent.current - 1);
     if (closed.current) return;
-    const now = await readQuestionSet(set.item_id, id);
-    if (now) dispatch({ type: 'set', set: now, about: id });
+    const latest = since();
+    const now = await readAnswered(set.item_id, id);
+    if (now && !closed.current) {
+      // After a move meanwhile it updates the list, not the step on screen.
+      const mine = latest();
+      dispatch({ type: 'set', set: now.set, about: mine ? id : '' });
+      if (mine && latestQuestion.current === id) dispatch({ type: 'go', to: id, fresh: now.fresh });
+    }
     // The toast took the focus with it; without one in the window, Esc and Tab do nothing.
     if (document.activeElement === document.body) headingRef.current?.focus();
   };
 
   /** An older version, or no longer open: show the question as it is now. */
-  const showAsItIsNow = async (before: QuestionEntryItem, refusal: string) => {
+  const showAsItIsNow = async (
+    before: QuestionEntryItem,
+    refusal: string,
+    /** The save's place in the sequence: a move since then wins. */
+    latest: () => boolean,
+  ) => {
     const now = await readAnswered(set.item_id, before.id);
+    if (closed.current) return;
+    if (!latest()) {
+      if (now) dispatch({ type: 'set', set: now.set, about: '' });
+      return;
+    }
     const after = now?.set.questions.find((q) => q.id === before.id);
     if (!now || !after || after.version === before.version) {
       setError({ id: before.id, title: refusal });
@@ -197,6 +226,8 @@ export function QuestionWindow({
   ) => {
     inFlight.current = true;
     setSaving(about.id);
+    // The owner asks to stay here: a move after it wins over what it reads.
+    const latest = move();
     const asOf = textSoFar();
     setError(null);
     try {
@@ -224,7 +255,7 @@ export function QuestionWindow({
       }
       // `fetch` throws a TypeError when there is no reply at all.
       if (err instanceof TypeError) setError({ id: about.id, ...OFFLINE });
-      else if (isConflict(err)) await showAsItIsNow(about, err.message);
+      else if (isConflict(err)) await showAsItIsNow(about, err.message, latest);
       else
         setError({
           id: about.id,
@@ -252,7 +283,8 @@ export function QuestionWindow({
       } catch (err) {
         if (err instanceof TypeError) showToast(`${OFFLINE.title}.`, { tone: 'error' });
         else showErrorToast(err, 'Couldn’t save. Try again.');
-        // Something changed under the page: show it as it is now.
+        // Something changed under the page: show it as it is now. Read for no question
+        // (`about: ''`), it never moves or redraws a step, so it needs no place in `moves`.
         if (isConflict(err) && !closed.current) {
           const now = await readQuestionSet(set.item_id);
           if (now && !closed.current) dispatch({ type: 'set', set: now, about: '' });
@@ -349,7 +381,7 @@ export function QuestionWindow({
    * keeps the focus in the menu.
    */
   const goTo = (to: string | null, stay = false) => {
-    const mine = ++asked.current;
+    const latest = move();
     const target = entries.find((e) => e.question.id === to)?.question;
     if (!to || !target?.answer) {
       setNotRead(null);
@@ -359,7 +391,7 @@ export function QuestionWindow({
     }
     setNotRead((was) => (was?.id === to ? { id: to, busy: true } : was));
     void readAnswered(set.item_id, to).then((now) => {
-      if (closed.current || mine !== asked.current) return;
+      if (!latest()) return;
       if (!now) return setNotRead({ id: to, busy: false });
       setNotRead(null);
       browsing.current = stay;
@@ -375,7 +407,10 @@ export function QuestionWindow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const unread = notRead && entries.find((e) => e.question.id === notRead.id)?.question;
-  const next = () => dispatch({ type: 'next' });
+  const next = () => {
+    move();
+    dispatch({ type: 'next' });
+  };
   const position = question ? `Question ${index + 1} of ${entries.length}` : 'Your answers';
   const asks = !!question?.can.answer;
   /** It is answered or withdrawn, so there is nothing to skip. */
@@ -445,7 +480,10 @@ export function QuestionWindow({
           onClick={(event) => {
             if (isRepeat(event)) return;
             if (settled) next();
-            else dispatch({ type: 'skip' });
+            else {
+              move();
+              dispatch({ type: 'skip' });
+            }
           }}
         >
           {settled ? 'Next question' : 'Skip for now'}

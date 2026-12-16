@@ -48,6 +48,9 @@ declare const read: unique symbol;
 export interface FreshAnswer {
   readonly [read]: true;
   readonly id: string;
+  /** The version read, and its answer's time: a proof for an older one opens no newer one. */
+  readonly version: number;
+  readonly answered_at: string | null;
 }
 const proofs = new WeakSet<FreshAnswer>();
 
@@ -60,15 +63,25 @@ export async function readAnswered(
   id: string,
 ): Promise<{ set: QuestionSet; fresh: FreshAnswer } | null> {
   const set = await readQuestionSet(itemId, id);
-  if (!set?.questions.some((q) => q.id === id)) return null;
-  const fresh = { id } as FreshAnswer;
+  const question = set?.questions.find((q) => q.id === id);
+  if (!set || !question) return null;
+  const fresh = {
+    id,
+    version: question.version,
+    answered_at: question.answer?.answered_at ?? null,
+  } as FreshAnswer;
   proofs.add(fresh);
   return { set, fresh };
 }
 
 /** `question` may show as a step: it has no answer, or `fresh` is its proof. */
 export const mayShow = (question: QuestionEntryItem, fresh: FreshAnswer | null): boolean =>
-  !question.answer || (!!fresh && proofs.has(fresh) && fresh.id === question.id);
+  !question.answer ||
+  (!!fresh &&
+    proofs.has(fresh) &&
+    fresh.id === question.id &&
+    fresh.version === question.version &&
+    fresh.answered_at === question.answer.answered_at);
 
 let saving: Promise<unknown> | null = null;
 /** The window says that a save runs; it goes on when the window closes. */
