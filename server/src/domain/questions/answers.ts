@@ -46,8 +46,19 @@ export function saved(
     : inverse;
 }
 
+/**
+ * DKT-658: refuse anything sent to a request Docket retired with what changed,
+ * before any other check, so no route says less (a version the page read is
+ * older, or none was named).
+ */
+export function assertNotRetired(question: StoredQuestion): void {
+  if (isRetired(question))
+    throw new ToolError('conflict', retiredRefusal(question), { current: questionView(question) });
+}
+
 /** Refuse a window that read an older `version` (`revision`), with the question as it is now. */
 export function assertCurrent(question: StoredQuestion, version: number): void {
+  assertNotRetired(question);
   if (question.revision === version) return;
   throw new ToolError(
     'conflict',

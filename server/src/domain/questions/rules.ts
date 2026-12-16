@@ -26,7 +26,7 @@ import { applicableGrants } from '../owner-grants.js';
 import { agentStatus, seenByAgents } from '../decisions.js';
 import { settledQuestion } from '../settled-question.js';
 import type { InverseOp, WriteContext } from '../write.js';
-import { assertCurrent, quote, saved } from './answers.js';
+import { assertCurrent, assertNotRetired, quote, saved } from './answers.js';
 import { end } from './discuss.js';
 import { askedBy, callingRun, mayWithdraw, withdrawnBy, type QuestionCaller } from './rights.js';
 import { factsOf, holding, kindOf, openOfForm, type StoredQuestion } from './state.js';
@@ -49,6 +49,7 @@ export function assertAnswerVersion(
   question: StoredQuestion,
   version: number | undefined,
 ): void {
+  assertNotRetired(question);
   if (version !== undefined) return assertCurrent(question, version);
   if (!several(deps)) return;
   throw new ToolError(
