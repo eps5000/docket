@@ -277,7 +277,7 @@ describe('DKT-661 rule changes in the readiness check (FR-027)', () => {
     sql()
       .prepare(
         `INSERT INTO readiness_results (id, item_id, result, label, client, item_version, note_item_id, note_event_seq, created_at, updated_at)
-         VALUES ('rdy_OLDPASS', ?, 'pass', 'old-verifier', 'test', 1, ?, NULL, ?, ?)`,
+         VALUES ('rdy_OLDPASS', ?, 'pass', 'old-verifier', 'test', 1, ?, (SELECT max(seq) FROM events), ?, ?)`,
       )
       .run(ticket, epic, at, at);
     fixtureStatusWrite(sql(), epic, 'progress');
@@ -291,5 +291,98 @@ describe('DKT-661 rule changes in the readiness check (FR-027)', () => {
       await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'),
       'validation',
     );
+  });
+
+  // Review of 394919fc, finding 1: an old pass covers only what it saw.
+  it('checks a rule-changing ticket added to an epic after its pass', async () => {
+    const epic = await create('Epic');
+    const old = await agentFileTicket(epic);
+    const verifier = await verifierOn(epic);
+    expectOk(
+      await note(
+        epic,
+        verifier,
+        'pass',
+        [old],
+        `Readiness check: pass\nRule for ${old}: none needed, a fixture agent-file change`,
+      ),
+    );
+    fixtureStatusWrite(sql(), epic, 'progress');
+    const added = await agentFileTicket(epic);
+    const refused = expectToolError(
+      await note(epic, verifier, 'pass', [old, added], 'Readiness check: pass'),
+      'validation',
+    );
+    expect(refused.message).toContain(`Rule for ${added}`);
+    expect(refused.message).not.toContain(`Rule for ${old}`);
+    expectOk(
+      await note(
+        epic,
+        verifier,
+        'pass',
+        [old, added],
+        `Readiness check: pass\nRule for ${added}: none needed, it only adds an example`,
+      ),
+    );
+    expect(JSON.parse(storedRuleChanges(epic) ?? 'null')).toEqual([
+      { ticket: added, parts: [AGENT_KEY], reason: 'it only adds an example' },
+    ]);
+  });
+
+  it('checks a ticket whose rule parts changed after the pass, and not its untouched sibling', async () => {
+    const epic = await create('Epic');
+    const changed = await agentFileTicket(epic);
+    const untouched = await agentFileTicket(epic);
+    const verifier = await verifierOn(epic);
+    expectOk(
+      await note(
+        epic,
+        verifier,
+        'pass',
+        [changed, untouched],
+        `Readiness check: pass\nRule for ${changed}: none needed, a fixture change\nRule for ${untouched}: none needed, a fixture change`,
+      ),
+    );
+    fixtureStatusWrite(sql(), epic, 'progress');
+    expectOk(
+      await h.call('declare_shared_changes', {
+        id: changed,
+        changes: [
+          { part: AGENT_KEY, change: 'add' },
+          { part: BUDGET, change: 'change', note: 'cap unchanged' },
+        ],
+      }),
+    );
+    const refused = expectToolError(
+      await note(epic, verifier, 'pass', [changed, untouched], 'Readiness check: pass'),
+      'validation',
+    );
+    expect(refused.message).toContain(`Rule for ${changed}`);
+    expect(refused.message).not.toContain(`Rule for ${untouched}`);
+  });
+
+  // Review of 394919fc, finding 2: "none needed" is read first.
+  it('reads "none needed" first, so a reason may mention a decision; an empty reason is refused', async () => {
+    const epic = await create('Epic');
+    const ticket = await agentFileTicket(epic);
+    const verifier = await verifierOn(epic);
+    for (const empty of [`Rule for ${ticket}: none needed,   `, `Rule for ${ticket}: none needed`])
+      expectToolError(
+        await note(epic, verifier, 'pass', [ticket], `Readiness check: pass\n${empty}`),
+        'validation',
+      );
+    const reason = 'dec_X was withdrawn and this is only wording';
+    expectOk(
+      await note(
+        epic,
+        verifier,
+        'pass',
+        [ticket],
+        `Readiness check: pass\nRule for ${ticket}: none needed, ${reason}`,
+      ),
+    );
+    expect(JSON.parse(storedRuleChanges(epic) ?? 'null')).toEqual([
+      { ticket, parts: [AGENT_KEY], reason },
+    ]);
   });
 });
