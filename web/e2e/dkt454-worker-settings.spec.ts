@@ -484,6 +484,11 @@ test('Settings > Workers: Fill from a preset (DKT-787)', async ({ ownerPage: pag
   await page.getByRole('button', { name: 'Add a machine…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add a machine' });
   await choose(dialog.getByLabel('Kind'), 'box');
+  // Escape closes the menu, not the dialog.
+  await dialog.getByRole('button', { name: 'Fill from a preset' }).click();
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('menu')).toBeHidden();
+  await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Fill from a preset' }).click();
   const menu = dialog.getByRole('menu', { name: 'Presets' });
   await expect(menu.getByRole('menuitem', { name: /namespace/ })).toBeFocused();

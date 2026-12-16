@@ -977,8 +977,9 @@ describe('the screen', () => {
       expect(document.activeElement, key).toBe(to);
     }
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    // The same dialog is still open (a closed one would leave this element detached).
+    expect(dialog.isConnected).toBe(true);
     expect(within(dialog).queryByRole('menu')).toBeNull();
-    expect(screen.getByRole('dialog', { name: 'Add a machine' })).toBeTruthy();
     expect(document.activeElement).toBe(fill);
     fireEvent.click(fill);
     fireEvent.keyDown(document.activeElement!, { key: 'Tab' });

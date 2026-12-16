@@ -194,12 +194,26 @@ function PresetMenu({
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    root.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const menu = root.current?.querySelector<HTMLElement>('[role="menu"]');
+    menu?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     const onDown = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
+    // Escape closes the menu, not the dialog: the dialog's focus trap listens on its own element,
+    // before React's handlers, so the menu stops it natively first.
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    };
     document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    menu?.addEventListener('keydown', onEscape);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      menu?.removeEventListener('keydown', onEscape);
+    };
   }, [open]);
   const close = () => {
     setOpen(false);
@@ -230,12 +244,7 @@ function PresetMenu({
               event.preventDefault();
               items[(to + items.length) % items.length]?.focus();
             };
-            if (event.key === 'Escape') {
-              // The menu closes; the dialog stays open.
-              event.preventDefault();
-              event.stopPropagation();
-              close();
-            } else if (event.key === 'ArrowDown') move(at + 1);
+            if (event.key === 'ArrowDown') move(at + 1);
             else if (event.key === 'ArrowUp') move(at - 1);
             else if (event.key === 'Home') move(0);
             else if (event.key === 'End') move(items.length - 1);
