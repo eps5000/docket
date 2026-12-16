@@ -2,10 +2,12 @@
  * Questions asked together are one card in the chat (DKT-660, epic DKT-306;
  * FR-032, FR-034). The questions an agent asks in one chat turn, for one epic,
  * are one card that lists each with its state now, read from the stored
- * questions on every read, so a reload shows it the same. One question keeps
- * today's card, and so does every question asked before the update (no reach
- * recorded), also when one turn asked several. With several questions off,
- * every card is as before. All content is synthetic.
+ * questions on every read, so a reload shows it the same. Only questions
+ * asked while several questions are on carry the stored group (the turn, in
+ * their `question.asked` event), so a turn from before the update keeps one
+ * card per question whatever it recorded. A chat shows only questions in its
+ * own scope: its epic and the epic's tickets, or its project for the Advisor.
+ * One question keeps today's card. All content is synthetic.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { chatReadResponse } from '@docket/shared';
@@ -17,14 +19,17 @@ import { askForm } from '../helpers.js';
 import { minutes, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain;
-/** The chat's agent, with a run on the epic and one on RCP-17, both in the chat's session. */
+/**
+ * The chat's agent, with a run on RCP-1, its ticket RCP-17, the other epic
+ * RCP-2 and DOC-10 in another project, all in the chat's session.
+ */
 let runs: Map<string, Actor>;
 afterEach(() => d.cleanup());
 
 const start = (several: 'on' | 'off' = 'on') => {
   d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: several } });
   runs = new Map(
-    ['RCP-1', 'RCP-17'].map((id) => {
+    ['RCP-1', 'RCP-17', 'RCP-2', 'DOC-10'].map((id) => {
       const agent = d.agent('codex');
       const { run_id } = d.write(agent, (w, s) => s.runs.claim(w, { id } as In<'claim_lead'>));
       return [id, { ...agent, run_id }];
@@ -33,15 +38,13 @@ const start = (several: 'on' | 'off' = 'on') => {
 };
 
 /** The owner writes in the project's chat; the turn runs in `sess-codex`, so what codex does is tagged to it. */
-function turn(body = 'What do you need from me?') {
+function turn(body = 'What do you need from me?', chat = 'ch_a_RCP') {
   const version = (
-    d.sql.prepare("SELECT version FROM chats WHERE id = 'ch_a_RCP'").get() as
+    d.sql.prepare('SELECT version FROM chats WHERE id = ?').get(chat) as
       { version: number } | undefined
   )?.version;
-  const sent = d.write(OWNER_ACTOR, (w, s) => s.chats.send(w, 'ch_a_RCP', body, version ?? 0));
-  d.sql
-    .prepare("UPDATE chat_turns SET state = 'done' WHERE chat_id = 'ch_a_RCP' AND id <> ?")
-    .run(sent.turn.id);
+  const sent = d.write(OWNER_ACTOR, (w, s) => s.chats.send(w, chat, body, version ?? 0));
+  d.sql.prepare("UPDATE chat_turns SET state = 'done' WHERE id <> ?").run(sent.turn.id);
   d.sql
     .prepare(
       "UPDATE chat_turns SET state = 'running', mcp_session_id = ?, lease_until = ? WHERE id = ?",
@@ -66,10 +69,14 @@ const ask = (text: string, id = 'RCP-1', reach: 'epic' | null = 'epic') => {
   ).question_id;
 };
 
-/** The chat as the page reads it: a reload reads the same. */
-const read = () =>
+/** The chat as the page reads it: a reload reads the same. The Advisor's, or the epic's. */
+const read = (epic?: string) =>
   chatReadResponse
-    .parse(d.services.chats.advisor(d.read(OWNER_ACTOR), 'RCP'))
+    .parse(
+      epic
+        ? d.services.chats.epic(d.read(OWNER_ACTOR), epic)
+        : d.services.chats.advisor(d.read(OWNER_ACTOR), 'RCP'),
+    )
     .cards.filter((card) => card.kind === 'question');
 
 const stored = (id: string) =>
@@ -184,5 +191,68 @@ describe('questions asked in one turn', () => {
     expect(after.slice(0, 2)).toEqual(before);
     expect(after).toHaveLength(3);
     expect(after[2]).toMatchObject({ record_id: c, questions: [{ id: c }, {}] });
+  });
+});
+
+describe('review round 1 (acd2c6c0)', () => {
+  it('a turn from before the update keeps two cards when its questions recorded a reach', () => {
+    start('off');
+    turn();
+    const a = ask('Who may change a shared plan?');
+    const b = ask('Where does the week go after a reload?', 'RCP-17');
+    const before = read();
+    expect(before.map((card) => card.record_id)).toEqual([a, b]);
+    d.server.runtime.config.severalQuestions = true;
+    expect(read()).toEqual(before);
+  });
+
+  it('an epic chat shows only questions of its epic and its tickets, grouped without the others', () => {
+    start();
+    turn('What do you need from me?', 'ch_e_RCP-1');
+    const a = ask('Who may change a shared plan?');
+    const other = ask('Which recipes belong in the starter pack?', 'RCP-2');
+    const b = ask('Where does the week go after a reload?', 'RCP-17');
+    const elsewhere = ask('Which docs move first?', 'DOC-10');
+    const cards = read('RCP-1');
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.questions!.map((q) => q.id)).toEqual([a, b]);
+    expect(JSON.stringify(cards)).not.toContain(other);
+    expect(JSON.stringify(cards)).not.toContain(elsewhere);
+  });
+
+  it('an epic chat shows no card for a single question of another epic', () => {
+    start();
+    turn('Anything?', 'ch_e_RCP-1');
+    ask('Which recipes belong in the starter pack?', 'RCP-2');
+    expect(read('RCP-1')).toEqual([]);
+  });
+
+  it('the Advisor shows only questions of its project; one left in the project keeps today’s card', () => {
+    start();
+    turn();
+    const a = ask('Who may change a shared plan?');
+    ask('Which docs move first?', 'DOC-10');
+    const cards = read();
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ record_id: a, state: 'open' });
+    expect(cards[0]!.questions).toBeUndefined();
+  });
+
+  it('a question asked while the switch is on stores its group; one asked with it off stores none', () => {
+    start('off');
+    turn();
+    const old = ask('Who may change a shared plan?');
+    d.server.runtime.config.severalQuestions = true;
+    const now = ask('Where does the week go after a reload?', 'RCP-17');
+    const group = (id: string) =>
+      (
+        d.sql
+          .prepare(
+            "SELECT json_extract(data, '$.ask_group') AS g FROM events WHERE type = 'question.asked' AND json_extract(data, '$.question_id') = ?",
+          )
+          .get(id) as { g: string | null }
+      ).g;
+    expect(group(old)).toBeNull();
+    expect(group(now)).toMatch(/^ct_/);
   });
 });
