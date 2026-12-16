@@ -44,7 +44,7 @@ import { computedKnockOns, hasDeclared } from './shared-changes.js';
 import type { RegisteredTarget } from './knock-on-matching.js';
 import type { WriteContext } from './write.js';
 import { missingHostInstallSteps } from './owner-step-requirements.js';
-import { checkRuleChanges, type RuleChangeAnswer } from './readiness-rules.js';
+import { checkRuleChanges, type RuleCheck } from './readiness-rules.js';
 
 /** What the reply says when a mid-flight agent create is stored in Inbox. */
 export const MIDFLIGHT_INBOX_NOTE = 'added mid-flight: stored in Inbox for triage';
@@ -78,8 +78,8 @@ export function readinessTargets(
   result: ReadinessResult;
   label: string;
   tickets: ItemRow[];
-  /** DKT-661: the rule changes a pass answered, stored with its note. */
-  rule_changes: RuleChangeAnswer[];
+  /** DKT-661: the rule changes a pass answered and the rule parts it saw, stored with its note. */
+  rules: RuleCheck;
 } | null {
   const invalidHere = (field: string, message: string, why: string) => {
     return invalid(field, message, why);
@@ -140,7 +140,7 @@ export function readinessTargets(
       result: input.readiness,
       label: label.slice(0, 40),
       tickets: [item],
-      rule_changes: checkRuleChanges(w, item, input.readiness, [item], input.text ?? ''),
+      rules: checkRuleChanges(w, item, input.readiness, [item], input.text ?? ''),
     };
   }
   if (item.type !== 'Epic') {
@@ -171,7 +171,7 @@ export function readinessTargets(
     result: input.readiness,
     label: label.slice(0, 40),
     tickets,
-    rule_changes: checkRuleChanges(w, item, input.readiness, tickets, input.text ?? ''),
+    rules: checkRuleChanges(w, item, input.readiness, tickets, input.text ?? ''),
   };
 }
 

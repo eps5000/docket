@@ -13,18 +13,21 @@
  *
  * The list goes in the reply's warnings (a `gaps` note, and an accepted `pass`)
  * or in the refusal (a `pass` that leaves one out), so the tool list doesn't
- * change (SC-006). The answers are stored with the note (`rule_changes`).
+ * change (SC-006). The answers are stored with the note (`rule_changes`), with
+ * the rule parts the pass saw (`rule_parts`).
  *
  * - **A rule** is an owner decision that agents see in force (`agentStatus`,
  *   through `ofScope(…, { forAgent: true })`), reaching the project or every
  *   project: "project or wider is a rule" (spec A2). Any other ID, one agents
  *   can't see yet included, gets the same refusal (DKT-570).
- * - **Already passed:** once an epic has left Planning (not Inbox or Planning
- *   now), its last readiness pass covers what it saw: a ticket that was in the
- *   epic, with the same rule parts, when that pass was recorded is not checked
- *   again. A ticket added later, or whose rule parts were declared or changed
- *   later, is (event order, `epicPassSeq` against `lastRuleChangeSeq`). Back in
- *   Planning, the whole epic is checked again.
+ * - **Already passed:** each pass stores the rule parts it saw per ticket
+ *   (`rule_parts`, exempt tickets too). Once the epic has left Planning (not
+ *   Inbox or Planning now), a ticket is exempt only if every rule part it has
+ *   now was in the set stored with the epic's last pass. A new ticket, a new
+ *   declaration, a removal that exposes a file part, or a registry edit lists it
+ *   again; a part that leaves needs nothing. A pass recorded before this check
+ *   stored no set: it stays valid and nothing re-checks it, but a new pass on
+ *   its epic answers every listed ticket. Back in Planning, nothing is exempt.
  * - **Answers:** "none needed, <why>" is read first, so a decision ID in the
  *   reason is only text; the reason must not be empty. Only a line that starts
  *   with a decision ID names rules, and each must be one.
@@ -43,6 +46,12 @@ export interface RuleChangeAnswer {
   parts: string[];
   rules?: string[];
   reason?: string;
+}
+
+/** What a readiness pass stores: its answers and the rule parts it saw. */
+export interface RuleCheck {
+  rule_changes: RuleChangeAnswer[];
+  rule_parts: RuleParts[];
 }
 
 interface RuleChange {
@@ -103,67 +112,31 @@ export function ruleChangesOf(
   return declared.filter((key) => changesRules(registry, key, declared));
 }
 
-/**
- * Where an epic's last readiness pass sits in the event order, once the epic
- * has left Planning (not Inbox or Planning now); null otherwise. A result
- * stored without its note's event counts from the last event before it.
- */
-export function epicPassSeq(db: Db, epicId: string): number | null {
-  const row = db.sqlite
-    .prepare(
-      `SELECT max(coalesce(r.note_event_seq,
-         (SELECT max(e.seq) FROM events e WHERE e.at <= r.created_at))) AS seq
-       FROM items i JOIN readiness_results r INDEXED BY readiness_results_note_item
-         ON r.note_item_id = i.id
-       WHERE i.id = ? AND i.status NOT IN ('inbox', 'planning') AND r.result = 'pass'`,
-    )
-    .get(epicId) as { seq: number | null } | undefined;
-  return row?.seq ?? null;
+/** The rule parts a pass saw for one ticket, stored with it (`rule_parts`). */
+export interface RuleParts {
+  ticket: string;
+  parts: string[];
 }
 
 /**
- * The last event that brought `ticket` into its epic, or declared a rule part on
- * it or changed one: what a pass recorded before it didn't see.
+ * What the epic's last readiness pass saw, by ticket: the rule parts stored with
+ * it. Null when the epic is in Inbox or Planning, or its last pass stored none
+ * (any pass recorded before this check): then nothing is exempt.
  */
-export function lastRuleChangeSeq(db: Db, ticket: Pick<ItemRow, 'id'>, registry: Registry): number {
-  const rows = db.sqlite
+export function lastPassSaw(db: Db, epicId: string): Map<string, Set<string>> | null {
+  const row = db.sqlite
     .prepare(
-      `SELECT seq, type, data FROM events INDEXED BY events_item_type_seq
-       WHERE item_id = ? AND (type IN ('item.created', 'shared.declared', 'undeclared.decided')
-         OR (type = 'item.updated' AND json_extract(data, '$.changed.epic_id') IS NOT NULL))
-       ORDER BY seq`,
+      `SELECT json_extract(e.data, '$.rule_parts') AS parts
+       FROM items i JOIN events e INDEXED BY events_item_type_seq
+         ON e.item_id = i.id AND e.type = 'note.added'
+       WHERE i.id = ? AND i.status NOT IN ('inbox', 'planning')
+         AND json_extract(e.data, '$.readiness') = 'pass'
+       ORDER BY e.seq DESC LIMIT 1`,
     )
-    .all(ticket.id) as { seq: number; type: string; data: string | null }[];
-  let last = 0;
-  for (const row of rows) {
-    if (row.type === 'item.created' || row.type === 'item.updated') {
-      last = row.seq;
-      continue;
-    }
-    const data = JSON.parse(row.data ?? '{}') as {
-      changes?: { part: string; change: string }[];
-      previous?: { part: string; change: string }[];
-      decision?: string;
-      parts?: string[];
-    };
-    const added =
-      row.type === 'undeclared.decided'
-        ? data.decision === 'add'
-          ? (data.parts ?? []).map((part) => ({ part, change: 'change' }))
-          : []
-        : (data.changes ?? []);
-    const before = data.previous ?? [];
-    const keys = added.map((c) => c.part);
-    if (
-      added.some(
-        (c) =>
-          changesRules(registry, c.part, keys) &&
-          !before.some((p) => p.part === c.part && p.change === c.change),
-      )
-    )
-      last = row.seq;
-  }
-  return last;
+    .get(epicId) as { parts: string | null } | undefined;
+  if (!row?.parts) return null;
+  const stored = JSON.parse(row.parts) as RuleParts[];
+  return new Map(stored.map((s) => [s.ticket, new Set(s.parts)]));
 }
 
 /** Owner rules agents see in force for the project: its own and those for every project. */
@@ -230,7 +203,8 @@ function answerLines(text: string): Map<string, string> {
  * FR-027, inside the note's write: work out the rule changes of the tickets a
  * readiness note covers, warn the list, and for a pass check each answer.
  * Throws `validation` naming what is missing or wrong; nothing is stored then.
- * Returns the answers to store with the pass, or [] when there is nothing to check.
+ * Returns what to store with a pass: the answers, and the rule parts of every
+ * ticket it covered (exempt ones too), which the next pass compares with.
  */
 export function checkRuleChanges(
   w: WriteContext,
@@ -238,24 +212,26 @@ export function checkRuleChanges(
   result: ReadinessResult,
   tickets: ItemRow[],
   text: string,
-): RuleChangeAnswer[] {
-  // An old pass covers only what it saw: tickets in the epic, with the same rule
-  // parts, when the epic's last pass was recorded after it left Planning.
-  const passSeqs = new Map<string, number | null>();
-  const passSeq = (epicId: string) => {
-    if (!passSeqs.has(epicId)) passSeqs.set(epicId, epicPassSeq(w.db, epicId));
-    return passSeqs.get(epicId)!;
+): RuleCheck {
+  // A pass stores what it saw; a ticket is exempt only if nothing new is listed
+  // for it since the epic's last pass (`lastPassSaw`).
+  const saw = new Map<string, Map<string, Set<string>> | null>();
+  const sawFor = (epicId: string) => {
+    if (!saw.has(epicId)) saw.set(epicId, lastPassSaw(w.db, epicId));
+    return saw.get(epicId)!;
   };
   const registry = registryOf(w.db, note.project_key);
-  const changes = tickets
+  const effective = tickets
     .filter((t) => t.type !== 'Epic')
     .map((ticket) => ({ ticket, parts: ruleChangesOf(w.db, ticket, registry) }))
-    .filter((c) => {
-      if (c.parts.length === 0) return false;
-      const seen = c.ticket.epic_id ? passSeq(c.ticket.epic_id) : null;
-      return seen === null || lastRuleChangeSeq(w.db, c.ticket, registry) >= seen;
-    });
-  if (changes.length === 0) return [];
+    .filter((c) => c.parts.length > 0);
+  const rule_parts = effective.map((c) => ({ ticket: c.ticket.id, parts: c.parts }));
+  const changes = effective.filter((c) => {
+    const seen = c.ticket.epic_id ? sawFor(c.ticket.epic_id)?.get(c.ticket.id) : undefined;
+    return !seen || c.parts.some((part) => !seen.has(part));
+  });
+  if (changes.length === 0)
+    return { rule_changes: [], rule_parts: result === 'pass' ? rule_parts : [] };
   const rules = rulesInForce(w.db, note.project_key);
   const ruleIds = new Set(rules.map((d) => d.id));
   const lineOf = (c: RuleChange) => listLine(c, rules);
@@ -263,7 +239,7 @@ export function checkRuleChanges(
   if (result !== 'pass') {
     w.warn(header);
     for (const c of changes) w.warn(lineOf(c));
-    return [];
+    return { rule_changes: [], rule_parts: [] };
   }
   const lines = answerLines(text);
   const missing = changes.filter((c) => !lines.has(c.ticket.id.toUpperCase()));
@@ -307,5 +283,5 @@ export function checkRuleChanges(
   w.warn(
     `Rule changes recorded: ${answers.map((a) => `${a.ticket} ${a.rules ? a.rules.join(', ') : 'none needed'}`).join('; ')}`,
   );
-  return answers;
+  return { rule_changes: answers, rule_parts };
 }
