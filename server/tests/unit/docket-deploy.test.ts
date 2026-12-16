@@ -4,7 +4,10 @@
  * no test can reach Docker, GitHub or a running Docket. Each gate the scratchpad
  * scripts applied is turned red here and must hold before production changes.
  */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import Database from 'better-sqlite3';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -18,6 +21,7 @@ const { loadConfig, describeConfig } = await load('lib/config.mjs');
 const { toolsFrom, migrationsFrom } = await load('lib/expect.mjs');
 const { main, parseArgs } = await load('docket-deploy.mjs');
 const { RETENTION_CHECK } = await load('lib/backup.mjs');
+const { OPEN_DEV_BOXES_JS } = await load('lib/dev-stage.mjs');
 
 const SHA = '9418ac5'.padEnd(40, 'e');
 const DIGEST = 'sha256:' + 'b'.repeat(64);
@@ -139,6 +143,8 @@ function fakeHost(over: Record<string, unknown> = {}) {
     /** Paths the dev restore's ownership check reports as not owned by 10001 (DKT-150). */
     devNotOwned: [] as string[],
     devCopyOk: true,
+    /** DKT-750: dev's instance and its boxes that its runner hasn't reported deleted. */
+    devBoxes: { instance: 'bbbbbbbb', boxes: [] as string[] } as object | null,
     upOk: true,
     swapped: false,
     rollingBack: false,
@@ -248,6 +254,8 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (a0 === 'exec') {
         const container = args.includes('-w') ? args[3] : args[1];
         const js = args.includes('-e') ? (args[args.indexOf('-e') + 1] ?? '') : '';
+        if (js === OPEN_DEV_BOXES_JS)
+          return h.devBoxes ? ok(JSON.stringify(h.devBoxes)) : fail('Error: SQLITE_CANTOPEN');
         if (args[2] === 'node' && args[3] === '-e' && js.includes('const cutoff')) {
           const input = args.slice(args.indexOf('--') + 1);
           const cutoff = Date.parse(input[1]!) - Number(input[0]) * 86_400_000;
@@ -1169,6 +1177,121 @@ describe('deploy: the dev-copy stage', () => {
     );
     expect(removals).toEqual(['docker rm -f docket-dev', 'docker volume rm docket-dev-data']);
   });
+  // DKT-750: each staging gives dev a new instance id, so a box of the earlier dev copy would
+  // belong to nobody. Staging refuses, and says what to do, unless told to leave them.
+  const OPEN = ['docket-bbbbbbbb-01kcv2x9p4t7gq0m5n8r3s6w1y', 'docket-bbbbbbbb--b-o-x'];
+  it("refuses while dev has boxes of its own that aren't reported deleted, naming each", async () => {
+    const { h, sys } = fakeHost({ devBoxes: { instance: 'bbbbbbbb', boxes: OPEN } });
+    expect(await main(['stage', '--sha', SHA], sys)).toBe(2);
+    const hold = lines(h).find((l) => l.result === 'hold')!;
+    expect(hold.stage).toBe('dev');
+    for (const text of [
+      ...OPEN,
+      "docket-dev still has 2 cloud boxes that its runner hasn't reported deleted",
+      "let docket-dev's runner delete them (its sweep), or delete them at the provider",
+      '--leave-boxes',
+    ])
+      expect(hold.detail).toContain(text);
+    expect(h.calls.some((c: string) => c.startsWith('docker volume rm'))).toBe(false);
+    expect(h.calls.some((c: string) => c.startsWith('docker rm'))).toBe(false);
+  });
+  it('--leave-boxes stages anyway and records the boxes as left with no owner', async () => {
+    const { h, sys } = fakeHost({ devBoxes: { instance: 'bbbbbbbb', boxes: OPEN } });
+    expect(await main(['stage', '--sha', SHA, '--leave-boxes'], sys)).toBe(0);
+    const left = lines(h).find((l) => l.stage === 'dev' && l.result === 'warn')!;
+    expect(left.detail).toContain('left running with no owner');
+    expect(left.detail).toContain("Delete each in the provider's console");
+    for (const name of OPEN) expect(left.detail).toContain(name);
+    expect(left.data).toEqual({ left_boxes: OPEN });
+    expect(last(h).result).toBe('staged');
+  });
+  it("the owner's Update never holds for dev's boxes: it leaves them and names each", async () => {
+    const { code, h } = await deploy({ devBoxes: { instance: 'bbbbbbbb', boxes: OPEN } });
+    expect(code).toBe(0);
+    expect(swapped(h)).toBe(true);
+    const left = lines(h).filter((l) => l.stage === 'dev' && l.result === 'warn');
+    expect(left).toHaveLength(1);
+    for (const name of OPEN) expect(left[0]!.detail).toContain(name);
+    expect(left[0]!.detail).toContain("Delete each in the provider's console");
+    const unread = await deploy({ devBoxes: null });
+    expect(unread.code).toBe(0);
+    expect(lines(unread.h).find((l) => l.result === 'warn')!.detail).toContain(
+      "docket-dev's boxes could not be read",
+    );
+  });
+  it("refuses, and says so, when dev's boxes can't be read", async () => {
+    const { h, sys } = fakeHost({ devBoxes: null });
+    expect(await main(['stage', '--sha', SHA], sys)).toBe(2);
+    const hold = lines(h).find((l) => l.result === 'hold')!;
+    expect(hold.detail).toContain("can't read docket-dev's cloud boxes");
+    expect(hold.detail).toContain('--leave-boxes');
+    expect(h.calls.some((c: string) => c.startsWith('docker volume rm'))).toBe(false);
+  });
+  it('stages as before with no dev container or no open box of its own', async () => {
+    const none = fakeHost({ containers: ['docket'], devBoxes: null });
+    expect(await main(['stage', '--sha', SHA], none.sys)).toBe(0);
+    const empty = fakeHost();
+    expect(await main(['stage', '--sha', SHA], empty.sys)).toBe(0);
+    expect(lines(empty.h).some((l) => l.result === 'warn')).toBe(false);
+  });
+  it('the query counts only boxes of dev’s own instance that are not deleted', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dkt750-dev-'));
+    try {
+      mkdirSync(join(dir, 'secrets'));
+      writeFileSync(join(dir, 'secrets', 'instance-id'), 'bbbbbbbb\n');
+      const db = new Database(join(dir, 'docket.db'));
+      db.exec('CREATE TABLE dispatches (id TEXT, box_name TEXT, box_state TEXT)');
+      db.exec('CREATE TABLE worker_boxes (dispatch_id TEXT, ended_at TEXT)');
+      const add = db.prepare('INSERT INTO dispatches VALUES (?,?,?)');
+      add.run('dp_a', 'docket-bbbbbbbb-a', 'created'); // dev's, open
+      add.run('dp_b', 'docket-bbbbbbbb-b', 'deleted'); // dev's, deleted
+      add.run('dp_c', 'docket-bbbbbbbb-c', 'deleted'); // dev's, an earlier provider still open
+      db.prepare('INSERT INTO worker_boxes VALUES (?,?)').run('dp_c', null);
+      add.run('dp_d', 'docket-aaaaaaaa-d', 'created'); // production's, restored into dev
+      add.run('dp_e', 'docket-dp--e', 'created'); // before DKT-750
+      add.run('dp_f', null, null);
+      db.close();
+      const out = spawnSync(process.execPath, ['-e', OPEN_DEV_BOXES_JS, dir], {
+        cwd: join(ROOT, 'server'),
+        encoding: 'utf8',
+      });
+      expect(out.stderr).toBe('');
+      expect(JSON.parse(out.stdout)).toEqual({
+        instance: 'bbbbbbbb',
+        boxes: ['docket-bbbbbbbb-a', 'docket-bbbbbbbb-c'],
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  // Review 1: a dev copy from before DKT-750 has no instance id, so it never made a box.
+  it('a dev copy with no instance id has no box of its own: the query answers none', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dkt750-dev-'));
+    try {
+      const db = new Database(join(dir, 'docket.db'));
+      db.exec('CREATE TABLE dispatches (id TEXT, box_name TEXT, box_state TEXT)');
+      db.prepare('INSERT INTO dispatches VALUES (?,?,?)').run('dp_a', 'docket-dp--a', 'created');
+      db.close();
+      const out = spawnSync(process.execPath, ['-e', OPEN_DEV_BOXES_JS, dir], {
+        cwd: join(ROOT, 'server'),
+        encoding: 'utf8',
+      });
+      expect(out.stderr).toBe('');
+      expect(JSON.parse(out.stdout)).toEqual({ instance: null, boxes: [] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('stage and the owner’s Update go on, with no warning, over a dev copy with no instance id', async () => {
+    const before = { instance: null, boxes: [] };
+    const stage = fakeHost({ devBoxes: before });
+    expect(await main(['stage', '--sha', SHA], stage.sys)).toBe(0);
+    expect(lines(stage.h).some((l) => l.result === 'warn' || l.result === 'hold')).toBe(false);
+    const update = await deploy({ devBoxes: before });
+    expect(update.code).toBe(0);
+    expect(swapped(update.h)).toBe(true);
+    expect(lines(update.h).some((l) => l.stage === 'dev' && l.result === 'warn')).toBe(false);
+  });
   it('skipping is a host setting only, and the report records it', async () => {
     const { code, h } = await deploy({
       files: {
@@ -1442,6 +1565,12 @@ describe('the command line', () => {
     expect(parseArgs(['deploy', '--own-run', 'me']).error).toBe('bad --own-run');
     expect(parseArgs(['deploy', '--force']).error).toContain('--force');
     expect(parseArgs(['stage', '--sha', SHA])).toEqual({ command: 'stage', opts: { sha: SHA } });
+    expect(parseArgs(['stage', '--leave-boxes'])).toEqual({
+      command: 'stage',
+      opts: { leaveBoxes: true },
+    });
+    // deploy, the owner's Update, never holds for dev's boxes: it needs no flag.
+    expect(parseArgs(['deploy', '--leave-boxes']).error).toContain('--leave-boxes');
   });
 
   it('routes stage to the dev-copy flow and never swaps production', async () => {

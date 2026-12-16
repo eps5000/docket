@@ -1,4 +1,4 @@
-import { boxName, createBoxCommands } from './boxes.mjs';
+import { BOX_INSTANCE, createBoxCommands, readBoxName } from './boxes.mjs';
 
 // DKT-527: the safety net for boxes that the decision core no longer owns. What it does for each
 // box situation is the table in docs/decisions/DKT-527.md. The rules that hold in every row:
@@ -14,18 +14,10 @@ const deletePause = (tries) => Math.min(10 * 2 ** (tries - 1), 60) * MINUTE;
 /** A work check that says only this couldn't read the work: no token, no origin. */
 const UNREAD = new Set(['origin_unreachable']);
 
-/** The reverse of boxName: `docket-dp--a-b` is `dp_aB`. Null for any other name. */
-export function dispatchOfBox(name) {
-  const body = /^docket-([a-z0-9-]{1,56})$/.exec(String(name))?.[1];
-  if (!body) return null;
-  const id = body.replace(/--|-([a-z])|-/g, (whole, letter) =>
-    whole === '--' ? '_' : letter ? letter.toUpperCase() : '\0',
-  );
-  try {
-    return /^dp_[A-Za-z0-9_]+$/.test(id) && boxName(id) === name ? id : null;
-  } catch {
-    return null;
-  }
+/** The reverse of boxName, for this Docket instance's names only (DKT-750). Null for any other. */
+export function dispatchOfBox(name, instance) {
+  const read = readBoxName(name);
+  return read?.instance && read.instance === instance ? read.dispatchId : null;
 }
 
 /**
@@ -46,6 +38,8 @@ export function createBoxSweep({
 }) {
   let running = null;
   let lastAt = -Infinity;
+  /** DKT-750: the instance of the Docket this runner works for, from its last machines answer. */
+  let here = null;
   const saved = () => state.sweep();
   const save = (boxes) => state.setSweep(boxes);
 
@@ -66,10 +60,12 @@ export function createBoxSweep({
   async function pass() {
     let machines;
     try {
-      ({ machines } = await request('/agent/boxes/machines'));
+      ({ machines, instance: here } = await request('/agent/boxes/machines'));
     } catch {
       return; // Unclear: nothing this pass.
     }
+    // An older Docket names no instance: its boxes can't be told from another Docket's.
+    if (!BOX_INSTANCE.test(String(here))) return;
     const providers = new Map();
     for (const machine of machines || [])
       if (!providers.has(machine.provider)) providers.set(machine.provider, machine);
@@ -83,7 +79,7 @@ export function createBoxSweep({
       const listed = await commands.list(undefined, {});
       // A failed or partial listing is unclear, never "no box".
       if (listed.result !== 'done') continue;
-      const names = listed.names.filter((name) => dispatchOfBox(name));
+      const names = listed.names.filter((name) => ours(provider, name));
       const boxes = saved();
       // Deleted here, or kept and deleted by the owner: a whole listing without it proves it gone.
       for (const one of Object.values(boxes))
@@ -105,9 +101,29 @@ export function createBoxSweep({
     }
   }
 
+  /**
+   * DKT-750: only names of this Docket's instance are looked up. Another Docket's box (docket-dev
+   * restored from production's backup shares the provider account), or a name from before
+   * instances, is never looked up, checked, woken or deleted: it is logged once.
+   */
+  function ours(provider, name) {
+    const read = readBoxName(name);
+    if (!read || read.instance === here) return !!read;
+    const key = `${provider}/${name}`;
+    if (!saved()[key]?.other) {
+      save({ ...saved(), [key]: { provider, name, other: true } });
+      log(
+        read.older
+          ? `Box ${name} at ${provider}: named before Docket instances (DKT-750); the runner never touches it`
+          : `Box ${name} at ${provider}: another Docket's box (instance ${read.instance}); the runner never touches it`,
+      );
+    }
+    return false;
+  }
+
   async function consider(provider, machine, commands, answer) {
     const { name, known, ended, mine, claimed_by_other: other, project_key, registered } = answer;
-    const id = dispatchOfBox(name);
+    const id = dispatchOfBox(name, here);
     if (!id) return;
     const key = `${provider}/${name}`;
     const one = saved()[key] || { provider, name };
@@ -196,13 +212,14 @@ export function createBoxSweep({
       log(`Box ${one.name} at ${one.provider}: its delete failed; it is tried again later`);
     }
     if (ended && !one.toldFailed && now - one.firstFailedAt >= HOUR) {
-      if (await tell(dispatchOfBox(one.name), one, 'delete_failed')) update({ toldFailed: true });
+      if (await tell(dispatchOfBox(one.name, here), one, 'delete_failed'))
+        update({ toldFailed: true });
     }
   }
 
   /** A complete listing lacks it: Docket hears "deleted" for an ended dispatch, then it is forgotten. */
   async function gone(one) {
-    const id = dispatchOfBox(one.name);
+    const id = dispatchOfBox(one.name, here);
     const key = `${one.provider}/${one.name}`;
     if (one.ended)
       try {

@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { boxName } from '@docket/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { workerLossSql } from '../../src/domain/dispatches.js';
@@ -95,6 +96,8 @@ async function world(
     };
     /** DKT-527: a second box machine at another provider, with its own boxes. */
     older?: boolean;
+    /** Docket's answers changed from the start, by the name of their request. */
+    edit?: Record<string, (answer: object, body: Record<string, unknown>) => object>;
   } = {},
 ) {
   const h = await startHarness({
@@ -188,7 +191,9 @@ async function world(
 
   const sent: Sent[] = [];
   /** Changes an answer of Docket, by the name of its request. */
-  const edit: Record<string, (answer: object, body: Record<string, unknown>) => object> = {};
+  const edit: Record<string, (answer: object, body: Record<string, unknown>) => object> = {
+    ...options.edit,
+  };
   const faults: { name: string; fault: Fault; times: number }[] = [];
   const fetchImpl = async (url: string, init: RequestInit) => {
     const { pathname, search } = new URL(url);
@@ -417,7 +422,9 @@ async function world(
     addNamed: (name: string) => writeFileSync(join(cloud, 'boxes', name), ''),
     logs,
     dispatch,
-    box: `docket-${dispatch.replace(/_/g, '--').replace(/[A-Z]/g, (one) => `-${one.toLowerCase()}`)}`,
+    box: boxName(dispatch, server.runtime.secrets.instanceId()),
+    /** DKT-750: a name of this Docket's instance. */
+    named: (id: string) => boxName(id, server.runtime.secrets.instanceId()),
     recordFile: boxRecordPath(folder, dispatch),
     recordOf: (id: string) => boxRecordPath(folder, id),
     settle,
@@ -1212,6 +1219,11 @@ describe('the offer', () => {
   it.each([
     ['are switched off', { loop: { boxes: undefined } }],
     ['are in use by another runner', { locked: true }],
+    // DKT-750: without its Docket's instance, the runner could only make names of no instance.
+    [
+      'wait for a Docket that names its instance (an older Docket)',
+      { edit: { machines: (answer: object) => ({ ...answer, instance: undefined }) } },
+    ],
   ])('is never one of a box while boxes %s, and This PC works as before', async (_, options) => {
     const w = await begun({ pc: true, ...options });
     await w.pass(2);
@@ -1222,6 +1234,40 @@ describe('the offer', () => {
     expect([w.cloud(), w.did()]).toEqual([[], []]);
     expect(w.of('claim')[0]!.body.machine_id).toBe('wm_pc');
     expect(w.row().state).toBe('working');
+  });
+
+  it('asks Docket for its instance again until it has one, and only then runs boxes (DKT-750)', async () => {
+    let asked = 0;
+    const once = (answer: object) => (++asked <= 2 ? { ...answer, instance: undefined } : answer);
+    const w = await world({ pc: true, edit: { machines: once } });
+    const said = () =>
+      w.sent
+        .filter((one) => ['wait', 'heartbeat'].includes(one.name))
+        .map((one) => one.headers.get('x-docket-runner-boxes'));
+    expect(said()).toEqual(said().map(() => null));
+    for (let minute = 0; minute < 3; minute++) await w.pass(1);
+    expect(asked).toBe(3);
+    expect(said().at(-1)).toBe('yes');
+    expect(w.logs.filter((line) => line.includes("doesn't name its instance"))).toHaveLength(1);
+  });
+
+  it('with a stale instance makes no box, ends as interrupted, releases the reservation and asks again (DKT-750)', async () => {
+    // The runner learned an instance that is no longer this Docket's (its volume changed).
+    const w = await world({
+      edit: { machines: (answer) => ({ ...answer, instance: 'cccccccc' }) },
+    });
+    const asked = () => w.sent.filter((one) => one.name === 'machines').length;
+    delete w.edit.machines;
+    const before = asked();
+    await w.beat();
+    await w.pass(2);
+    expect([w.steps, w.cloud(), w.did()]).toEqual([[], [], []]);
+    expect(w.logs.some((line) => line.includes(`Docket names it ${w.box}`))).toBe(true);
+    expect(w.of('box:deleted').map((one) => one.body.box_name)).toEqual([w.box]);
+    expect(w.row()).toMatchObject({ state: 'ended', outcome: 'interrupted', box_state: 'deleted' });
+    const row = w.get('SELECT box_failures FROM dispatches WHERE id=?', w.dispatch)!;
+    expect([w.failures(), row.box_failures]).toEqual([0, 0]);
+    expect(asked()).toBeGreaterThan(before);
   });
 });
 
@@ -1437,7 +1483,7 @@ describe('a record swapped for another box', () => {
     const other = w.get("SELECT id FROM dispatches WHERE item_id='RCP-3'")!.id as string;
     expect([w.row().state, w.row(other).state]).toEqual(['working', 'working']);
     // Somebody puts the other box's record in the place of the first one's.
-    const otherBox = `docket-${other.replace(/_/g, '--').replace(/[A-Z]/g, (one) => `-${one.toLowerCase()}`)}`;
+    const otherBox = w.named(other);
     await w.restart(() => writeFileSync(w.recordFile, readFileSync(w.recordOf(other))));
     await w.settle();
     await w.pass(8);
@@ -1946,7 +1992,7 @@ describe('the sweep (DKT-527)', () => {
 
   it('shows a box that Docket did not start in its log once, and never touches it nor a box with an open record', async () => {
     const w = await begun(swept);
-    const stranger = 'docket-dp--stranger1';
+    const stranger = w.named('dp_stranger1');
     w.addNamed(stranger);
     w.addNamed('somebody-else');
     await w.pass(25);
@@ -2140,9 +2186,8 @@ describe('the sweep (DKT-527)', () => {
 
   it('asks Docket about every listed name, 100 at a time (review N1)', async () => {
     const w = await begun(swept);
-    const strangers = Array.from(
-      { length: 150 },
-      (_, i) => `docket-dp--s${String(i).padStart(3, '0')}`,
+    const strangers = Array.from({ length: 150 }, (_, i) =>
+      w.named(`dp_s${String(i).padStart(3, '0')}`),
     );
     for (const name of strangers) w.addNamed(name);
     await w.pass(10);

@@ -110,7 +110,7 @@ Docket was called Task Lite until B28. Nothing you already set up stops working,
   docker compose run --rm docket docket restore docket-YYYYMMDD-HHMM.tar.gz
   docker compose up -d
   ```
-  Restore refuses to run while the service is running. It prints item, event and document checksums that match the backup. Backups hold no tokens or keys, so restoring onto a new volume makes new ones (in protected mode, unlock with the new owner key and give agents the new token).
+  Restore refuses to run while the service is running. It prints item, event and document checksums that match the backup. Backups hold no tokens or keys, so restoring onto a new volume makes new ones (in protected mode, unlock with the new owner key and give agents the new token). It also makes a new Docket instance id, so cloud boxes the old volume's Docket made become another Docket's boxes that this one never touches (the runner logs each as "another Docket's box"). To keep them, copy `secrets/instance-id` from the old volume into the new one before the first start.
 - **Stopping:** `docker compose down` keeps your data. `docker compose down --volumes` deletes the volume and everything in it, except backups you copied to the host.
 - **Deleting a project** (Settings → Projects → *Delete…*, after typing its key) removes its items and documents together. Backups keep a copy until they age out.
 

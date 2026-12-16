@@ -65,8 +65,19 @@ test('the read-only work check leaves the run credential where it is and still s
 });
 
 test('a box name gives back its dispatch, and nothing else is read as one', () => {
-  for (const id of ['dp_box', 'dp_01K9AbC_d', 'dp_A_B', 'dp_x9'])
-    assert.equal(dispatchOfBox(boxName(id)), id);
-  for (const name of ['docket-', 'somebody-else', 'docket-dp-box', 'docket-dp--a-', 'docket-dp--A'])
-    assert.equal(dispatchOfBox(name), null);
+  // DKT-750: only for its own Docket instance.
+  for (const id of ['dp_box', 'dp_01K9AbC_d', 'dp_A_B', 'dp_x9']) {
+    assert.equal(dispatchOfBox(boxName(id, 'aaaaaaaa'), 'aaaaaaaa'), id);
+    assert.equal(dispatchOfBox(boxName(id, 'aaaaaaaa'), 'bbbbbbbb'), null);
+  }
+  for (const name of [
+    'docket-',
+    'somebody-else',
+    'docket-dp-box',
+    'docket-dp--box',
+    'docket-aaaaaaaa-',
+    'docket-aaaaaaaa--1',
+    'docket-aaaaaaaa-A',
+  ])
+    assert.equal(dispatchOfBox(name, 'aaaaaaaa'), null);
 });

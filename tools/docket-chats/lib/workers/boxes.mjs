@@ -48,14 +48,61 @@ const KNOWN = new Map([
 const NOT_WHOLE =
   /time[ds]?[ -]?out|deadline|time limit|rate.?limit|too many requests|larger than max|\bconnect|network|\bdial\b|unavailable|reset by peer|\bEOF\b|\bHCS_E_|\bE(?:CONN|TIMEDOUT|HOST|NOTFOUND|AI_AGAIN|PIPE)|cancell?ed|\bcreated\b|\bwait|\bread(?:y|iness)\b|\bssh|\bset[ -]?up\b|\bstart|\bboot|partial|incomplete|can(?:no|')t|could ?n[o']t|unable|unreachable|denied|skipp|missing|failed|error|warning/i;
 
-/** The same name as the server gives the dispatch (boxName in dispatches.ts). */
-export function boxName(dispatchId) {
-  const name = `docket-${[...String(dispatchId)]
-    .map((part) => (part === '_' ? '--' : /[A-Z]/.test(part) ? `-${part.toLowerCase()}` : part))
+/** DKT-750: a Docket instance's id, as Docket gives it (BOX_INSTANCE in shared/src/api/agent-workers.ts). */
+export const BOX_INSTANCE = /^[a-z2-7]{8}$/;
+
+/**
+ * The same name as Docket gives the dispatch (boxName in shared/src/api/agent-workers.ts; this
+ * copy because the installed runner doesn't load @docket/shared): `docket-<instance>-<dispatch>`.
+ * The dispatch part is the ID without `dp_`, its letter case the other way round: an upper-case
+ * letter is lower case, a lower-case one is `-` and the letter, `_` is `--`.
+ */
+export function boxName(dispatchId, instance) {
+  const name = `docket-${instance}-${[...String(dispatchId).slice(3)]
+    .map((one) =>
+      one === '_'
+        ? '--'
+        : /[A-Z]/.test(one)
+          ? one.toLowerCase()
+          : /[a-z]/.test(one)
+            ? `-${one}`
+            : one,
+    )
     .join('')}`;
-  if (!/^dp_[A-Za-z0-9_]+$/.test(dispatchId) || !BOX_NAME.test(name))
-    throw new Error('Invalid box dispatch ID');
+  if (
+    !/^dp_[A-Za-z0-9_]+$/.test(dispatchId) ||
+    !BOX_INSTANCE.test(String(instance)) ||
+    !BOX_NAME.test(name)
+  )
+    throw new Error('Invalid box dispatch ID or Docket instance');
   return name;
+}
+
+/**
+ * What a listed name is: `{ instance, dispatchId }` for a Docket box of any instance, `{ older:
+ * true }` for a name from before DKT-750 (`docket-dp--…`), null for any other name.
+ */
+export function readBoxName(name) {
+  const text = String(name);
+  const instance = /^docket-([a-z2-7]{8})-/.exec(text)?.[1];
+  if (instance) {
+    const body = text.slice(16);
+    let id = 'dp_';
+    for (let at = 0; at < body.length; at++) {
+      const one = body[at];
+      if (one !== '-') id += /[a-z]/.test(one) ? one.toUpperCase() : one;
+      else if (body[at + 1] === '-' || /[a-z]/.test(body[at + 1] || '')) {
+        id += body[at + 1] === '-' ? '_' : body[at + 1];
+        at++;
+      } else return null;
+    }
+    try {
+      return boxName(id, instance) === text ? { instance, dispatchId: id } : null;
+    } catch {
+      return null;
+    }
+  }
+  return /^docket-dp--[a-z0-9-]+$/.test(text) && text.length <= 63 ? { older: true } : null;
 }
 
 function validateCommands(config) {
