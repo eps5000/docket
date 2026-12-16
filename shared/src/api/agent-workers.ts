@@ -6,6 +6,8 @@ export const HOST_DISPATCH_ROUTES = [
   { method: 'POST', path: '/agent/dispatches/:id/output' },
   { method: 'POST', path: '/agent/dispatches/:id/session' },
   { method: 'POST', path: '/agent/dispatches/:id/end' },
+  // DKT-447: an agent's usage limit, under the reporting dispatch's lease.
+  { method: 'POST', path: '/agent/dispatches/:id/limit' },
   { method: 'POST', path: '/agent/workers/heartbeat' },
   { method: 'GET', path: '/agent/dispatches/:id/messages' },
   { method: 'GET', path: '/agent/dispatches/:id/brief' },

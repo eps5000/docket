@@ -40,6 +40,11 @@ beforeEach(async () => {
   insertProject(s.runtime.db, 'RCP');
   insertItem(s.runtime.db, { id: 'RCP-1', status: 'ready' });
   sql.prepare("UPDATE items SET type = 'Epic', producer = 'producer' WHERE id = 'RCP-1'").run();
+  sql
+    .prepare(
+      "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',?,?)",
+    )
+    .run(at(0), at(0), at(0));
   insertItem(s.runtime.db, { id: 'RCP-3', status: 'ready' });
   sql
     .prepare(
@@ -110,12 +115,13 @@ describe('DKT-447 usage-limit fact route', () => {
   });
 
   it('starts a dispatcher pass that avoids the limited agent and names the earliest reset', async () => {
-    // The pass at Docket's start has run: This PC's ticket RCP-3 is held by its claimed dispatch.
     insertItem(s.runtime.db, { id: 'RCP-2', status: 'planning' });
+    // The passes after Docket's start and the claim have run before RCP-2 is Ready.
+    await new Promise((done) => setTimeout(done, 2_500));
     s.runtime.db.sqlite
       .prepare("UPDATE items SET epic_id = 'RCP-1', status = 'ready' WHERE id = 'RCP-2'")
       .run();
-    await new Promise((done) => setTimeout(done, 2_500));
+    await new Promise((done) => setTimeout(done, 500));
     const queued = () =>
       s.runtime.db.sqlite
         .prepare("SELECT agent FROM dispatches WHERE item_id = 'RCP-2' AND state = 'queued'")

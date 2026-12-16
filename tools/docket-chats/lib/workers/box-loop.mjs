@@ -654,10 +654,19 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   }
   for (const [kind, operation] of Object.entries(REPORTS))
     ACTIONS[kind] = async (entry, { body }) => {
-      if (kind === 'end_dispatch') await bindBeforeEnd(entry);
+      let usage = {};
+      if (kind === 'end_dispatch') {
+        await bindBeforeEnd(entry);
+        // DKT-447: what its agents reported, taken once, so that a repeated end is the same.
+        if (!('endUsage' in entry.box)) {
+          entry.box.endUsage = host.usageReport(entry);
+          persist(entry);
+        }
+        usage = { usage: entry.box.endUsage };
+      }
       const { countsFor } = entry.box;
       const blame = body.outcome === 'failed' && countsFor && { counts_for: countsFor };
-      return report(entry, path(entry.id, operation), { ...body, ...blame });
+      return report(entry, path(entry.id, operation), { ...body, ...blame, ...usage });
     };
 
   function forget(entry) {

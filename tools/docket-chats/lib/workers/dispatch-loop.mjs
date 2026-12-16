@@ -10,6 +10,7 @@ import { createMachines, workerPermission } from './machines.mjs';
 import { createWorkerState } from './state.mjs';
 import { createBoxLoop } from './box-loop.mjs';
 import { createCredentials, signInMethod } from './credentials.mjs';
+import { earliestReset, nextAgent, turnTokenCounts, usageLimit } from '../fallback.mjs';
 
 const NEVER = new AbortController().signal;
 const terminal = new Set(['finished', 'failed', 'interrupted', 'ended']);
@@ -21,6 +22,7 @@ const requested = (entry) => entry.dispatch?.requested_by === 'producer';
 /** Whether a worker holds the run: a requested one only once Docket bound it to its session. */
 const claimed = (entry) => Boolean(entry.runId && (!requested(entry) || entry.bound));
 const clockDefault = { now: () => Date.now() };
+const utcClock = (iso) => `${new Date(iso).toISOString().slice(11, 16)} UTC`;
 
 /** Execute Docket-issued dispatches. Placement is entirely behind the machine adapter. */
 export function createDispatchLoop(options) {
@@ -53,6 +55,8 @@ export function createDispatchLoop(options) {
   /** DKT-451: sign-ins and tokens are read here. Its log has fixed lines only; /end reasons are masked. */
   const credentials = options.credentials || createCredentials({ home: options.home });
   const log = options.log || (() => {});
+  /** DKT-447: agents at their usage limit on this runner, until their reset. */
+  const limitedAgents = new Map();
   const tokenHeader = () => {
     const saved = credentials.savedProjectsNow();
     return saved && { 'x-docket-runner-github-tokens': saved.join(',') };
@@ -111,6 +115,9 @@ export function createDispatchLoop(options) {
       stopDone: Boolean(entry.stopDone),
       offered: entry.offered,
       box: entry.box,
+      primaryAgent: entry.primaryAgent || null,
+      usage: entry.usage || null,
+      pendingLimits: entry.pendingLimits || [],
     });
   }
 
@@ -217,6 +224,7 @@ export function createDispatchLoop(options) {
       return;
     const agent = entry.agent;
     const sessionId = entry.acpSessionId;
+    let limit = null;
     entry.delivering = true;
     try {
       const messages = rememberWakeMessages(entry, await queuedMessages(entry));
@@ -239,14 +247,23 @@ export function createDispatchLoop(options) {
             sessionId,
             prompt: [{ type: 'text', text: message.body }],
           })
-          .catch(() => {
-            failed = true;
-            log('worker message delivery pending');
-          })
+          .then(
+            (result) => addTokens(entry, result),
+            (error) => {
+              failed = true;
+              limit = usageLimit(error, clock.now());
+              if (!limit) log('worker message delivery pending');
+            },
+          )
           .finally(() => {
             entry.turnRunning = false;
           });
         await entry.prompt;
+        // DKT-447: the next agent gets this message; it is not acknowledged for this one.
+        if (limit) {
+          giveBack(entry, [message]);
+          break;
+        }
         try {
           await acknowledgeMessages(entry, [message]);
         } catch {
@@ -258,6 +275,7 @@ export function createDispatchLoop(options) {
     } finally {
       entry.delivering = false;
     }
+    if (limit) scheduleLimit(entry, agent, limit);
   }
   function scheduleMessages(entry) {
     if (!entry.agent || entry.starting || entry.pendingEnd || entry.deliveryScheduled) return;
@@ -385,6 +403,8 @@ export function createDispatchLoop(options) {
       outcome,
       reason,
       observed_at: new Date(clock.now()).toISOString(),
+      // DKT-447: shown only; null says the agents reported none.
+      usage: usageReport(entry),
     };
     entry.status = 'ending';
     persist(entry);
@@ -467,6 +487,12 @@ export function createDispatchLoop(options) {
     });
   function observe(entry, session, update) {
     if (session !== entry.acpSessionId) return;
+    const cost = update.usage?.cost;
+    if (cost?.currency === 'USD' && Number.isFinite(cost.amount) && cost.amount >= 0) {
+      // An ACP session reports its running total: the last one counts, per session.
+      entry.usage = { ...entry.usage, costs: { ...entry.usage?.costs, [session]: cost.amount } };
+      persist(entry);
+    }
     if (update.text) {
       entry.lastOutput = (entry.lastOutput + update.text).slice(-8 * 1024);
       entry.lastOutputAt = new Date(clock.now()).toISOString();
@@ -649,16 +675,164 @@ export function createDispatchLoop(options) {
     if (!agent.alive()) throw new Error('Worker agent exited before its prompt');
     markMessagesPrompted(entry, newMessages);
     entry.turnRunning = true;
+    let limit = null;
     entry.prompt = agent
       .prompt({ sessionId: entry.acpSessionId, prompt: [{ type: 'text', text: nextPrompt }] })
-      .catch(() => {
-        log('worker turn failed');
-      })
-      .then(() => acknowledgeMessages(entry, pending))
+      .then(
+        (result) => addTokens(entry, result),
+        (error) => {
+          limit = usageLimit(error, clock.now());
+          if (!limit) log('worker turn failed');
+        },
+      )
+      // DKT-447: what a limited agent was told goes to the next one, unacknowledged.
+      .then(() => (limit ? giveBack(entry, newMessages) : acknowledgeMessages(entry, pending)))
       .catch(() => log('worker message acknowledgment pending'))
       .finally(() => {
         entry.turnRunning = false;
+        if (limit) scheduleLimit(entry, agent, limit);
       });
+  }
+  function addTokens(entry, result) {
+    const counts = turnTokenCounts(result);
+    if (!counts) return;
+    const usage = { ...entry.usage };
+    for (const [name, value] of Object.entries(counts)) usage[name] = (usage[name] || 0) + value;
+    entry.usage = usage;
+    persist(entry);
+  }
+  /** DKT-447: what the end report says the agents reported; null when they reported nothing. */
+  function usageReport(entry) {
+    const { input_tokens, output_tokens, costs } = entry.usage || {};
+    const amounts = Object.values(costs || {});
+    const report = {
+      ...(input_tokens !== undefined && { input_tokens }),
+      ...(output_tokens !== undefined && { output_tokens }),
+      ...(amounts.length && { cost_usd: amounts.reduce((sum, amount) => sum + amount, 0) }),
+    };
+    return Object.keys(report).length ? report : null;
+  }
+  function giveBack(entry, messages) {
+    const ids = new Set(messages.map((message) => message.id));
+    entry.messageReceipts = (entry.messageReceipts || []).filter((id) => !ids.has(id));
+    persist(entry);
+  }
+  /**
+   * DKT-447: an agent at its usage limit. Docket learns the fact; the worker goes on with the next
+   * agent of the role's order on the same run, or parks the run until the earliest reset. A box
+   * worker only parks: its box loop then parks the box (DKT-700); switching there is DKT-781.
+   */
+  function scheduleLimit(entry, agent, reset) {
+    const task = onLimit(entry, agent, reset).catch(() => log('worker usage limit pending'));
+    starts.add(task);
+    backgroundStarts.add(task);
+    task.finally(() => {
+      starts.delete(task);
+      backgroundStarts.delete(task);
+    });
+  }
+  async function onLimit(entry, agent, reset) {
+    if (entry.agent !== agent || entry.pendingEnd || entry.stopRequested || entry.stopping) return;
+    if (closed) return;
+    const limited = entry.dispatch.agent;
+    limitedAgents.set(limited, reset);
+    entry.pendingLimits = [
+      ...(entry.pendingLimits || []),
+      {
+        idempotency_key: key(),
+        agent: limited,
+        reset_at: reset,
+        observed_at: new Date(clock.now()).toISOString(),
+      },
+    ];
+    persist(entry);
+    void sendLimits(entry);
+    const box = Boolean(entry.box);
+    const order = box ? [limited] : await agentOrder(entry);
+    const next = order.length
+      ? nextAgent(order[0], order.slice(1), limitedAgents, clock.now())
+      : null;
+    if (entry.agent !== agent || entry.pendingEnd || entry.stopRequested || closed) return;
+    if (!box) entry.starting = true; // The heartbeat leaves it alone meanwhile.
+    try {
+      if (next) {
+        await teardown(entry, 'usage limit');
+        entry.dispatch = { ...entry.dispatch, agent: next };
+        persist(entry);
+        log('worker switched agent');
+      } else await parkForReset(entry, order, box);
+    } finally {
+      if (!box) entry.starting = false;
+    }
+    // The same steps as a wake: a new session of the next agent on the same run, no claim.
+    if (next) await wake(entry, new Set());
+  }
+  /** The project's order for this worker: its first agent, then the fallback, as configured here. */
+  async function agentOrder(entry) {
+    let settings = null;
+    try {
+      const path = `/agent/chats/projects/${encodeURIComponent(entry.dispatch.project_key)}/settings`;
+      ({ settings } = await request(path));
+    } catch {
+      log('worker agent order unavailable'); // Unknown: it waits for the reset, it doesn't guess.
+    }
+    const fallback =
+      settings && settings.on_usage_limit !== 'wait' && Array.isArray(settings.fallback)
+        ? settings.fallback
+        : [];
+    entry.primaryAgent ||= entry.dispatch.agent;
+    return [...new Set([entry.primaryAgent, entry.dispatch.agent, ...fallback])].filter((name) =>
+      agents.has(name),
+    );
+  }
+  async function parkForReset(entry, order, box) {
+    const now = clock.now();
+    const earliest = earliestReset(limitedAgents, order, now) || {
+      agent: entry.dispatch.agent,
+      reset_at: limitedAgents.get(entry.dispatch.agent),
+    };
+    const reason = `Usage limit: no working agent until ${utcClock(earliest.reset_at)}`;
+    try {
+      await entry.bridge.call('park_run', {
+        run_id: entry.runId,
+        reason,
+        waiting_on: { until: earliest.reset_at },
+      });
+    } catch {
+      log('worker usage-limit park failed');
+      return;
+    }
+    if (box) return;
+    // It wakes on the agent that is free first.
+    entry.dispatch = { ...entry.dispatch, agent: earliest.agent };
+    persist(entry);
+    try {
+      await reportParked(entry, reason, true);
+    } catch {
+      log('worker parked state pending');
+    }
+    await teardown(entry, 'parked');
+    entry.status = 'parked';
+    persist(entry);
+    log('worker parked');
+  }
+  /** Sent until Docket answers; a refusal (an older Docket has no such route) drops the report. */
+  async function sendLimits(entry) {
+    if (entry.sendingLimits) return;
+    entry.sendingLimits = true;
+    try {
+      for (const body of [...(entry.pendingLimits || [])]) {
+        try {
+          await request(path(entry.id, 'limit'), body, entry.lease);
+        } catch (error) {
+          if (!(error.status >= 400 && error.status < 500)) break;
+        }
+        entry.pendingLimits = entry.pendingLimits.filter((one) => one !== body);
+        persist(entry);
+      }
+    } finally {
+      entry.sendingLimits = false;
+    }
   }
   /**
    * DKT-687: the owner's stop. It runs beside the heartbeat, so no other worker waits for it. A
@@ -824,6 +998,7 @@ export function createDispatchLoop(options) {
       workspace: claim.workspace,
       offered: machine,
       runId: claim.dispatch?.run_id || runId,
+      primaryAgent: (claim.dispatch || dispatch).agent,
       mcpSessionId: null,
       agent: null,
       bridge: null,
@@ -1010,6 +1185,7 @@ export function createDispatchLoop(options) {
     for (const entry of active.values()) {
       if (entry.pendingEnd) continue;
       scheduleAcknowledgment(entry);
+      if (entry.pendingLimits?.length) void sendLimits(entry);
       if (entry.pendingParkReport && !entry.starting)
         await reportParked(entry, entry.pendingParkReport.reason).catch(() =>
           log('worker parked state pending'),
@@ -1181,6 +1357,7 @@ export function createDispatchLoop(options) {
         persist,
         startFailureReason,
         scheduleMessages,
+        usageReport,
         credentials,
         readRun: (entry) => readRun(entry, ['status', 'runs']),
         createClient: (client) => require(resolve(options.bridgePath))(client),

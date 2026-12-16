@@ -31,7 +31,6 @@ async function waitFor(predicate, label) {
  */
 async function world(t, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'docket-dkt447-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const events = join(root, 'events.jsonl');
   const calls = [];
   const bridgeCalls = [];
@@ -174,9 +173,12 @@ async function world(t, options = {}) {
     mcp,
     machines: { local: adapter },
     clock: { now: () => state.now },
-    log: () => {},
+    log: (line) => process.env.DKT447_LOG && console.error('LOG', line),
   });
-  t.after(() => loop.close());
+  t.after(async () => {
+    await loop.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  });
   const agentEvents = async () =>
     (await readFile(events, 'utf8').catch(() => ''))
       .split('\n')
@@ -263,6 +265,7 @@ test('with every agent limited the run parks until the earliest reset and wakes 
     () => w.posted('/state').some((call) => call.body.state === 'parked'),
     'the parked report',
   );
+  await w.loop.waitForStarts(); // The agent is gone.
   // Docket's wait check raises resume_ready after the reset; its heartbeat brings the wake.
   w.state.now = Date.parse(CLAUDE_RESET) + 1000;
   w.setRun('open');
