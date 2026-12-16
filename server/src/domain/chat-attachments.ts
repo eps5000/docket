@@ -13,6 +13,7 @@ import type { ReadContext, ServiceDeps, StagedFile } from './contracts.js';
 import type { WriteContext } from './write.js';
 import { newId } from './ids.js';
 import { chatsService } from './chats.js';
+import { extractPdfText, type PdfTextRendition } from './pdf-text.js';
 
 const LIMIT = CHAT_FILE_MAX_BYTES;
 const MAX = CHAT_FILE_MAX_COUNT;
@@ -38,6 +39,8 @@ type Row = ChatAttachment & {
   message_id: string | null;
   recipient_agent: string | null;
   path: string;
+  pdf_text: string | null;
+  pdf_reason: string | null;
   created_at: string;
 };
 const message = (name: string, why: string) => `${name} was not added. ${why}`;
@@ -134,7 +137,17 @@ export function createChatAttachmentsService(deps: ServiceDeps) {
     return full;
   };
   return {
-    upload(w: WriteContext, chatId: string, staged: StagedFile): ChatAttachment {
+    async pdfRendition(staged: StagedFile): Promise<PdfTextRendition | null> {
+      if (staged.size > LIMIT || !staged.original_name.toLowerCase().endsWith('.pdf')) return null;
+      const bytes = readFileSync(staged.path);
+      return bytes.subarray(0, 5).toString() === '%PDF-' ? extractPdfText(bytes) : null;
+    },
+    upload(
+      w: WriteContext,
+      chatId: string,
+      staged: StagedFile,
+      pdfRendition: PdfTextRendition | null = null,
+    ): ChatAttachment {
       const chat = assertChat(w, chatId);
       const info = classify(staged);
       // A pending upload is only a candidate for the next message. A removed
@@ -155,6 +168,15 @@ export function createChatAttachmentsService(deps: ServiceDeps) {
         size: staged.size,
         sha256: staged.sha256,
         path,
+        pdf_text: info.kind === 'pdf' ? (pdfRendition?.text ?? null) : null,
+        pdf_reason:
+          info.kind === 'pdf'
+            ? pdfRendition
+              ? pdfRendition.reason === 'reading the PDF took too long'
+                ? null
+                : pdfRendition.reason
+              : 'the PDF could not be read'
+            : null,
         created_at: w.now,
       });
       w.event({
@@ -267,7 +289,13 @@ export function createChatAttachmentsService(deps: ServiceDeps) {
         )
         .get(id, retryOf ?? turnId, turnId, agent) as Row | undefined;
       if (!row) throw new ToolError('forbidden', 'This file is not for this turn and agent.');
-      return { ...publicRow(row), path: fullPath(row.path) };
+      return {
+        ...publicRow(row),
+        chat_id: row.chat_id,
+        path: fullPath(row.path),
+        pdf_text: row.pdf_text,
+        pdf_reason: row.pdf_reason,
+      };
     },
     sweep(w: WriteContext) {
       const rows = w.db.sqlite

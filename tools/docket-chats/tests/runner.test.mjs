@@ -105,6 +105,14 @@ async function harness(
       res.end(bytes);
       return;
     }
+    if (/\/attachments\/ca_[^/]+\/text$/.test(path)) {
+      assert.equal(req.headers['x-docket-turn-lease'], 'a'.repeat(64));
+      const id = /\/attachments\/(ca_[^/]+)\/text$/.exec(path)?.[1];
+      return reply(
+        200,
+        fallbackOptions.pdfText?.[id] ?? { text: null, reason: 'the PDF has no readable text' },
+      );
+    }
     if (path.endsWith('/output')) {
       assert.equal(req.headers['x-docket-turn-lease'], 'a'.repeat(64));
       if (rejectOutputOnce) {
@@ -381,12 +389,12 @@ test('runner passes a PDF resource only when the ACP agent supports it', async (
   assert.equal(prompt[1].resource.blob, pdf.toString('base64'));
 });
 
-test('runner names a PDF withheld from Codex even when embedded context is advertised', async (t) => {
+test('runner passes a PDF text rendition to Codex and says so once in the chat', async (t) => {
   const h = await harness(t, 'ok', null, 'full', [], 'full', {
     primary: 'Codex',
     runnerAgentName: 'Codex',
     agentInfoName: 'codex-acp',
-    files: { ca_pdf: Buffer.from('%PDF-1.7') },
+    pdfText: { ca_pdf: { text: 'The private word is marigold.', reason: null } },
     promptCapabilities: { image: true, embeddedContext: true },
   });
   h.turns[0].owner_messages = [
@@ -401,13 +409,15 @@ test('runner names a PDF withheld from Codex even when embedded context is adver
   await h.runner.runOnce();
   const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
   const prompt = events.find((event) => event.event === 'prompt').prompt;
-  assert.equal(prompt.length, 1);
-  assert.match(prompt[0].text, /review\.pdf was not passed to Codex/);
-  assert.ok(
-    h.posts.some(
-      (post) =>
-        post.body?.kind === 'line' && /review\.pdf was not passed to Codex/.test(post.body.text),
-    ),
+  assert.equal(prompt[1].type, 'resource');
+  assert.equal(prompt[1].resource.mimeType, 'text/plain');
+  assert.match(prompt[1].resource.uri, /review\.pdf/);
+  assert.equal(prompt[1].resource.text, 'The private word is marigold.');
+  assert.doesNotMatch(JSON.stringify(prompt), /cannot read PDF attachments/);
+  assert.equal(
+    h.posts.filter((post) => post.body?.text === 'review.pdf was passed to Codex as text.\n')
+      .length,
+    1,
   );
 });
 
@@ -416,7 +426,7 @@ test('runner recognizes a renamed Codex adapter by its ACP identity', async (t) 
     primary: 'My writing agent',
     runnerAgentName: 'My writing agent',
     agentInfoName: 'codex-acp',
-    files: { ca_pdf: Buffer.from('%PDF-1.7') },
+    pdfText: { ca_pdf: { text: 'Renamed agent can read this.', reason: null } },
     promptCapabilities: { image: true, embeddedContext: true },
   });
   h.turns[0].owner_messages = [
@@ -431,11 +441,41 @@ test('runner recognizes a renamed Codex adapter by its ACP identity', async (t) 
   await h.runner.runOnce();
   const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
   const prompt = events.find((event) => event.event === 'prompt').prompt;
-  assert.equal(prompt.length, 1);
-  assert.match(prompt[0].text, /review\.pdf was not passed to My writing agent/);
+  assert.equal(prompt[1].resource.text, 'Renamed agent can read this.');
   assert.ok(
     h.posts.some(
-      (post) => post.body?.kind === 'line' && /review\.pdf was not passed/.test(post.body.text),
+      (post) =>
+        post.body?.kind === 'line' &&
+        /review\.pdf was passed to My writing agent as text/.test(post.body.text),
+    ),
+  );
+});
+
+test('runner names a scanned PDF to Codex with its extraction reason', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    primary: 'Codex',
+    runnerAgentName: 'Codex',
+    agentInfoName: 'codex-acp',
+    pdfText: { ca_pdf: { text: null, reason: 'the PDF has no readable text' } },
+    promptCapabilities: { image: true, embeddedContext: true },
+  });
+  h.turns[0].owner_messages = [
+    {
+      id: 'cm_owner',
+      body: 'Read this scan',
+      attachments: [
+        { id: 'ca_pdf', name: 'scan.pdf', mime: 'application/pdf', kind: 'pdf', available: true },
+      ],
+    },
+  ];
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const prompt = events.find((event) => event.event === 'prompt').prompt;
+  assert.equal(prompt.length, 1);
+  assert.match(prompt[0].text, /scan\.pdf was not passed to Codex: the PDF has no readable text/);
+  assert.ok(
+    h.posts.some((post) =>
+      /scan\.pdf was not passed to Codex: the PDF has no readable text/.test(post.body?.text ?? ''),
     ),
   );
 });

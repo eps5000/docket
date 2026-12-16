@@ -2926,6 +2926,8 @@ export const chat_attachments = sqliteTable(
     size: integer('size').notNull(),
     sha256: text('sha256').notNull(),
     path: text('path').notNull(),
+    pdf_text: text('pdf_text'),
+    pdf_reason: text('pdf_reason'),
     created_at: text('created_at').notNull(),
   },
   (t) => [

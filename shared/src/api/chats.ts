@@ -54,6 +54,14 @@ export const chatHostClaimResponse = z.object({
   output_sequence: z.number().int().nonnegative(),
   access: z.enum(['full', 'read']),
 });
+/** Lease-gated host read of the server's retained PDF text rendition. */
+export const chatPdfTextResponse = z.object({
+  text: z
+    .string()
+    .max(256 * 1024)
+    .nullable(),
+  reason: z.string().max(160).nullable(),
+});
 /** Host claim output sequence from DKT-427. */
 export type ChatHostClaimResume = Pick<z.infer<typeof chatHostClaimResponse>, 'output_sequence'>;
 export const chatSchema = z.object({

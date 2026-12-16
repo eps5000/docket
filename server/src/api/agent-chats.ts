@@ -1,9 +1,10 @@
 /** Host-capability adapter for the durable chat turn queue. */
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { contentResponse } from './routes/chats.js';
 import { z } from 'zod';
 import type { Context, Hono } from 'hono';
-import { ToolError, validationError } from '@docket/shared';
+import { chatPdfTextResponse, ToolError, validationError } from '@docket/shared';
 import type { Runtime } from '../runtime.js';
 import { SYSTEM_ACTOR, type WriteContext } from '../domain/write.js';
 import { readContext } from '../domain/contracts.js';
@@ -11,6 +12,7 @@ import { errorResponse } from './app.js';
 import { hostPromoteAuthorized } from './agent-promote.js';
 import { errorBody } from './guards.js';
 import { receiveMentionFiles } from '../domain/chat-mentions.js';
+import { extractPdfText } from '../domain/pdf-text.js';
 
 const id = z.string().regex(/^ct_[A-Za-z0-9]+$/);
 const replayKey = z.string().min(1).max(100);
@@ -116,6 +118,40 @@ function lease(c: Context): string {
     throw new ToolError('forbidden', 'A current turn lease is required.');
   return token;
 }
+function leasedAttachment(runtime: Runtime, c: Context) {
+  const turnId = id.parse(c.req.param('id'));
+  const token = lease(c);
+  const row = runtime.db.sqlite
+    .prepare(
+      'SELECT state, lease_until, lease_token_hash, retry_of, agent FROM chat_turns WHERE id = ?',
+    )
+    .get(turnId) as
+    | {
+        state: string;
+        lease_until: string | null;
+        lease_token_hash: string | null;
+        retry_of: string | null;
+        agent: string | null;
+      }
+    | undefined;
+  if (
+    !row ||
+    row.state !== 'running' ||
+    !row.lease_until ||
+    row.lease_until <= runtime.clock().toISOString() ||
+    row.lease_token_hash !== createHash('sha256').update(token).digest('hex') ||
+    !row.agent
+  )
+    throw new ToolError('forbidden', 'A current lease for this turn is required.');
+  const agent = row.agent;
+  return runtime.services.chatAttachments.hostContent(
+    readContext(runtime.db, SYSTEM_ACTOR, runtime.clock().toISOString()),
+    turnId,
+    row.retry_of,
+    agent,
+    c.req.param('attachmentId') ?? '',
+  );
+}
 function write<T>(
   runtime: Runtime,
   operation: string,
@@ -182,39 +218,33 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
     }),
   );
   app.get('/agent/chats/turns/:id/attachments/:attachmentId/content', (c) =>
-    handle(runtime, c, () => {
-      const turnId = id.parse(c.req.param('id'));
-      const token = lease(c);
-      const row = runtime.db.sqlite
-        .prepare(
-          'SELECT state, lease_until, lease_token_hash, retry_of, agent FROM chat_turns WHERE id = ?',
-        )
-        .get(turnId) as
-        | {
-            state: string;
-            lease_until: string | null;
-            lease_token_hash: string | null;
-            retry_of: string | null;
-            agent: string | null;
-          }
-        | undefined;
-      if (
-        !row ||
-        row.state !== 'running' ||
-        !row.lease_until ||
-        row.lease_until <= runtime.clock().toISOString() ||
-        row.lease_token_hash !== createHash('sha256').update(token).digest('hex') ||
-        !row.agent
-      )
-        throw new ToolError('forbidden', 'A current lease for this turn is required.');
-      const file = runtime.services.chatAttachments.hostContent(
-        readContext(runtime.db, SYSTEM_ACTOR, runtime.clock().toISOString()),
-        turnId,
-        row.retry_of,
-        row.agent,
-        c.req.param('attachmentId'),
-      );
-      return contentResponse(file);
+    handle(runtime, c, () => contentResponse(leasedAttachment(runtime, c))),
+  );
+  app.get('/agent/chats/turns/:id/attachments/:attachmentId/text', (c) =>
+    handle(runtime, c, async () => {
+      const file = leasedAttachment(runtime, c);
+      if (file.kind !== 'pdf') throw new ToolError('validation', 'This file is not a PDF.');
+      let rendition = { text: file.pdf_text, reason: file.pdf_reason };
+      if (rendition.text === null && rendition.reason === null) {
+        // Legacy PDF or a timed-out upload: retry and retain a lasting result.
+        rendition = await extractPdfText(readFileSync(file.path));
+        leasedAttachment(runtime, c);
+        if (rendition.reason !== 'reading the PDF took too long') {
+          write(runtime, 'agent.chats.pdf-text', { id: file.id }, (w) => {
+            w.update('chat_attachments', file.id, {
+              pdf_text: rendition.text,
+              pdf_reason: rendition.reason,
+            });
+            w.event({
+              type: 'chat.updated',
+              summary: 'Stored PDF text for a chat file',
+              objects: [{ kind: 'chat', id: file.chat_id }],
+            });
+          });
+        }
+      }
+      leasedAttachment(runtime, c);
+      return chatPdfTextResponse.parse(rendition);
     }),
   );
   app.post('/agent/chats/turns/:id/session', (c) =>
