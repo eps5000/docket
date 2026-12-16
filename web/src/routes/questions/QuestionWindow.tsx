@@ -1,7 +1,7 @@
 import { useEffect, useId, useReducer, useRef, useState, type MouseEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { QuestionEntryItem, QuestionSet } from '@docket/shared';
-import { Button, Dialog } from '../../components/kit';
+import { Button, Callout, Dialog } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { isConflict, queryKeys } from '../../lib/api';
 import {
@@ -20,7 +20,13 @@ import { QuestionList, QuestionMenu } from './QuestionList';
 import { QuestionStep, type StepError } from './QuestionStep';
 import { StepPanelSlot } from './StepPanel';
 import { forgetDraft, keepStepDraft, textSoFar } from './drafts';
-import { readQuestionSet, saveRuns } from './openQuestions';
+import {
+  mayShow,
+  readAnswered,
+  readQuestionSet,
+  saveRuns,
+  type FreshAnswer,
+} from './openQuestions';
 import { initialDraft, stepAnswer } from './stepDraft';
 import { openEntries, openWindow, windowReducer } from './windowState';
 import './questions.css';
@@ -55,15 +61,22 @@ const isRepeat = (event: MouseEvent) => event.detail > 1;
 export function QuestionWindow({
   set: initialSet,
   openOn,
+  fresh,
   onClose,
 }: {
   set: QuestionSet;
   openOn?: string;
+  /** `openOn` is answered and was just read again (`readAnswered`). */
+  fresh?: FreshAnswer;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
   const formId = useId();
-  const [state, dispatch] = useReducer(windowReducer, { set: initialSet, openOn }, openWindow);
+  const [state, dispatch] = useReducer(
+    windowReducer,
+    { set: initialSet, openOn, fresh },
+    openWindow,
+  );
   const [openedAt] = useState(() => Date.now());
   /** The question whose save runs. Its fields can't be changed until it ends. */
   const [saving, setSaving] = useState<string | null>(null);
@@ -71,9 +84,10 @@ export function QuestionWindow({
   const [editingGrant, setEditingGrant] = useState<string | null>(null);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const inFlight = useRef(false);
-  /** DKT-652: *Change* couldn't read the answer again; it stays on the last page. */
+  /** DKT-652: an answered step couldn't be read again, so the owner stays where they are. */
   const [notRead, setNotRead] = useState<{ id: string; busy: boolean } | null>(null);
-  const reading = useRef(false);
+  /** Counts the moves: only the last one asked for goes ahead. */
+  const asked = useRef(0);
   const closed = useRef(false);
   const sent = useRef(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -81,7 +95,9 @@ export function QuestionWindow({
 
   const { set, entries, current, skipped, drafts } = state;
   const index = entries.findIndex((e) => e.question.id === current);
-  const question = entries[index]?.question ?? null;
+  const shown = entries[index]?.question ?? null;
+  // An answered step shows only once it was read again (`goTo`); else the last page.
+  const question = shown && mayShow(shown, state.fresh) ? shown : null;
   const one = entries.length === 1;
   const needed = entries.filter((e) => !e.wait && !e.question.closed);
   const answered = entries.filter((e) => e.question.answer && !e.question.closed).length;
@@ -159,15 +175,15 @@ export function QuestionWindow({
 
   /** An older version, or no longer open: show the question as it is now. */
   const showAsItIsNow = async (before: QuestionEntryItem, refusal: string) => {
-    const now = await readQuestionSet(set.item_id, before.id);
-    const after = now?.questions.find((q) => q.id === before.id);
+    const now = await readAnswered(set.item_id, before.id);
+    const after = now?.set.questions.find((q) => q.id === before.id);
     if (!now || !after || after.version === before.version) {
       setError({ id: before.id, title: refusal });
       return;
     }
-    dispatch({ type: 'set', set: now, about: before.id });
+    dispatch({ type: 'set', set: now.set, about: before.id });
     // Start at the question again: the button that had the focus may be gone.
-    dispatch({ type: 'go', to: before.id });
+    dispatch({ type: 'go', to: before.id, fresh: now.fresh });
     const answerMoved = after.answer?.answered_at !== before.answer?.answered_at;
     if (after.can.answer) setError({ id: before.id, ...(answerMoved ? ANSWER_CHANGED : CHANGED) });
   };
@@ -324,29 +340,41 @@ export function QuestionWindow({
     );
   };
 
-  const go = (to: string | null) => {
-    setNotRead(null);
-    dispatch({ type: 'go', to });
-  };
   /**
-   * *Change* and *Answer* on the last page. An answer is read again first: the
-   * agent may have got it since, and the step says so before a change (DKT-668).
-   * Never from what the window had: when the read fails, the last page says so.
+   * The one way to another step, whatever the trigger: *Change*, *Answer*,
+   * *Back*, the list, the menu, or a window opened on an answered question. An
+   * answered step is read again first (`readAnswered`): the agent may have got
+   * it since, and the step says so before a change (DKT-668). When the read
+   * fails the owner stays where they are, told so with *Try again*. `stay`
+   * keeps the focus in the menu.
    */
-  const openStep = (id: string) => {
-    const before = entries.find((e) => e.question.id === id)?.question;
-    if (!before?.answer) return go(id);
-    if (reading.current) return;
-    reading.current = true;
-    setNotRead((was) => (was?.id === id ? { id, busy: true } : was));
-    void readQuestionSet(set.item_id, id).then((now) => {
-      reading.current = false;
-      if (closed.current) return;
-      if (!now) return setNotRead({ id, busy: false });
-      dispatch({ type: 'set', set: now, about: id });
-      go(id);
+  const goTo = (to: string | null, stay = false) => {
+    const mine = ++asked.current;
+    const target = entries.find((e) => e.question.id === to)?.question;
+    if (!to || !target?.answer) {
+      setNotRead(null);
+      browsing.current = stay;
+      dispatch({ type: 'go', to });
+      return;
+    }
+    setNotRead((was) => (was?.id === to ? { id: to, busy: true } : was));
+    void readAnswered(set.item_id, to).then((now) => {
+      if (closed.current || mine !== asked.current) return;
+      if (!now) return setNotRead({ id: to, busy: false });
+      setNotRead(null);
+      browsing.current = stay;
+      dispatch({ type: 'set', set: now.set, about: to });
+      dispatch({ type: 'go', to, fresh: now.fresh });
     });
   };
+  // Opened on an answered question without that read: read it now.
+  const wants = useRef(state.wants);
+  useEffect(() => {
+    if (wants.current) goTo(wants.current);
+    // Once, for how the window opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const unread = notRead && entries.find((e) => e.question.id === notRead.id)?.question;
   const next = () => dispatch({ type: 'next' });
   const position = question ? `Question ${index + 1} of ${entries.length}` : 'Your answers';
   const asks = !!question?.can.answer;
@@ -365,7 +393,7 @@ export function QuestionWindow({
       {!one && (
         <Button
           disabled={index === 0}
-          onClick={() => go(entries[(question ? index : entries.length) - 1]!.question.id)}
+          onClick={() => goTo(entries[(question ? index : entries.length) - 1]!.question.id)}
         >
           Back
         </Button>
@@ -455,19 +483,11 @@ export function QuestionWindow({
               ` · ${needed.filter((e) => e.question.answer).length} of ${needed.length} needed now answered`}
           </p>
         )}
-        {!one && (
-          <QuestionMenu
-            entries={entries}
-            current={current}
-            skipped={skipped}
-            onGo={(to, stay) => {
-              browsing.current = stay;
-              go(to);
-            }}
-          />
-        )}
+        {!one && <QuestionMenu entries={entries} current={current} skipped={skipped} onGo={goTo} />}
         <div className="qw-main">
-          {!one && <QuestionList entries={entries} current={current} skipped={skipped} onGo={go} />}
+          {!one && (
+            <QuestionList entries={entries} current={current} skipped={skipped} onGo={goTo} />
+          )}
           <div
             className="qw-page"
             ref={pageRef}
@@ -475,8 +495,26 @@ export function QuestionWindow({
             aria-label={question ? 'Question' : 'Your answers'}
             tabIndex={0}
           >
+            {unread && (
+              <Callout tone="bad" role="alert" className="qw-notice">
+                <p>
+                  Couldn’t check your answer to “{unread.text}” with Docket, so it can’t be changed
+                  yet. Check your connection and try again.
+                </p>
+                <Button
+                  size="sm"
+                  aria-disabled={notRead.busy || undefined}
+                  onClick={() => {
+                    if (!notRead.busy) goTo(unread.id);
+                  }}
+                >
+                  Try again
+                </Button>
+              </Callout>
+            )}
             {question && draft ? (
               <QuestionStep
+                fresh={state.fresh}
                 key={question.id}
                 question={question}
                 draft={draft}
@@ -502,9 +540,8 @@ export function QuestionWindow({
                 unsent={set.unsent}
                 busy={saving !== null}
                 headingRef={headingRef}
-                onOpen={openStep}
+                onOpen={goTo}
                 onRecommend={takeRecommendation}
-                notRead={notRead}
               />
             )}
           </div>

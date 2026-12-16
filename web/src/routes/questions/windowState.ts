@@ -1,6 +1,7 @@
 /** What the questions window shows and where the owner is in it. */
 import type { QuestionEntryItem, QuestionSet } from '@docket/shared';
 import { keptStepDraft } from './drafts';
+import { mayShow, type FreshAnswer } from './openQuestions';
 import { draftAfterChange, initialDraft, type StepDraft } from './stepDraft';
 
 export interface WindowEntry {
@@ -20,10 +21,15 @@ export interface WindowState {
   skipped: ReadonlySet<string>;
   /** What the owner picked and wrote and didn't save, for each question (kept by `drafts.ts`). */
   drafts: Readonly<Record<string, StepDraft>>;
+  /** The proof that the answered question on screen was just read again (DKT-652). */
+  fresh: FreshAnswer | null;
+  /** The window opened on an answered question without that read: it reads it first. */
+  wants: string | null;
 }
 
 export type WindowAction =
-  | { type: 'go'; to: string | null }
+  /** To an answered question only with `fresh`, its proof (`readAnswered`); else nothing moves. */
+  | { type: 'go'; to: string | null; fresh?: FreshAnswer }
   | { type: 'next' }
   | { type: 'skip' }
   | { type: 'draft'; id: string; draft: StepDraft }
@@ -50,11 +56,15 @@ function nextOf(state: WindowState): string | null {
   );
 }
 
-const go = (state: WindowState, to: string | null): WindowState => ({
-  ...state,
-  current: to,
-  visit: state.visit + 1,
-});
+const go = (
+  state: WindowState,
+  to: string | null,
+  fresh: FreshAnswer | null = null,
+): WindowState => {
+  const question = state.entries.find((e) => e.question.id === to)?.question;
+  if (question && !mayShow(question, fresh)) return state;
+  return { ...state, current: to, visit: state.visit + 1, fresh, wants: null };
+};
 
 /**
  * Nothing moves under the owner: known questions keep their place, new ones go
@@ -93,7 +103,7 @@ function merge(state: WindowState, set: QuestionSet, about: string): WindowState
 export function windowReducer(state: WindowState, action: WindowAction): WindowState {
   switch (action.type) {
     case 'go':
-      return go(state, action.to);
+      return go(state, action.to, action.fresh);
     case 'next':
       return go(state, nextOf(state));
     case 'skip': {
@@ -123,7 +133,15 @@ export function windowReducer(state: WindowState, action: WindowAction): WindowS
  * Opens on `openOn`, else on the first question that needs an answer, with what
  * the owner picked and wrote before and didn't save.
  */
-export function openWindow({ set, openOn }: { set: QuestionSet; openOn?: string }): WindowState {
+export function openWindow({
+  set,
+  openOn,
+  fresh,
+}: {
+  set: QuestionSet;
+  openOn?: string;
+  fresh?: FreshAnswer;
+}): WindowState {
   const entries = set.questions.map((question) => ({
     question,
     wait: question.state === 'waiting',
@@ -138,13 +156,17 @@ export function openWindow({ set, openOn }: { set: QuestionSet; openOn?: string 
     entries.find((e) => e.question.state === 'needed') ??
     entries.find((e) => isOpen(e.question)) ??
     entries[0];
+  // An answered question opens only once it is read again: until then, the last page.
+  const shows = !first || mayShow(first.question, fresh ?? null);
   return {
     set,
     entries: [...entries.filter((e) => !e.wait), ...entries.filter((e) => e.wait)],
-    current: first?.question.id ?? null,
+    current: shows ? (first?.question.id ?? null) : null,
     visit: 0,
     skipped: new Set(),
     drafts,
+    fresh: (shows && fresh) || null,
+    wants: shows ? null : first.question.id,
   };
 }
 

@@ -544,8 +544,11 @@ describe('closing', () => {
 
 describe('opening', () => {
   it('on one question, also an answered one, shows its answer', async () => {
+    // An answered step opens once it is read again (DKT-652): Docket has it so.
+    const given = answered(A, 'Chose: Everyone. Note: Tell people.');
+    stored = [given];
     page();
-    act(() => openQuestionWindow(setOf(answered(A, 'Chose: Everyone. Note: Tell people.')), A.id));
+    act(() => openQuestionWindow(setOf(given), A.id));
     await heading(A.text);
     const dialog = screen.getByRole('dialog', { name: 'Question on RCP-12 Share a shopping list' });
     expect(dialog.textContent).toContain('Your answer: Chose: Everyone. Note: Tell people.');

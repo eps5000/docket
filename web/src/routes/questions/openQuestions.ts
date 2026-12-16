@@ -5,7 +5,7 @@
  * must stay open for the rest.
  */
 import { useSyncExternalStore } from 'react';
-import type { QuestionSet } from '@docket/shared';
+import type { QuestionEntryItem, QuestionSet } from '@docket/shared';
 import { apiClient } from '../../app/queryClient';
 import { forgetClosed, textSoFar } from './drafts';
 
@@ -37,6 +37,38 @@ export async function readQuestionSet(
     clearTimeout(timer);
   }
 }
+
+declare const read: unique symbol;
+/**
+ * Proof that an answered question was just read again (DKT-652). Only
+ * `readAnswered` makes one, so an answered step can't open from what the
+ * window had: the agent may have got the answer since, and the step must say
+ * so before a change (DKT-668).
+ */
+export interface FreshAnswer {
+  readonly [read]: true;
+  readonly id: string;
+}
+const proofs = new WeakSet<FreshAnswer>();
+
+/**
+ * The one way into an answered step, whatever opens it: the item's questions
+ * read again with `id`, and the proof for it. Null when they can't be read.
+ */
+export async function readAnswered(
+  itemId: string,
+  id: string,
+): Promise<{ set: QuestionSet; fresh: FreshAnswer } | null> {
+  const set = await readQuestionSet(itemId, id);
+  if (!set?.questions.some((q) => q.id === id)) return null;
+  const fresh = { id } as FreshAnswer;
+  proofs.add(fresh);
+  return { set, fresh };
+}
+
+/** `question` may show as a step: it has no answer, or `fresh` is its proof. */
+export const mayShow = (question: QuestionEntryItem, fresh: FreshAnswer | null): boolean =>
+  !question.answer || (!!fresh && proofs.has(fresh) && fresh.id === question.id);
 
 let saving: Promise<unknown> | null = null;
 /** The window says that a save runs; it goes on when the window closes. */
@@ -73,6 +105,8 @@ interface OpenWindow {
   set: QuestionSet;
   /** Open on this question; without it, on the first that needs an answer. */
   openOn?: string;
+  /** `openOn` is answered and was just read again (`readAnswered`). */
+  fresh?: FreshAnswer;
 }
 
 let open: OpenWindow | null = null;
@@ -84,8 +118,12 @@ const setOpen = (next: OpenWindow | null) => {
 };
 
 /** Opens the window. One that is open stays as it is, with what is typed in it. */
-export const openQuestionWindow = (set: QuestionSet, openOn?: string): void => {
-  if (!open) setOpen({ key: ++windows, set, openOn });
+export const openQuestionWindow = (
+  set: QuestionSet,
+  openOn?: string,
+  fresh?: FreshAnswer,
+): void => {
+  if (!open) setOpen({ key: ++windows, set, openOn, fresh });
 };
 export const closeQuestionWindow = (): void => setOpen(null);
 
@@ -102,9 +140,9 @@ export async function openToChange(itemId: string, questionId: string): Promise<
     const save = afterSave();
     if (save) await save;
     if (!opening.isCurrent()) return false;
-    const set = await readQuestionSet(itemId, questionId);
-    if (!opening.isCurrent() || !set?.questions.some((q) => q.id === questionId)) return false;
-    openQuestionWindow(set, questionId);
+    const got = await readAnswered(itemId, questionId);
+    if (!opening.isCurrent() || !got) return false;
+    openQuestionWindow(got.set, questionId, got.fresh);
     return true;
   } finally {
     opening.end();
