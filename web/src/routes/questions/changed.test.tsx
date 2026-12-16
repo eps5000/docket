@@ -373,7 +373,8 @@ describe('the window, while the owner reads a question', () => {
     expect(listed()[0]).toContain('Answered');
   });
 
-  it('keeps the answer on screen as read when it is changed elsewhere: a change over it is refused (DKT-668)', async () => {
+  /** A answered by the owner here, and on screen again from the last page's list. */
+  async function onAnsweredA() {
     await openWindow();
     fireEvent.click(radio(/^Only the maker/));
     press('Save and next');
@@ -381,16 +382,39 @@ describe('the window, while the owner reads a question', () => {
     fireEvent.click(list().getAllByRole('button')[0]!);
     await heading(A.text);
     expect(dialog().textContent).toContain('Your answer: Chose: Only the maker');
-    const before = reads;
+  }
+
+  it('shows the answer on screen as it is now when it is changed in another window, and says so', async () => {
+    await onAnsweredA();
     stored = [answered(stored[0]!, 'Everyone'), B, C, D];
     await docketSays('question.answered');
-    await waitFor(() => expect(reads).toBeGreaterThan(before));
-    expect(dialog().textContent).toContain('Your answer: Chose: Only the maker');
-    fireEvent.click(radio(/^Everyone/));
+    expect(await screen.findByText('This was answered in another window')).toBeTruthy();
+    expect(dialog().textContent).toContain('Your answer: Chose: Everyone');
+    expect(document.querySelector('h3.qw-question')?.textContent).toBe(A.text);
+    // A change from here goes with the version now on screen.
+    fireEvent.click(radio(/^Only the maker/));
     press('Change my answer');
-    await waitFor(() => expect(dialog().textContent).toContain('Your answer: Chose: Everyone'));
-    expect(saves).toHaveLength(1);
-    expect(toastsSaid()).not.toContain('Answer changed.');
+    await waitFor(() => expect(saves).toHaveLength(2));
+    expect(saves[1]!.body.expected_version).toBe(stored[0]!.version - 1);
+  });
+
+  it('keeps what the owner picked while the change was on its way, with the same notice', async () => {
+    await onAnsweredA();
+    const { held, release } = hold();
+    reply = (url) => {
+      if (!url.endsWith('/questions')) return undefined;
+      reply = null;
+      return held.then(() => json({ set: openSet(A.id) }));
+    };
+    stored = [answered(stored[0]!, 'Everyone'), B, C, D];
+    await docketSays('question.answered');
+    fireEvent.click(radio(/^Only the maker/));
+    type('Keep it with the maker.');
+    release();
+    expect(await screen.findByText('This was answered in another window')).toBeTruthy();
+    expect(dialog().textContent).toContain('What you picked and wrote is still here.');
+    expect(radio(/^Only the maker/).checked).toBe(true);
+    expect(box().value).toBe('Keep it with the maker.');
   });
 
   it('says an answer saved elsewhere unseen when it refuses the owner’s save, on the same step', async () => {
