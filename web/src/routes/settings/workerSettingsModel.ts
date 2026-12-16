@@ -176,17 +176,23 @@ export function tokenState(machines: Machine[], project: string): TokenState {
 }
 
 const NOT_WORKING = /^(Not working|New boxes fail)$/;
+/** All the runner can say of an SSH machine its placement() refuses (`machines.mjs` checkSsh). */
+const COULD_NOT_CHECK = /^The runner couldn't check /;
 /** A machine's kind, slots and state in DKT-452's words; a reason that isn't known is Details. */
 export function machineWords(machine: Machine, data: Workers, now: number) {
   const words = machineOf(machine, data, now);
+  const config = machine.config as { target?: string; work_dir?: string; provider?: string };
+  // DKT-796: what of a saved SSH machine the runner can't use; Settings knows why, the runner doesn't.
+  const unusable = machine.kind === 'ssh' ? sshUnusable(config.target, config.work_dir) : [];
   let state = words.state.text;
+  let tone = words.state.tone;
   let detail: string | null = null;
   let facts = words.facts;
   if (NOT_WORKING.test(state)) {
     // Docket's own record of failed box starts first, then what the runner's check said.
     const message = machine.kind === 'box' ? machine.health?.message : null;
     const reason = message ? say(message) : checkReason(machine.facts.reason);
-    if (reason?.text) {
+    if (reason?.text && !(unusable.length && COULD_NOT_CHECK.test(reason.text))) {
       state = `${state}: ${inline(reason.text)}`;
       // machineOf put a box's failure first among the facts: said once, in the state.
       if (message) {
@@ -194,9 +200,16 @@ export function machineWords(machine: Machine, data: Workers, now: number) {
         facts = rest.charAt(0).toUpperCase() + rest.slice(1);
       }
     } else if (reason?.detail) detail = reason.detail;
-    else state = `${state}: ${NO_REASON}`;
+    else if (!unusable.length) state = `${state}: ${NO_REASON}`;
   }
-  const config = machine.config as { target?: string; work_dir?: string; provider?: string };
+  if (unusable.length) {
+    const why = `its ${listed(unusable)} can't be used. Edit the machine to fix it.`;
+    // A reason of the runner's own is kept; Working, Not checked yet or no reason give way.
+    state = /^(Working|Not checked yet|Not working)$/.test(state)
+      ? `Not working: ${why}`
+      : `${state.replace(/[^.]$/, '$&.')} ${why.charAt(0).toUpperCase()}${why.slice(1)}`;
+    tone = 'bad';
+  }
   const price = machine.hourly_price_usd;
   const kind =
     machine.kind === 'local'
@@ -210,7 +223,7 @@ export function machineWords(machine: Machine, data: Workers, now: number) {
     kind,
     slots: machine.slots === null ? 'Follows Workers at once' : String(machine.slots),
     state,
-    tone: words.state.tone,
+    tone,
     facts,
     detail,
   };
@@ -362,8 +375,14 @@ export function formProblem(form: MachineForm): string | null {
   const slots = number(form.slots);
   if (!(form.kind === 'local' && slots === null) && !inRange(slots, 1, 100))
     return 'Slots is a whole number from 1 to 100.';
-  if (form.kind === 'ssh' && !(form.target?.trim() && form.work_dir?.trim()))
-    return 'An SSH machine needs its target and working folder.';
+  if (form.kind === 'ssh') {
+    // DKT-796: the box's checks, with the target taken as it is (an SSH machine has no {name}).
+    const missing = placementGap(form);
+    if (missing.length)
+      return `An SSH machine needs its ${listed(missing)}: without ${missing.length > 1 ? 'them' : 'it'} no worker can start on it.`;
+    if (!sshTargetOk(form.target!.trim())) return SSH_TARGET_WORDS;
+    if (!workDirOk(form.work_dir!.trim())) return SSH_WORK_DIR_WORDS;
+  }
   if (form.kind === 'box') {
     if (!form.provider?.trim()) return 'Name the provider.';
     const missing = placementGap(form);
@@ -409,11 +428,13 @@ export function presetProblem(preset: BoxPreset): string | null {
   return null;
 }
 /**
- * As the runner's placement() (tools/docket-chats/lib/workers/ssh.mjs) takes a box's target, once
- * box-loop has put the box's name for {name}. The one copy of the rule: presets and the editor use it.
+ * As the runner's placement() (tools/docket-chats/lib/workers/ssh.mjs) takes a target: a plain host
+ * alias. The one copy of the rule: SSH machines, box providers and presets all use it. The runner
+ * never fills {name} for an SSH machine, so there it is refused like any other brace (DKT-796).
  */
-export const boxTargetOk = (target: string) =>
-  /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(target.replaceAll('{name}', 'box'));
+export const sshTargetOk = (target: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(target);
+/** A box's target, once box-loop has put the box's name for {name}. */
+export const boxTargetOk = (target: string) => sshTargetOk(target.replaceAll('{name}', 'box'));
 /** As placement() takes a work_dir: absolute, not a root, no `..`, nothing that breaks a line. */
 export function workDirOk(dir: string): boolean {
   const windows = /^[A-Za-z]:[\\/]/.test(dir);
@@ -475,6 +496,26 @@ export const BOX_TARGET_WORDS =
   "The SSH target is a host alias: letters, digits, dots, dashes and underscores, starting with a letter or digit, with {name} where the box's name goes.";
 export const WORK_DIR_WORDS =
   "The working folder is a full path on the box, such as /workspaces/workers: not a drive or / alone, and with no '..'.";
+export const SSH_TARGET_WORDS =
+  'The SSH target is a host alias from your SSH config: letters, digits, dots, dashes and underscores, starting with a letter or digit. Put a user or port in the SSH config, not here.';
+export const SSH_WORK_DIR_WORDS =
+  "The working folder is a full path on that machine, such as /home/me/workers: not a drive or / alone, with no '..' and no double quote.";
+/** DKT-796: which of an SSH machine's target and working folder the runner can't use, in words. */
+const sshUnusable = (target: unknown, workDir: unknown) =>
+  [
+    typeof target === 'string' && sshTargetOk(target) ? '' : 'SSH target',
+    typeof workDir === 'string' && workDirOk(workDir) ? '' : 'working folder',
+  ].filter(Boolean);
+/** DKT-796: for a saved SSH machine the runner can't use, which value, while the form keeps it so. */
+export function storedSshProblem(form: MachineForm, stored: Machine | null): string | null {
+  if (stored?.kind !== 'ssh' || form.kind !== 'ssh') return null;
+  const config = stored.config as { target?: unknown; work_dir?: unknown };
+  const saved = sshUnusable(config.target, config.work_dir);
+  const now = sshUnusable(form.target?.trim(), form.work_dir?.trim());
+  const bad = saved.filter((word) => now.includes(word));
+  if (!bad.length) return null;
+  return `This SSH machine's ${listed(bad)} can't be used, so no worker can start on it. Change ${bad.length > 1 ? 'them' : 'it'} and save.`;
+}
 /** DKT-794: which of a box's SSH target and working folder the form lacks, in words. */
 const placementGap = (form: MachineForm) =>
   [form.target?.trim() ? '' : 'SSH target', form.work_dir?.trim() ? '' : 'working folder'].filter(
