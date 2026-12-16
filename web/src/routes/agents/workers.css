@@ -161,6 +161,11 @@
 .tl .wk-left li .btn {
   flex: none;
 }
+/* DKT-793: the boxes of another Docket: what they are and what to do, above their lines. */
+.tl .wk-other-explain {
+  margin: 0 0 6px;
+  color: var(--ink-2);
+}
 .tl .wk-waiting {
   list-style: none;
   margin: 0;
