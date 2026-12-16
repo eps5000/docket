@@ -6,7 +6,7 @@
  * through MCP; nothing is written when a call is refused. All content is synthetic.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { askForm } from '../helpers.js';
+import { askForm, readVersion } from '../helpers.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 /** In planning, with the ticket RCP-21. */
@@ -73,7 +73,7 @@ async function ownerAnswers(itemId: string, question_id: string, option: string)
   const response = await h.server.request(`/api/items/${itemId}/answer`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ question_id, option }),
+    body: JSON.stringify({ question_id, ...readVersion(sql(), question_id), option }),
   });
   expect(response.status, await response.clone().text()).toBe(200);
 }
@@ -295,7 +295,11 @@ describe('at confirmation, each reach is worked out again from what is stored no
     h.server.request(`/api/items/${EPIC}/answer`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question_id, option: 'Confirm outcomes' }),
+      body: JSON.stringify({
+        question_id,
+        ...readVersion(sql(), question_id),
+        option: 'Confirm outcomes',
+      }),
     });
   /** The outcomes as the owner sees them now, in Needs you, the window and the item page. */
   async function shownForm(question_id: string): Promise<ShownForm> {
@@ -433,7 +437,12 @@ describe('at confirmation, each reach is worked out again from what is stored no
       const response = await h.server.request(`/api/items/${EPIC}/answer`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ question_id, option: 'Request changes', ...(note ? { note } : {}) }),
+        body: JSON.stringify({
+          question_id,
+          ...readVersion(sql(), question_id),
+          option: 'Request changes',
+          ...(note ? { note } : {}),
+        }),
       });
       expect(response.status, await response.clone().text()).toBe(200);
       expect(

@@ -56,7 +56,13 @@ import {
   withdrawnBy,
 } from './questions/rights.js';
 import { PERMISSION_HELD } from './questions/permission.js';
-import { acceptQuestion, grantVersions, holdsPermission, replaced } from './questions/rules.js';
+import {
+  acceptQuestion,
+  assertAnswerVersion,
+  grantVersions,
+  holdsPermission,
+  replaced,
+} from './questions/rules.js';
 import type { StoredQuestion } from './questions/state.js';
 import { storeQuestion } from './questions/store.js';
 import { withdrawQuestion } from './questions/withdraw.js';
@@ -372,6 +378,8 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           `No question ${input.question_id} on ${item.id}. Reload the item to see its question.`,
         );
       }
+      // The page names the version it read: an older one, or none, is refused (DKT-656).
+      assertAnswerVersion(deps, q, input.expected_version);
       // A change goes through the questions window, with the version read (DKT-668).
       if (q.answered_at !== null) {
         throw new ToolError(

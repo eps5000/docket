@@ -6,7 +6,7 @@
  */
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { askForm } from '../helpers.js';
+import { askForm, readVersion } from '../helpers.js';
 import {
   PRODUCT_RESULT_MODES,
   expectOk,
@@ -77,7 +77,11 @@ async function answer(id: string, question_id: string, body: Json) {
   const response = await h.server.request(`/api/items/${id}/answer`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ question_id, ...body }),
+    body: JSON.stringify({
+      question_id,
+      ...readVersion(h.server.runtime.db.sqlite, question_id),
+      ...body,
+    }),
   });
   expect(response.status, await response.clone().text()).toBe(200);
   // DKT-650: with other questions open, an answer is ready 2 minutes after the last one.

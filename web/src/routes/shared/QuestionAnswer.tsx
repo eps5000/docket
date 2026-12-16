@@ -14,8 +14,16 @@ import type {
   QuestionSet,
 } from '@docket/shared';
 import { Button, Callout, Dialog, DialogCancel } from '../../components/kit';
-import { apiClient } from '../../app/queryClient';
+import { answerQuestion } from './answerQuestion';
 import { showToast } from '../../lib/undo';
+import {
+  ChangedNotice,
+  WithdrawnNotice,
+  changeOf,
+  newestReplacement,
+  withdrawnLine,
+  type QuestionChange,
+} from '../questions/ChangedNotice';
 import { Agreed, Discuss } from '../questions/Discuss';
 import { StepPanelSlot } from '../questions/StepPanel';
 import { forgetDraft, keepFormDraft, keptFormDraft } from '../questions/drafts';
@@ -23,10 +31,12 @@ import { PICK_DROPPED } from '../questions/outcomesChanged';
 import {
   afterSave,
   openQuestionWindow,
+  openToChange,
   readQuestionSet,
   showsWindow,
   startOpening,
 } from '../questions/openQuestions';
+import { useQuestionSet } from '../questions/useQuestionSet';
 import { MISSING_TEXT, QuestionFields, answerFields, recommendedOption } from './QuestionFields';
 import { useSteer } from './steer';
 import './question-answer.css';
@@ -94,6 +104,23 @@ export function QuestionAnswer({
     else if (handedOver) onOpenChange?.(false, true);
     else onOpenChange?.(false);
   };
+  // DKT-656 (from DKT-667): the page shows another question while the answer to
+  // the old one is on its way. Nothing opens by itself until that send ends, but
+  // *Answer* opens the new one, also when the send never ends.
+  const moved = sending !== null && sending !== questionId;
+  const [opens, setOpens] = useState(0);
+  const reopen = () => {
+    setSending(null);
+    setOpens((n) => n + 1);
+  };
+  const reopenLatest = useRef({ moved, reopen });
+  useEffect(() => {
+    reopenLatest.current = { moved, reopen };
+  });
+  // A page that controls the dialog says *Answer* was pressed with a new time.
+  useEffect(() => {
+    if (reopenLatest.current.moved) reopenLatest.current.reopen();
+  }, [controlledOpenedAt]);
   const sent = (id: string, saved: boolean) => {
     const now = latest.current;
     if (now.sending === id) setSending(null);
@@ -107,7 +134,8 @@ export function QuestionAnswer({
           label={buttonLabel}
           reading={reading}
           onClick={() => {
-            if (open) return;
+            if (open && !moved) return;
+            if (moved) reopen();
             setOpenedAt(Date.now());
             setReading(true);
             setOpen(true);
@@ -115,7 +143,7 @@ export function QuestionAnswer({
         />
       )}
       {showing && (
-        <OneQuestion questionId={questionId} sending={sending}>
+        <OneQuestion key={opens} questionId={questionId} sending={sending}>
           {(swapped) => (
             <ReadFirst
               // Another question starts again from its own read, with its own text.
@@ -293,6 +321,48 @@ export function RecommendedLine({ form }: { form: QuestionForm }) {
   );
 }
 
+/**
+ * DKT-656: the dialog's question was taken away under it by the page, so what
+ * changed is said in a toast. A note for a question the agent asked again is
+ * kept for the new one.
+ */
+function toastChange(
+  change: QuestionChange,
+  before: QuestionEntryItem,
+  now: QuestionEntryItem | undefined,
+  successor: QuestionEntryItem | undefined,
+  typed: FormDraft,
+  itemId: string,
+) {
+  if (change === 'replaced' && successor) {
+    const note = (typed.draft.note || typed.draft.other).trim();
+    if (note)
+      keepFormDraft(
+        { id: successor.id, form: successor.form, version: successor.version, set: itemId },
+        { draft: { picked: null, note, other: typed.draft.other }, grant: undefined },
+      );
+    showToast(
+      `The agent changed “${before.text}” while you were answering it.${note ? ' Your note is kept for the new question.' : ''}`,
+    );
+  } else if (change === 'withdrawn' && now) showToast(withdrawnLine(now));
+  else if (change === 'answered')
+    showToast(
+      `“${before.text}” was answered somewhere else while you were answering it. Yours isn’t saved.`,
+    );
+}
+
+/** Taken away before the dialog could say what happened: one read finds it. */
+async function sayWhatChanged(itemId: string, before: QuestionEntryItem, typed: FormDraft) {
+  const set = await readQuestionSet(itemId, before.id);
+  if (!set) return;
+  const now = set.questions.find((q) => q.id === before.id);
+  const successor = newestReplacement(before.id, set.questions);
+  const change = changeOf(before, now, successor);
+  if (change) toastChange(change, before, now, successor, typed, set.item_id);
+}
+
+type FormDraft = ReturnType<typeof keptFormDraft>;
+
 function QuestionDialog({
   itemId,
   questionId,
@@ -326,12 +396,38 @@ function QuestionDialog({
   onSent: (saved: boolean) => void;
   onClose: () => void;
 }) {
-  const entry: QuestionEntryItem | null = set?.questions.find((q) => q.id === questionId) ?? null;
+  /** Docket's read of the question; *Try again* reads it again when that failed. */
+  const [loaded, setLoaded] = useState(set);
+  const read: QuestionEntryItem | null = loaded?.questions.find((q) => q.id === questionId) ?? null;
+  /**
+   * DKT-656, with several questions on: the question as Docket has it now,
+   * read again on each change, and what changed while it was open. An answer
+   * names the question on screen and its version read; Docket refuses an older
+   * version, and a question withdrawn, asked again or answered since.
+   */
+  const follows = !!read && !!loaded?.can.several;
+  const [entry, setEntry] = useState(read);
+  /** No read of it went: nothing is sent, as Docket would refuse it (DKT-656, as DKT-652). */
+  const unread = !entry;
+  const [checking, setChecking] = useState(false);
+  const checkAgain = async () => {
+    if (checking) return;
+    setChecking(true);
+    const now = await readQuestionSet(itemId, questionId);
+    setChecking(false);
+    const found = now?.questions.find((q) => q.id === questionId);
+    if (!now || !found) return;
+    setLoaded(now);
+    setEntry(found);
+  };
+  const [change, setChange] = useState<QuestionChange | null>(null);
+  const replaced = !!entry && entry.id !== questionId;
+  const shownForm = replaced ? entry.form : form;
   const kept = {
-    id: questionId,
-    form,
+    id: entry?.id ?? questionId,
+    form: shownForm,
     version: entry?.version ?? null,
-    set: set?.item_id ?? null,
+    set: loaded?.item_id ?? null,
   };
   const [opened] = useState(() => keptFormDraft(kept));
   const [typed, setTyped] = useState(opened);
@@ -352,9 +448,74 @@ function QuestionDialog({
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const steer = useSteer(itemId);
 
+  const latest = useRef({ entry, typed, change });
+  useEffect(() => {
+    latest.current = { entry, typed, change };
+  });
+  /** The question as the owner read it before the change the dialog said. */
+  const changedFrom = useRef<QuestionEntryItem | null>(null);
+  /** The owner closed it, or sent: anything after that isn't news to them. */
+  const ended = useRef(false);
+  const reads = useRef(0);
+  const follow = async () => {
+    const before = latest.current.entry;
+    if (!before) return;
+    const mine = ++reads.current;
+    const now = await readQuestionSet(itemId, before.id);
+    // A later read wins; nothing changes after the dialog went.
+    if (!now || mine !== reads.current || ended.current) return;
+    const after = now.questions.find((q) => q.id === before.id);
+    const successor = newestReplacement(before.id, now.questions);
+    const found = changeOf(before, after, successor);
+    if (found === 'replaced' && successor) {
+      const { draft: was } = latest.current.typed;
+      const next = {
+        draft: { picked: null, note: was.note || was.other, other: was.other },
+        grant: successor.form?.proposed_grant?.grant,
+      };
+      setTyped(next);
+      keepFormDraft(
+        { id: successor.id, form: successor.form, version: successor.version, set: now.item_id },
+        next,
+      );
+      setEntry(successor);
+    } else if (after) setEntry(after);
+    if (found) {
+      changedFrom.current = before;
+      setChange(found);
+      // A key meant for the old question goes nowhere.
+      formRef.current?.closest<HTMLElement>('[role="dialog"]')?.focus();
+    }
+  };
+  useQuestionSet(itemId, () => void follow(), follows);
+  useEffect(
+    () => () => {
+      const { entry: last, typed: wrote, change: said } = latest.current;
+      if (ended.current || !follows || !last) return;
+      // Said in the dialog just as the page took it away: the toast says it again.
+      if (said && changedFrom.current)
+        toastChange(
+          said,
+          changedFrom.current,
+          last,
+          said === 'replaced' ? last : undefined,
+          wrote,
+          itemId,
+        );
+      else if (!said) void sayWhatChanged(itemId, last, wrote);
+    },
+    // Once, as it goes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const close = () => {
+    ended.current = true;
+    onClose();
+  };
+
   const send = async () => {
-    if (busy) return;
-    const answer = answerFields(form, draft, grant);
+    if (busy || unread) return;
+    const answer = answerFields(shownForm, draft, grant);
     if ('missing' in answer) {
       showToast(MISSING_TEXT[answer.missing]);
       if (answer.missing === 'grant') setEditingGrant(true);
@@ -363,17 +524,22 @@ function QuestionDialog({
       return;
     }
     setBusy(true);
+    ended.current = true;
     onSending();
+    // Docket refuses an older version than the one read, and a question withdrawn,
+    // asked again or answered since (DKT-656); this route keeps today's Undo.
     const res = await steer(
       () =>
-        apiClient['items.answer']({
-          params: { id: itemId },
-          body: { question_id: questionId, ...answer.fields },
+        answerQuestion(itemId, {
+          question_id: entry?.id ?? questionId,
+          expected_version: entry?.version ?? null,
+          ...answer.fields,
         }),
       `Answer posted to ${itemId}. Delivery is pending.`,
     );
     setBusy(false);
-    if (res) forgetDraft(questionId);
+    if (res) forgetDraft(entry?.id ?? questionId);
+    else ended.current = false;
     onSent(res !== null);
   };
 
@@ -387,13 +553,15 @@ function QuestionDialog({
       void send();
     }
   };
+  /** Withdrawn or answered elsewhere: there is nothing to send here. */
+  const settled = !!entry && (!!entry.closed || (follows && !!entry.answer));
 
   return (
     <StepPanelSlot value={panel}>
       <Dialog
-        title={question}
+        title={replaced ? entry.text : question}
         className="q-dialog"
-        onClose={onClose}
+        onClose={close}
         initialFocus={() =>
           // A key that was meant for the question before must not answer this one.
           swapped
@@ -405,20 +573,51 @@ function QuestionDialog({
             <span className="src q-foot">
               After sending, check this item for delivery. The coordinator handles the relay.
             </span>
-            {entry?.can.discuss && (
+            {!settled && entry?.can.discuss && (
               <Discuss
                 request={{ kind: 'question', id: entry.id, version: entry.version }}
-                onDone={onClose}
+                onDone={close}
               />
             )}
-            <DialogCancel onClick={onClose}>Cancel</DialogCancel>
-            <Button type="submit" form={formId} variant="primary" disabled={busy}>
-              Send answer
-            </Button>
+            {settled && entry?.answer && entry.can.answer && (
+              <Button
+                onClick={() => {
+                  close();
+                  // Once this dialog is gone: one opening at a time.
+                  setTimeout(() => void openToChange(itemId, entry.id), 0);
+                }}
+              >
+                Change
+              </Button>
+            )}
+            <DialogCancel onClick={close}>{settled ? 'Close' : 'Cancel'}</DialogCancel>
+            {!settled && !unread && (
+              <Button type="submit" form={formId} variant="primary" disabled={busy}>
+                Send answer
+              </Button>
+            )}
           </>
         }
       >
         <form id={formId} ref={formRef} onSubmit={onSubmit}>
+          {unread && (
+            <Callout tone="bad" role="alert" className="q-unread">
+              <p>
+                <b>Couldn’t check this question with Docket</b>
+              </p>
+              <p>Check your connection and try again. What you write here stays.</p>
+              <Button
+                size="sm"
+                aria-disabled={checking || undefined}
+                onClick={() => void checkAgain()}
+              >
+                Try again
+              </Button>
+            </Callout>
+          )}
+          {entry && follows && (
+            <ChangedNotice question={entry} change={change} note={!!draft.note.trim()} />
+          )}
           {/* DKT-648: a kept Confirm outcomes was dropped, as the outcomes changed since. */}
           {opened.dropped && (
             <Callout tone="warn" role="status" className="q-dropped">
@@ -429,26 +628,36 @@ function QuestionDialog({
             </Callout>
           )}
           {entry && <Agreed question={entry} />}
-          <QuestionFields
-            itemId={itemId}
-            agent={agent}
-            askedAt={askedAt}
-            documents={documents}
-            linkEvidence={linkEvidence}
-            form={form}
-            entry={entry}
-            draft={draft}
-            locked={busy}
-            onDraft={(next) => type({ draft: next, grant })}
-            grant={grant}
-            onGrant={(next) => type({ draft, grant: next })}
-            openedAt={openedAt}
-            editingGrant={editingGrant}
-            onEditingGrant={setEditingGrant}
-            checkedRef={checkedRef}
-            otherRef={otherRef}
-            onKeyDown={sendOnCtrlEnter}
-          />
+          {entry?.closed ? (
+            <WithdrawnNotice
+              question={entry}
+              wrote={(draft.note || draft.other).trim() || undefined}
+            />
+          ) : settled && entry?.answer ? (
+            <p className="q-text">Your answer: {entry.answer.text}</p>
+          ) : (
+            <QuestionFields
+              key={entry?.id ?? questionId}
+              itemId={replaced ? entry.item_id : itemId}
+              agent={replaced ? entry.asked_by : agent}
+              askedAt={replaced ? entry.asked_at : askedAt}
+              documents={replaced ? entry.documents : documents}
+              linkEvidence={replaced ? undefined : linkEvidence}
+              form={shownForm}
+              entry={entry}
+              draft={draft}
+              locked={busy}
+              onDraft={(next) => type({ draft: next, grant })}
+              grant={grant}
+              onGrant={(next) => type({ draft, grant: next })}
+              openedAt={openedAt}
+              editingGrant={editingGrant}
+              onEditingGrant={setEditingGrant}
+              checkedRef={checkedRef}
+              otherRef={otherRef}
+              onKeyDown={sendOnCtrlEnter}
+            />
+          )}
         </form>
         <div ref={setPanel} />
       </Dialog>

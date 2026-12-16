@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { TEXT_LIMITS } from '@docket/shared';
 import { Button } from '../../components/kit';
-import { apiClient } from '../../app/queryClient';
+import { answerQuestion } from './answerQuestion';
 import { showToast } from '../../lib/undo';
 import { useSteer } from './steer';
 
@@ -14,6 +14,7 @@ import { useSteer } from './steer';
 export function AnswerBox({
   itemId,
   questionId,
+  version,
   agent,
   label,
   hint,
@@ -24,6 +25,8 @@ export function AnswerBox({
 }: {
   itemId: string;
   questionId: string;
+  /** The question's version as the page read it (DKT-656); null when it read none. */
+  version: number | null;
   /** Who asked, for the toast: "codex reads it on its next query". */
   agent: string;
   label: string;
@@ -52,9 +55,10 @@ export function AnswerBox({
     setBusy(true);
     const res = await steer(
       () =>
-        apiClient['items.answer']({
-          params: { id: itemId },
-          body: { question_id: questionId, text: answer },
+        answerQuestion(itemId, {
+          question_id: questionId,
+          expected_version: version,
+          text: answer,
         }),
       `Answer posted to ${itemId}. ${agent} reads it on its next query.`,
     );

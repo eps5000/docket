@@ -4,7 +4,7 @@ import { Button, Callout, Chip } from '../../components/kit';
 import { formatClock, isoTitle } from '../../lib/format';
 import { PlanningDocumentLinks } from '../shared/PlanningDocumentLinks';
 import { QuestionFields } from '../shared/QuestionFields';
-import { ChangedNotice, type QuestionChange } from './ChangedNotice';
+import { ChangedNotice, WithdrawnNotice, type QuestionChange } from './ChangedNotice';
 import { Agreed } from './Discuss';
 import { ReachLine } from './ReachLine';
 import { mayShow, type FreshAnswer } from './openQuestions';
@@ -73,7 +73,6 @@ function Step({
   locked,
   error,
   change,
-  onNext,
   openedAt,
   formId,
   onSubmit,
@@ -88,8 +87,8 @@ function Step({
   /** Its save runs: everything stays readable and in place, and nothing can be changed. */
   locked: boolean;
   error: StepError | null;
+  /** What changed while the window was open (DKT-656). */
   change: QuestionChange | null;
-  onNext: () => void;
   openedAt: number;
   formId: string;
   onSubmit: () => void;
@@ -207,7 +206,7 @@ function Step({
 
   return (
     <>
-      <ChangedNotice change={change} onNext={onNext} />
+      <ChangedNotice question={question} change={change} note={!!draft.note.trim()} />
       <Agreed question={question} />
       {error && (
         <Callout tone="bad" role="alert" className="qw-notice">
@@ -216,13 +215,12 @@ function Step({
         </Callout>
       )}
       {closed ? (
-        <Callout className="qw-notice">
-          <div id={noticeId}>
-            <b>The agent withdrew this question</b>
-            {closed.reason && <p>{closed.reason}</p>}
-            <p>There is nothing to answer.</p>
-          </div>
-        </Callout>
+        <WithdrawnNotice
+          id={noticeId}
+          question={question}
+          // Nothing the owner wrote is lost with it (DKT-656).
+          wrote={(draft.note || draft.other).trim() || undefined}
+        />
       ) : (
         answer && (
           <Callout className="qw-notice">
