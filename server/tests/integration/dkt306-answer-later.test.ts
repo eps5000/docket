@@ -424,29 +424,3 @@ describe('a question the owner put off', () => {
     expect(question(q).answered_at).not.toBeNull();
   });
 });
-
-describe('with several questions off', () => {
-  it('offers nothing and refuses the route, as today', async () => {
-    start('off');
-    const q = ask(planner, epic, 'Should the third step show amounts per serving?');
-    expect(set().can.later).toBe(false);
-    expect(entry(q).can.later).toBe(false);
-    const res = await d.server.request(`/api/questions/${q}/later`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ expected_version: version(q), ticket_id: chain[2] }),
-    });
-    expect(res.status).toBe(503);
-    d.fails(
-      OWNER_ACTOR,
-      (w, s) =>
-        s.questions.putOff(w, {
-          question_id: q,
-          expected_version: version(q),
-          ticket_id: chain[2],
-        }),
-      'unavailable',
-    );
-    expect(question(q).waits_for).toBeNull();
-  });
-});

@@ -5,18 +5,15 @@
  * answers the agent doesn't have yet (*Send these now*).
  *
  * Every place that shows or counts the owner's questions reads this, and only
- * `state.ts` decides whether a question is needed now. With several questions
- * off it says what is shown today: every open question is needed, and each
- * item is its own entry.
+ * `state.ts` decides whether a question is needed now.
  */
 import { WAITS_FOR_LATER, type QuestionGroup } from '@docket/shared';
 import type { ReadContext, ServiceDeps } from '../contracts.js';
-import { several } from './rules.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
 import { allPacketTalks } from '../packet-talk.js';
 
 type Row = StoredQuestion & {
-  /** The epic, or the item itself without one (switched off: always the item). */
+  /** The epic, or the item itself without one. */
   top_id: string;
   top_title: string;
   top_project: string;
@@ -29,16 +26,13 @@ type Where = { project: string | null } | { item: string } | { tops: readonly st
 /** The words of a review the owner is discussing. */
 export const discussedReviewText = (title: string) => `Review of ${title}`;
 
-function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): QuestionGroup[] {
-  const on = several(deps);
+function read(r: ReadContext, _deps: Pick<ServiceDeps, 'config'>, where: Where): QuestionGroup[] {
   const sql = r.db.sqlite;
-  // The epic of a ticket, or the item itself. Off: each item is its own entry, as today.
-  const top = on
-    ? `CASE WHEN i.type <> 'Epic' AND i.epic_id IS NOT NULL THEN i.epic_id ELSE i.id END`
-    : 'i.id';
+  // The epic of a ticket, or the item itself.
+  const top = `CASE WHEN i.type <> 'Epic' AND i.epic_id IS NOT NULL THEN i.epic_id ELSE i.id END`;
   const scope =
     'item' in where
-      ? `${top} = (SELECT CASE WHEN x.type <> 'Epic' AND x.epic_id IS NOT NULL AND ${on ? 1 : 0} = 1
+      ? `${top} = (SELECT CASE WHEN x.type <> 'Epic' AND x.epic_id IS NOT NULL
                     THEN x.epic_id ELSE x.id END FROM items x WHERE x.id = @item)`
       : 'tops' in where
         ? `${top} IN (SELECT value FROM json_each(@tops))`
@@ -57,7 +51,7 @@ function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): 
        WHERE q.withdrawn_at IS NULL AND i.archived_at IS NULL
          AND i.status NOT IN ('done', 'canceled') AND ${scope}
          AND (q.answered_at IS NULL
-              OR (${on ? 1 : 0} = 1 AND q.read_by_agent_at IS NULL AND q.answer_ready_at IS NULL))
+              OR (q.read_by_agent_at IS NULL AND q.answer_ready_at IS NULL))
        ORDER BY q.created_at, q.id`,
     )
     .all(params) as Row[];
@@ -97,11 +91,10 @@ function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): 
       group.unsent++;
       continue;
     }
-    // Off, every open question holds its item, as today. On, most questions wait
-    // for nothing and aren't discussed: needed, without reading more. A discussed
+    // Most questions wait for nothing and aren't discussed: needed, without reading more. A discussed
     // one is discussed whatever it waits for (`stateOf`), so it needs no facts either.
     const status =
-      !on || (q.waits_for === null && q.discussion_at === null)
+      q.waits_for === null && q.discussion_at === null
         ? { state: 'needed' as const, reason: null }
         : q.discussion_at !== null
           ? { state: 'discussion' as const, reason: null }
@@ -136,41 +129,39 @@ function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): 
         started_at: q.discussion_at!,
       });
   }
-  if (on) {
-    // A review the owner is discussing is listed with the questions, and not counted.
-    // The talks come from packet-talk.ts; this file reads their items only.
-    const talks = allPacketTalks(r.db);
-    const items = new Map(
-      (
-        sql
-          .prepare(
-            `SELECT i.id AS item_id, i.title, t.id AS top_id, t.title AS top_title,
+  // A review the owner is discussing is listed with the questions, and not counted.
+  // The talks come from packet-talk.ts; this file reads their items only.
+  const talks = allPacketTalks(r.db);
+  const items = new Map(
+    (
+      sql
+        .prepare(
+          `SELECT i.id AS item_id, i.title, t.id AS top_id, t.title AS top_title,
                     t.project_key AS top_project, t.type AS top_type
              FROM items i JOIN items t ON t.id = ${top}
              WHERE i.id IN (SELECT value FROM json_each(@talk_items)) AND i.archived_at IS NULL
                AND ${scope}`,
-          )
-          .all({ ...params, talk_items: JSON.stringify(talks.map((t) => t.item_id)) }) as {
-          item_id: string;
-          title: string;
-          top_id: string;
-          top_title: string;
-          top_project: string;
-          top_type: string;
-        }[]
-      ).map((row) => [row.item_id, row]),
-    );
-    for (const talk of talks) {
-      const p = items.get(talk.item_id);
-      if (!p) continue;
-      groupOf(p.top_id, p.top_title, p.top_project, p.top_type).discussion.push({
-        kind: 'packet',
-        id: talk.packet_id,
-        item_id: talk.item_id,
-        text: discussedReviewText(p.title),
-        started_at: talk.started_at,
-      });
-    }
+        )
+        .all({ ...params, talk_items: JSON.stringify(talks.map((t) => t.item_id)) }) as {
+        item_id: string;
+        title: string;
+        top_id: string;
+        top_title: string;
+        top_project: string;
+        top_type: string;
+      }[]
+    ).map((row) => [row.item_id, row]),
+  );
+  for (const talk of talks) {
+    const p = items.get(talk.item_id);
+    if (!p) continue;
+    groupOf(p.top_id, p.top_title, p.top_project, p.top_type).discussion.push({
+      kind: 'packet',
+      id: talk.packet_id,
+      item_id: talk.item_id,
+      text: discussedReviewText(p.title),
+      started_at: talk.started_at,
+    });
   }
   // Saved answers alone don't make an entry: they go by themselves.
   return [...groups.values()].filter(

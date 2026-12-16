@@ -20,7 +20,7 @@
  * next mutating call (`discuss.tellDiscussions`, DKT-608's notice path), and
  * an answer to it is refused with what changed (`answers.retiredRefusal`).
  * Outcomes to confirm are never retired here: DKT-648 shows a changed outcome
- * and suggests Request changes. It works with several questions off and on.
+ * and suggests Request changes, including for requests stored before DKT-663.
  */
 import type { Config } from '../../config.js';
 import { outdatedGapsRequests } from '../epic-readiness.js';

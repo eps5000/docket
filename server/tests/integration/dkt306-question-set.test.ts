@@ -16,8 +16,8 @@ let d: Domain;
 let epic: Actor;
 let lead: Actor;
 
-const start = (several: 'on' | 'off' = 'on') => {
-  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: several } });
+const start = () => {
+  d = startDomain();
   const claim = (client: string, id: string) => {
     const actor = d.agent(client);
     const { run_id } = d.write(actor, (w, s) => s.runs.claim(w, { id } as In<'claim_lead'>));
@@ -199,13 +199,6 @@ describe('the set', () => {
         answer_refusal: 'This question was withdrawn. It no longer needs an answer.',
       },
     });
-  });
-
-  it('says that it can not show several while the switch is off', async () => {
-    await d.cleanup();
-    start('off');
-    ask(lead, 'RCP-17', 'Where does the week go after a reload?');
-    expect(set().can.several).toBe(false);
   });
 });
 

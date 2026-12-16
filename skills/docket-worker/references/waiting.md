@@ -16,6 +16,8 @@
 
 **Say what you wait on and who owes it:** "waiting for the schema ticket's merge, owed by its implementer", not "waiting". Ending your session too? Add `exit` (see the exit-reports reference).
 
+An owner question names its reach and whether it can wait (`can_wait` on `ask_owner`). A question tied to a later ticket holds that ticket when it is next; it does not stop independent work now. `docket-wait --decision <item-id>` without a question ID ends when all needed answers are ready, or when the owner sends saved answers now. Read the item to receive every ready answer; an unread answer is not a reason to ask it again.
+
 ## While parked
 
 - A parked run keeps its claim and workspace, and its worktree is protected from pruning. Docket flags it `resume_ready` when what it waits on clears.

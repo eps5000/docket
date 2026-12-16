@@ -260,16 +260,6 @@ describe('an answer that names no version (an older tab)', () => {
     expect(res.body.error?.message).toMatch(/Reload/);
     expect(written()).toBe(before);
   });
-
-  it('is accepted as today with several questions off', async () => {
-    d.cleanup();
-    setUp('off');
-    const id = ask('Which amount does the card show?');
-    const post = await browser();
-    const res = await post('/api/items/RCP-17/answer', { question_id: id, option: 'Per 100 g' });
-    expect(res.status).toBe(200);
-    expect(question(id).answered_at).not.toBeNull();
-  });
 });
 
 describe('the version each answer names, as the owner’s pages read it', () => {

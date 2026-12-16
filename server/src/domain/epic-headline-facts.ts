@@ -15,7 +15,6 @@ import { epicRollups, rollupFor, stalledEpics } from './epic-rollup.js';
 import { midflightByEpic } from './midflight.js';
 import { lostAnsweredQuestions } from './messages.js';
 import { questionEntriesOf } from './questions/entries.js';
-import { severalOn } from './questions/switch.js';
 import { BlockIndex, windowsOf, type ItemRow } from './model.js';
 import { projectPauses } from './project-pause.js';
 import { DOCKET_REPO } from './production-pending.js';
@@ -591,9 +590,7 @@ export function readHeadlineFacts(
   const futureReview = new Set(
     reviewSignals.filter((row) => row.kind === 'future').map((row) => row.epic_id),
   );
-  const entries = severalOn(db)
-    ? new Map(questionEntriesOf(context, options, ids).map((g) => [g.item_id, g]))
-    : null;
+  const entries = new Map(questionEntriesOf(context, options, ids).map((g) => [g.item_id, g]));
   const facts = new Map<string, HeadlineFact>();
   for (const id of ids) {
     const item = items.get(id);

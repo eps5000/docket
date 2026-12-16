@@ -22,7 +22,6 @@ import { parseQuestionForm } from '../question-form.js';
 import type { WriteContext } from '../write.js';
 import { assertCurrent, questionView, retiredRefusal, save } from './answers.js';
 import { isRetired } from './retire.js';
-import { several } from './rules.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
 
 /** The label of the question's recommended choice; null when it has none. */
@@ -48,16 +47,11 @@ export interface RecommendRefusal {
 /** Why it can't answer `q` on its own; null when it can. */
 function refusalOf(
   r: ReadContext,
-  deps: ServiceDeps,
+  _deps: ServiceDeps,
   q: StoredQuestion,
   /** Its state, when the caller worked it out already for this read. */
   state?: QuestionState,
 ): RecommendRefusal | null {
-  if (!several(deps))
-    return {
-      code: 'unavailable',
-      message: 'Taking the recommendation is not available yet. Nothing was saved.',
-    };
   if (q.withdrawn_at !== null)
     return {
       code: 'conflict',

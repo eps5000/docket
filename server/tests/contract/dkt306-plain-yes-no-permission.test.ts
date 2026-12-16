@@ -99,10 +99,7 @@ async function stillRefused() {
   expect(expectOk(await h.call('list_grants', { item_id: TICKET })).structured.grants).toEqual([]);
 }
 
-describe.each([
-  ['on', true],
-  ['off', false],
-])('with several questions %s', (_name, several) => {
+describe.each([['on', true]])('with several questions %s', (_name, several) => {
   const RULE = { text: 'Agents may delete a database once it was copied.' };
   describe.each<[string, Json]>([
     ['as a plain question', { reach: 'ticket' }],

@@ -25,7 +25,7 @@ import { nextReadyAt, unsent } from './delivery.js';
 import { discussRefusal } from './discuss.js';
 import { laterOf, laterTickets } from './later.js';
 import { recommendRefusals } from './recommend.js';
-import { questionFormNow, several } from './rules.js';
+import { questionFormNow } from './rules.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
 
 /** A run in one of these states can still get its answer itself. */
@@ -88,8 +88,6 @@ function entry(
   /** The set is an epic's; false for a ticket without one. */
   inEpic: boolean,
   project: string,
-  /** Several questions are on: *Let's discuss* can be offered. */
-  on: boolean,
   /** The epic's lead works in its Docket chat (`epicChatHosted`). */
   chat: () => boolean,
   /** *Answer later* (DKT-655): the set's epic and the tickets it offers. */
@@ -163,15 +161,15 @@ function entry(
       only_epic: refusal === null && kind === 'rule' && inEpic,
       // DKT-652: set for the whole window at once, in `questionSet`.
       recommendation: false,
-      ...laterOf(r, q, state, on, later.top, later.tickets),
-      discuss: on && discussRefusal(q) === null,
+      ...laterOf(r, q, state, later.top, later.tickets),
+      discuss: discussRefusal(q) === null,
     },
   };
 }
 
 /**
  * The set of `itemId`'s epic, or of the ticket itself without one: its open
- * questions and, with several questions on, the saved answers that still wait
+ * questions and the saved answers that still wait
  * to be sent, so the last page lists every answer (DKT-652). `openOn`: also
  * this question of it, when it is answered (with its answer) or closed (with
  * why).
@@ -185,18 +183,17 @@ export function questionSet(
   const sql = r.db.sqlite;
   const item = requireItem(r.db, itemId);
   const top = item.type !== 'Epic' && item.epic_id ? requireItem(r.db, item.epic_id) : item;
-  const on = several(deps);
   // A held answer is one `delivery.unsent` would send; Needs you counts the same ones.
   const rows = sql
     .prepare(
       `SELECT q.*, i.title AS item_title FROM questions q JOIN items i ON i.id = q.item_id
        WHERE (i.id = @top OR i.epic_id = @top)
          AND ((q.answered_at IS NULL AND q.withdrawn_at IS NULL) OR q.id = @openOn
-           OR (@on = 1 AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL
+           OR (q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL
              AND q.read_by_agent_at IS NULL AND q.answer_ready_at IS NULL))
        ORDER BY q.created_at, q.id`,
     )
-    .all({ top: top.id, openOn: openOn ?? null, on: on ? 1 : 0 }) as (StoredQuestion & {
+    .all({ top: top.id, openOn: openOn ?? null }) as (StoredQuestion & {
     item_title: string;
   })[];
   const documents = planningDocumentLinks(
@@ -204,12 +201,12 @@ export function questionSet(
     rows.map((q) => ({ itemId: q.item_id, questionId: q.id })),
   );
   // DKT-655: the tickets *Answer later* offers, by the same `stateOf` that says when one is next.
-  const tickets = on ? laterTickets(r, top) : [];
+  const tickets = laterTickets(r, top);
   let hosted: boolean | undefined;
   const chat = () => (hosted ??= top.type === 'Epic' && epicChatHosted(r.db, top.id));
   const questions = rows.map((q) => {
     const links = documents.get(q.id);
-    return entry(r, q, links && [...links], top.type === 'Epic', top.project_key, on, chat, {
+    return entry(r, q, links && [...links], top.type === 'Epic', top.project_key, chat, {
       top,
       tickets,
     });
@@ -229,9 +226,9 @@ export function questionSet(
     project: top.project_key,
     questions: questions.sort((a, b) => waiting(a) - waiting(b)),
     tickets,
-    can: { several: on, later: on, discuss: on },
+    can: { several: true, later: true, discuss: true },
     // What *Send* would send; Needs you's *Send these now* counts the same.
-    unsent: on ? unsent(r, top.id).length : 0,
+    unsent: unsent(r, top.id).length,
     next_ready_at: nextReadyAt(r, deps, top.id),
   };
 }

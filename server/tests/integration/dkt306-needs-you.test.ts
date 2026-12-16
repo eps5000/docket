@@ -227,29 +227,3 @@ describe('the epic header', () => {
     );
   });
 });
-
-describe('switched off', () => {
-  it('shows what it shows today: one owner entry per item, no groups, no count', () => {
-    start('off');
-    const a = ask(epic, 'RCP-1', 'Who may change a shared plan?');
-    const b = ask(lead, 'RCP-17', 'Where does the week go after a reload?');
-    const view = needsYou();
-    expect(view.question_groups).toBeUndefined();
-    const actions = questionActions(view, [a, b]);
-    expect(actions.map((x) => x.id).sort()).toEqual(['ticket:RCP-1', 'ticket:RCP-17']);
-    expect(actions.every((x) => x.count === undefined)).toBe(true);
-    const r = d.read(OWNER_ACTOR);
-    // The function itself says the same: every open question needed, one entry per item.
-    expect(
-      questionEntries(r, deps(), 'RCP')
-        .filter((g) => g.item_id === 'RCP-1' || g.item_id === 'RCP-17')
-        .map((g) => [g.item_id, g.needed.map((q) => q.id), g.waiting, g.discussion, g.unsent]),
-    ).toEqual([
-      ['RCP-1', [a], [], [], 0],
-      ['RCP-17', [b], [], [], 0],
-    ]);
-    const detail = d.services.views.itemDetail(r, { id: 'RCP-17' } as never);
-    // No group without the switch; the item's answers come with or without it (DKT-668).
-    expect(detail.questions?.group).toBeNull();
-  });
-});

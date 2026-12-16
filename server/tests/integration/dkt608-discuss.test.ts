@@ -464,26 +464,3 @@ describe('outcomes and a planning approval', () => {
     },
   );
 });
-
-describe('with several questions off', () => {
-  it('offers nothing and refuses the route, as today', async () => {
-    start('off');
-    const q = ask(lead, 'RCP-17', 'Who may change a shared list?');
-    const res = await d.server.request('/api/questions/discuss', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ request: { kind: 'question', id: q }, expected_version: version(q) }),
-    });
-    expect(res.status).toBe(503);
-    d.fails(
-      OWNER_ACTOR,
-      (w, s) =>
-        s.questions.discuss(w, {
-          request: { kind: 'question', id: q },
-          expected_version: version(q),
-        }),
-      'unavailable',
-    );
-    expect(stored(q).discussion_at).toBeNull();
-  });
-});

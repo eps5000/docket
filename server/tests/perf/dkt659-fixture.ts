@@ -73,11 +73,6 @@ export function addQuestionEntries(dom: Domain, entries: number): void {
   }
 }
 
-/** Turn several questions on or off for the next reads. */
-export function setSeveral(dom: Domain, on: boolean): void {
-  (dom.server.runtime.config as { severalQuestions: boolean }).severalQuestions = on;
-}
-
 /** The whole Needs you request, body included. */
 export async function readNeedsYou(dom: Domain): Promise<string> {
   const res = await dom.server.request('/api/needs-you?scope=all');

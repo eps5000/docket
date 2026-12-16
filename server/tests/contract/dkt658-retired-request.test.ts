@@ -189,7 +189,7 @@ async function planningRequest() {
 const putPlanning = (id: string, run_id: string, name: string, text: string) =>
   h.call('put_document', { item_id: id, name, kind: 'planning', content_text: text, run_id });
 
-for (const several of [false, true]) {
+for (const several of [true]) {
   describe(`several questions ${several ? 'on' : 'off'}`, () => {
     const start = async () => {
       h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: several ? 'on' : 'off' } });

@@ -514,56 +514,56 @@ describe('a permission question', () => {
     expect(await grants()).toEqual([]);
   });
 
-  describe.each([
-    ['on', true],
-    ['off', false],
-  ])('asked again for the same action in other words, several questions %s', (_name, several) => {
-    it.each<[string, () => Json, string]>([
-      [
-        'another question',
-        () => ({ question: 'May I delete the old recipe database now?' }),
-        'question',
-      ],
-      ['another background', () => ({ context: 'Nothing has read it for a month.' }), 'context'],
-      [
-        'other options',
-        () => ({
-          options: permission().options.map((o, i) =>
-            i === 1 ? { ...o, description: 'It stays, read only.' } : o,
-          ),
-        }),
-        'options',
-      ],
-      [
-        'another recommendation',
-        () => ({ recommendation_reason: 'The copy was checked twice.' }),
-        'recommendation_reason',
-      ],
-    ])(
-      `with %s ${several ? 'is refused with how to replace it' : 'returns the open one, as before'}`,
-      async (_what, words, field) => {
-        await start(several);
-        const run_id = await claim(TICKET, 'cleaner');
-        const first = await asked(TICKET, 'May I delete the old database?', {
-          run_id,
-          ...permission(),
-        });
-        const stored = row(first);
-        const again = ask(TICKET, 'May I delete the old database?', {
-          run_id,
-          ...permission(),
-          ...words(),
-        });
-        if (several) {
-          const { message, details } = await refused(again, 'validation', field);
-          expect(message).toContain(`replaces: "${first}"`);
-          expect(details).toMatchObject({ question_id: first });
-        } else expect(expectOk(await again).structured.question_id).toBe(first);
-        expect(row(first)).toEqual(stored);
-        expect(await grants()).toEqual([]);
-      },
-    );
-  });
+  describe.each([['on', true]])(
+    'asked again for the same action in other words, several questions %s',
+    (_name, several) => {
+      it.each<[string, () => Json, string]>([
+        [
+          'another question',
+          () => ({ question: 'May I delete the old recipe database now?' }),
+          'question',
+        ],
+        ['another background', () => ({ context: 'Nothing has read it for a month.' }), 'context'],
+        [
+          'other options',
+          () => ({
+            options: permission().options.map((o, i) =>
+              i === 1 ? { ...o, description: 'It stays, read only.' } : o,
+            ),
+          }),
+          'options',
+        ],
+        [
+          'another recommendation',
+          () => ({ recommendation_reason: 'The copy was checked twice.' }),
+          'recommendation_reason',
+        ],
+      ])(
+        `with %s ${several ? 'is refused with how to replace it' : 'returns the open one, as before'}`,
+        async (_what, words, field) => {
+          await start(several);
+          const run_id = await claim(TICKET, 'cleaner');
+          const first = await asked(TICKET, 'May I delete the old database?', {
+            run_id,
+            ...permission(),
+          });
+          const stored = row(first);
+          const again = ask(TICKET, 'May I delete the old database?', {
+            run_id,
+            ...permission(),
+            ...words(),
+          });
+          if (several) {
+            const { message, details } = await refused(again, 'validation', field);
+            expect(message).toContain(`replaces: "${first}"`);
+            expect(details).toMatchObject({ question_id: first });
+          } else expect(expectOk(await again).structured.question_id).toBe(first);
+          expect(row(first)).toEqual(stored);
+          expect(await grants()).toEqual([]);
+        },
+      );
+    },
+  );
 
   it('once replaced it can no longer be approved, also from a page that is still open', async () => {
     await start();
@@ -591,61 +591,5 @@ describe('a permission question', () => {
       }),
       'forbidden',
     );
-  });
-});
-
-describe('with several questions off, every call answers as before', () => {
-  it('replaces and agreed are refused as not available', async () => {
-    await start(false);
-    const run_id = await claim(TICKET, 'cook');
-    const first = await asked(TICKET, 'Which unit should cards use?', { run_id });
-    for (const field of ['replaces', 'agreed'] as const) {
-      const { message } = await refused(
-        ask(TICKET, 'Which metric unit should cards use?', {
-          run_id,
-          [field]: field === 'replaces' ? first : AGREED,
-        }),
-        'validation',
-        field,
-      );
-      expect(message).toBe(
-        `${field} isn't available yet. Leave it out. To ask an open question in another way, withdraw it first with withdraw_decision (question_id, reason, run_id).`,
-      );
-    }
-  });
-
-  it('the same question with another reach is refused as before, and other content returns it', async () => {
-    await start(false);
-    const first = await asked(TICKET, 'Which unit should cards use?');
-    const { message } = await refused(
-      ask(TICKET, 'Which unit should cards use?', { reach: 'epic' }),
-      'validation',
-      'reach',
-    );
-    expect(message).toBe(
-      `This question is open on ${TICKET} already, with another reach. Withdraw it with withdraw_decision (question_id, reason, run_id), then ask it again.`,
-    );
-    expect(
-      await asked(TICKET, 'Which unit should cards use?', { context: 'Cards are printed now.' }),
-    ).toBe(first);
-  });
-
-  it('a rule that names a decision it resembles is still settled by it', async () => {
-    await start(false);
-    const decision = decisionId(
-      await h.call('publish_decision', {
-        project: 'RCP',
-        scope: { kind: 'item', id: TICKET },
-        title: 'Retry attempt limit',
-        decision: 'Retry attempts stop after three failures.',
-      }),
-    );
-    const result = expectOk(
-      await ask(TICKET, 'Which retry attempt limit should we use?', {
-        reach: 'project',
-        rule: { text: 'Retry attempts stop after three failures.', replaces: decision },
-      }),
-    ).structured;
-    expect(result.settled).toMatchObject({ matches: [{ id: decision }] });
   });
 });

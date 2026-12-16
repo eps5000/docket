@@ -14,7 +14,6 @@ import {
 } from './questions/state.js';
 import { SYSTEM_ACTOR } from './write.js';
 import { packetTalk } from './packet-talk.js';
-import { severalOn } from './questions/switch.js';
 
 export interface ConditionalInput {
   until_production?: string;
@@ -98,9 +97,7 @@ function itemDecision(runtime: Runtime, r: ReadContext, item: string, since: num
   const sent = runtime.db.sqlite
     .prepare(
       `SELECT 1 FROM events WHERE item_id = ? AND seq > ?
-       AND type IN ('question.answers_sent', 'question.discussion_started'${
-         severalOn(runtime.db) ? ", 'packet.discussion_started'" : ''
-       }) LIMIT 1`,
+       AND type IN ('question.answers_sent', 'question.discussion_started', 'packet.discussion_started') LIMIT 1`,
     )
     .get(item, since);
   const unready = unreadAnswers(r, item).filter((q) => !isReady(r, deps, q));
@@ -259,7 +256,7 @@ export async function waitForCondition(
       'question.discussion_started',
       // DKT-655: the owner put a question off until a ticket.
       'question.wait_set',
-      ...(severalOn(runtime.db) ? ['packet.discussion_started'] : []),
+      'packet.discussion_started',
       'packet.withdrawn',
       'question.withdrawn',
     ],

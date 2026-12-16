@@ -87,23 +87,6 @@ describe('a single question', () => {
     expect(sent()).toEqual([]);
     expect(runState(lead)).toBe('open');
   });
-
-  it('works exactly as today with the switch off, also with another question open', () => {
-    start('off');
-    const first = ask(lead, 'RCP-17', 'Where does the week go after a reload?');
-    ask(epic, 'RCP-1', 'Who may change a shared plan?');
-    save(first);
-    expect(answered()).toEqual([{ question_id: first }]);
-    expect(d.row('SELECT answer_ready_at FROM questions WHERE id = ?', first)).toEqual({
-      answer_ready_at: d.clock.now().toISOString(),
-    });
-    // As today: the run waits until its agent reads the answer.
-    expect(runState(lead)).toBe('needs_input');
-    expect(reads(lead)).toEqual([first]);
-    expect(runState(lead)).toBe('open');
-    expect(sent()).toEqual([]);
-    expect(answersOnce(d.server.runtime)).toBe(0);
-  });
 });
 
 describe('several questions', () => {
@@ -306,14 +289,6 @@ describe('the run', () => {
     );
     // It no longer waits; since DKT-783 the close also ends a closed ticket's lead.
     expect(runState(lead)).toBe('finished');
-  });
-
-  it('waits until its agent reads, with the switch off, when the question is withdrawn', () => {
-    start('off');
-    const first = askedAgainThenWithdrawn(byItsAgent);
-    expect(runState(lead)).toBe('needs_input');
-    expect(reads(lead)).toEqual([first]);
-    expect(runState(lead)).toBe('open');
   });
 
   it('waits for the owner again when the last answer is undone', () => {

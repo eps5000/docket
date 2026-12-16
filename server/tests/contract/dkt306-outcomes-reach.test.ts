@@ -539,20 +539,3 @@ describe('at confirmation, each reach is worked out again from what is stored no
     ).toEqual({ approved: 1 });
   });
 });
-
-describe('with several questions off', () => {
-  it('keeps the old form as before', async () => {
-    await start(false);
-    const { form } = await accepted('Share a list.');
-    expect(form).toEqual({ kind: 'confirm_outcomes', outcomes: 'Share a list.' });
-  });
-
-  it('refuses a list as not available yet, and writes nothing', async () => {
-    await start(false);
-    const message = await refused(
-      [{ text: 'You can send a list to anyone.', reach: 'epic' }],
-      'form.outcomes',
-    );
-    expect(message).toContain('one text');
-  });
-});

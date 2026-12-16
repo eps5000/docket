@@ -160,21 +160,6 @@ describe("Let's discuss on a ticket review", () => {
       expect(again.status).toBe(409);
     }
   });
-
-  it('is not available with several questions off', async () => {
-    await start('off');
-    expectOk(await submit());
-    const refused = await owner('/api/questions/discuss', {
-      request: { kind: 'packet', id: packet(1).id },
-      expected_version: packet(1).version,
-    });
-    expect(refused.status).toBe(503);
-    expect(packet(1).discussion_at).toBeNull();
-    // The review page offers no talk: it reads no version to send.
-    expect((await review()).packet.version).toBeUndefined();
-    // Nor is agreed.
-    expectValidation(await submit({ agreed: AGREED }));
-  });
 });
 
 describe('the agent that leads the item is told, once, with all the words', () => {

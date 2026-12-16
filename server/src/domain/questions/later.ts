@@ -98,7 +98,7 @@ const TIED_TICKET: Partial<Record<QuestionNeededReason, string>> = {
 };
 
 /**
- * *Answer later* is offered for `q`: several questions are on, it is open, not
+ * *Answer later* is offered for `q` when it is open, not
  * discussed, needed now, a kind that can wait, and not tied to a ticket.
  */
 export function laterOffered(
@@ -107,10 +107,8 @@ export function laterOffered(
     'answered_at' | 'withdrawn_at' | 'discussion_at' | 'form' | 'reach' | 'waits_for'
   >,
   state: QuestionState,
-  on: boolean,
 ): boolean {
   return (
-    on &&
     q.answered_at === null &&
     q.withdrawn_at === null &&
     q.discussion_at === null &&
@@ -229,12 +227,10 @@ function putOffRefusal(
  */
 export function putOff(
   w: WriteContext,
-  deps: ServiceDeps,
+  _deps: ServiceDeps,
   question: StoredQuestion,
   ticketId: string,
 ): void {
-  if (!deps.services().questions.several())
-    throw new ToolError('unavailable', `Answer later is not available yet. ${NOTHING}`);
   const refusal = putOffRefusal(w, question, ticketId);
   if (refusal) throw new ToolError(refusal.code, refusal.message);
   const inverse: InverseOp[] = [saved(w, question, { waits_for: ticketId })];
@@ -262,10 +258,9 @@ export function laterOf(
   r: Pick<QuestionRead, 'db'>,
   q: StoredQuestion,
   state: QuestionState,
-  on: boolean,
   top: Pick<ItemRow, 'id' | 'type'>,
   tickets: QuestionSet['tickets'],
 ): Pick<QuestionEntryItem['can'], 'later' | 'later_refusal'> {
-  const later = laterOffered(q, state, on);
+  const later = laterOffered(q, state);
   return { later, later_refusal: later ? laterRefusal(r, q, top, tickets) : null };
 }

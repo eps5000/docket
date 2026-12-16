@@ -74,10 +74,7 @@ const anOwnerDecision = (project = 'RCP', status = 'active') => {
   return id;
 };
 
-describe.each([
-  ['on', true],
-  ['off', false],
-])('with several questions %s', (_name, several) => {
+describe.each([['on', true]])('with several questions %s', (_name, several) => {
   describe('how far the answer reaches', () => {
     it.each([
       [TICKET, 'ticket'],
@@ -396,48 +393,9 @@ describe('with several questions on', () => {
   });
 });
 
-describe('with several questions off, an agent of today', () => {
-  it('asks as before, and the reach is not recorded', async () => {
-    await start(false);
-    expect(await stored(TICKET, { gap: PLAIN_GAP })).toMatchObject({
-      reach: null,
-      rule: null,
-      rule_replaces: null,
-      waits_for: null,
-      replaces_id: null,
-      agreed: null,
-    });
-    expect((await stored(TICKET, { gap: PLAIN_GAP })).text).toBe(FORM.question);
-    expect(await stored(EPIC)).toMatchObject({ reach: null });
-    expect(count()).toBeGreaterThan(1);
-  });
-
-  it('asks again without a reach for a question that has one', async () => {
-    await start(false);
-    const { id } = await stored(TICKET, { reach: 'ticket' });
-    expect((await stored(TICKET, { gap: PLAIN_GAP })).id).toBe(id);
-  });
-
-  it('can name an option “None of these”', async () => {
-    await start(false);
-    await stored(TICKET, {
-      options: [FORM.options[0], { ...FORM.options[1], label: 'None of these' }],
-    });
-  });
-
-  it('is told that can_wait is not available', async () => {
-    await start(false);
-    for (const can_wait of [SIBLING, 'later']) {
-      const message = await refused(TICKET, { can_wait }, 'can_wait');
-      expect(message).toContain("isn't available");
-      expect(message).toContain('Leave it out');
-    }
-  });
-});
-
 describe('the old single-text call', () => {
   it('learns how to say the reach', async () => {
-    await start(false);
+    await start(true);
     const result = await h.call('ask_owner', { id: TICKET, question: 'Per serving?' });
     expect(textOf(result)).toContain('reach');
   });

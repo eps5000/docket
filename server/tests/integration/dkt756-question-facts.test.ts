@@ -13,7 +13,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { NeedsYouResponse } from '@docket/shared';
 import { BlockIndex } from '../../src/domain/model.js';
-import { addQuestionEntries, readNeedsYou, setSeveral } from '../perf/dkt659-fixture.js';
+import { addQuestionEntries, readNeedsYou } from '../perf/dkt659-fixture.js';
 import { forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain | undefined;
@@ -48,7 +48,6 @@ async function workedOut(dom: Domain): Promise<{
 it('works out each waiting question’s facts once per Needs you read, and afresh in the next read', async () => {
   d = startDomain({ seed: false, env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
   addQuestionEntries(d, ENTRIES);
-  setSeveral(d, true);
 
   const first = await workedOut(d);
   expect(first.counts).toEqual(Array(ENTRIES).fill(1));

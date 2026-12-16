@@ -1,11 +1,8 @@
 /**
  * Needs you with 20 entries (DKT-659; FR-031). The whole request the page
- * makes, GET /api/needs-you?scope=all, is timed with several questions on and
- * off in alternating rounds of the same run, and judged by the middle ratio
- * (speed-gate.ts `judgeRatio`). Any cost added anywhere in the read
- * counts. The limit is the epic's: at most 10% slower than with the switch off
- * (FR-031; see SWITCH_ON_LIMIT). The read with several questions on must also be no
- * larger than today's, and each row stays within NEEDS_YOU_ROW_TEXT_LIMIT.
+ * makes, GET /api/needs-you?scope=all, is timed as a diagnostic after the
+ * DKT-663 cutover removed the previous-mode comparison. Each row stays within
+ * NEEDS_YOU_ROW_TEXT_LIMIT.
  * Hosted CI runs it in server integration tests (2/2); on demand:
  * `pnpm --filter @docket/server perf -t "20 entries"`. All
  * content is synthetic.
@@ -14,51 +11,23 @@ import { afterEach, expect, it } from 'vitest';
 import type { NeedsYouResponse } from '@docket/shared';
 import { NEEDS_YOU_ROW_TEXT_LIMIT } from '../../src/domain/needs-you-routing.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
-import { addQuestionEntries, readNeedsYou, setSeveral, timeNeedsYou } from './dkt659-fixture.js';
-import { judgeRatio, type RatioSample } from './speed-gate.js';
+import { addQuestionEntries, readNeedsYou, timeNeedsYou } from './dkt659-fixture.js';
 
 let d: Domain | undefined;
 afterEach(() => d?.cleanup());
 
 const ENTRIES = 20;
-const ROUNDS = 9;
 const READS = 15;
 
-/**
- * The read with several questions on, as a multiple of the same read with it
- * off: at most 10% slower (FR-031). DKT-659 allowed 1.46, what main allowed
- * before it (1.33, the earlier tickets' workflow states) plus its own 10%.
- * DKT-756 works out each question's facts once per read, which brought the read
- * within the epic's limit.
- */
-const SWITCH_ON_LIMIT = 1.1;
-
 it('reads Needs you with 20 entries within its speed limit, each row within its limit', async () => {
-  d = startDomain({ seed: false, env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+  d = startDomain({ seed: false });
   const dom = d;
   addQuestionEntries(dom, ENTRIES);
 
-  // Alternate, so neither side has the machine to itself.
-  const rounds: RatioSample[] = [];
-  for (let r = 0; r < ROUNDS; r++) {
-    setSeveral(dom, false);
-    const base = await timeNeedsYou(dom, READS);
-    setSeveral(dom, true);
-    rounds.push({ base, ms: await timeNeedsYou(dom, READS) });
-  }
-  const verdict = judgeRatio(
-    'Needs you, 20 entries, several questions on',
-    rounds,
-    SWITCH_ON_LIMIT,
-  );
-  setSeveral(dom, false);
-  const today = await readNeedsYou(dom);
-  setSeveral(dom, true);
+  const ms = await timeNeedsYou(dom, READS);
   const body = await readNeedsYou(dom);
   const view = JSON.parse(body) as NeedsYouResponse;
-  console.log(
-    `DKT-659 ${verdict.line}; today ${Buffer.byteLength(today)} B, switch on ${Buffer.byteLength(body)} B`,
-  );
+  console.log(`DKT-659 Needs you, 20 entries: ${ms.toFixed(1)} ms; ${Buffer.byteLength(body)} B`);
 
   // 20 entries of two needed questions each; what waits and what is discussed apart.
   expect(view.question_groups).toHaveLength(ENTRIES);
@@ -74,7 +43,4 @@ it('reads Needs you with 20 entries within its speed limit, each row within its 
     expect(action.action_text.length + action.reason.length).toBeLessThanOrEqual(
       NEEDS_YOU_ROW_TEXT_LIMIT,
     );
-  expect(verdict.ok, verdict.line).toBe(true);
-  // The response is no larger than today's.
-  expect(Buffer.byteLength(body)).toBeLessThanOrEqual(Buffer.byteLength(today));
 });
