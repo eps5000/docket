@@ -2934,6 +2934,19 @@ export const chat_attachments = sqliteTable(
   ],
 );
 
+/** Host-reported tracked paths for each chat's code checkout (DKT-761). */
+export const chat_mention_catalogs = sqliteTable('chat_mention_catalogs', {
+  chat_id: text('chat_id')
+    .primaryKey()
+    .references(() => chats.id, { onDelete: 'cascade' }),
+  active_json: text('active_json').notNull().default('[]'),
+  active_snapshot: text('active_snapshot'),
+  pending_json: text('pending_json'),
+  pending_snapshot: text('pending_snapshot'),
+  pending_index: integer('pending_index').notNull().default(0),
+  updated_at: text('updated_at').notNull(),
+});
+
 // DKT-441: worker storage. The host runner writes dispatch lifecycle in later tickets.
 export const worker_machines = sqliteTable(
   'worker_machines',

@@ -28,6 +28,7 @@ import { ApiError, queryKeys } from '../../lib/api';
 import { handleMutationError, toastSuccess } from '../../lib/undo';
 import { AgentPicker } from './AgentPicker';
 import { ChatStatus } from './ChatStatus';
+import { ChatMentions, type MentionRef } from './ChatMentions';
 import { QueuedMessageUndo, restoredDraftText } from './chatRetryUndo';
 import { ChatAvailability } from './ChatAvailability';
 import { ChatCards, type ChatCard } from './ChatCards';
@@ -51,7 +52,11 @@ import {
   forgetAcknowledgedDraft,
   onChatDraftAcknowledged,
   readChatDraft,
+  readChatDraftMentions,
   rememberChatDraft,
+  rememberChatDraftMentions,
+  retainedDraftMentions,
+  visibleMentionCount,
 } from './chatDraft';
 import {
   buildTurnWork,
@@ -233,6 +238,7 @@ function ChatComposer({
   role,
   running,
   pending,
+  captureMentions,
   stop,
   restore,
   onRestoreApplied,
@@ -246,8 +252,9 @@ function ChatComposer({
   role: string;
   running: boolean;
   pending: boolean;
+  captureMentions: (mentions: MentionRef[]) => void;
   stop: () => Promise<void>;
-  restore: { id: string; text: string; files: SentFile[] } | null;
+  restore: { id: string; text: string; mentions: MentionRef[]; files: SentFile[] } | null;
   onRestoreApplied: () => void;
   agent: string;
   attachmentErrors: string[];
@@ -261,6 +268,9 @@ function ChatComposer({
   const text = useAuiState((state) => state.composer.text);
   const attachments = useAuiState((state) => state.composer.attachments);
   const drop = useAttachmentDrop();
+  const [mentionCursor, setMentionCursor] = useState(0);
+  const [forcedMentionCursor, setForcedMentionCursor] = useState<number | null>(null);
+  const mentionQuery = /(?:^|\s)@([^\s@]*)$/.exec(text.slice(0, mentionCursor))?.[1] ?? null;
   const latestText = useRef(text);
   const restored = useRef<string | null>(null);
   useEffect(() => {
@@ -268,16 +278,27 @@ function ChatComposer({
     restored.current = chatId;
     const draft = readChatDraft(chatId);
     latestText.current = draft;
+    setMentionCursor(draft.length);
     aui.composer.setText(draft);
   }, [aui, chatId]);
   useEffect(() => {
     latestText.current = text;
-  }, [text]);
+    // The mention adapter edits composer text programmatically, without an input event.
+    const previous = readChatDraft(chatId);
+    if (text && text !== previous) {
+      const refs = retainedDraftMentions(previous, text, readChatDraftMentions(chatId));
+      rememberChatDraft(chatId, text);
+      rememberChatDraftMentions(chatId, refs);
+    }
+  }, [chatId, text]);
   useEffect(() => {
     if (!restore) return;
     const next = restoredDraftText(restore.text, latestText.current);
     latestText.current = next;
     rememberChatDraft(chatId, next);
+    const nextMentions = [...restore.mentions, ...readChatDraftMentions(chatId)];
+    rememberChatDraftMentions(chatId, nextMentions);
+    setMentionCursor(next.length);
     aui.composer.setText(next);
     attachmentAdapter.trackRestored(restore.files);
     for (const file of restore.files)
@@ -304,6 +325,7 @@ function ChatComposer({
       onChatDraftAcknowledged(chatId, (sentText) => {
         if (latestText.current === sentText && !readChatDraft(chatId)) {
           latestText.current = '';
+          setMentionCursor(0);
           aui.composer.setText('');
         }
       }),
@@ -319,59 +341,126 @@ function ChatComposer({
     // before onNew, which would lose text when Docket rejects a stale version.
     if (readChatDraft(chatId) !== text) rememberChatDraft(chatId, text);
     latestText.current = text;
+    const refs = readChatDraftMentions(chatId);
+    const chosen = refs.filter(
+      (mention, index, all) =>
+        visibleMentionCount(text, mention.token) >=
+          all.filter((other) => other.token === mention.token).length &&
+        all.findIndex((other) => other.kind === mention.kind && other.id === mention.id) === index,
+    );
+    captureMentions(chosen);
     aui.composer.send();
   };
+  const insertMentionTrigger = () => {
+    const input = inputRef.current;
+    const before = input?.selectionStart ?? text.length;
+    const after = input?.selectionEnd ?? before;
+    const prefix = text.slice(0, before);
+    const addition = `${prefix && !/\s$/.test(prefix) ? ' ' : ''}@`;
+    const next = prefix + addition + text.slice(after);
+    latestText.current = next;
+    setMentionCursor(before + addition.length);
+    rememberChatDraft(chatId, next);
+    aui.composer.setText(next, { origin: 'user' });
+    input?.focus();
+    setTimeout(() => {
+      input?.setSelectionRange(before + addition.length, before + addition.length);
+      input?.dispatchEvent(new Event('select', { bubbles: true }));
+      setMentionCursor(before + addition.length);
+      setForcedMentionCursor(before + addition.length);
+    }, 0);
+  };
+  const recordInput = (input: HTMLTextAreaElement) => {
+    latestText.current = input.value;
+    setMentionCursor(input.selectionStart ?? input.value.length);
+    setForcedMentionCursor(null);
+    const previous = readChatDraft(chatId);
+    if (previous !== input.value) {
+      const refs = retainedDraftMentions(previous, input.value, readChatDraftMentions(chatId));
+      rememberChatDraft(chatId, input.value);
+      rememberChatDraftMentions(chatId, refs);
+    }
+  };
   return (
-    <ComposerPrimitive.Root
-      className="chat-composer"
-      onSubmit={(event) => event.preventDefault()}
-      {...drop}
-    >
-      <ChatAttachmentControls
-        errors={attachmentErrors}
-        dismiss={dismissAttachmentError}
-        sizeOf={attachmentAdapter.sizeOf}
-      />
-      <label htmlFor={inputId} className="sr">
-        Message the {role}
-      </label>
-      <ComposerPrimitive.Input
-        ref={inputRef}
-        id={inputId}
-        aria-label={`Message the ${role}`}
-        placeholder={`Write a message to the ${role}`}
-        rows={1}
-        submitMode="none"
-        onInput={(event) => {
-          const input = event.currentTarget;
-          latestText.current = input.value;
-          rememberChatDraft(chatId, input.value);
-          input.style.height = 'auto';
-          input.style.height = `${Math.min(200, input.scrollHeight)}px`;
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            submit();
-          }
-        }}
-      />
-      <div className="chat-actions">
-        <ChatAttachmentAction count={attachments.length} agent={agent} />
-        <Button
-          variant="primary"
-          onClick={submit}
-          disabled={pending || (!text.trim() && !attachments.length)}
-        >
-          Send
-        </Button>
-        {running && (
-          <Button onClick={() => void stop()} size="sm">
-            Stop reply
+    <ComposerPrimitive.TriggerPopoverRoot>
+      <ComposerPrimitive.Root
+        className="chat-composer"
+        onSubmit={(event) => event.preventDefault()}
+        {...drop}
+      >
+        <ChatAttachmentControls
+          errors={attachmentErrors}
+          dismiss={dismissAttachmentError}
+          sizeOf={attachmentAdapter.sizeOf}
+        />
+        <label htmlFor={inputId} className="sr">
+          Message the {role}
+        </label>
+        <ComposerPrimitive.Input
+          ref={inputRef}
+          id={inputId}
+          aria-label={`Message the ${role}`}
+          placeholder={`Write a message to the ${role}`}
+          rows={1}
+          submitMode="none"
+          onChange={(event) => recordInput(event.currentTarget)}
+          onSelect={(event) => {
+            const position = event.currentTarget.selectionStart ?? event.currentTarget.value.length;
+            setMentionCursor(position);
+            if (position !== forcedMentionCursor) setForcedMentionCursor(null);
+          }}
+          onInput={(event) => {
+            const input = event.currentTarget;
+            recordInput(input);
+            input.style.height = 'auto';
+            input.style.height = `${Math.min(200, input.scrollHeight)}px`;
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key === 'Enter' &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing &&
+              !event.currentTarget.hasAttribute('aria-controls')
+            ) {
+              event.preventDefault();
+              submit();
+            }
+          }}
+        />
+        <div className="chat-actions">
+          <ChatAttachmentAction count={attachments.length} agent={agent} />
+          <Button className="chat-mention-button" onClick={insertMentionTrigger}>
+            <span aria-hidden="true">@</span> Mention
           </Button>
-        )}
-      </div>
-    </ComposerPrimitive.Root>
+          <Button
+            variant="primary"
+            onClick={submit}
+            disabled={pending || (!text.trim() && !attachments.length)}
+          >
+            Send
+          </Button>
+          {running && (
+            <Button onClick={() => void stop()} size="sm">
+              Stop reply
+            </Button>
+          )}
+        </div>
+        <ChatMentions
+          chatId={chatId}
+          query={mentionQuery}
+          forcedCursor={forcedMentionCursor}
+          onInserted={(mention) => {
+            // Selections follow their visible token occurrences in insertion order.
+            const next = [...readChatDraftMentions(chatId), mention];
+            rememberChatDraftMentions(chatId, next);
+            setForcedMentionCursor(null);
+            setMentionCursor(
+              mentionCursor - (mentionQuery?.length ?? 0) - 1 + mention.token.length + 1,
+            );
+          }}
+        />
+      </ComposerPrimitive.Root>
+    </ComposerPrimitive.TriggerPopoverRoot>
   );
 }
 
@@ -397,10 +486,14 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [undoneIds, setUndoneIds] = useState<Set<string>>(() => new Set());
-  const [restore, setRestore] = useState<{ id: string; text: string; files: SentFile[] } | null>(
-    null,
-  );
+  const [restore, setRestore] = useState<{
+    id: string;
+    text: string;
+    mentions: MentionRef[];
+    files: SentFile[];
+  } | null>(null);
   const [attachmentErrors, setAttachmentErrors] = useState<string[]>([]);
+  const pendingMentions = useRef<MentionRef[]>([]);
   const chat = read.chat;
   const attachmentAdapter = useMemo(
     () =>
@@ -617,6 +710,8 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         content: readonly { type: string; data?: string; mimeType?: string }[];
       }[];
     }) => {
+      const mentions = pendingMentions.current;
+      pendingMentions.current = [];
       const submittedText = textOf(message);
       const body = submittedText.trim();
       const ids = attachmentIds(message);
@@ -631,6 +726,9 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
           body: {
             body,
             attachment_ids: ids,
+            ...(mentions.length
+              ? { mentions: mentions.map(({ kind, id, token }) => ({ kind, id, token })) }
+              : {}),
             ...(chat.version === 0 && selectedAgent ? { agent: selectedAgent } : {}),
             expected_version: currentVersion,
             idempotency_key: crypto.randomUUID(),
@@ -641,6 +739,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         setRestore({
           id: `failed-${crypto.randomUUID()}`,
           text: submittedText,
+          mentions: [],
           files: (message.attachments ?? []).flatMap((attachment) =>
             attachment.content
               .filter((part) => part.type === 'file' && ids.includes(part.data ?? ''))
@@ -737,7 +836,28 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
           ? { ...current, messages: current.messages.filter((item) => item.id !== message.id) }
           : current,
       );
-      setRestore({ id: message.id, text: message.body, files: removed.attachments ?? [] });
+      let restoredMentions: MentionRef[] = [];
+      try {
+        const refs: unknown = JSON.parse(message.ref_json ?? '[]');
+        if (Array.isArray(refs))
+          restoredMentions = refs.filter(
+            (ref): ref is MentionRef =>
+              !!ref &&
+              typeof ref === 'object' &&
+              (ref.kind === 'file' || ref.kind === 'ticket' || ref.kind === 'document') &&
+              typeof ref.id === 'string' &&
+              typeof ref.token === 'string' &&
+              message.body.includes(ref.token),
+          );
+      } catch {
+        // Older messages have no saved mention tokens.
+      }
+      setRestore({
+        id: message.id,
+        text: message.body,
+        mentions: restoredMentions,
+        files: removed.attachments ?? [],
+      });
       void client.invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) });
       void client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) });
     } catch (cause) {
@@ -1129,6 +1249,9 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                   role={role}
                   running={stoppable && (!status || status.chat.status === 'idle')}
                   pending={pending}
+                  captureMentions={(mentions) => {
+                    pendingMentions.current = mentions;
+                  }}
                   stop={stop}
                   restore={restore}
                   onRestoreApplied={() => setRestore(null)}

@@ -3473,6 +3473,7 @@
                   "type": "string",
                   "enum": [
                     "chat.updated",
+                    "chat.mention_catalog",
                     "worker.updated",
                     "item.created",
                     "item.updated",
@@ -8721,6 +8722,7 @@
               "type": "string",
               "enum": [
                 "chat.updated",
+                "chat.mention_catalog",
                 "worker.updated",
                 "item.created",
                 "item.updated",
@@ -15066,6 +15068,7 @@
             "type": "string",
             "enum": [
               "chat.updated",
+              "chat.mention_catalog",
               "worker.updated",
               "item.created",
               "item.updated",
