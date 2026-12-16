@@ -59,6 +59,17 @@ function catalog(r: ReadContext, chatId: string): Catalog | undefined {
     .get(chatId) as Catalog | undefined;
 }
 
+/** A fresh chat can use the latest completed file list from its project. */
+function fileCatalog(r: ReadContext, chatId: string, projectKey: string): Catalog | undefined {
+  const own = catalog(r, chatId);
+  if (own?.active_snapshot) return own;
+  return r.db.sqlite
+    .prepare(
+      'SELECT m.* FROM chat_mention_catalogs m JOIN chats c ON c.id = m.chat_id WHERE c.project_key = ? AND m.active_snapshot IS NOT NULL ORDER BY m.updated_at DESC, m.rowid DESC LIMIT 1',
+    )
+    .get(projectKey) as Catalog | undefined;
+}
+
 const rank = (label: string, description: string, query: string) =>
   label.toLowerCase().startsWith(query)
     ? 0
@@ -73,7 +84,7 @@ const matching = (item: Suggestion, q: string) =>
 export function mentionSuggestions(r: ReadContext, chatId: string, query = '') {
   const projectKey = chatProject(r, chatId);
   const q = query.trim().toLowerCase().slice(0, 100);
-  const current = catalog(r, chatId);
+  const current = fileCatalog(r, chatId, projectKey);
   const filePaths = current?.active_snapshot ? (JSON.parse(current.active_json) as string[]) : [];
   const files: Suggestion[] = filePaths.filter(safeMentionFile).map((path) => {
     const slash = path.lastIndexOf('/');
@@ -132,7 +143,7 @@ export function validateChatMentions(
 ): void {
   const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
   const projectKey = chatProject(r, chatId);
-  const active = catalog(r, chatId);
+  const active = fileCatalog(r, chatId, projectKey);
   const files = new Set(
     active?.active_snapshot ? (JSON.parse(active.active_json) as string[]) : [],
   );
@@ -189,7 +200,7 @@ export function receiveMentionFiles(
   if (input.chunk_index === 0 && previous?.pending_snapshot !== input.snapshot_id) {
     w.db.sqlite
       .prepare(
-        'INSERT INTO chat_mention_catalogs (chat_id,active_json,active_snapshot,pending_json,pending_snapshot,pending_index,updated_at) VALUES (?, ?, NULL, ?, ?, 0, ?) ON CONFLICT(chat_id) DO UPDATE SET pending_json = excluded.pending_json, pending_snapshot = excluded.pending_snapshot, pending_index = 0, updated_at = excluded.updated_at',
+        'INSERT INTO chat_mention_catalogs (chat_id,active_json,active_snapshot,pending_json,pending_snapshot,pending_index,updated_at) VALUES (?, ?, NULL, ?, ?, 0, ?) ON CONFLICT(chat_id) DO UPDATE SET pending_json = excluded.pending_json, pending_snapshot = excluded.pending_snapshot, pending_index = 0',
       )
       .run(turn.chat_id, previous?.active_json ?? '[]', '[]', input.snapshot_id, w.now);
   }
@@ -215,9 +226,9 @@ export function receiveMentionFiles(
   } else {
     w.db.sqlite
       .prepare(
-        'UPDATE chat_mention_catalogs SET pending_json = ?, pending_index = ?, updated_at = ? WHERE chat_id = ?',
+        'UPDATE chat_mention_catalogs SET pending_json = ?, pending_index = ? WHERE chat_id = ?',
       )
-      .run(JSON.stringify(collected), input.chunk_index + 1, w.now, turn.chat_id);
+      .run(JSON.stringify(collected), input.chunk_index + 1, turn.chat_id);
   }
   w.event({
     type: 'chat.mention_catalog',
