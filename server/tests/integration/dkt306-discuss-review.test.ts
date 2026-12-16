@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ItemType, Status } from '@docket/shared';
 import { waitForCondition } from '../../src/domain/conditional-wait.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import { latestPacketOf, openPacketOf, packetRows } from '../../src/domain/packets.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import {
   addProject,
@@ -262,5 +263,21 @@ describe('a talk stored before several questions went off', () => {
       expect(
         d.services.packets.screen(d.read(OWNER_ACTOR), { id: epic }).packet.discussion,
       ).toBeDefined();
+  });
+});
+
+describe('the packet reader (review 2)', () => {
+  it('rows leave it without the talk columns, discussed or not', () => {
+    const { epic } = releaseInReview();
+    discuss(epic);
+    const talkKeys = (row: object | undefined) =>
+      Object.keys(row ?? {}).filter((k) => k.startsWith('discussion'));
+    const db = d.server.runtime.db;
+    expect(openPacketOf(db, epic)).toBeDefined();
+    expect(talkKeys(openPacketOf(db, epic))).toEqual([]);
+    expect(talkKeys(latestPacketOf(db, epic))).toEqual([]);
+    expect(packetRows(db, epic).flatMap(talkKeys)).toEqual([]);
+    // The talk is still there, read the one way.
+    expect(packet(epic, 1).discussion_at).toEqual(expect.any(String));
   });
 });
