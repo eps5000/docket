@@ -8,10 +8,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../lib/api';
 import { workersFixture } from '../agents/workers.fixture';
 import { WorkerSettings } from './WorkerSettings';
+// @ts-expect-error The runner module is plain JavaScript and has no declaration file.
+import { boxSettingProblem } from '../../../../tools/docket-chats/lib/workers/box-loop.mjs';
+// @ts-expect-error The runner module is plain JavaScript and has no declaration file.
+import { boxName } from '../../../../tools/docket-chats/lib/workers/boxes.mjs';
+// @ts-expect-error The runner module is plain JavaScript and has no declaration file.
+import { placement } from '../../../../tools/docket-chats/lib/workers/ssh.mjs';
 import {
   GITHUB_TOKEN_STEP,
   agentLabel,
   boxPresets,
+  BOX_TARGET_WORDS,
   carriedWords,
   fillFromPreset,
   machineForm,
@@ -29,6 +36,8 @@ import {
   saveBody,
   signInRows,
   tokenState,
+  WORK_DIR_WORDS,
+  type MachineForm,
 } from './workerSettingsModel';
 
 const api = vi.hoisted(() => ({
@@ -359,11 +368,15 @@ describe('the machine editor', () => {
         price: '0.3',
         cap: '25',
         sort: 1,
+        target: ' {name}.boxes.example ',
+        work_dir: '/srv/workers',
       },
       stored,
     );
     expect(body).toMatchObject({
       config: {
+        target: '{name}.boxes.example',
+        work_dir: '/srv/workers',
         provider: 'namespace',
         create: ['nsc', 'create'],
         reach: ['nsc', 'ssh'],
@@ -415,7 +428,7 @@ describe('box presets (DKT-787)', () => {
     expect(boxPresets([fx.box({ facts: { box_presets: [NAMESPACE] } })])).toEqual([]);
   });
 
-  it('fill provider, commands, slots, price and cap, and carry target, work_dir and stop', () => {
+  it('fill provider, commands, slots, price, cap, target and work_dir, and carry the stop', () => {
     const [preset] = boxPresets([withPresets([NAMESPACE])]);
     const form = fillFromPreset({ kind: 'box', name: 'Namespace', slots: '1', sort: 2 }, preset!);
     expect(form).toMatchObject({
@@ -429,15 +442,27 @@ describe('box presets (DKT-787)', () => {
       slots: '3',
       price: '0.24',
       cap: '20',
+      // DKT-794: shown in their own fields, not carried unseen.
+      target: '{name}.devbox.namespace',
+      work_dir: '/workspaces/workers',
     });
+    expect(form.filled!.carried).not.toHaveProperty('target');
     expect(formProblem(form)).toBeNull();
     const body = machineBody(form);
     expect(body).toMatchObject({ slots: 3, hourly_price_usd: 0.24, weekly_cap_usd: 20 });
     // The saved config is the preset's: a Namespace box passes box-loop's target and work_dir check.
     expect(body.config).toEqual(shipped.namespace!.config);
     expect(carriedWords(form, null)).toBe(
-      "Filled from namespace. It also sets the box's SSH target, working folder, stop command and keep-files-on-stop setting. Nothing is saved until Add machine.",
+      "Filled from namespace. It also sets the box's stop command and keep-files-on-stop setting. Nothing is saved until Add machine.",
     );
+    // A preset without them keeps what the owner typed in the two fields.
+    const bare = Object.fromEntries(
+      Object.entries(NAMESPACE).filter(([key]) => key !== 'target' && key !== 'work_dir'),
+    );
+    const typed = { kind: 'box', name: 'B', slots: '1', sort: 2, target: 'mine', work_dir: '/w' };
+    expect(
+      fillFromPreset(typed as MachineForm, boxPresets([withPresets([bare])])[0]!),
+    ).toMatchObject({ target: 'mine', work_dir: '/w' });
   });
 
   it('remove what the preset lacks from a stored box, and say so', () => {
@@ -463,7 +488,7 @@ describe('box presets (DKT-787)', () => {
     expect('stop' in body.config).toBe(false);
     expect('stop_keeps_files' in body.config).toBe(false);
     expect(carriedWords(form, stored)).toBe(
-      "Filled from namespace. It also sets the box's SSH target and working folder, and removes the stop command and keep-files-on-stop setting this box had. Nothing is saved until Save machine.",
+      'Filled from namespace. It removes the stop command and keep-files-on-stop setting this box had. Nothing is saved until Save machine.',
     );
     // A stop without its flag keeps the stop and drops only the flag, and says just that.
     const noFlag = Object.fromEntries(
@@ -476,7 +501,7 @@ describe('box presets (DKT-787)', () => {
     expect(machineBody(flagless, stored).config).toMatchObject({ stop: NAMESPACE.stop });
     expect('stop_keeps_files' in machineBody(flagless, stored).config).toBe(false);
     expect(carriedWords(flagless, stored)).toBe(
-      "Filled from namespace. It also sets the box's SSH target, working folder and stop command, and removes the keep-files-on-stop setting this box had. Nothing is saved until Save machine.",
+      "Filled from namespace. It also sets the box's stop command, and removes the keep-files-on-stop setting this box had. Nothing is saved until Save machine.",
     );
     // Without a fill, what the form doesn't show stays as stored.
     expect(machineBody(machineForm(stored, 1), stored).config).toMatchObject({
@@ -550,9 +575,28 @@ describe('the machine form', () => {
       setup: '',
       price: '0.2',
       cap: '20',
+      target: '{name}.boxes.example',
+      work_dir: '/srv/workers',
     };
     expect(formProblem(box)).toBeNull();
     expect(formProblem({ ...box, provider: '' })).toBe('Name the provider.');
+    // DKT-794: each missing one is named; the runner's placement rules, as presets get them.
+    expect(formProblem({ ...box, target: ' ', work_dir: '' })).toBe(
+      'A box provider needs its SSH target and working folder: without them no worker can start on its boxes.',
+    );
+    expect(formProblem({ ...box, target: '' })).toBe(
+      'A box provider needs its SSH target: without it no worker can start on its boxes.',
+    );
+    expect(formProblem({ ...box, work_dir: undefined })).toBe(
+      'A box provider needs its working folder: without it no worker can start on its boxes.',
+    );
+    for (const target of ['a box', '-oProxyCommand=x', '{name}/x', 'user@{name}'])
+      expect(formProblem({ ...box, target }), target).toBe(BOX_TARGET_WORDS);
+    for (const work_dir of ['workers', '/', '/srv/../etc', 'C:\\', 'a"b'])
+      expect(formProblem({ ...box, work_dir }), work_dir).toBe(WORK_DIR_WORDS);
+    // A plain alias without {name}, and a Windows folder, are the runner's to take.
+    for (const ok of [{ target: 'onebox' }, { work_dir: 'C:\\workers' }])
+      expect(formProblem({ ...box, ...ok })).toBeNull();
     expect(formProblem({ ...box, list: '' })).toBe(
       'The list command is a program and its arguments, with no shell and no credential.',
     );
@@ -830,8 +874,15 @@ describe('the screen', () => {
     expect(body).toMatchObject({ weekly_cap_usd: 30, expected_version: 5, kind: 'box' });
   });
 
+  /** A box with its SSH target and working folder (DKT-794). */
+  const placed = (over: Parameters<typeof fx.box>[0] = {}) =>
+    fx.box({
+      ...over,
+      config: { ...fx.box().config, target: '{name}.boxes.example', work_dir: '/srv/workers' },
+    });
+
   it('edits a machine at the version it was opened at, and says when it changed', async () => {
-    api.workers.mockResolvedValue(fx.data({ machines: [fx.box({ version: 7 })] }));
+    api.workers.mockResolvedValue(fx.data({ machines: [placed({ version: 7 })] }));
     api.update.mockRejectedValue(conflict());
     show();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Namespace' }));
@@ -1016,5 +1067,69 @@ describe('the screen', () => {
     const dialog = await openBoxEditor();
     expect(within(dialog).getByLabelText('Provider')).toBeTruthy();
     expect(within(dialog).queryByRole('button', { name: 'Fill from a preset' })).toBeNull();
+  });
+
+  it('says a stored box without its SSH target or working folder can start no worker (DKT-794)', async () => {
+    api.workers.mockResolvedValue(fx.data({ machines: [fx.box()] }));
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Namespace' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Namespace' });
+    const line =
+      'This box provider has no SSH target and no working folder, so no worker can start on it. Set them and save.';
+    expect(within(dialog).getByText(line)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('SSH target'), {
+      target: { value: '{name}.boxes.example' },
+    });
+    expect(
+      within(dialog).getByText(
+        'This box provider has no working folder, so no worker can start on it. Set it and save.',
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save machine' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'A box provider needs its working folder: without it no worker can start on its boxes.',
+    );
+    expect(api.update).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText('Working folder'), {
+      target: { value: '/srv/workers' },
+    });
+    expect(within(dialog).queryByText(/so no worker can start on it/)).toBeNull();
+    // The hint says what {name} does, in words.
+    expect(
+      within(dialog).getByLabelText('SSH target').getAttribute('aria-describedby'),
+    ).toBeTruthy();
+    expect(dialog.textContent).toContain("Docket puts in each box's own name");
+  });
+
+  it('adds a box provider by hand that the runner can place a worker on (DKT-794)', async () => {
+    api.workers.mockResolvedValue(fx.data({ machines: [fx.machine({ facts: {} })] }));
+    api.create.mockResolvedValue({ machine: fx.box({ id: 'wm_new' }) });
+    show();
+    const dialog = await openBoxEditor();
+    const type = (label: string, text: string) =>
+      fireEvent.change(within(dialog).getByLabelText(label), { target: { value: text } });
+    type('Name', 'Boxes');
+    type('Provider', 'madeup');
+    type('Create command', 'madeup create {name}');
+    type('Reach command', 'madeup ssh-config {name}');
+    type('List command', 'madeup list');
+    type('Delete command', 'madeup delete {name}');
+    type('SSH target', '{name}.boxes.example');
+    type('Working folder', '/srv/workers');
+    type('Hourly price in dollars', '0.2');
+    type('Weekly cap in dollars', '10');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add machine' }));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    const body = api.create.mock.calls[0]![0].body;
+    expect(body.config).toMatchObject({ target: '{name}.boxes.example', work_dir: '/srv/workers' });
+    // box-loop's own check, then its placement once {name} is the box's name (as ownMachine does).
+    const machine = { name: body.name, config: body.config };
+    expect(boxSettingProblem(machine)).toBeUndefined();
+    const name = boxName('dp_01M9ZWTZ0NJV9K3V6AY3V3B10C', 'abcd2345');
+    const target = body.config.target.replaceAll('{name}', name);
+    expect(placement({ config: { ...body.config, target } })).toMatchObject({
+      target: `${name}.boxes.example`,
+      workDir: '/srv/workers',
+    });
   });
 });

@@ -328,8 +328,26 @@ test('Settings > Workers: settings, machines, agents, cost and sign-ins', async 
       await dialog.getByLabel('Slots').fill('2');
       await dialog.getByLabel('Hourly price in dollars').fill('0.25');
       await dialog.getByLabel('Weekly cap in dollars').fill('20');
+      // DKT-794: no worker starts on a box without its SSH target and working folder.
+      await dialog.getByRole('button', { name: 'Add machine' }).click();
+      await expect(dialog.getByRole('alert')).toHaveText(
+        'A box provider needs its SSH target and working folder: without them no worker can start on its boxes.',
+      );
+      await expectAxeClean(page, 'DKT-794 box editor, target and working folder missing');
+      await shoot(page, 'dkt794-box-missing');
+      await dialog.getByLabel('SSH target').fill('{name}.boxes.example');
+      await dialog.getByLabel('Working folder').fill('/srv/workers');
+      await expect(dialog.getByLabel('SSH target')).toHaveAccessibleDescription(
+        /Write \{name\} where the box's name goes: Docket puts in each box's own name/,
+      );
+      await expectAxeClean(page, 'DKT-794 box editor filled by hand');
+      await shoot(page, 'dkt794-box-editor');
       await dialog.getByRole('button', { name: 'Add machine' }).click();
       await expect(dialog).toBeHidden();
+      // Saved as box-loop reads them: config.target and config.work_dir.
+      expect((await read(page)).machines.find((m) => m.name === 'Namespace')?.config).toMatchObject(
+        { target: '{name}.boxes.example', work_dir: '/srv/workers' },
+      );
       await expect(machineRow(page, 'Namespace')).toContainText(
         'Cloud boxes · namespace · $0.25 an hour',
       );
@@ -337,6 +355,8 @@ test('Settings > Workers: settings, machines, agents, cost and sign-ins', async 
       await machineRow(page, 'Namespace').getByRole('button', { name: 'Edit Namespace' }).click();
       dialog = page.getByRole('dialog', { name: 'Edit Namespace' });
       await expect(dialog.getByLabel('List command')).toHaveValue('nsc list -o json');
+      await expect(dialog.getByLabel('SSH target')).toHaveValue('{name}.boxes.example');
+      await expect(dialog.getByLabel('Working folder')).toHaveValue('/srv/workers');
       await dialog.getByLabel('Slots').fill('3');
       await dialog.getByRole('button', { name: 'Save machine' }).click();
       await expect(dialog).toBeHidden();
