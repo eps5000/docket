@@ -55,6 +55,9 @@ const writtenAt = new Map<string, number>();
 let writes = 0;
 /** Take this before a read or a save starts: it must not clear what is typed after it. */
 export const textSoFar = (): number => writes;
+/** Typed for this question after `asOf` (`textSoFar()`): a read that began before leaves it. */
+export const typedSince = (questionId: string, asOf: number): boolean =>
+  (writtenAt.get(questionId) ?? 0) > asOf;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);

@@ -19,7 +19,7 @@ import { LastPage } from './LastPage';
 import { QuestionList, QuestionMenu } from './QuestionList';
 import { QuestionStep, type StepError } from './QuestionStep';
 import { StepPanelSlot } from './StepPanel';
-import { forgetDraft, keepStepDraft, textSoFar } from './drafts';
+import { forgetDraft, keepStepDraft, textSoFar, typedSince } from './drafts';
 import {
   mayShow,
   readAnswered,
@@ -101,7 +101,20 @@ export function QuestionWindow({
    * the step: it only updates entries, and the step is worked out from them.
    */
   const reads = useRef(0);
-  const readSeq = () => ++reads.current;
+  /** A read or save starts: its number, and DKT-667's mark of what is written so far. */
+  const begin = () => ({ seq: ++reads.current, asOf: textSoFar() });
+  /** What it may change: a question the owner wrote in since it began keeps what they wrote. */
+  const landed = ({ seq, asOf }: { seq: number; asOf: number }, now: QuestionSet) => ({
+    seq,
+    typed: now.questions.map((q) => q.id).filter((id) => typedSince(id, asOf)),
+  });
+  /** A failure is never lost on close: it goes out as a toast, naming the question. */
+  const notSaved = (text: string) =>
+    showToast(`Your change to “${text}” wasn’t saved.`, { tone: 'error' });
+  const shownState = useRef(state);
+  useEffect(() => {
+    shownState.current = state;
+  });
   const closed = useRef(false);
   const sent = useRef(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -157,6 +170,10 @@ export function QuestionWindow({
     closed.current = false;
     return () => {
       closed.current = true;
+      // What failed on a question the owner isn't on, and so hasn't seen.
+      const { entries: left, current: on } = shownState.current;
+      for (const entry of left)
+        if (entry.notice?.failed && entry.question.id !== on) notSaved(entry.notice.failed);
     };
   }, []);
 
@@ -183,10 +200,16 @@ export function QuestionWindow({
     if (!(await undoMutation(mutationId))) return;
     sent.current = Math.max(0, sent.current - 1);
     if (closed.current) return;
-    const seq = readSeq();
+    const at = begin();
     const now = await readAnswered(set.item_id, id);
     if (now && !closed.current)
-      dispatch({ type: 'set', set: now.set, about: [id], seq, fresh: now.fresh });
+      dispatch({
+        type: 'set',
+        set: now.set,
+        about: [id],
+        ...landed(at, now.set),
+        fresh: now.fresh,
+      });
     // The toast took the focus with it; without one in the window, Esc and Tab do nothing.
     if (document.activeElement === document.body) headingRef.current?.focus();
   };
@@ -197,12 +220,13 @@ export function QuestionWindow({
    * waits on that question until they have seen it there.
    */
   const recover = async (before: QuestionEntryItem, refusal: string) => {
-    const seq = readSeq();
+    const at = begin();
     const now = await readAnswered(set.item_id, before.id);
-    if (closed.current) return;
+    // Closed meanwhile: nowhere left to show it, so a toast.
+    if (closed.current) return notSaved(before.text);
     const after = now?.set.questions.find((q) => q.id === before.id);
     if (!now || !after || after.version === before.version) {
-      dispatch({ type: 'notice', id: before.id, notice: { title: refusal } });
+      dispatch({ type: 'notice', id: before.id, notice: { title: refusal, failed: before.text } });
       return;
     }
     const answerMoved = after.answer?.answered_at !== before.answer?.answered_at;
@@ -210,10 +234,15 @@ export function QuestionWindow({
       type: 'set',
       set: now.set,
       about: [before.id],
-      seq,
+      ...landed(at, now.set),
       fresh: now.fresh,
       ...(after.can.answer
-        ? { notice: { id: before.id, notice: answerMoved ? ANSWER_CHANGED : CHANGED } }
+        ? {
+            notice: {
+              id: before.id,
+              notice: { ...(answerMoved ? ANSWER_CHANGED : CHANGED), failed: before.text },
+            },
+          }
         : {}),
     });
   };
@@ -243,7 +272,12 @@ export function QuestionWindow({
       if (closed.current) return;
       if (one) onClose();
       else {
-        dispatch({ type: 'done', set: result.set, about: about.id, seq: readSeq() });
+        dispatch({
+          type: 'done',
+          set: result.set,
+          about: about.id,
+          ...landed({ seq: ++reads.current, asOf }, result.set),
+        });
         // A changed answer goes back to the page with every answer (DKT-652).
         if (counts && about.answer && latestQuestion.current === about.id)
           dispatch({ type: 'go', to: null });
@@ -260,13 +294,14 @@ export function QuestionWindow({
       else if (away) return;
       // `fetch` throws a TypeError when there is no reply at all.
       else if (err instanceof TypeError)
-        dispatch({ type: 'notice', id: about.id, notice: OFFLINE });
+        dispatch({ type: 'notice', id: about.id, notice: { ...OFFLINE, failed: about.text } });
       else
         dispatch({
           type: 'notice',
           id: about.id,
           notice: {
             title: err instanceof Error && err.message ? err.message : 'Couldn’t save. Try again.',
+            failed: about.text,
           },
         });
     } finally {
@@ -293,10 +328,15 @@ export function QuestionWindow({
         else showErrorToast(err, 'Couldn’t save. Try again.');
         // Something changed under the page: every entry as it is now.
         if (isConflict(err) && !closed.current) {
-          const seq = readSeq();
+          const at = begin();
           const now = await readQuestionSet(set.item_id);
           if (now && !closed.current)
-            dispatch({ type: 'set', set: now, about: now.questions.map((q) => q.id), seq });
+            dispatch({
+              type: 'set',
+              set: now,
+              about: now.questions.map((q) => q.id),
+              ...landed(at, now),
+            });
         }
       } finally {
         inFlight.current = false;
@@ -329,10 +369,15 @@ export function QuestionWindow({
               sent.current = Math.max(0, sent.current - questions.length);
               if (closed.current) return;
               // Each of those answers is gone: their entries, also of the step on screen.
-              const seq = readSeq();
+              const at = begin();
               const now = await readQuestionSet(set.item_id);
               if (now && !closed.current)
-                dispatch({ type: 'set', set: now, about: questions.map((q) => q.id), seq });
+                dispatch({
+                  type: 'set',
+                  set: now,
+                  about: questions.map((q) => q.id),
+                  ...landed(at, now),
+                });
               if (document.activeElement === document.body) headingRef.current?.focus();
             })(),
         },
@@ -342,7 +387,7 @@ export function QuestionWindow({
           type: 'set',
           set: result.set,
           about: questions.map((q) => q.id),
-          seq: readSeq(),
+          ...landed({ seq: ++reads.current, asOf }, result.set),
         });
     });
 
@@ -408,10 +453,17 @@ export function QuestionWindow({
       return;
     }
     setNotRead((was) => (was?.id === to ? { id: to, busy: true } : was));
-    const seq = readSeq();
+    const at = begin();
     void readAnswered(set.item_id, to).then((now) => {
       if (closed.current) return;
-      if (now) dispatch({ type: 'set', set: now.set, about: [to], seq, fresh: now.fresh });
+      if (now)
+        dispatch({
+          type: 'set',
+          set: now.set,
+          about: [to],
+          ...landed(at, now.set),
+          fresh: now.fresh,
+        });
       if (!latest()) return;
       if (!now) return setNotRead({ id: to, busy: false });
       setNotRead(null);
@@ -460,7 +512,12 @@ export function QuestionWindow({
           onDone={(now) =>
             one
               ? onClose()
-              : dispatch({ type: 'done', set: now, about: question.id, seq: readSeq() })
+              : dispatch({
+                  type: 'done',
+                  set: now,
+                  about: question.id,
+                  seq: ++reads.current,
+                })
           }
         />
       )}
