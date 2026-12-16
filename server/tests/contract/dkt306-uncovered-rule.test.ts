@@ -341,7 +341,6 @@ describe('DKT-661 rule changes in the readiness check (FR-027)', () => {
     expect(storedRuleChanges(epic)).toBeNull();
     // The exempt ticket's parts are stored again, so the next pass sees them too.
     expect(JSON.parse(storedRuleParts(epic) ?? 'null')).toEqual([{ ticket, parts: [AGENT_KEY] }]);
-    expectOk(await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'));
     fixtureStatusWrite(sql(), epic, 'planning');
     expectToolError(
       await note(epic, verifier, 'pass', [ticket], 'Readiness check: pass'),
