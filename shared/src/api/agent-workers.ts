@@ -11,3 +11,59 @@ export const HOST_DISPATCH_ROUTES = [
   { method: 'GET', path: '/agent/dispatches/:id/brief' },
   { method: 'POST', path: '/agent/boxes/events' },
 ] as const;
+
+/**
+ * DKT-750: a Docket instance's id, in every box name it makes: 8 lower-case base32 characters,
+ * kept in the instance's secrets folder, which no backup holds (docs/decisions/DKT-750.md).
+ */
+export const BOX_INSTANCE = /^[a-z2-7]{8}$/;
+/** Every box name the host routes take: the provider allows 63 characters. */
+export const BOX_NAME = /^docket-[a-z0-9-]{1,56}$/;
+
+/**
+ * `docket-<instance>-<dispatch>`. The dispatch part is the ID without `dp_`, its letter case the
+ * other way round from Docket's: an upper-case letter is lower case, a lower-case letter is `-`
+ * and the letter, `_` is `--`. A real ID (a ULID) is so its ULID in lower case: 42 characters.
+ * The runner keeps its own copy (tools/docket-chats/lib/workers/boxes.mjs).
+ */
+export function boxName(dispatchId: string, instance: string): string {
+  const name = `docket-${instance}-${[...dispatchId.slice(3)]
+    .map((one) =>
+      one === '_'
+        ? '--'
+        : /[A-Z]/.test(one)
+          ? one.toLowerCase()
+          : /[a-z]/.test(one)
+            ? `-${one}`
+            : one,
+    )
+    .join('')}`;
+  if (
+    !/^dp_[A-Za-z0-9_]+$/.test(dispatchId) ||
+    !BOX_INSTANCE.test(instance) ||
+    !BOX_NAME.test(name)
+  )
+    throw new Error('Invalid box dispatch ID or Docket instance');
+  return name;
+}
+
+/** The reverse of boxName, for this instance's names only: null for any other name. */
+export function dispatchOfBox(name: string, instance: string): string | null {
+  const prefix = `docket-${instance}-`;
+  if (!BOX_INSTANCE.test(instance) || !name.startsWith(prefix)) return null;
+  let id = 'dp_';
+  const body = name.slice(prefix.length);
+  for (let at = 0; at < body.length; at++) {
+    const one = body[at]!;
+    if (one !== '-') id += /[a-z]/.test(one) ? one.toUpperCase() : one;
+    else if (body[at + 1] === '-' || /[a-z]/.test(body[at + 1] ?? '')) {
+      id += body[at + 1] === '-' ? '_' : body[at + 1];
+      at++;
+    } else return null;
+  }
+  try {
+    return boxName(id, instance) === name ? id : null;
+  } catch {
+    return null;
+  }
+}
