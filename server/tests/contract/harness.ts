@@ -36,7 +36,7 @@ import {
 } from '../../src/jobs/bundled.js';
 import type { ToolHandlers } from '../../src/mcp/register.js';
 import { askForm, TestClock, withFixtureEstimate } from '../helpers.js';
-import { ORIGIN, createTestServer, type TestServer } from '../integration/harness.js';
+import { ORIGIN, createTestServer, itemReach, type TestServer } from '../integration/harness.js';
 
 /** "Now" for contract tests: the prototype clock, so seed times are as in the spec examples. */
 export const CONTRACT_NOW = new Date('2026-11-06T11:00:00.000Z');
@@ -178,6 +178,7 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<ContractH
         }
       }
       if (opts.autoEstimate !== false) args = fixtureEstimateArgs(name, args);
+      args = fixtureReachArgs(server, name, args);
       return (await client.callTool({ name, arguments: args })) as CallToolResult;
     },
     close: async () => {
@@ -185,6 +186,23 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<ContractH
       await server.cleanup();
     },
   };
+}
+
+/**
+ * DKT-662: with several questions on, a question must say how far its answer
+ * reaches (FR-002). When a test names no reach and the switch is on, the
+ * question is about the item it is on, as the browser tests' helper does (web/e2e/fixtures/mcp.ts). The
+ * test that a missing reach is refused calls the tool on a client directly.
+ */
+function fixtureReachArgs(
+  server: TestServer,
+  name: string,
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  if (name !== 'ask_owner' || 'reach' in args || typeof args.id !== 'string') return args;
+  // With the switch off a missing reach is still accepted (SC-006): leave it out.
+  if (!server.runtime.config.severalQuestions) return args;
+  return { ...args, reach: itemReach(server.runtime.db.sqlite, args.id) };
 }
 
 function fixtureEstimateArgs(name: string, args: Record<string, unknown>): Record<string, unknown> {

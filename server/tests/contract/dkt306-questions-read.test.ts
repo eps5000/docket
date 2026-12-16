@@ -55,7 +55,10 @@ let h: ContractHarness;
 afterEach(() => h.close());
 const start = async (several = true, env: Record<string, string> = {}) => {
   h = await startHarness({
-    env: { ...(several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : {}), ...env },
+    env: {
+      ...(several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' }),
+      ...env,
+    },
   });
 };
 const sql = () => h.server.runtime.db.sqlite;

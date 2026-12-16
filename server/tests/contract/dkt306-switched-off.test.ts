@@ -10,7 +10,7 @@ import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import type { In } from '../../src/domain/contracts.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { askForm } from '../helpers.js';
-import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { ORIGIN, SEVERAL_QUESTIONS_OFF, parseSetCookies } from '../integration/harness.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { expectConflict, startHarness, textOf, type ContractHarness } from './harness.js';
 
@@ -85,7 +85,7 @@ describe('with the switch off', () => {
 
   /** An open question, an answered one, a packet in review, a planned epic and decisions. */
   beforeEach(async () => {
-    h = await startHarness();
+    h = await startHarness({ env: SEVERAL_QUESTIONS_OFF });
     owner = await ownerApi(h);
     const claim = await h.call('claim_lead', { id: 'RCP-17', agent_label: 'orca-w3' });
     runId = /\brun_(?!id\b)[0-9A-Za-z]+/.exec(textOf(claim))![0];
@@ -294,7 +294,7 @@ describe('kept up to date before the switch', () => {
   let lead: Actor;
   let questionId: string;
   beforeEach(() => {
-    d = startDomain();
+    d = startDomain({ env: SEVERAL_QUESTIONS_OFF });
     const actor = d.agent('claude');
     const { run_id } = d.write(actor, (w, s) =>
       s.runs.claim(w, { id: 'RCP-17', agent_label: 'orca-w5' } as In<'claim_lead'>),

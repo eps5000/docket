@@ -96,7 +96,9 @@ const runState = () =>
 
 /** RCP-17 is claimed and the owner granted the action once, read by its agent. */
 async function start(several: boolean) {
-  h = await startHarness({ env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : {} });
+  h = await startHarness({
+    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+  });
   run_id = String(
     expectOk(await h.call('claim_lead', { id: TICKET, agent_label: 'cleaner' })).structured.run_id,
   );

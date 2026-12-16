@@ -30,7 +30,9 @@ let h: ContractHarness;
 /** The open questions of the sample data, left out of `open()`. */
 let seeded: Set<string>;
 const start = async (several = true) => {
-  h = await startHarness({ env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : {} });
+  h = await startHarness({
+    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+  });
   seeded = new Set(openAll());
 };
 afterEach(() => h.close());
