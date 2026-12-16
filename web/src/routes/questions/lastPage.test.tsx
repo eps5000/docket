@@ -453,6 +453,58 @@ describe('Take the recommendation', () => {
       expect(screen.getByRole('dialog').textContent).not.toContain('Your answer: Chose: Everyone');
     });
 
+    it('what the owner types while it reads stays, and the step says why', async () => {
+      const go = (text: string) =>
+        fireEvent.click(
+          within(screen.getByRole('navigation', { name: 'Questions' }))
+            .getAllByRole('button')
+            .find((b) => b.textContent?.includes(text))!,
+        );
+      show();
+      await heading(A.text);
+      await toLastPage();
+      press('Take the recommendation for 3 of these');
+      await waitFor(() => expect(rows('Your answers')).toHaveLength(3));
+      const taken = toasts.snapshot().at(-1)!;
+      go(A.text);
+      await focused(A.text);
+      go(B.text);
+      await focused(B.text);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let reading = false;
+      hold = (url) => {
+        if (url.pathname === '/api/mutations/mut_rec/undo') {
+          stored = stored.map((q) =>
+            [A.id, B.id, C.id].includes(q.id)
+              ? { ...q, version: q.version + 2, state: 'needed', answer: null, sent: false }
+              : q,
+          );
+          return json({ undone: true });
+        }
+        if (url.pathname !== '/api/items/RCP-12/questions' || url.searchParams.has('open'))
+          return undefined;
+        reading = true;
+        return held.then(() => json({ set: setNow() }));
+      };
+      act(() => taken.onUndo!());
+      await waitFor(() => expect(reading).toBe(true));
+      // Typed after the read began.
+      const note = screen.getByRole<HTMLTextAreaElement>('textbox');
+      fireEvent.change(note, { target: { value: 'Only the family can change it.' } });
+      release();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe(
+        'Only the family can change it.',
+      );
+      expect(screen.getByRole('alert').textContent).toContain('What you wrote is still here.');
+      expect(screen.getByRole('button', { name: 'Save and next' })).toBeTruthy();
+    });
+
     it('from another step: the question, unanswered', async () => {
       const go = (text: string) =>
         fireEvent.click(

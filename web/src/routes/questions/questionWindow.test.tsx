@@ -498,6 +498,45 @@ describe('what goes wrong', () => {
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
+    const notSaved = (text: string) =>
+      toasts.snapshot().filter((t) => t.message === `Your change to “${text}” wasn’t saved.`);
+
+    it('closed while that read runs: the failure is a toast outside the window, once', async () => {
+      const release = await refusedWithReadHeld();
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      release();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(notSaved(A.text)).toHaveLength(1);
+    });
+
+    it('closed before the owner saw its notice: a toast outside the window, once', async () => {
+      const release = await refusedWithReadHeld();
+      fireEvent.click(
+        list()
+          .getAllByRole('button')
+          .find((b) => b.textContent?.includes(C.text))!,
+      );
+      await heading(C.text);
+      release();
+      await stayedOn(C.text);
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(notSaved(A.text)).toHaveLength(1);
+    });
+
+    it('closed after the owner saw it: no toast', async () => {
+      const release = await refusedWithReadHeld();
+      release();
+      expect((await screen.findByRole('alert')).textContent).toContain('Please choose again.');
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(notSaved(A.text)).toHaveLength(0);
+      expect(notSaved('Who may change or delete a shared list?')).toHaveLength(0);
+    });
+
     it('with the menu', async () => {
       const release = await refusedWithReadHeld();
       const menu = screen.getByRole('combobox', { name: 'Go to' });
