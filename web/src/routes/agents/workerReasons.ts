@@ -16,6 +16,7 @@ const PLAIN = new RegExp(
     'Ticket no longer Ready to start',
     'Runner restarted',
     'Worker could not start',
+    'Docket refused the claim: .+',
     'Agent (?:could not start|command was not found)',
     'npx is unavailable beside Node',
     'needs a newer Node',
