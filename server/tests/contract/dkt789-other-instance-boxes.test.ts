@@ -238,6 +238,32 @@ describe('DKT-789 another instance box rows cost nothing here', () => {
     expect(claimed.status, JSON.stringify(claimed.body)).toBe(200);
   });
 
+  it("another instance's deleted box cost never shows as agent cost", () => {
+    // Production's runner reported both boxes deleted after 2 hours at $0.25: its boxGone added
+    // $0.50 to each dispatch's cost_usd, and no session told Docket any agent cost.
+    const deleted = (id: string) => {
+      sql()
+        .prepare(
+          "UPDATE dispatches SET box_state = 'deleted', box_hours = 2, cost_usd = 0.5 WHERE id = ?",
+        )
+        .run(id);
+      sql()
+        .prepare('UPDATE worker_boxes SET ended_at = ?, hours = 2 WHERE dispatch_id = ?')
+        .run(ago(30), id);
+    };
+    const theirs = boxRow(2, 'theirs', 'ended');
+    const mine = boxRow(3, 'ours', 'ended');
+    deleted(theirs);
+    deleted(mine);
+    const costs = workerCosts(s.runtime.db, now());
+    const shown = (id: string) => {
+      const cost = costs.get(id)!;
+      return [cost.box_cost_usd, cost.agent_cost_usd, cost.cost_usd, cost.week_cost_usd];
+    };
+    expect(shown(theirs)).toEqual([null, null, null, 0]);
+    expect(shown(mine)).toEqual([0.5, null, 0.5, 0.5]);
+  });
+
   it("this instance's own open box still counts in the week and refuses a start over the cap", async () => {
     const mine = boxRow(2, 'ours', 'working', { hours: 100 });
     sql().prepare('UPDATE worker_machines SET slots = 4').run();
