@@ -83,7 +83,10 @@ export const packetViewSchema = z.object({
   /** `withdrawn` (DKT-657): its agent withdrew it after a talk, saying why (`withdrawn_text`). */
   withdrawn_reason: z.enum(['replaced', 'fresh_packet', 'withdrawn']).optional(),
   withdrawn_text: z.string().optional(),
-  /** DKT-657: the version the owner read, for *Let's discuss* (optional: absent from older servers). */
+  /**
+   * DKT-657: the version the owner read, for *Let's discuss*. Only while several
+   * questions are on, so its absence means the page offers no talk.
+   */
   version: z.number().int().optional(),
   items: z.array(
     z.object({

@@ -170,6 +170,8 @@ describe("Let's discuss on a ticket review", () => {
     });
     expect(refused.status).toBe(503);
     expect(packet(1).discussion_at).toBeNull();
+    // The review page offers no talk: it reads no version to send.
+    expect((await review()).packet.version).toBeUndefined();
     // Nor is agreed.
     expectValidation(await submit({ agreed: AGREED }));
   });

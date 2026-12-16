@@ -1108,7 +1108,8 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           ...(withdrawnEvent?.reason === 'withdrawn' && packet.state === 'withdrawn'
             ? { withdrawn_reason: 'withdrawn' as const, withdrawn_text: withdrawnEvent.text ?? '' }
             : {}),
-          version: packet.version,
+          // Only with several questions on: the page offers *Let's discuss* when it is there.
+          ...(several ? { version: packet.version } : {}),
           ...(several && packet.state === 'open' && packet.discussion_at
             ? {
                 discussion: {
