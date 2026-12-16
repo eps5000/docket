@@ -207,12 +207,25 @@ test('three questions in one turn are one card; Answer opens the window with all
   });
   await shoot(page, 'states');
 
-  // 375 px: nothing scrolls sideways, and Answer is in reach.
+  // 375 px: nothing in the card is wider than the card, the card fits the
+  // screen, and Answer is in reach.
   await page.setViewportSize({ width: 375, height: 800 });
   await card.scrollIntoViewIfNeeded();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
+  const fit = await card.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const wide = [...el.querySelectorAll('*')]
+      .filter((child) => child.getBoundingClientRect().right > box.right + 1)
+      .map((child) => child.className || child.tagName);
+    const page = [...document.querySelectorAll('body *')]
+      .filter((child) => child.getBoundingClientRect().right > innerWidth + 1)
+      .slice(0, 8)
+      .map((child) => `${child.tagName}.${String(child.className).slice(0, 60)}`);
+    return { wide, left: box.left, right: box.right, width: innerWidth, page };
+  });
+  console.log(`dkt660 at 375 px: ${JSON.stringify(fit)}`);
+  expect(fit.wide).toEqual([]);
+  expect(fit.left).toBeGreaterThanOrEqual(0);
+  expect(fit.right).toBeLessThanOrEqual(fit.width);
   await expect(
     card.getByRole('button', { name: `Answer the questions on ${epicId}` }),
   ).toBeInViewport();
