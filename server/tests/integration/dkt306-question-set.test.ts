@@ -149,7 +149,7 @@ describe('the set', () => {
     expect(texts(set('DOC-5'))).toEqual(['Which pages are searched?']);
   });
 
-  it('shows an answered question only when it opens on it, with its answer', () => {
+  it('shows an answered question while its answer waits to be sent, or when it opens on it', () => {
     const id = ask(lead, 'RCP-17', 'Where does the week go after a reload?');
     ask(epic, 'RCP-1', 'Who may change a shared plan?');
     const { result } = save(id, { option: 'Per 100 g', note: 'Keep it short.' });
@@ -171,7 +171,15 @@ describe('the set', () => {
     });
     expect(result.unsent).toBe(1);
     expect(result.next_ready_at).toBe(new Date(d.clock.now().getTime() + minutes(2)).toISOString());
+    // DKT-652: while it waits to be sent, the last page lists it.
+    expect(texts(set())).toEqual([
+      'Where does the week go after a reload?',
+      'Who may change a shared plan?',
+    ]);
+    // Sent, it shows only when the window opens on it.
+    owner((w, s) => s.questions.sendNow(w, { item_id: 'RCP-1' }));
     expect(texts(set())).toEqual(['Who may change a shared plan?']);
+    expect(set('RCP-1', id).questions[0]).toMatchObject({ id, state: 'answered' });
     // Opening on a question of another epic shows nothing of it.
     expect(set('DOC-10', id).questions.map((q) => q.id)).not.toContain(id);
   });

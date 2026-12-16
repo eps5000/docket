@@ -11,6 +11,7 @@ import { assertCurrent, save, undo } from './answers.js';
 import { anythingDue, readyAnswers, sendDue, sendNow } from './delivery.js';
 import { start, tellDiscussions } from './discuss.js';
 import { putOff } from './later.js';
+import { recommend } from './recommend.js';
 import { callingRun } from './rights.js';
 import { several } from './rules.js';
 import { questionSet } from './set.js';
@@ -64,6 +65,10 @@ export function createQuestionsService(deps: ServiceDeps): QuestionsService {
     sendNow(w, input) {
       sendNow(w, deps, input.item_id);
       return questionSet(w, deps, input.item_id);
+    },
+    recommend(w, { item_id, ...input }) {
+      recommend(w, deps, item_id, input);
+      return questionSet(w, deps, item_id);
     },
     anythingDue: (r) => anythingDue(r, deps),
     sendDue: (w) => sendDue(w, deps),

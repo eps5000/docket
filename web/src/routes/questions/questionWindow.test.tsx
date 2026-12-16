@@ -270,9 +270,10 @@ describe('the window', () => {
     press('Save and next');
     await heading(C.text);
     press('Save and next');
-    // The skipped one and the one that can wait are left; they open from the list.
+    // The skipped one and the one that can wait are left; the last page lists them (DKT-652).
     await heading('Your answers so far');
-    expect(screen.getByRole('dialog').textContent).toContain('2 questions are left.');
+    expect(screen.getByRole('list', { name: 'Still needed' }).textContent).toContain(A.text);
+    expect(screen.getByRole('list', { name: 'Can wait' }).textContent).toContain(D.text);
     press('Back');
     await heading(D.text);
     expect(screen.getByText('Can wait until RCP-19 Print a list')).toBeTruthy();

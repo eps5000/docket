@@ -319,6 +319,22 @@ export const saveAnswerBody = input({
 export type SaveAnswerInput = z.infer<typeof saveAnswerBody>;
 
 export const undoAnswerBody = input({ expected_version: expectedVersion });
+
+/**
+ * *Take the recommendation* (DKT-652): the plain questions the owner was shown,
+ * each with the version read. Docket answers exactly these, or none of them.
+ */
+export const RECOMMEND_MAX = 50;
+export const recommendBody = input({
+  questions: z
+    .array(z.object({ id: objectId, expected_version: expectedVersion }))
+    .min(2)
+    .max(RECOMMEND_MAX),
+}).superRefine((value, ctx) => {
+  if (new Set(value.questions.map((q) => q.id)).size !== value.questions.length)
+    ctx.addIssue({ code: 'custom', path: ['questions'], message: 'Name each question once.' });
+});
+export type RecommendInput = z.infer<typeof recommendBody>;
 export const answerLaterBody = input({ expected_version: expectedVersion, ticket_id: itemId });
 
 /** What can be discussed. A review page and a question send the same request. */
@@ -370,6 +386,16 @@ export const questionRoutes = {
     params: setParams,
     query: noInput,
     body: noInput,
+    response: json(savedSet),
+  }),
+  /** *Take the recommendation*: the recommended choice of each named plain question (DKT-652). */
+  'questions.recommend': route({
+    method: 'POST',
+    path: '/api/items/:id/questions/recommend',
+    group: 'steer',
+    params: setParams,
+    query: noInput,
+    body: recommendBody,
     response: json(savedSet),
   }),
   'questions.later': route({

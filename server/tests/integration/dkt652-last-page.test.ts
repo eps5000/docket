@@ -143,19 +143,17 @@ const permission = () => ({
 });
 /** An approval of planning documents: Docket's own form, put on an asked question. */
 const makeApproval = (id: string) =>
-  d.sql
-    .prepare('UPDATE questions SET form = json_set(form, ?, json(?)) WHERE id = ?')
-    .run(
-      '$.form',
-      JSON.stringify({
-        kind: 'approve_planning_set',
-        documents: [
-          { name: 'spec.md', document_version_id: 'dv_01SYNTHETICSPEC' },
-          { name: 'plan.md', document_version_id: 'dv_01SYNTHETICPLAN' },
-        ],
-      }),
-      id,
-    );
+  d.sql.prepare('UPDATE questions SET form = json_set(form, ?, json(?)) WHERE id = ?').run(
+    '$.form',
+    JSON.stringify({
+      kind: 'approve_planning_set',
+      documents: [
+        { name: 'spec.md', document_version_id: 'dv_01SYNTHETICSPEC' },
+        { name: 'plan.md', document_version_id: 'dv_01SYNTHETICPLAN' },
+      ],
+    }),
+    id,
+  );
 
 describe('the set behind the last page', () => {
   it('lists every saved answer that still waits to be sent, where it was asked', () => {
@@ -239,9 +237,15 @@ describe('Take the recommendation', () => {
     const a = ask(lead, 'RCP-17', 'Where does the week go after a reload?');
     const b = ask(epic, 'RCP-1', 'Who may change a shared plan?');
     const c = ask(epic, 'RCP-1', 'What happens to a shared plan without an owner?');
-    // One the owner picks by hand, for comparison.
+    // One the owner picks by hand in the window, for comparison.
     const own = ask(epic, 'RCP-1', 'Which week does a new plan start on?');
-    save(own, { option: 'Per serving' });
+    const picked = await (
+      await browser()
+    )(`/api/questions/${own}/answer`, {
+      expected_version: version(own),
+      option: 'Per serving',
+    });
+    expect(picked.status, JSON.stringify(picked.body)).toBe(200);
 
     const res = await recommend(named(a, b));
     expect(res.status, JSON.stringify(res.body)).toBe(200);

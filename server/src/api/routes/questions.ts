@@ -3,8 +3,9 @@
  * change an answer, undo it, send now, put off and discuss. Every reply is the
  * new set. The schemas are in shared/src/questions.ts.
  *
- * Sending now, putting off and discussing answer "not available" while
- * `severalQuestions` is off; DKT-663 removes the guard. Reading the set,
+ * Sending now, taking the recommendation (DKT-652), putting off and
+ * discussing answer "not available" while `severalQuestions` is off; DKT-663
+ * removes the guard. Reading the set,
  * saving or changing an answer and taking it back work without the switch,
  * because changing an answer does (DKT-668).
  */
@@ -43,6 +44,16 @@ export function questionsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): v
     guard();
     const { result, mutation_id } = mutate((w) =>
       services.questions.sendNow(w, { item_id: params.id }),
+    );
+    return { mutation_id, set: result };
+  });
+
+  // DKT-652: the recommendation is never taken for a rule, a permission or an
+  // approval; `recommendRefusal` decides, in the same write as the answers.
+  defineRoute(api, 'questions.recommend', deps, ({ services, mutate, params, body }) => {
+    guard();
+    const { result, mutation_id } = mutate((w) =>
+      services.questions.recommend(w, { item_id: params.id, ...body }),
     );
     return { mutation_id, set: result };
   });

@@ -4,7 +4,14 @@ import type { QuestionEntryItem, QuestionSet } from '@docket/shared';
 import { Button, Dialog } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { isConflict, queryKeys } from '../../lib/api';
-import { showErrorToast, showToast, toasts, undoMutation, withWarnings } from '../../lib/undo';
+import {
+  showErrorToast,
+  showToast,
+  toastSuccess,
+  toasts,
+  undoMutation,
+  withWarnings,
+} from '../../lib/undo';
 import { MISSING_TEXT } from '../shared/QuestionFields';
 import { AnswerLater } from './AnswerLater';
 import { Discuss } from './Discuss';
@@ -33,6 +40,9 @@ const ANSWER_CHANGED: StepError = {
   title: 'An answer was saved elsewhere after you opened this, so yours isn’t saved',
   text: 'This is the answer as it is now. To change it, choose again. What you wrote is still here.',
 };
+
+/** What `saving` holds while a write of the last page runs. */
+const LAST_PAGE = 'last-page';
 
 /** The second press of a double click must not answer or skip the next question too. */
 const isRepeat = (event: MouseEvent) => event.detail > 1;
@@ -181,7 +191,12 @@ export function QuestionWindow({
       });
       if (closed.current) return;
       if (one) onClose();
-      else dispatch({ type: 'done', set: result.set, about: about.id });
+      else {
+        dispatch({ type: 'done', set: result.set, about: about.id });
+        // A changed answer goes back to the page with every answer (DKT-652).
+        if (counts && about.answer && latestQuestion.current === about.id)
+          dispatch({ type: 'go', to: null });
+      }
     } catch (err) {
       if (closed.current || latestQuestion.current !== about.id) {
         if (err instanceof TypeError) showToast(`${OFFLINE.title}.`, { tone: 'error' });
@@ -206,6 +221,72 @@ export function QuestionWindow({
   const run = (...args: Parameters<typeof send>) => {
     if (!inFlight.current) saveRuns(send(...args));
   };
+
+  /** A write of the last page: what fails is said in a toast, and the page shows Docket's set. */
+  const lastPageWrite = (work: () => Promise<void>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaving(LAST_PAGE);
+    const done = (async () => {
+      try {
+        await work();
+      } catch (err) {
+        if (err instanceof TypeError) showToast(`${OFFLINE.title}.`, { tone: 'error' });
+        else showErrorToast(err, 'Couldn’t save. Try again.');
+        // Something changed under the page: show it as it is now.
+        if (isConflict(err) && !closed.current) {
+          const now = await readQuestionSet(set.item_id);
+          if (now && !closed.current) dispatch({ type: 'set', set: now, about: '' });
+        }
+      } finally {
+        inFlight.current = false;
+        setSaving(null);
+        void refresh(set.item_id);
+      }
+    })();
+    saveRuns(done);
+  };
+
+  /** *Take the recommendation* for exactly the plain questions the page names (FR-012). */
+  const takeRecommendation = (questions: QuestionEntryItem[]) =>
+    lastPageWrite(async () => {
+      const asOf = textSoFar();
+      const result = await apiClient['questions.recommend']({
+        params: { id: set.item_id },
+        body: { questions: questions.map((q) => ({ id: q.id, expected_version: q.version })) },
+      });
+      sent.current += questions.length;
+      for (const q of questions) forgetDraft(q.id, asOf);
+      toasts.show(
+        withWarnings(
+          'Saved the recommended answers. You can change any of them here.',
+          result.warnings,
+        ),
+        {
+          onUndo: () =>
+            void (async () => {
+              if (!(await undoMutation(result.mutation_id))) return;
+              sent.current = Math.max(0, sent.current - questions.length);
+              if (closed.current) return;
+              const now = await readQuestionSet(set.item_id);
+              if (now && !closed.current) dispatch({ type: 'set', set: now, about: '' });
+              if (document.activeElement === document.body) headingRef.current?.focus();
+            })(),
+        },
+      );
+      if (!closed.current) dispatch({ type: 'set', set: result.set, about: '' });
+    });
+
+  /** *Send* and *Send these now*: the agent gets every saved answer at once (FR-015). */
+  const sendAnswers = () =>
+    lastPageWrite(async () => {
+      const result = await apiClient['questions.sendNow']({
+        params: { id: set.item_id },
+        body: {},
+      });
+      toastSuccess('Sent. The agent has your answers.', result.mutation_id);
+      if (!closed.current) onClose();
+    });
 
   const draft = question && (drafts[question.id] ?? initialDraft(question));
   const save = () => {
@@ -241,6 +322,19 @@ export function QuestionWindow({
   };
 
   const go = (to: string | null) => dispatch({ type: 'go', to });
+  /**
+   * *Change* and *Answer* on the last page. An answer is read again first: the
+   * agent may have got it since, and the step says so before a change (DKT-668).
+   */
+  const openStep = (id: string) => {
+    const before = entries.find((e) => e.question.id === id)?.question;
+    if (!before?.answer) return go(id);
+    void readQuestionSet(set.item_id, id).then((now) => {
+      if (closed.current) return;
+      if (now) dispatch({ type: 'set', set: now, about: id });
+      go(id);
+    });
+  };
   const next = () => dispatch({ type: 'next' });
   const position = question ? `Question ${index + 1} of ${entries.length}` : 'Your answers';
   const asks = !!question?.can.answer;
@@ -293,6 +387,17 @@ export function QuestionWindow({
       )}
       <span className="qw-space" />
       {!question && <Button onClick={close}>Close</Button>}
+      {!question && set.unsent > 0 && (
+        <Button
+          variant="primary"
+          aria-disabled={saving !== null || undefined}
+          onClick={() => {
+            if (saving === null) sendAnswers();
+          }}
+        >
+          {left.some((e) => !e.wait) ? 'Send these now' : 'Send to the agent'}
+        </Button>
+      )}
       {question && one && <Button onClick={close}>{asks ? 'Cancel' : 'Close'}</Button>}
       {question && !one && (
         <Button
@@ -380,7 +485,14 @@ export function QuestionWindow({
                 panelRef={setPanel}
               />
             ) : (
-              <LastPage left={left.length} headingRef={headingRef} />
+              <LastPage
+                entries={entries}
+                unsent={set.unsent}
+                busy={saving !== null}
+                headingRef={headingRef}
+                onOpen={openStep}
+                onRecommend={takeRecommendation}
+              />
             )}
           </div>
         </div>
