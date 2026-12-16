@@ -279,6 +279,33 @@ describe('when its ticket is next by the epic’s graph', () => {
     });
     expect(group()?.waiting).toEqual([]);
   });
+
+  // Review of 2caafde8: needed again, it must not be put off a second time, or a
+  // later ticket would take the hold and the first one would go on unanswered.
+  it('is not offered Answer later again, and the server refuses to put it off again and stores nothing', () => {
+    const [first, second, third] = chain;
+    const fourth = create({ type: 'Implementation', title: 'Fourth synthetic step', epic });
+    declareNone(d, fourth);
+    forceStatus(d, fourth, 'ready');
+    blocks(third, fourth);
+    const q = ask(planner, epic, 'Should the third step show amounts per serving?');
+    putOff(q, third);
+    forceStatus(d, epic, 'ready');
+    claim(first);
+    forceStatus(d, first, 'done');
+    claim(second);
+    expect(entry(q).state).toBe('needed');
+    // The fourth ticket could still wait, so the offer is gone for this question only.
+    expect(set().tickets.map((t) => t.item_id)).toContain(fourth);
+    expect(entry(q).can).toMatchObject({ later: false });
+    const before = written();
+    expect(refusedPutOff(q, fourth).message).toBe(
+      `This was already put off until ${third}. Answer it now. Nothing was changed.`,
+    );
+    expect(written()).toEqual(before);
+    expect(question(q).waits_for).toBe(third);
+    expect(holding(d.read(), third).map((h) => h.question.id)).toEqual([q]);
+  });
 });
 
 describe('which tickets can be picked', () => {
