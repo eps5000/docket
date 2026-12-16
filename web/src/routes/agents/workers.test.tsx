@@ -69,6 +69,10 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+/** DKT-791: the runner's words for a claim that Docket refused, then the refusal's own. */
+const REFUSED =
+  'Docket refused the claim: RCP-2 cannot start while its workflow phase is inbox. Owner: RCP-2 is held at ready by the owner. Use Clear pin on RCP-2 to release the hold.';
+
 /**
  * One worker's row: what it is, its State, its Last sign of life and its Cost. Every state's
  * sentence is in docs/decisions/DKT-452.md, which the contract test runs; here are the odd values.
@@ -87,6 +91,7 @@ const ROWS: [string, Row[], string, string | RegExp, string][] = [
   ['a tiny cost', [row({ agent_cost_usd: 0.001, cost_usd: 0.001 })], 'Working42 min', /pnpm/, 'under $0.01'],
   ['tokens without a price', [row({ agent_cost_usd: null, cost_usd: null })], 'Working42 min', /pnpm/, '5,000 tokens, no price'],
   ['a raw reason', [row({ state: 'ended', end_outcome: 'failed', reason: 'E_LIMIT', failure: 'E_LIMIT', ended_at: ago(60) })], 'FailedDetails of RCP-2E_LIMIT42 min', /^Ended at \w+ \d+ \d\d:\d\d$/, '~$1.80'],
+  ['a refused claim (DKT-791)', [row({ state: 'ended', end_outcome: 'failed', reason: REFUSED, failure: REFUSED, ended_at: ago(60) })], 'Failed: Docket refused the claim: RCP-2 cannot start while its workflow phase is inbox. Ow… Show all of it42 min', /^Ended at /, '~$1.80'],
   ['parked after a failed wake', [row({ state: 'parked', reason: null, failure: 'Agent command was not found' })], 'ParkedDetails of RCP-2Agent command was not found42 min', /pnpm/, '~$1.80'],
   ['parked on two tickets', [row({ state: 'parked', reason: 'On RCP-9, RCP-10' })], 'Parked: on RCP-9, RCP-1042 min', /pnpm/, '~$1.80'],
   ['lost, other words', [row({ state: 'lost', reason: 'Box gone', failure: 'Box gone', ended_at: ago(60) })], 'LostDetails of RCP-2Box gone42 min', /^Ended at /, '~$1.80'],
@@ -235,6 +240,28 @@ it('says what holds new starts, once, and keeps each waiting ticket in one place
     'RCP-13Ticket RCP-13Waits for NamespaceDetails of RCP-13E_LIMITStart',
   ]);
   expect(section.textContent).toContain('1 worker · 7 waiting to start');
+});
+
+it('says why a ticket can’t start yet, and quotes a refused claim after three starts (DKT-791)', async () => {
+  const held =
+    "Can't start yet: added mid-flight, waiting for triage. Owner: RCP-3 is held at ready by the owner. Use Clear pin on RCP-3 to release the hold.";
+  const section = await show(
+    data({
+      waiting: [
+        wait('RCP-3', held),
+        { ...wait('RCP-4', `Three starts failed: ${REFUSED}`), failure: REFUSED },
+      ],
+    }),
+  );
+  const list = within(section).getByRole('list', { name: 'Waiting to start' });
+  expect(
+    within(list)
+      .getAllByRole('listitem')
+      .map((li) => li.textContent),
+  ).toEqual([
+    `RCP-3Ticket RCP-3${held}Start`,
+    `RCP-4Ticket RCP-4Three starts failed: ${REFUSED}Start`,
+  ]);
 });
 
 it('says which agent a worker switched to and until when, and an agent limit by its local time (DKT-447)', async () => {
