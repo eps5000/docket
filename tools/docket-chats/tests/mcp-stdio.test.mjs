@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -114,4 +115,33 @@ test('stdio MCP proxy uses the installed bridge and exposes its session ID', asy
   await request(6, 'tools/call', { name: 'start_run', arguments: { dispatch: 'reviewer' } });
   await request(7, 'tools/call', { name: 'start_run', arguments: {} });
   assert.deepEqual(JSON.parse(await readFile(sessionFile, 'utf8')).run_ids, ['run_helper']);
+});
+
+test('DKT-791: a refused tool call keeps Docket code and message', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'docket-bridge-refusal-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const refusal = {
+    code: 'epic_not_ready',
+    message: 'RCP-2 cannot start while its workflow phase is inbox.',
+  };
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ isError: true, structuredContent: refusal }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const bridge = await createBridge({ bridgePath: join(home, 'unused.cjs'), home }).open({
+    scope: 'worker',
+  });
+  const sessionFile = bridge.mcpServer.env.find((e) => e.name === 'DOCKET_CHATS_SESSION_FILE');
+  await writeFile(
+    sessionFile.value,
+    JSON.stringify({ session_id: 's', control_port: server.address().port, control_token: 't' }),
+  );
+  await assert.rejects(bridge.call('claim_lead', { id: 'RCP-2' }), (error) => {
+    assert.equal(error.message, 'Docket claim_lead refused');
+    assert.deepEqual(error.refusal, refusal);
+    return true;
+  });
 });
