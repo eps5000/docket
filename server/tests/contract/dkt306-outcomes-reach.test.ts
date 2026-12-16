@@ -318,15 +318,14 @@ describe('at confirmation, each reach is worked out again from what is stored no
   }
   const shown = async (question_id: string) => (await shownForm(question_id)).form.outcomes;
   /** A changed form: Request changes is recommended, and says why; Confirm isn't. */
-  async function recommendsRequestChanges(question_id: string) {
+  /** A changed form keeps what the agent asked: its options and its recommendation. */
+  async function keepsTheAgentsForm(question_id: string) {
     const form = await shownForm(question_id);
     expect(form.options.map((o) => [o.label, o.recommended === true])).toEqual([
-      ['Confirm outcomes', false],
-      ['Request changes', true],
+      ['Confirm outcomes', true],
+      ['Request changes', false],
     ]);
-    expect(form.recommendation_reason).toBe(
-      'These outcomes changed since the agent asked. Request changes so the agent asks again.',
-    );
+    expect(form.recommendation_reason).toBe(FORM.recommendation_reason);
   }
   /** Refused as a conflict that says what changed; nothing written, still to answer. */
   async function conflict(question_id: string, says: string) {
@@ -368,7 +367,7 @@ describe('at confirmation, each reach is worked out again from what is stored no
       question: rule,
       changed: 'You answered its rule question for this epic only, so it applies to this epic now.',
     });
-    await recommendsRequestChanges(question_id);
+    await keepsTheAgentsForm(question_id);
   });
 
   it('a changed answer to the rule since: a conflict', async () => {
@@ -389,7 +388,7 @@ describe('at confirmation, each reach is worked out again from what is stored no
       reach: 'project',
       changed: 'You changed your answer to its rule question after these outcomes were asked.',
     });
-    await recommendsRequestChanges(question_id);
+    await keepsTheAgentsForm(question_id);
   });
 
   it('a rule question that no longer sets the rule: shown for the epic, with why', async () => {
@@ -410,42 +409,72 @@ describe('at confirmation, each reach is worked out again from what is stored no
       question: rule,
       changed: 'Its rule question no longer sets a rule, so it applies to this epic now.',
     });
-    await recommendsRequestChanges(question_id);
+    await keepsTheAgentsForm(question_id);
   });
 
-  it('Request changes on a changed form is saved as the recommendation, with the note', async () => {
-    await start();
-    const rule = await ruleQuestion();
-    const { question_id } = await accepted(LIST(rule));
-    const { revision } = sql().prepare('SELECT revision FROM questions WHERE id = ?').get(rule) as {
-      revision: number;
-    };
-    const narrowed = await h.server.request(`/api/questions/${rule}/answer`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ expected_version: revision, option: 'Per serving', reach: 'epic' }),
+  describe("Request changes on a changed form is the owner's own choice, with why in its note", () => {
+    const reason = [
+      'These outcomes changed since the agent asked.',
+      'Outcome 3: You answered its rule question for this epic only, so it applies to this epic now.',
+    ].join('\n');
+    async function requestChanges(note?: string) {
+      await start();
+      const rule = await ruleQuestion();
+      const { question_id } = await accepted(LIST(rule));
+      const { revision } = sql()
+        .prepare('SELECT revision FROM questions WHERE id = ?')
+        .get(rule) as { revision: number };
+      const narrowed = await h.server.request(`/api/questions/${rule}/answer`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ expected_version: revision, option: 'Per serving', reach: 'epic' }),
+      });
+      expect(narrowed.status).toBe(200);
+      const response = await h.server.request(`/api/items/${EPIC}/answer`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ question_id, option: 'Request changes', ...(note ? { note } : {}) }),
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(
+        sql()
+          .prepare('SELECT invalidated_reason FROM planning_approvals WHERE question_id = ?')
+          .get(question_id),
+      ).toEqual({ invalidated_reason: 'changes_requested' });
+      // The record keeps the form the agent asked.
+      expect(storedForm(question_id)).toEqual({ kind: 'confirm_outcomes', outcomes: LIST(rule) });
+      const saved = sql()
+        .prepare('SELECT form, answer_choice FROM questions WHERE id = ?')
+        .get(question_id) as { form: string; answer_choice: string };
+      expect(
+        (JSON.parse(saved.form) as { options: { label: string; recommended?: boolean }[] }).options
+          .filter((o) => o.recommended)
+          .map((o) => o.label),
+      ).toEqual(['Confirm outcomes']);
+      return JSON.parse(saved.answer_choice) as Json;
+    }
+
+    it("with the owner's words: the reason first, their words kept", async () => {
+      expect(await requestChanges('Ask me about the rule again.')).toEqual({
+        option: 'Request changes',
+        recommended: false,
+        note: `${reason}\n\nAsk me about the rule again.`,
+      });
     });
-    expect(narrowed.status).toBe(200);
-    const note = 'Outcome 3: You answered its rule question for this epic only.';
-    const response = await h.server.request(`/api/items/${EPIC}/answer`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question_id, option: 'Request changes', note }),
+
+    it('without a note: the reason is the note', async () => {
+      expect(await requestChanges()).toEqual({
+        option: 'Request changes',
+        recommended: false,
+        note: reason,
+      });
     });
-    expect(response.status, await response.clone().text()).toBe(200);
-    const saved = sql()
-      .prepare('SELECT answer, answer_choice FROM questions WHERE id = ?')
-      .get(question_id) as { answer: string; answer_choice: string };
-    expect(JSON.parse(saved.answer_choice)).toEqual({
-      option: 'Request changes',
-      recommended: true,
-      note,
+
+    it('a note that already has the reason keeps it once', async () => {
+      expect(await requestChanges(`${reason}\n\nAsk me again.`)).toMatchObject({
+        note: `${reason}\n\nAsk me again.`,
+      });
     });
-    expect(
-      sql()
-        .prepare('SELECT invalidated_reason FROM planning_approvals WHERE question_id = ?')
-        .get(question_id),
-    ).toEqual({ invalidated_reason: 'changes_requested' });
   });
 
   it('a ticket moved out of the epic since: a conflict, shown as no longer its ticket', async () => {

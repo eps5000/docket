@@ -688,40 +688,67 @@ describe('the answer dialog', () => {
     );
     expect(dialog.queryByText('Rules you already agreed to on the way')).toBeNull();
   });
-  it('offers no Confirm when the outcomes changed: Request changes, with why, pre-filled', async () => {
+  describe('outcomes that changed since the agent asked', () => {
     const narrowed =
       'You answered its rule question for this epic only, so it applies to this epic now.';
-    const reason =
+    const unavailable =
       'These outcomes changed since the agent asked. Request changes so the agent asks again.';
-    // As Docket sends a changed form: Request changes is the recommendation.
-    const user = setup({
-      ...outcomesForm({
+    const reason = `These outcomes changed since the agent asked.\nOutcome 2: ${narrowed}`;
+    const outcomes = (changed?: string) =>
+      outcomesForm({
         kind: 'confirm_outcomes',
         outcomes: [
           { text: 'You can send a list to anyone.', reach: 'epic' },
-          { text: 'Deleted things are kept for 30 days.', reach: 'epic', changed: narrowed },
+          changed
+            ? { text: 'Deleted things are kept for 30 days.', reach: 'epic', changed }
+            : { text: 'Deleted things are kept for 30 days.', reach: 'project', question: 'q_9' },
         ],
-      }),
-      options: [
-        { ...form.options[0]!, label: 'Confirm outcomes', recommended: undefined },
-        { ...form.options[1]!, label: 'Request changes', recommended: true },
-      ],
-      recommendation_reason: reason,
+      });
+    const noteBox = (dialog: ReturnType<typeof within>) =>
+      dialog.getByRole<HTMLTextAreaElement>('textbox', { name: 'Add a note (optional)' });
+
+    it('offers no Confirm: Request changes is suggested, not recommended, with why written', async () => {
+      // As Docket reads it: the agent's form, Confirm still its recommendation.
+      const user = setup(outcomes(narrowed));
+      const dialog = within(await open(user));
+      const confirm = dialog.getByRole<HTMLInputElement>('radio', { name: /^Confirm outcomes/ });
+      expect(confirm.disabled).toBe(true);
+      expect(confirm.closest('label')!.textContent).toContain(`Not available: ${unavailable}`);
+      const change = dialog.getByRole<HTMLInputElement>('radio', { name: /^Request changes/ });
+      expect(change.checked).toBe(true);
+      expect(change.closest('label')!.textContent).toContain(
+        'Suggested because the outcomes changed',
+      );
+      expect(change.closest('label')!.textContent).not.toContain('Recommended');
+      expect(noteBox(dialog).value).toBe(reason);
+      await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+      await waitFor(() => expect(bodies.length).toBe(1));
+      expect(bodies[0]).toMatchObject({ option: 'Request changes', note: reason });
     });
-    const dialog = within(await open(user));
-    const confirm = dialog.getByRole<HTMLInputElement>('radio', { name: /^Confirm outcomes/ });
-    expect(confirm.disabled).toBe(true);
-    expect(confirm.closest('label')!.textContent).toContain(`Not available: ${reason}`);
-    const change = dialog.getByRole<HTMLInputElement>('radio', { name: /^Request changes/ });
-    expect(change.checked).toBe(true);
-    expect(change.closest('label')!.textContent).toContain('Recommended');
-    const note = dialog.getByRole<HTMLTextAreaElement>('textbox', {
-      name: 'Add a note (optional)',
+
+    it('a kept Confirm is dropped with a notice; the words stay, the reason goes first', async () => {
+      // Confirm picked, and words written, while the outcomes were as asked.
+      let user = setup(outcomes());
+      let dialog = within(await open(user));
+      expect(
+        dialog.getByRole<HTMLInputElement>('radio', { name: /^Confirm outcomes/ }).checked,
+      ).toBe(true);
+      await user.type(noteBox(dialog), 'Looks right to me.');
+      await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+      cleanup();
+      // A reach changed since; the owner opens it again.
+      user = setup(outcomes(narrowed));
+      dialog = within(await open(user));
+      const confirm = dialog.getByRole<HTMLInputElement>('radio', { name: /^Confirm outcomes/ });
+      expect(confirm.checked).toBe(false);
+      expect(confirm.disabled).toBe(true);
+      expect(noteBox(dialog).value).toBe(`${reason}\n\nLooks right to me.`);
+      const notice = dialog.getByRole('status');
+      expect(notice.textContent).toContain(
+        'These outcomes changed since you picked Confirm outcomes',
+      );
+      expect(notice.textContent).toContain('What you wrote is still here');
     });
-    expect(note.value).toBe(`Outcome 2: ${narrowed}`);
-    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
-    await waitFor(() => expect(bodies.length).toBe(1));
-    expect(bodies[0]).toMatchObject({ option: 'Request changes', note: `Outcome 2: ${narrowed}` });
   });
   it('shows outcomes in the old form, one text, as applying to the epic (FR-034)', async () => {
     const user = setup(

@@ -185,7 +185,7 @@ test('each outcome says where it applies, and a rule agreed on the way is apart 
   );
 });
 
-test('a changed rule since the outcomes were asked: Confirm is unavailable, Request changes says why', async ({
+test('a changed rule since the outcomes were asked: Confirm is unavailable, Request changes is suggested with why', async ({
   ownerPage: page,
   agent,
 }) => {
@@ -225,9 +225,9 @@ test('a changed rule since the outcomes were asked: Confirm is unavailable, Requ
   );
   await expect(
     answers.locator('.q-option', { has: page.getByRole('radio', { name: /^Request changes/ }) }),
-  ).toContainText('Recommended');
+  ).toContainText('Suggested because the outcomes changed');
   await expect(answers.getByRole('textbox', { name: 'Add a note (optional)' })).toHaveValue(
-    `Outcome 2: ${changed}`,
+    `These outcomes changed since the agent asked.\nOutcome 2: ${changed}`,
   );
   await expectAxeClean(page, 'outcomes that changed', { include: '.dlg' });
   await shoot(page, 'changed');

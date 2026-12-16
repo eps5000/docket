@@ -477,16 +477,8 @@ describe('what goes wrong', () => {
       'You answered its rule question for this epic only, so it applies to this epic now.';
     const reason =
       'These outcomes changed since the agent asked. Request changes so the agent asks again.';
-    // As Docket reads a changed form: Request changes is the recommendation.
-    const changedForm = {
-      ...outcomes(narrowed),
-      options: [
-        { ...form.options[0]!, label: 'Confirm outcomes', recommended: undefined },
-        { ...form.options[1]!, label: 'Request changes', recommended: true },
-      ],
-      recommendation_reason: reason,
-    };
-    stored = [{ ...O, form: changedForm }, B];
+    // As Docket reads a changed form: the agent's, with what changed at its outcome.
+    stored = [{ ...O, form: outcomes(narrowed) }, B];
     reply = (url) =>
       url.endsWith('/answer')
         ? Promise.resolve(
@@ -504,21 +496,20 @@ describe('what goes wrong', () => {
     expect(confirm.disabled).toBe(true);
     expect(confirm.checked).toBe(false);
     expect(confirm.closest('label')!.textContent).toContain(`Not available: ${reason}`);
-    expect(
-      screen.getByRole<HTMLInputElement>('radio', { name: /^Request changes/ }).closest('label')!
-        .textContent,
-    ).toContain('Recommended');
+    const suggested = screen
+      .getByRole<HTMLInputElement>('radio', { name: /^Request changes/ })
+      .closest('label')!.textContent;
+    expect(suggested).toContain('Suggested because the outcomes changed');
+    expect(suggested).not.toContain('Recommended');
+    const written = `These outcomes changed since the agent asked.\nOutcome 2: ${narrowed}`;
     expect(
       screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Add a note (optional)' }).value,
-    ).toBe(`Outcome 2: ${narrowed}`);
+    ).toBe(written);
     reply = null;
     fireEvent.click(screen.getByRole('radio', { name: /^Request changes/ }));
     press('Save and next');
     await heading(B.text);
-    expect(saves.at(-1)!.body).toMatchObject({
-      option: 'Request changes',
-      note: `Outcome 2: ${narrowed}`,
-    });
+    expect(saves.at(-1)!.body).toMatchObject({ option: 'Request changes', note: written });
   });
 
   it('opens a changed outcomes form with Confirm unavailable and what changed written', async () => {
@@ -531,10 +522,9 @@ describe('what goes wrong', () => {
       form: {
         ...form,
         options: [
-          { ...form.options[0]!, label: 'Confirm outcomes', recommended: undefined },
-          { ...form.options[1]!, label: 'Request changes', recommended: true },
+          { ...form.options[0]!, label: 'Confirm outcomes', recommended: true },
+          { ...form.options[1]!, label: 'Request changes' },
         ],
-        recommendation_reason: reason,
         form: {
           kind: 'confirm_outcomes',
           outcomes: [
@@ -559,7 +549,9 @@ describe('what goes wrong', () => {
     expect(confirm.closest('label')!.textContent).toContain(`Not available: ${reason}`);
     expect(
       screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Add a note (optional)' }).value,
-    ).toBe('Outcome 2: RCP-31 is no longer a ticket of RCP-12.');
+    ).toBe(
+      'These outcomes changed since the agent asked.\nOutcome 2: RCP-31 is no longer a ticket of RCP-12.',
+    );
   });
 
   describe('a recovery read that lands after the owner moved on leaves them where they moved', () => {

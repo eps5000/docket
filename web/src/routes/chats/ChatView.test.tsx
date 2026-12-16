@@ -431,7 +431,7 @@ it('a changed outcomes form offers Request changes with what changed, and no Con
               { text: 'Deleted things stay 30 days.', reach: 'epic', changed: narrowed },
             ],
           },
-          options: [{ label: 'Confirm outcomes' }, { label: 'Request changes', recommended: true }],
+          options: [{ label: 'Confirm outcomes', recommended: true }, { label: 'Request changes' }],
         },
       },
     ],
@@ -451,7 +451,11 @@ it('a changed outcomes form offers Request changes with what changed, and no Con
   await waitFor(() =>
     expect(api.answer).toHaveBeenCalledWith({
       params: { id: 'TST-1' },
-      body: { question_id: 'q_2', option: 'Request changes', note: `Outcome 2: ${narrowed}` },
+      body: {
+        question_id: 'q_2',
+        option: 'Request changes',
+        note: `These outcomes changed since the agent asked.\nOutcome 2: ${narrowed}`,
+      },
     }),
   );
 });
