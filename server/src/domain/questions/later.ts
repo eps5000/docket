@@ -76,11 +76,25 @@ export function laterTickets(
 }
 
 /**
+ * Why a question that has waited for a ticket can't be put off again, or null.
+ * Needed again, it stays tied to that ticket: putting it off until a later one
+ * would let the first go on unanswered. One rule for the offer and the write.
+ */
+function putOffBefore(q: Pick<StoredQuestion, 'waits_for'>): string | null {
+  return q.waits_for === null
+    ? null
+    : `This was already put off until ${q.waits_for}. Answer it now.`;
+}
+
+/**
  * *Answer later* is offered for `q`: several questions are on, it is open, not
- * discussed, needed now, and a kind that can wait.
+ * discussed, needed now, a kind that can wait, and never put off before.
  */
 export function laterOffered(
-  q: Pick<StoredQuestion, 'answered_at' | 'withdrawn_at' | 'discussion_at' | 'form' | 'reach'>,
+  q: Pick<
+    StoredQuestion,
+    'answered_at' | 'withdrawn_at' | 'discussion_at' | 'form' | 'reach' | 'waits_for'
+  >,
   state: QuestionState,
   on: boolean,
 ): boolean {
@@ -90,7 +104,8 @@ export function laterOffered(
     q.withdrawn_at === null &&
     q.discussion_at === null &&
     state === 'needed' &&
-    LATER_KINDS.includes(kindOf(q))
+    LATER_KINDS.includes(kindOf(q)) &&
+    putOffBefore(q) === null
   );
 }
 
@@ -142,6 +157,8 @@ function putOffRefusal(
   const status = stateOf(q, factsOf(w, q), w.now);
   if (status.state !== 'needed')
     return conflict(`This question already waits for ${q.waits_for}. Answer it whenever you like.`);
+  const before = putOffBefore(q);
+  if (before) return conflict(before);
   const top = topOf(w, q.item_id);
   if (top.type !== 'Epic')
     return conflict(
