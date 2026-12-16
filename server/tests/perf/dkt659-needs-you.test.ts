@@ -3,8 +3,8 @@
  * makes, GET /api/needs-you?scope=all, is timed with several questions on and
  * off in alternating rounds of the same run, and judged by the middle ratio
  * (speed-gate.ts `judgeRatio`). Any cost added anywhere in the read
- * counts. The limit is what main allowed when DKT-659 merged, times DKT-659's
- * 10% (see SWITCH_ON_LIMIT). The read with several questions on must also be no
+ * counts. The limit is the epic's: at most 10% slower than with the switch off
+ * (FR-031; see SWITCH_ON_LIMIT). The read with several questions on must also be no
  * larger than today's, and each row stays within NEEDS_YOU_ROW_TEXT_LIMIT.
  * Hosted CI runs it in server integration tests (2/2); on demand:
  * `pnpm --filter @docket/server perf -t "20 entries"`. All
@@ -26,13 +26,12 @@ const READS = 15;
 
 /**
  * The read with several questions on, as a multiple of the same read with it
- * off. Before DKT-659, main allowed up to MAIN_RATIO, the cost of the earlier
- * tickets' workflow states (DKT-756): 1.22 to 1.25 on a devbox and up to 1.33
- * on a slower PC, so the higher one. DKT-659 may add 10% to that. DKT-756
- * brings the read within 10% of today's, and lowers this limit to 1.10.
+ * off: at most 10% slower (FR-031). DKT-659 allowed 1.46, what main allowed
+ * before it (1.33, the earlier tickets' workflow states) plus its own 10%.
+ * DKT-756 works out each question's facts once per read, which brought the read
+ * within the epic's limit.
  */
-const MAIN_RATIO = 1.33;
-const SWITCH_ON_LIMIT = +(MAIN_RATIO * 1.1).toFixed(2);
+const SWITCH_ON_LIMIT = 1.1;
 
 it('reads Needs you with 20 entries within its speed limit, each row within its limit', async () => {
   d = startDomain({ seed: false, env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });

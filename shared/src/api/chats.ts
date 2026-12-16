@@ -38,6 +38,9 @@ export const chatHostClaimResponse = z.object({
             }),
           )
           .optional(),
+        mentions: z
+          .array(z.object({ kind: z.enum(['file', 'ticket', 'document']), id: z.string() }))
+          .optional(),
       }),
     )
     .max(30)
@@ -146,6 +149,18 @@ const page = {
 };
 export const chatReadResponse = jsonResponse({ chat: chatSchema, ...page });
 export const chatMessagesResponse = jsonResponse(page);
+const mention = z.object({
+  kind: z.enum(['file', 'ticket', 'document']),
+  id: z.string().min(1).max(1000),
+  token: z.string().min(1).max(1000).optional(),
+});
+const mentionSuggestion = mention.extend({ label: z.string(), description: z.string() });
+export const chatMentionsResponse = jsonResponse({
+  code_folder: z.boolean(),
+  files: z.array(mentionSuggestion).max(5),
+  tickets: z.array(mentionSuggestion).max(3),
+  documents: z.array(mentionSuggestion).max(3),
+});
 export const sendChatResponse = ownerMutationOutput({
   chat: chatSchema,
   message: chatMessageSchema,
@@ -339,6 +354,15 @@ export const chatsRoutes = {
     body: null,
     response: json(chatStatusResponse),
   }),
+  'chats.mentions': route({
+    method: 'GET',
+    path: '/api/chats/:id/mentions',
+    group: 'chats',
+    params: input({ id: chatId }),
+    query: input({ q: z.string().max(100).optional() }),
+    body: null,
+    response: json(chatMentionsResponse),
+  }),
   'chats.selectAgent': route({
     method: 'PUT',
     path: '/api/chats/:id/agent',
@@ -395,6 +419,7 @@ export const chatsRoutes = {
       attachment_ids: z.array(z.string().startsWith('ca_')).max(10).optional(),
       agent: z.string().min(1).max(100).optional(),
       model: z.string().min(1).max(100).optional(),
+      mentions: z.array(mention).max(20).optional(),
       expected_version: expectedVersion,
       idempotency_key: z.string().min(1).max(100),
     }),

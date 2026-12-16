@@ -77,7 +77,7 @@ export function WorkersSection() {
     refetchInterval: 30_000,
   });
   const settings = useQuery({
-    queryKey: [...queryKeys.workers(), 'settings', scope],
+    queryKey: queryKeys.workerSettings(scope),
     queryFn: () => apiClient['workers.settings']({ params: { key: scope } }),
     enabled: !!project,
   }).data?.settings;
@@ -225,7 +225,7 @@ function NotSetUp({ data, project }: { data: Workers; project: string | undefine
           {project ? 'it' : 'a project'} to Docket in Settings, Workers.
         </li>
       </ol>
-      <Link className="btn sm" to={paths.settings()}>
+      <Link className="btn sm" to={paths.settings('workers')}>
         Open Settings
       </Link>
     </div>

@@ -39,7 +39,7 @@ import { obsoleteProductionSmoke } from '../production-check.js';
 import { shapingMissing } from '../shaping.js';
 import { estimateBlocksReady } from '../estimate.js';
 import { githubPrFactsUsable, prUrlKey } from '../sync.js';
-import { holdingOf, holding } from '../questions/state.js';
+import { holdingOf, holding, type QuestionFactsCache } from '../questions/state.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
 import { scopeChangeSeq, scopeChangeSeqs } from './scope-currency.js';
 import { lastBuildBoundaries } from './last-build-close.js';
@@ -254,6 +254,8 @@ function ownerReviewBug(type: string, epicId: string | null, fromReview: string 
 }
 export interface FactOptions {
   config?: Config;
+  /** The read's question facts (DKT-756): each question's are worked out once per read. */
+  question_facts?: QuestionFactsCache;
   pr_source?: { value: PrFactSource };
   open_pr?: { value?: string };
   last_build_close?: { value: string | null };
@@ -284,6 +286,7 @@ export function pageTicketFacts(
   includeRelated = true,
   reviewEnvs = new Map<string, string>(),
   now = new Date().toISOString(),
+  questionFacts?: QuestionFactsCache,
 ): Map<string, TicketFactSnapshot> {
   const out = new Map<string, TicketFactSnapshot>();
   if (ids.length === 0) return out;
@@ -603,7 +606,7 @@ export function pageTicketFacts(
     : { tickets: new Map<string, number>(), designs: new Map<string, number>() };
   // DKT-654: the questions that hold each ticket, by the questions' own rule.
   const holds = holdingOf(
-    { db, now },
+    { db, now, questionFacts },
     rows.map((row) => row.id),
   );
   for (const row of rows) {
@@ -782,7 +785,8 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
   facts.work_in_progress = item.status === 'progress';
   facts.run_parked = lead?.state === 'parked';
   // DKT-654: only a question that holds this item, by the questions' own rule.
-  facts.owner_question_open = holding({ db, now }, itemId).length > 0;
+  const questions = { db, now, questionFacts: opts.question_facts };
+  facts.owner_question_open = holding(questions, itemId).length > 0;
   if (item.type === 'Release') {
     const parent = item.epic_id ? computeFacts(db, item.epic_id, now, opts) : null;
     facts.legacy_release_ticket = true;
@@ -972,6 +976,8 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       approval,
       legacyBridge,
       !legacyBridge || facts.legacy_planning_engine,
+      // A read that keeps its question facts asks at its own time; others as before.
+      opts.question_facts ? questions : undefined,
     );
     if (approval.has_rows) {
       facts.owner_outcomes_confirmed = approval.owner_outcomes_confirmed;

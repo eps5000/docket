@@ -98,7 +98,7 @@ export const paths = {
   agents: (q: { state?: string; section?: 'workspaces' } = {}) =>
     `${withQuery('/agents', { state: q.state })}${q.section ? `#${q.section}` : ''}`,
   resourceRegister: () => '/resources',
-  settings: () => '/settings',
+  settings: (tab?: 'workers' | 'chats') => (tab ? `/settings#${tab}` : '/settings'),
   /**
    * A project's Decisions page (owner decision 38; UI_SPEC §6.3.7): `filter=review`
    * shows only agents' unconfirmed records; `decision` scrolls to one and focuses it.

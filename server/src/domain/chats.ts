@@ -6,6 +6,7 @@ import { newId } from './ids.js';
 import { cardsForChat } from './chat-cards.js';
 import { epicChatPhase, syncEpicChatRole } from './chat-leads.js';
 import type { createChatAttachmentsService } from './chat-attachments.js';
+import { mentionSuggestions, validateChatMentions, type ChatMention } from './chat-mentions.js';
 
 const PAGE = 50;
 const MAX_BYTES = 32 * 1024;
@@ -479,6 +480,9 @@ function requireOwner(w: WriteContext): void {
 }
 
 export const chatsService = {
+  mentions(r: ReadContext, id: string, query?: string) {
+    return mentionSuggestions(r, id, query);
+  },
   status(r: ReadContext, id: string) {
     const current = readableChat(r, id);
     const agentState = workingChatAgents(r, current.project_key);
@@ -566,7 +570,7 @@ export const chatsService = {
     id: string,
     body: string,
     expectedVersion: number,
-    selected?: { agent?: string; model?: string },
+    selected?: { agent?: string; model?: string; mentions?: ChatMention[] },
     attachmentIds: string[] = [],
     attachments?: ReturnType<typeof createChatAttachmentsService>,
   ) {
@@ -585,6 +589,8 @@ export const chatsService = {
       throw new ToolError('validation', 'File attachments are unavailable.');
     if (Buffer.byteLength(body, 'utf8') > MAX_BYTES)
       throw new ToolError('validation', 'The message is over 32 KB; shorten it.');
+    const mentions = selected?.mentions ?? [];
+    validateChatMentions(w, id, mentions);
     const defaultAgent = w.db.sqlite
       .prepare('SELECT agent, model FROM chat_settings WHERE project_key = ?')
       .get(current.project_key) as { agent: string | null; model: string | null } | undefined;
@@ -653,7 +659,7 @@ export const chatsService = {
       turn_id: turn.id,
       kind: 'text',
       body,
-      ref_json: null,
+      ref_json: mentions.length ? JSON.stringify(mentions) : null,
     });
     const attached = attachments?.attach(w, id, messageId, attachmentIds, agent, turn.id) ?? [];
     if (current.status !== 'empty') w.update('chats', id, { status: 'queued', role: current.role });

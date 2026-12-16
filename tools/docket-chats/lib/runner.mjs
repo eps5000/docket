@@ -6,6 +6,7 @@ import { allowsPermission, readOnlyMode } from './permissions.mjs';
 import { createBridge, bridgeServerForAgent } from './bridge.mjs';
 import { earliestReset, nextAgent, turnTokenCounts, usageLimit } from './fallback.mjs';
 import { validateAgentCommand } from './config.mjs';
+import { publishMentionFiles, trackedMentionFiles } from './mention-files.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -29,15 +30,19 @@ const defaultClock = {
 const advisorBrief =
   "You are this project's Docket advisor. Read the current Docket records before answering. Record work and decisions through Docket tools.";
 
-function ownerPrompt(messages) {
+export function ownerPrompt(messages) {
   if (!Array.isArray(messages)) return '';
   let remaining = MAX_OWNER_PROMPT_BYTES;
   const kept = [];
   for (const message of messages.slice().reverse()) {
     if (remaining === 0) break;
     if (typeof message?.body !== 'string') continue;
+    const source =
+      Array.isArray(message.mentions) && message.mentions.length
+        ? `${message.body}\n\nMentioned references (identifiers only): ${JSON.stringify(message.mentions.map(({ kind, id }) => ({ kind, id })))}`
+        : message.body;
     let body = '';
-    for (const char of message.body) {
+    for (const char of source) {
       const size = Buffer.byteLength(char, 'utf8');
       if (size > remaining) break;
       body += char;
@@ -47,8 +52,36 @@ function ownerPrompt(messages) {
   }
   const omitted =
     messages.length > kept.length ||
-    kept.some((body, index) => body !== messages[messages.length - 1 - index]?.body);
+    kept.some((body, index) => !body.startsWith(messages[messages.length - 1 - index]?.body ?? ''));
   return `${omitted ? '[Earlier owner message text truncated to 64 KiB]\n' : ''}${kept.reverse().join('\n\n')}`;
+}
+
+/** Recheck live checkout paths just before passing identifiers to an agent. */
+export async function safeOwnerMessages(messages, cwd, git) {
+  if (!messages?.some((message) => message.mentions?.some((ref) => ref.kind === 'file')))
+    return messages;
+  let files = new Set();
+  try {
+    files = new Set(await trackedMentionFiles(cwd, git));
+  } catch {
+    // A checkout or index error must not admit stale file references.
+  }
+  return messages.map((message) => {
+    const kept = message.mentions?.filter((ref) => ref.kind !== 'file' || files.has(ref.id));
+    let body = message.body;
+    const dropped = new Set(
+      message.mentions
+        ?.filter((ref) => ref.kind === 'file' && !files.has(ref.id))
+        .map((ref) => ref.id),
+    );
+    for (const path of dropped) {
+      const token = `@${path}`;
+      const note =
+        '(a file reference was not passed: it is outside the project folder or not a regular file)';
+      body = body.includes(token) ? body.replaceAll(token, note) : `${body}\n${note}`;
+    }
+    return { ...message, body, mentions: kept };
+  });
 }
 
 export function createRunner(options) {
@@ -438,6 +471,14 @@ export function createRunner(options) {
           );
         if (abandoned) throw new DocketError('lease_lost');
         const cwd = typeof folder === 'string' ? folder : folder.cwd;
+        if (typeof docket.mentionFiles === 'function') {
+          try {
+            await publishMentionFiles(docket, turn.id, cwd, options.mentionGit);
+          } catch {
+            // A file catalog is optional to running a chat. The UI keeps Files absent until it arrives.
+            log('mention_files_unavailable');
+          }
+        }
         if (folder.noticeKind === 'moved')
           enqueue({
             kind: 'line',
@@ -583,7 +624,9 @@ export function createRunner(options) {
             ? `You are the ${turn.role} for epic ${turn.item_id}. Use Docket MCP through this turn's registered bridge session. Read get_context on ${turn.item_id} first. If you have no live run for this epic, ${turn.role === 'planner' ? `claim_lead on ${turn.item_id} when no lead is held, then start_run as its planning child with that lead's run_id as parent_run_id; if a planning lead already exists, start_run under that lead using the normal planning workflow` : `claim_lead on ${turn.item_id} as its producer when Ready`}. Keep your run_id and do not claim a second run when one is already live. If another agent holds the lead, report the conflict instead of taking it over.`
             : '';
         const currentOwnerIds = new Set((turn.owner_messages || []).map((message) => message.id));
-        const ownerText = ownerPrompt(turn.owner_messages);
+        const ownerText = ownerPrompt(
+          await safeOwnerMessages(turn.owner_messages, cwd, options.mentionGit),
+        );
         const promptFiles = [];
         const unreadableFiles = [];
         const capabilities = entry.agent.capabilities?.promptCapabilities || {};
