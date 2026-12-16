@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-447 adds the host route POST /agent/dispatches/:id/limit, which records an agent's usage limit under the reporting dispatch's lease; an older runner never calls it, and a newer runner that gets 404 from an older Docket drops the report and still switches its worker to the next agent. Worker rows of the owner's Workers read gain an optional switched {agent, until}, and a wait for an agent limit carries the optional until that GitHub waits already carry; older tabs ignore both. Existing requests and fields keep their meaning.",
+  "sources": ["api/agent-workers.ts", "api/workers.ts"]
+}
