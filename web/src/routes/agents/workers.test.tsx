@@ -64,7 +64,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  vi.clearAllMocks();
+  // DKT-786: reset, not clear, so a failed test's unused mock*Once values can't reach the next.
+  vi.resetAllMocks();
 });
 
 /**
@@ -397,7 +398,9 @@ it('shows a refusal that arrives after the dialog was closed', async () => {
   fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('dialog')).toBeNull();
   await act(async () => refuse(new Error('This worker has ended.')));
-  expect(undo.showErrorToast).toHaveBeenCalledWith(new Error('This worker has ended.'));
+  await waitFor(() =>
+    expect(undo.showErrorToast).toHaveBeenCalledWith(new Error('This worker has ended.')),
+  );
 });
 
 it('moves focus to the first row that Show all adds', async () => {
@@ -537,7 +540,10 @@ it('starts a waiting ticket at once, and asks before going past the limit, focus
   fireEvent.click(start);
   const dialog = await screen.findByRole('dialog', { name: 'Start RCP-6 past the limit?' });
   expect(dialog.textContent).toContain('Every worker slot your Settings allow is in use.');
-  expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }));
+  // It opens after a refused Start, outside act: its focus effect can land a task after the commit.
+  await waitFor(() =>
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' })),
+  );
   fireEvent.click(within(dialog).getByRole('button', { name: 'Start anyway' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(api['workers.start']).toHaveBeenLastCalledWith({
@@ -550,7 +556,7 @@ it('shows any other refusal of a Start as it is, with no confirm', async () => {
   api['workers.start'].mockRejectedValue(new Error('Project held'));
   await show(data({ waiting: [wait('RCP-6', 'Project held')] }));
   fireEvent.click(screen.getByRole('button', { name: 'Start a worker on RCP-6' }));
-  await waitFor(() => expect(undo.showErrorToast).toHaveBeenCalled());
+  await waitFor(() => expect(undo.showErrorToast).toHaveBeenCalledWith(new Error('Project held')));
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
