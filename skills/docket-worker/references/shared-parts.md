@@ -17,6 +17,8 @@ A shared part is something several items may change: a table, model, endpoint, f
 
 The result lists in-flight items on the same parts, each with its outcome. Moving to Ready without a declaration fails with `not_declared`.
 
+A declared Workflow part is still an owner-edited agent file: read its current version with `get_agent_files`, then propose the full revised text with `propose_agent_file_change`. Typed owner Confirm on a failed release check changes no check state or evidence and does not settle another shared-part hold; packet approval or gap prose alone grants no consent.
+
 ## Changing an approved design
 
 Set `design_impact: "changes_approved_design"` with a `design_note` naming the design, decision or acceptance criterion. It always goes to the owner, overlap or not, and **this item pauses until they approve it**: `claim_lead` and closing return `design_review`, and a packet is held.

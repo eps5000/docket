@@ -37,8 +37,7 @@ export const SERVER_INSTRUCTIONS = [
 
 /** MCP_SPEC §5: the exact `description` registered for each tool. */
 export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
-  whoami:
-    'Check your connection: how the server identifies you, limits and server time. Call once at session start.',
+  whoami: 'Check server identity, limits and time once per session.',
   list_projects: 'List projects with item counts and keys.',
   search_items:
     'Find paginated items by project, text or filter. ready_to_start finds claimable work; resumable finds yours.',
@@ -114,20 +113,20 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   record_delegated_choice:
     'Record a delegated choice by index and bounded reason under a current reservation.',
   publish_decision:
-    'Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You may supersede agent decisions, never owner ones. Passing on an owner instruction: provenance relayed, with relayed_from.',
+    'Record scoped decisions with rationale for other agents. Supersede agent, never owner decisions; owner relays need provenance relayed and relayed_from.',
   set_decision_build:
     'Name the ticket that builds a decision; only the owner may change an owner decision.',
   list_decisions:
     "List a project's decision records, optionally for one scope; active only unless include_inactive.",
   withdraw_decision: 'Withdraw your decision, proposal, question or discussed packet.',
   recovery_report:
-    'List interrupted, stale and parked runs, workspaces and resources after a crash; never prune one in use or at risk. Details: docket-coordinator crash-recovery.',
+    'After a crash, list runs, workspaces and resources; never prune those in use or at risk. Details: docket-coordinator crash-recovery.',
   get_agent_files:
     'Read the agent files (skills, references, AGENTS.md block) and Workflow notes a project uses, with version_id. Pass file for its text; propose changes from it, not your installed copy.',
   propose_agent_file_change:
     'Propose agent-file or Workflow text from get_agent_files. Bundled docket-* skills: source PR or explicit project_override.',
   onboard_project:
-    'Set up a project or onboard a repo: creates it (pass name) or adopts it, and returns session_id, what it holds, the kit and the guide to follow. Pass idempotency_key.',
+    'Create or adopt a project; receive session_id, holdings, kit and guide. Pass idempotency_key.',
   finish_onboarding:
     'Finish an onboarding session (session_id from onboard_project) and hand it to the owner with a short summary, open questions and the kit. Then stop.',
   get_step:

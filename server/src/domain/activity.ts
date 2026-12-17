@@ -46,6 +46,7 @@ const WORK_EVENT: Record<EventType, boolean> = {
   'packet.stale': false,
   'packet.withdrawn': true,
   'review.decided': true,
+  'review.failed_check_waiver_decided': true,
   'epic.release_accepted': true,
   'question.asked': true,
   'question.answered': true,

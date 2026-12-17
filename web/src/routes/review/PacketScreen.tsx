@@ -8,6 +8,8 @@ import {
   Card,
   CardHeader,
   Chip,
+  Dialog,
+  DialogCancel,
   EmptyState,
   ErrorState,
   Icon,
@@ -819,7 +821,14 @@ function DecisionPanel({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const [waiverAction, setWaiverAction] = useState<
+    'review' | 'confirm' | 'decline' | 'withdraw' | null
+  >(null);
   const [overrideReason, setOverrideReason] = useState('');
+  const [waiverDraft, setWaiverDraft] = useState<{ key: string; ids: string[] }>({
+    key: '',
+    ids: [],
+  });
   // A server error belongs to the packet it was about.
   const [failure, setFailure] = useState<{ packet: string; text: string } | null>(null);
   const error = failure && failure.packet === data?.packet.packet_id ? failure.text : null;
@@ -827,10 +836,67 @@ function DecisionPanel({
     setFailure(text && data ? { packet: data.packet.packet_id, text } : null);
   const items = data?.packet.items ?? [];
   const t = tally(items, drafts);
+  const waiver = data?.packet.failed_check_waivers;
+  const waiverKey = `${data?.packet.packet_id ?? ''}:${waiver?.token ?? ''}:${waiver?.decision_version ?? 0}`;
+  const selected = waiverDraft.key === waiverKey ? waiverDraft.ids : [];
+  const toggleWaiver = (id: string) =>
+    setWaiverDraft({
+      key: waiverKey,
+      ids: selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id],
+    });
+  const decideWaivers = async (decision: 'confirm' | 'decline' | 'withdraw') => {
+    if (!data || !waiver || selected.length === 0) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await runOwnerMutation(
+        () =>
+          apiClient['review.failedCheckWaivers']({
+            params: { id: data.item.id },
+            body: {
+              packet_id: data.packet.packet_id,
+              token: waiver.token,
+              expected_decision_version: waiver.decision_version,
+              check_ids: selected,
+              decision,
+            },
+          }),
+        {
+          success: () =>
+            decision === 'confirm'
+              ? 'Failed checks accepted for this packet.'
+              : decision === 'decline'
+                ? 'Failed checks declined.'
+                : 'Failed-check consent withdrawn.',
+        },
+      );
+      await queryClient.invalidateQueries({ queryKey: queryKeys.all });
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Couldn’t record failed-check consent. Reload and try again.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
   if (data && !live) {
     const decidedAt = data.packet.items.map((i) => i.decision?.decided_at).find(Boolean);
     return (
       <div className="stack" data-column="decision">
+        {waiverAction && waiver && (
+          <WaiverConfirmation
+            action={waiverAction}
+            checks={waiver.checks.filter((check) => selected.includes(check.check_id))}
+            onCancel={() => setWaiverAction(null)}
+            onConfirm={() => {
+              const action = waiverAction;
+              setWaiverAction(null);
+              if (action !== 'review') void decideWaivers(action);
+            }}
+          />
+        )}
         <Card padded>
           <h3>Round {data.packet.round}</h3>
           <div className="src">
@@ -847,12 +913,54 @@ function DecisionPanel({
                 : 'Not decided'}
           </div>
         </Card>
+        {data.packet.state === 'decided' && waiver && waiver.checks.length > 0 && (
+          <Card padded>
+            <h3>Measured failed checks</h3>
+            <div className="src">
+              Review each measurement and gap. Approval of the review items did not accept these
+              failures.
+            </div>
+            <WaiverChecks
+              waiver={waiver}
+              selected={selected}
+              onToggle={toggleWaiver}
+              disabled={!waiver.current || busy || data.item.status === 'done'}
+            />
+            {waiver.current && data.item.status !== 'done' && (
+              <div className="stack">
+                <Button
+                  disabled={!selected.length || busy}
+                  onClick={() => setWaiverAction('confirm')}
+                >
+                  Confirm selected failures
+                </Button>
+                <Button
+                  disabled={!selected.length || busy}
+                  onClick={() => setWaiverAction('decline')}
+                >
+                  Decline selected failures
+                </Button>
+                <Button
+                  disabled={!selected.length || busy}
+                  onClick={() => setWaiverAction('withdraw')}
+                >
+                  Withdraw selected consent
+                </Button>
+              </div>
+            )}
+            {error && (
+              <Callout tone="bad" role="alert">
+                {error}
+              </Callout>
+            )}
+          </Card>
+        )}
       </div>
     );
   }
   const agent = data ? agentOf(data.packet.created_by) : 'the agent';
   const callout = data ? outcomeCallout(t, data) : null;
-  const submit = async () => {
+  const submit = async (confirmed = false) => {
     if (!data || !t.complete) return;
     const missing = missingNote(items, drafts);
     onMissingNote(missing);
@@ -860,16 +968,27 @@ function DecisionPanel({
       document.getElementById(`note-${missing}`)?.focus();
       return;
     }
+    if (selected.length && !confirmed) {
+      setWaiverAction('review');
+      return;
+    }
     setError(null);
     setBusy(true);
     try {
       const res = await runOwnerMutation(
         () =>
-          apiClient['review.decide']({
+          apiClient[selected.length ? 'review.decideWithFailedChecks' : 'review.decide']({
             params: { id: data.item.id },
             body: {
               round: data.packet.round,
               verdicts: verdictsOf(items, drafts),
+              ...(selected.length && waiver
+                ? {
+                    accepted_failed_check_ids: selected,
+                    waiver_token: waiver.token,
+                    expected_waiver_decision_version: waiver.decision_version,
+                  }
+                : {}),
               ...(data.item.type === 'Bug' && overrideReason.trim()
                 ? { override_reason: overrideReason.trim() }
                 : {}),
@@ -891,6 +1010,19 @@ function DecisionPanel({
   };
   return (
     <div className="stack" data-column="decision">
+      {waiverAction && waiver && (
+        <WaiverConfirmation
+          action={waiverAction}
+          checks={waiver.checks.filter((check) => selected.includes(check.check_id))}
+          onCancel={() => setWaiverAction(null)}
+          onConfirm={() => {
+            const action = waiverAction;
+            setWaiverAction(null);
+            if (action === 'review') void submit(true);
+            else void decideWaivers(action);
+          }}
+        />
+      )}
       <Card padded>
         <h3>Your decision{data ? ` · round ${data.packet.round}` : ''}</h3>
         <div className="src" aria-live="polite">
@@ -912,6 +1044,18 @@ function DecisionPanel({
             <div className="src">
               Your reason is recorded in the ticket history if the override is used.
             </div>
+          </>
+        )}
+        {waiver && waiver.checks.length > 0 && (
+          <>
+            <h4>Measured failed checks</h4>
+            <div className="src">Each checkbox is separate from approving the review items.</div>
+            <WaiverChecks
+              waiver={waiver}
+              selected={selected}
+              onToggle={toggleWaiver}
+              disabled={!!data?.packet.stale || busy}
+            />
           </>
         )}
         <Button
@@ -945,5 +1089,102 @@ function DecisionPanel({
         )}
       </Card>
     </div>
+  );
+}
+
+export function WaiverChecks({
+  waiver,
+  selected,
+  onToggle,
+  disabled,
+}: {
+  waiver: NonNullable<Packet['failed_check_waivers']>;
+  selected: string[];
+  onToggle: (id: string) => void;
+  disabled: boolean;
+}) {
+  return (
+    <div className="stack" data-failed-check-waivers>
+      <div className="src">
+        Failed-check snapshot {waiver.token.slice(0, 12)} · decision v{waiver.decision_version}
+      </div>
+      {waiver.checks.map((check) => (
+        <div key={check.check_id} className="review-item" style={{ overflowWrap: 'anywhere' }}>
+          <label className="f">
+            <input
+              type="checkbox"
+              checked={selected.includes(check.check_id)}
+              disabled={disabled || !check.valid}
+              onChange={() => onToggle(check.check_id)}
+            />{' '}
+            Accept measured failure for {check.check_id}
+          </label>
+          <strong>{check.check_text}</strong>
+          <div className="src">Proposed in this packet</div>
+          <div className="src">
+            FAIL evidence (check v{check.check_version}): {check.fail_evidence}
+          </div>
+          <div className="src">Packet gap: {check.gap_text}</div>
+          <div className="src">
+            Consent: {check.consent === 'confirm' ? 'accepted' : check.consent}
+            {check.decided_by ? ` by ${check.decided_by} ${formatStamp(check.decided_at!)}` : ''}
+            {!check.valid ? ' · check or packet changed; request a fresh reviewed snapshot' : ''}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function WaiverConfirmation({
+  action,
+  checks,
+  onCancel,
+  onConfirm,
+}: {
+  action: 'review' | 'confirm' | 'decline' | 'withdraw';
+  checks: NonNullable<Packet['failed_check_waivers']>['checks'];
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const accepting = action === 'review' || action === 'confirm';
+  const title = accepting
+    ? 'Confirm measured failures'
+    : `${action === 'decline' ? 'Decline' : 'Withdraw'} failed-check consent`;
+  return (
+    <Dialog
+      title={title}
+      destructive
+      onClose={onCancel}
+      footer={
+        <>
+          <DialogCancel onClick={onCancel}>Cancel</DialogCancel>
+          <Button variant="danger" onClick={onConfirm}>
+            {action === 'review'
+              ? 'Confirm review and consent'
+              : action === 'confirm'
+                ? 'Confirm selected failures'
+                : `Confirm ${action}`}
+          </Button>
+        </>
+      }
+    >
+      <p>
+        {accepting
+          ? 'These checks will remain FAIL with their measured evidence. Your consent may immediately close this Epic. This action cannot be undone.'
+          : 'This decision will be recorded under your name and cannot be undone. A later change needs another explicit owner action.'}
+      </p>
+      {checks.map((check) => (
+        <div key={check.check_id} className="review-item" style={{ overflowWrap: 'anywhere' }}>
+          <strong>
+            {check.check_id}: {check.check_text}
+          </strong>
+          <div className="src">
+            FAIL evidence (check v{check.check_version}): {check.fail_evidence}
+          </div>
+          <div className="src">Packet gap: {check.gap_text}</div>
+        </div>
+      ))}
+    </Dialog>
   );
 }

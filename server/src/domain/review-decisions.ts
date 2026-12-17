@@ -69,6 +69,7 @@ import { endChildrenForParent } from './run-children.js';
 import { productionUpdateMode } from './workflow-switches.js';
 import { lastBuildClose } from './workflow/last-build-close.js';
 import { reviewWorkOf } from './workflow/review-work.js';
+import { decideFailedChecks } from './packet-check-waivers.js';
 import { end as endDiscussion } from './questions/discuss.js';
 
 const BUG_TITLE_MAX = 70;
@@ -219,6 +220,31 @@ class Journal {
 
 export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisionsService {
   const windows = () => windowsOf(deps.config);
+
+  /** Consent cannot be minted while another release gate is open. Measured FAIL rows
+   * are the only checklist entries the owner may separately accept. */
+  function assertWaiverContext(w: WriteContext, item: ItemRow, settlingPartialRunId?: string) {
+    const failedTexts = new Set(
+      (
+        w.db.sqlite
+          .prepare(
+            "SELECT text FROM agent_checks WHERE item_id = ? AND state = 'fail' AND length(trim(evidence)) > 0",
+          )
+          .all(item.id) as { text: string }[]
+      ).map((c) => `check: ${c.text}`),
+    );
+    const gates = releaseGates(w.db, deps.config, item, settlingPartialRunId);
+    const other = gates.flatMap((gate) =>
+      gate.gate === 'checklist'
+        ? gate.items.filter((entry) => !failedTexts.has(entry))
+        : [gate.gate],
+    );
+    if (other.length)
+      throw new ToolError(
+        'release_gates',
+        `Resolve other release gates before accepting failed checks: ${other.join('; ')}.`,
+      );
+  }
 
   /** Accept only the owner-approved part of a resolved Epic review, once per approved decision. */
   function acceptResolvedEpic(w: WriteContext, j: Journal, item: ItemRow): number | null {
@@ -529,10 +555,19 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
   }
 
   return {
-    decide(w, input) {
+    decide(w, input, allowFailedChecks = false) {
       if (w.actor.kind !== 'owner') {
         throw new ToolError('forbidden', 'Only the owner decides a handoff packet.');
       }
+      const hasConsentFields =
+        input.accepted_failed_check_ids !== undefined ||
+        input.waiver_token !== undefined ||
+        input.expected_waiver_decision_version !== undefined;
+      if (hasConsentFields !== allowFailedChecks || (allowFailedChecks && !input.accepted_failed_check_ids?.length))
+        throw new ToolError(
+          'validation',
+          'Failed-check consent needs the separately confirmed owner decision action.',
+        );
       const item = w.checkVersion('items', input.id) as unknown as ItemRow;
       requireItem(w.db, item.id);
       const packet = openPacketOf(w.db, item.id);
@@ -884,6 +919,22 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         ],
       });
 
+      if (input.accepted_failed_check_ids?.length) {
+        if (!builtInRelease || counts.approve !== ready.length || stillDeclared.length)
+          throw new ToolError(
+            'validation',
+            'Approve every review item before accepting failed release checks.',
+          );
+        assertWaiverContext(w, item, settlingPartialRunId);
+        decideFailedChecks(w, item.id, {
+          packet_id: packet.id,
+          token: input.waiver_token ?? '',
+          expected_decision_version: input.expected_waiver_decision_version ?? -1,
+          check_ids: input.accepted_failed_check_ids,
+          decision: 'confirm',
+        });
+      }
+
       // Notes on approvals (owner decision 35): an owner note for the item's
       // agent, and, kept for the epic or project, an owner decision there.
       for (const n of notes) {
@@ -1016,6 +1067,30 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         created,
         unblocked,
       };
+    },
+
+    failedCheckWaivers(w, input) {
+      if (w.actor.kind !== 'owner')
+        throw new ToolError('forbidden', 'Only the owner decides failed release checks.');
+      const item = requireItem(w.db, input.id);
+      if (
+        item.type !== 'Epic' ||
+        releaseTicketOf(w.db, item.id) ||
+        !engineWrites(deps.config, 'release')
+      )
+        throw new ToolError(
+          'validation',
+          'Failed-check consent belongs to a built-in Epic release.',
+        );
+      if (item.status === 'done')
+        throw new ToolError(
+          'conflict',
+          'This release is already Done; its decided packet is historical.',
+        );
+      assertWaiverContext(w, item);
+      const decisionSeq = decideFailedChecks(w, item.id, input);
+      applyTransitions(w, [item.id], { event_seq: decisionSeq }, w.now, deps.config);
+      return summaryOf({ db: w.db, windows: windows(), now: w.now }, item.id);
     },
 
     createFollowUp(

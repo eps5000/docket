@@ -358,6 +358,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
       'built_from_commit',
       'built_from_documents',
       'hr_item_ids',
+      'failed_check_proposals',
       'gaps',
       'attachments',
       'changed_files',

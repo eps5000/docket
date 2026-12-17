@@ -328,7 +328,7 @@ describe('the service stubs', () => {
       'markStale',
       'withdraw',
     ],
-    reviewDecisions: ['decide', 'createFollowUp'],
+    reviewDecisions: ['decide', 'createFollowUp', 'failedCheckWaivers'],
     messages: [
       'listQuestionSuccessors',
       'resolveQuestionSuccessor',

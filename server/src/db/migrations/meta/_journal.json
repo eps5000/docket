@@ -666,6 +666,13 @@
       "when": 1797444300001,
       "tag": "0094_dkt776_agent_version",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "6",
+      "when": 1797444300002,
+      "tag": "0095_dkt802_packet_check_waiver",
+      "breakpoints": true
     }
   ]
 }

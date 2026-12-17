@@ -1174,6 +1174,34 @@ export const packet_items = sqliteTable(
   (t) => [uniqueIndex('packet_items_packet_hr').on(t.packet_id, t.hr_item_id)],
 );
 
+/** Immutable failed-check proposal. Owner consent is append-only in events. */
+export const packet_check_waivers = sqliteTable(
+  'packet_check_waivers',
+  {
+    id: id(),
+    packet_id: text('packet_id')
+      .notNull()
+      .references(() => packets.id, { onDelete: 'cascade' }),
+    check_id: text('check_id')
+      .notNull()
+      .references(() => agent_checks.id, { onDelete: 'cascade' }),
+    packet_content_hash: text('packet_content_hash').notNull(),
+    proposal_hash: text('proposal_hash').notNull(),
+    check_text: text('check_text').notNull(),
+    check_version: integer('check_version').notNull(),
+    fail_evidence: text('fail_evidence').notNull(),
+    gap_index: integer('gap_index').notNull(),
+    gap_text: text('gap_text').notNull(),
+    source: text('source', { enum: ['submitted'] }).notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('packet_check_waivers_packet_check').on(t.packet_id, t.check_id),
+    check('packet_check_waivers_evidence', sql.raw('length(trim("fail_evidence")) > 0')),
+    check('packet_check_waivers_source', oneOf('source', ['submitted'])),
+  ],
+);
+
 export const documents = sqliteTable(
   'documents',
   {

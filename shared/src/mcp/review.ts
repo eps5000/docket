@@ -191,6 +191,16 @@ export const submitPacketInput = mutationInput({
     )
     .max(LIMITS.packet_checked_max),
   gaps: z.array(packetLine).max(LIMITS.packet_gaps_max).optional(),
+  /** DKT-802: producer proposals only. The owner separately consents to exact failed checks. */
+  failed_check_proposals: z
+    .array(
+      z.strictObject({
+        check_id: objectId,
+        gap_index: z.number().int().min(0),
+      }),
+    )
+    .max(LIMITS.packet_gaps_max)
+    .optional(),
   attachments: z
     .array(
       z.strictObject({
