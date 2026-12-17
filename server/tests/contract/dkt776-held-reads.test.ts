@@ -96,4 +96,8 @@ it('keeps list, item and every context budget stable in text and structured read
   const given = await read('list_decisions', { project: 'RCP', include_inactive: true });
   expect(given.text).toContain(named);
   expect(given.structured.items).not.toEqual(before[0]!.structured.items);
+  const namedGiven = (given.structured.items as { id: string; status: string; version: number }[]).find(
+    (row) => row.id === named,
+  );
+  expect(namedGiven).toMatchObject({ status: 'superseded', version: 2 });
 });
