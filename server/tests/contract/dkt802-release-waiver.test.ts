@@ -457,6 +457,35 @@ describe('DKT-802 owner-accepted failed release checks', () => {
     expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual([]);
   });
 
+  it('does not hide an unrelated TODO check with the same text as a measured FAIL check', async () => {
+    const { epic, runId, reviews, checks } = await releaseFixture();
+    const { packet, owner } = await acceptPacket(
+      epic,
+      runId,
+      reviews,
+      [
+        `Measured pause. (Failed check ${checks[0]!.id})`,
+        `First text remains a separate failed check ${checks[1]!.id}.`,
+      ],
+      [{ check_id: checks[0]!.id, gap_index: 0 }],
+    );
+    const waiver = await readWaivers(owner, epic);
+    const body = {
+      packet_id: packet.packet_id,
+      token: waiver.token,
+      expected_decision_version: waiver.decision_version,
+      check_ids: [checks[0]!.id],
+      decision: 'confirm',
+    };
+    sql()
+      .prepare("UPDATE agent_checks SET text = ?, state = 'todo', after_review = 1 WHERE id = ?")
+      .run('Event loop pauses under 250 ms', checks[2]!.id);
+    expect((await postWaiver(owner, epic, body)).status).toBe(409);
+    expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual([]);
+    sql().prepare("UPDATE agent_checks SET state = 'pass' WHERE id = ?").run(checks[2]!.id);
+    expect((await postWaiver(owner, epic, body)).status).toBe(200);
+  });
+
   it('does not treat an unrelated approved packet gap as approval for a later failure', async () => {
     const { epic, runId, reviews, checks } = await releaseFixture();
     expectOk(
