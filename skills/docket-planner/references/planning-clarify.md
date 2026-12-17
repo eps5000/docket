@@ -23,6 +23,6 @@ While it is open, keep planning everything it doesn't affect.
 **After each answer:**
 
 1. Add `- Q: <question> → A: <answer>` under Clarifications, then change the section it affects (requirement, story, entity, criterion, edge case or term). Replace the old text; leave nothing that contradicts the answer. `put_document spec.md` again.
-2. **Is it lasting?** It is lasting when it binds work beyond this spec's text: a convention every worker of the epic follows, a rule later epics inherit (data ownership, privacy, a shared contract), or a red line. If so, `publish_decision { scope: { kind: "epic" | "project", id }, title, decision, rationale: "Owner answer to <question id> on <date>" }`. Otherwise the spec is the record.
+2. Docket already records the owner's answer as a decision at its requested reach (DKT-570). Read that decision through `get_context` or `list_decisions`; do not call `publish_decision` again for the answer. Publish only a separate convention that the answer itself does not state.
 
 **Stop a round** after at most 5 answers, then re-scan. Ask the owner to confirm the outcomes before shaping the spec, plan and prototype set. End clarification when high-impact gaps are closed; list deferred matters in the spec with why.

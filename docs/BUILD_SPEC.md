@@ -1909,11 +1909,11 @@ For live records, each state's words are filled from typed facts, including coun
 
 ### 5.77 Several owner questions: storage, types and state (DKT-646, epic DKT-306)
 
-DKT-663 turns several questions on by default. The explicit `DOCKET_SEVERAL_QUESTIONS=off` override and its older behavior remain until the DKT-306 cleanup, so the mode-specific rules below still describe that rollback path.
+DKT-663 turns several questions on by default. The explicit `DOCKET_SEVERAL_QUESTIONS=off` override and its older behavior remain until DKT-799 removes the switch, so the mode-specific rules below still describe that rollback path.
 
-Groundwork, switched off: an item can't have a second open question yet, and no reply to an agent or the owner changes. The rest of DKT-306 builds on what is fixed here; DKT-663 turns it on and removes the switch.
+Before DKT-663, the groundwork shipped with several questions off: an item could not have a second open question, and replies to agents and the owner did not change. The rest of DKT-306 built on those stored fields.
 
-- **The switch.** `DOCKET_SEVERAL_QUESTIONS` (`off`) becomes `config.severalQuestions`. Only `server/src/domain/questions/rules.ts` reads it, and only `server/src/domain/questions/` and `api/routes/questions.ts` ask for it; `dkt306-switched-off.test.ts` fails when another file does. The browser tests' instance sets it on.
+- **The temporary switch.** `DOCKET_SEVERAL_QUESTIONS` (default `on`, explicit `off` override) becomes `config.severalQuestions`. Only `server/src/domain/questions/rules.ts` reads it, and only `server/src/domain/questions/` and `api/routes/questions.ts` ask for it; `dkt306-switched-off.test.ts` fails when another file does. The browser tests' instance sets it on.
 - **Migration 0079** adds columns and changes no existing value except `questions.relay_id`, which it fills with the relay an answer already has: the newest that isn't withdrawn. A question without an answer names none.
   - `questions`: `reach`, `rule`, `rule_replaces`, `waits_for` (a ticket or `later`), `replaces_id`, `agreed`, `discussion_at`, `discussion_text`, `answer_ready_at`, `answer_reach`, `decision_id`, `relay_id`, `revision`.
   - `packets`: `discussion_at`, `discussion_text`, `agreed`. `decision_records`: `question_id`, `all_projects`.
