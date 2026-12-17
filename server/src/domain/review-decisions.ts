@@ -224,21 +224,17 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
   /** Consent cannot be minted while another release gate is open. Measured FAIL rows
    * are the only checklist entries the owner may separately accept. */
   function assertWaiverContext(w: WriteContext, item: ItemRow, settlingPartialRunId?: string) {
-    const failedTexts = new Set(
+    const failedIds = new Set(
       (
         w.db.sqlite
           .prepare(
-            "SELECT text FROM agent_checks WHERE item_id = ? AND state = 'fail' AND length(trim(evidence)) > 0",
+            "SELECT id FROM agent_checks WHERE item_id = ? AND state = 'fail' AND length(trim(evidence)) > 0",
           )
-          .all(item.id) as { text: string }[]
-      ).map((c) => `check: ${c.text}`),
+          .all(item.id) as { id: string }[]
+      ).map((c) => c.id),
     );
-    const gates = releaseGates(w.db, deps.config, item, settlingPartialRunId);
-    const other = gates.flatMap((gate) =>
-      gate.gate === 'checklist'
-        ? gate.items.filter((entry) => !failedTexts.has(entry))
-        : [gate.gate],
-    );
+    const gates = releaseGates(w.db, deps.config, item, settlingPartialRunId, 'done', failedIds);
+    const other = gates.flatMap((gate) => (gate.gate === 'checklist' ? gate.items : [gate.gate]));
     if (other.length)
       throw new ToolError(
         'release_gates',
@@ -563,7 +559,10 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         input.accepted_failed_check_ids !== undefined ||
         input.waiver_token !== undefined ||
         input.expected_waiver_decision_version !== undefined;
-      if (hasConsentFields !== allowFailedChecks || (allowFailedChecks && !input.accepted_failed_check_ids?.length))
+      if (
+        hasConsentFields !== allowFailedChecks ||
+        (allowFailedChecks && !input.accepted_failed_check_ids?.length)
+      )
         throw new ToolError(
           'validation',
           'Failed-check consent needs the separately confirmed owner decision action.',

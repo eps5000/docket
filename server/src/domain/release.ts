@@ -250,6 +250,7 @@ export function releaseGates(
   item: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
   settlingPartialRunId?: string,
   to: 'review' | 'done' = 'done',
+  candidateFailedCheckIds?: ReadonlySet<string>,
 ): FailedGate[] {
   const epic = gatedEpicOf(db, item);
   if (!epic) return [];
@@ -304,7 +305,11 @@ export function releaseGates(
     (c) =>
       (c.state !== 'pass' &&
         c.state !== 'skipped' &&
-        !(c.state === 'fail' && c.evidence?.trim() && acceptedFailed.has(c.id)) &&
+        !(
+          c.state === 'fail' &&
+          c.evidence?.trim() &&
+          (acceptedFailed.has(c.id) || (item.type === 'Epic' && candidateFailedCheckIds?.has(c.id)))
+        ) &&
         (to === 'done' || !c.after_review)) ||
       (to === 'done' && c.after_review === 1 && c.state === 'skipped' && !c.evidence?.trim()),
   );
