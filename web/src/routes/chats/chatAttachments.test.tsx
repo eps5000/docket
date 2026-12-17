@@ -234,7 +234,31 @@ it('restores an uploaded file with its size when sending the message fails', asy
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   expect(await screen.findByText('Could not send the message. Try again.')).toBeTruthy();
   expect(screen.getByText('5 bytes')).toBeTruthy();
-  expect(screen.getByText('This file goes only to Codex.')).toBeTruthy();
+  expect(
+    screen.getByText(
+      'This file goes to Codex and, if a usage limit switches agents, to the next agent.',
+    ),
+  ).toBeTruthy();
+});
+
+it('says multiple attached files can reach the next agent after a usage-limit switch', async () => {
+  show();
+  fireEvent.drop(document.querySelector('.chat-composer')!, {
+    dataTransfer: {
+      files: [
+        new File(['one'], 'first.txt', { type: 'text/plain' }),
+        new File(['two'], 'second.txt', { type: 'text/plain' }),
+      ],
+      types: ['Files'],
+    },
+  });
+  expect(await screen.findByText('first.txt')).toBeTruthy();
+  expect(await screen.findByText('second.txt')).toBeTruthy();
+  expect(
+    screen.getByText(
+      'These files go to Codex and, if a usage limit switches agents, to the next agent.',
+    ),
+  ).toBeTruthy();
 });
 
 it('explains a full queued reply and keeps its text and file ready to retry', async () => {
