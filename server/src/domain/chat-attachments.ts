@@ -256,7 +256,7 @@ export function createChatAttachmentsService(deps: ServiceDeps) {
         found.set(row.message_id!, [...(found.get(row.message_id!) ?? []), publicRow(row)]);
       return found;
     },
-    forTurn(r: ReadContext, turnId: string, retryOf: string | null, agent: string) {
+    forTurn(r: ReadContext, turnId: string, retryOf: string | null) {
       const rows = r.db.sqlite
         .prepare(
           `SELECT a.*,m.id AS owner_id FROM chat_attachments a JOIN chat_messages m ON m.id=a.message_id
@@ -267,7 +267,7 @@ export function createChatAttachmentsService(deps: ServiceDeps) {
       for (const row of rows)
         found.set(row.owner_id, [
           ...(found.get(row.owner_id) ?? []),
-          { ...publicRow(row), available: row.recipient_agent === agent },
+          { ...publicRow(row), available: true },
         ]);
       return found;
     },
@@ -281,14 +281,14 @@ export function createChatAttachmentsService(deps: ServiceDeps) {
       if (!row) throw new ToolError('not_found', 'No sent file with that ID in this chat.');
       return { ...publicRow(row), path: fullPath(row.path) };
     },
-    hostContent(r: ReadContext, turnId: string, retryOf: string | null, agent: string, id: string) {
+    hostContent(r: ReadContext, turnId: string, retryOf: string | null, id: string) {
       const row = r.db.sqlite
         .prepare(
           `SELECT a.* FROM chat_attachments a JOIN chat_messages m ON m.id=a.message_id
-        WHERE a.id=? AND m.turn_id IN (?, ?) AND m.author='owner' AND a.recipient_agent=?`,
+        WHERE a.id=? AND m.turn_id IN (?, ?) AND m.author='owner'`,
         )
-        .get(id, retryOf ?? turnId, turnId, agent) as Row | undefined;
-      if (!row) throw new ToolError('forbidden', 'This file is not for this turn and agent.');
+        .get(id, retryOf ?? turnId, turnId) as Row | undefined;
+      if (!row) throw new ToolError('forbidden', 'This file is not for this turn.');
       return {
         ...publicRow(row),
         chat_id: row.chat_id,

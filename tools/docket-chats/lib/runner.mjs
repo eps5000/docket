@@ -638,7 +638,7 @@ export function createRunner(options) {
           let messageFileCount = 0;
           for (const file of ownerMessage.attachments || []) {
             let why = null;
-            if (!file.available) why = `it was sent only to the original agent`;
+            if (!file.available) why = `it is unavailable for this turn`;
             else if (messageFileCount >= MAX_CHAT_FILES_PER_MESSAGE)
               why = `the message already has ${MAX_CHAT_FILES_PER_MESSAGE} files`;
             else if (Number.isFinite(file.size) && file.size > MAX_CHAT_FILE_BYTES)

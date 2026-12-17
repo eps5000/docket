@@ -67,12 +67,18 @@ it('shares a sent file with the next agent on its leased turn and retry, never a
   expect(claim.owner_messages[0]!.attachments).toMatchObject([
     { id: attachment.id, available: true },
   ]);
+  expect(
+    (
+      server.runtime.db.sqlite
+        .prepare('SELECT recipient_agent FROM chat_attachments WHERE id=?')
+        .get(attachment.id) as { recipient_agent: string }
+    ).recipient_agent,
+  ).toBe('claude');
   const read = readContext(server.runtime.db, SYSTEM_ACTOR, server.runtime.clock().toISOString());
   const fileForNextAgent = server.runtime.services.chatAttachments.forTurn(
     read,
     sent.turn.id,
     null,
-    'codex',
   );
   expect(fileForNextAgent.values().next().value).toMatchObject([
     { id: attachment.id, available: true },
@@ -81,7 +87,6 @@ it('shares a sent file with the next agent on its leased turn and retry, never a
     read,
     sent.turn.id,
     null,
-    'codex',
     attachment.id,
   );
   expect(readFileSync(file.path)).toEqual(Buffer.from(bytes));
@@ -99,13 +104,7 @@ it('shares a sent file with the next agent on its leased turn and retry, never a
     ).status,
   ).toBe(200);
   expect(() =>
-    server.runtime.services.chatAttachments.hostContent(
-      read,
-      'ct_other',
-      null,
-      'codex',
-      attachment.id,
-    ),
+    server.runtime.services.chatAttachments.hostContent(read, 'ct_other', null, attachment.id),
   ).toThrow();
 
   expect(
@@ -118,6 +117,16 @@ it('shares a sent file with the next agent on its leased turn and retry, never a
       )
     ).status,
   ).toBe(200);
+  expect(
+    (
+      await host(
+        `/agent/chats/turns/${sent.turn.id}/attachments/${attachment.id}/content`,
+        'GET',
+        undefined,
+        claim.lease_token,
+      )
+    ).status,
+  ).toBe(403);
   const version = (
     server.runtime.db.sqlite.prepare("SELECT version FROM chats WHERE id='ch_a_TST'").get() as {
       version: number;
@@ -131,7 +140,8 @@ it('shares a sent file with the next agent on its leased turn and retry, never a
   expect(retryResponse.status).toBe(200);
   const retry = (await retryResponse.json()) as { turn: { id: string } };
   expect(
-    server.runtime.services.chatAttachments.forTurn(read, retry.turn.id, sent.turn.id, 'codex')
+    server.runtime.services.chatAttachments
+      .forTurn(read, retry.turn.id, sent.turn.id)
       .values()
       .next().value,
   ).toMatchObject([{ id: attachment.id, available: true }]);
@@ -150,4 +160,45 @@ it('shares a sent file with the next agent on its leased turn and retry, never a
       )
     ).status,
   ).toBe(200);
+  expect(
+    (
+      await host(
+        `/agent/chats/turns/${retry.turn.id}/finish`,
+        'POST',
+        { outcome: 'ok', idempotency_key: 'finish-retry' },
+        retryLease,
+      )
+    ).status,
+  ).toBe(200);
+  const laterVersion = (
+    server.runtime.db.sqlite.prepare("SELECT version FROM chats WHERE id='ch_a_TST'").get() as {
+      version: number;
+    }
+  ).version;
+  const laterResponse = await server.request('/api/chats/ch_a_TST/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      body: 'A different turn',
+      expected_version: laterVersion,
+      idempotency_key: 'send-later',
+    }),
+  });
+  expect(laterResponse.status).toBe(200);
+  const later = (await laterResponse.json()) as { turn: { id: string } };
+  const laterClaimResponse = await host(`/agent/chats/turns/${later.turn.id}/claim`, 'POST', {
+    idempotency_key: 'claim-later',
+  });
+  expect(laterClaimResponse.status).toBe(200);
+  const laterClaim = (await laterClaimResponse.json()) as { lease_token: string };
+  expect(
+    (
+      await host(
+        `/agent/chats/turns/${later.turn.id}/attachments/${attachment.id}/content`,
+        'GET',
+        undefined,
+        laterClaim.lease_token,
+      )
+    ).status,
+  ).toBe(403);
 });
