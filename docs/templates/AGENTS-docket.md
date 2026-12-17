@@ -17,6 +17,6 @@ This project's work lives in Docket (MCP server `docket`). Track all work there;
 - **Park instead of going quiet:** waiting on another item, the coordinator or a person? `park_run` with what you're waiting on. A silent run looks stale and loses its claim.
 - **Wait without polling:** block on the installed `docket-wait` script (next to `docket-check`), which costs no tokens until something changes. Never wait in a `sleep` loop.
 - **Declare and release resources:** started a dev server, a session or a container? Declare it with `heartbeat resources_started`, and release it (`resources_released`) before you finish.
-- **Ask, don't guess, on product decisions:** `ask_owner` with your recommendation, then stop the work that depends on it.
+- **Ask, don't guess, on product decisions:** one `ask_owner` call per decision, with your recommendation and explicit `reach`. Use `can_wait` only when its answer can wait for a later ticket. Stop only the work that depends on an answer needed now.
 - **Propose instruction changes:** to change these instructions, use `get_agent_files` then `propose_agent_file_change`, and tell the user you've proposed it for the owner's approval. Don't edit installed files directly.
 - **Close or hand off correctly:** when the work is done, `submit_packet` if it needs human review, otherwise `set_status` "done", then `finish_run`. Stopping before it's done? `release_lead` with a reason, so another agent can pick it up.

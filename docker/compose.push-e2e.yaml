@@ -7,7 +7,7 @@ services:
   docket:
     environment:
       DOCKET_PUSH_ROOT: /tmp/host-code
-      # DKT-306: browser tests run with several questions on, until DKT-663 removes the switch.
+      # DKT-306: browser tests exercise several questions explicitly.
       DOCKET_SEVERAL_QUESTIONS: 'on'
       DOCKET_PUSH_HOST_PATH: C:/Users/owner/code
       # The hosted browser shard scripts real chat turns against this disposable stack.
