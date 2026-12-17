@@ -96,8 +96,64 @@ it('keeps list, item and every context budget stable in text and structured read
   const given = await read('list_decisions', { project: 'RCP', include_inactive: true });
   expect(given.text).toContain(named);
   expect(given.structured.items).not.toEqual(before[0]!.structured.items);
-  const namedGiven = (given.structured.items as { id: string; status: string; version: number }[]).find(
-    (row) => row.id === named,
-  );
+  const namedGiven = (
+    given.structured.items as { id: string; status: string; version: number }[]
+  ).find((row) => row.id === named);
   expect(namedGiven).toMatchObject({ status: 'superseded', version: 2 });
+  const newId = h.server.runtime.db.sqlite
+    .prepare('SELECT decision_id FROM questions WHERE id = ?')
+    .get(question) as { decision_id: string };
+  const newDecision = (given.structured.items as { id: string; version: number }[]).find(
+    (row) => row.id === newId.decision_id,
+  );
+  expect(newDecision?.version).toBe(1);
+});
+
+it('advances an earlier given decision when a changed plain answer is delivered', async () => {
+  h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+  const run_id = String(
+    expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'dkt776-change' })).structured
+      .run_id,
+  );
+  const asked = expectOk(
+    await h.call('ask_owner', {
+      id: 'RCP-17',
+      ...askForm('Which amount does the card show?'),
+      reach: 'ticket',
+      run_id,
+    }),
+  );
+  const question = String(asked.structured.question_id);
+  const answer = async (option: string, change = false) => {
+    const saved = await h.server.request(
+      change ? `/api/questions/${question}/answer` : '/api/items/RCP-17/answer',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ...(!change ? { question_id: question } : {}),
+          ...readVersion(h.server.runtime.db.sqlite, question),
+          option,
+        }),
+      },
+    );
+    expect(saved.status, await saved.clone().text()).toBe(200);
+  };
+  await answer('Per serving');
+  await h.call('get_context', { id: 'RCP-17', run_id }, h.a);
+  const first = h.server.runtime.db.sqlite
+    .prepare('SELECT decision_id FROM questions WHERE id = ?')
+    .get(question) as { decision_id: string };
+  await answer('Per 100 g', true);
+  const read = async () => {
+    const result = expectOk(
+      await h.call('list_decisions', { project: 'RCP', include_inactive: true }, h.b),
+    );
+    return (result.structured.items as { id: string; status: string; version: number }[]).find(
+      (row) => row.id === first.decision_id,
+    );
+  };
+  expect(await read()).toMatchObject({ status: 'active', version: 1 });
+  await h.call('get_context', { id: 'RCP-17', run_id }, h.a);
+  expect(await read()).toMatchObject({ status: 'superseded', version: 2 });
 });

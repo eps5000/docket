@@ -19,6 +19,7 @@
  */
 import { ToolError, type QuestionChoice, type QuestionReach } from '@docket/shared';
 import type { MessagesService, ReadContext, ReceiptContext, ServiceDeps } from '../contracts.js';
+import { withGivenAnswerDecisionVersions } from '../decisions.js';
 import { newId } from '../ids.js';
 import { getRun, ms, requireItem, type ItemRow } from '../model.js';
 import { parseQuestionChoice } from '../question-form.js';
@@ -140,7 +141,9 @@ export function give(
       StoredQuestion,
       'id' | 'run_id'
     >;
-    sql.prepare('UPDATE questions SET read_by_agent_at = ? WHERE id = ?').run(r.now, q.id);
+    withGivenAnswerDecisionVersions(r.db, q.id, () => {
+      sql.prepare('UPDATE questions SET read_by_agent_at = ? WHERE id = ?').run(r.now, q.id);
+    });
     if (q.run_id && !stillWaits(r, q.run_id, on(deps))) {
       sql
         .prepare(

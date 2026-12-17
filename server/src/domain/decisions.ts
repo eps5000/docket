@@ -214,6 +214,34 @@ export function agentVersionFingerprint(db: Db, id: string): string | null {
 }
 registerDecisionAgentFingerprint(agentVersionFingerprint);
 
+/** A question receipt can change older decisions without writing their rows. */
+export function withGivenAnswerDecisionVersions(
+  db: Db,
+  questionId: string,
+  give: () => void,
+): void {
+  const visible = db.sqlite
+    .prepare(
+      `WITH RECURSIVE affected(id) AS (
+         SELECT id FROM decision_records WHERE question_id = ?
+         UNION SELECT rule_replaces FROM questions WHERE id = ? AND rule_replaces IS NOT NULL
+         UNION SELECT d.supersedes_id FROM decision_records d JOIN affected a ON d.id = a.id
+           WHERE d.supersedes_id IS NOT NULL
+       )
+       SELECT DISTINCT d.id FROM affected a JOIN decision_records d ON d.id = a.id
+       WHERE ${seenByAgents('d')}`,
+    )
+    .all(questionId, questionId) as { id: string }[];
+  const before = visible.map(({ id }) => [id, agentVersionFingerprint(db, id)] as const);
+  give();
+  for (const [id, fingerprint] of before) {
+    if (fingerprint !== agentVersionFingerprint(db, id))
+      db.sqlite
+        .prepare('UPDATE decision_records SET agent_version = agent_version + 1 WHERE id = ?')
+        .run(id);
+  }
+}
+
 const missing = (id: string) =>
   new ToolError('not_found', `No decision ${id}. Check it with list_decisions include_inactive.`);
 
