@@ -234,11 +234,7 @@ it('restores an uploaded file with its size when sending the message fails', asy
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   expect(await screen.findByText('Could not send the message. Try again.')).toBeTruthy();
   expect(screen.getByText('5 bytes')).toBeTruthy();
-  expect(
-    screen.getByText(
-      'This file goes to Codex and, if a usage limit switches agents, to the next agent.',
-    ),
-  ).toBeTruthy();
+  expect(screen.getByText('This file goes only to Codex.')).toBeTruthy();
 });
 
 it('explains a full queued reply and keeps its text and file ready to retry', async () => {

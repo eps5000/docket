@@ -203,11 +203,6 @@ async function harness(
             FAKE_AGENT_EVENTS: events,
             FAKE_AGENT_NAME: name,
             FAKE_ACP_MODE: choice.mode,
-            ...(choice.agentInfoName && { FAKE_ACP_AGENT_INFO_NAME: choice.agentInfoName }),
-            ...(choice.promptCapabilities?.image && { FAKE_ACP_IMAGE: '1' }),
-            ...(choice.promptCapabilities?.embeddedContext && {
-              FAKE_ACP_EMBEDDED_CONTEXT: '1',
-            }),
             ...(choice.fixture && {
               FAKE_ACP_LIMIT_FIXTURE: resolve(
                 `tools/docket-chats/tests/fixtures/limits/${choice.fixture}.json`,
@@ -1016,53 +1011,6 @@ test('A limit switches to B in a fresh Docket seeded session; primary A returns 
   assert.deepEqual(
     later.filter((e) => e.event === 'prompt').map((e) => e.agent),
     ['A', 'B', 'B', 'A'],
-  );
-});
-
-test('a usage-limit fallback receives the owner file and Codex PDF text', async (t) => {
-  const notes = Buffer.from('Notes for the fallback agent');
-  const h = await harness(t, 'ok', null, 'full', [], 'full', {
-    primary: 'A',
-    fallback: ['B'],
-    files: { ca_notes: notes },
-    pdfText: { ca_pdf: { text: 'PDF text for Codex', reason: null } },
-    agentModes: {
-      A: { mode: 'limit', fixture: 'claude', promptCapabilities: { embeddedContext: true } },
-      B: {
-        mode: 'ok',
-        agentInfoName: 'codex-acp',
-        promptCapabilities: { embeddedContext: true },
-      },
-    },
-  });
-  h.turns[0].owner_messages = [
-    {
-      id: 'cm_owner',
-      body: 'Read both files',
-      attachments: [
-        { id: 'ca_notes', name: 'notes.txt', mime: 'text/plain', kind: 'text', available: true },
-        {
-          id: 'ca_pdf',
-          name: 'review.pdf',
-          mime: 'application/pdf',
-          kind: 'pdf',
-          available: true,
-        },
-      ],
-    },
-  ];
-  await h.runner.runOnce();
-  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
-  const prompt = events.find((event) => event.agent === 'B' && event.event === 'prompt').prompt;
-  assert.equal(prompt[1].resource.text, 'Notes for the fallback agent');
-  assert.equal(prompt[2].resource.text, 'PDF text for Codex');
-  assert.ok(h.posts.some((post) => post.body?.text === 'review.pdf was passed to B as text.\n'));
-  assert.ok(
-    !h.posts.some((post) =>
-      /sent only to the original agent|withheld|unavailable for this turn/.test(
-        post.body?.text ?? '',
-      ),
-    ),
   );
 });
 

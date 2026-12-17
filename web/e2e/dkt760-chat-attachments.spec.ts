@@ -175,11 +175,7 @@ test('chat files in the epic and Advisor match the reviewed states in both theme
     ]);
     await expect(scope.getByText('architecture.png')).toBeVisible();
     await expect(scope.getByText('review.pdf')).toBeVisible();
-    await expect(
-      scope.getByText(
-        'These files go to fake-agent and, if a usage limit switches agents, to the next agent.',
-      ),
-    ).toBeVisible();
+    await expect(scope.getByText('These files go only to fake-agent.')).toBeVisible();
   };
 
   await page.goto(`/items/${id}?tab=chat`);
@@ -222,11 +218,7 @@ test('chat files in the epic and Advisor match the reviewed states in both theme
     { name: '.env', mimeType: 'text/plain', buffer: Buffer.from('KEY=value') },
   ]);
   await expect(page.getByText('architecture.png')).toBeVisible();
-  await expect(
-    page.getByText(
-      'This file goes to fake-agent and, if a usage limit switches agents, to the next agent.',
-    ),
-  ).toBeVisible();
+  await expect(page.getByText('This file goes only to fake-agent.')).toBeVisible();
   await expect(page.getByRole('alert')).toContainText(
     'release-journey.webm was not added. Attach pictures, PDFs or text files.',
   );

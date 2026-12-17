@@ -143,10 +143,12 @@ function leasedAttachment(runtime: Runtime, c: Context) {
     !row.agent
   )
     throw new ToolError('forbidden', 'A current lease for this turn is required.');
+  const agent = row.agent;
   return runtime.services.chatAttachments.hostContent(
     readContext(runtime.db, SYSTEM_ACTOR, runtime.clock().toISOString()),
     turnId,
     row.retry_of,
+    agent,
     c.req.param('attachmentId') ?? '',
   );
 }
@@ -202,7 +204,7 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
               retry_of: string | null;
             }
           ).retry_of;
-          const files = runtime.services.chatAttachments.forTurn(w, turnId, retryOf);
+          const files = runtime.services.chatAttachments.forTurn(w, turnId, retryOf, claim.agent);
           return {
             ...claim,
             owner_messages: claim.owner_messages?.map((message) => ({
