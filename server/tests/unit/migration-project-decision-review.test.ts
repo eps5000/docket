@@ -110,6 +110,8 @@ describe('0014_project_decision_review', () => {
           // 0079 (DKT-646): no question behind it, and this project only.
           question_id: null,
           all_projects: 0,
+          // 0094 (DKT-776): backfill the agent-visible version from the stored version.
+          agent_version: row.version,
         })),
       );
       expect(migrated.sqlite.pragma('foreign_key_check')).toEqual([]);
