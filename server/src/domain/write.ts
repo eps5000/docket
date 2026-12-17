@@ -179,7 +179,14 @@ interface TableMeta {
   timestamped: boolean;
 }
 
-const MANAGED = new Set(['version', 'created_at', 'updated_at']);
+const MANAGED = new Set(['version', 'agent_version', 'created_at', 'updated_at']);
+let decisionAgentFingerprint: ((db: Db, id: string) => string | null) | undefined;
+/** DKT-776: decisions registers its agent projection without a write/decisions import cycle. */
+export function registerDecisionAgentFingerprint(
+  read: (db: Db, id: string) => string | null,
+): void {
+  decisionAgentFingerprint = read;
+}
 
 const TABLES: ReadonlyMap<string, TableMeta> = new Map(
   Object.values(schema as Record<string, unknown>)
@@ -370,6 +377,8 @@ class Context implements WriteContext {
       throw new Error(`${table}: the key, version and timestamps are managed by the write path`);
     }
     const before = this.require(table, id);
+    const agentBefore =
+      table === 'decision_records' ? decisionAgentFingerprint?.(this.db, id) : null;
     const roadmapBefore =
       table === 'items' && before.type === 'Epic' ? this.roadmapEntry(id) : null;
     const assignments = keys.map((k) => `"${k}" = ?`);
@@ -382,6 +391,10 @@ class Context implements WriteContext {
         .prepare(`UPDATE "${table}" SET ${assignments.join(', ')} WHERE "${meta.pk}" = ?`)
         .run(...params, id);
     }
+    if (table === 'decision_records' && agentBefore !== decisionAgentFingerprint?.(this.db, id))
+      this.db.sqlite
+        .prepare('UPDATE decision_records SET agent_version = agent_version + 1 WHERE id = ?')
+        .run(id);
     if (
       table === 'runs' &&
       keys.includes('state') &&
