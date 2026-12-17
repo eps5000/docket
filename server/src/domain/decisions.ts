@@ -41,6 +41,7 @@ import { buildLinkVersionBumps } from './decision-provenance.js';
 import { ownerDecisionProvenance } from './decision-source-index.js';
 import {
   ownerMessageInChat,
+  registerDecisionAgentFingerprint,
   runningChatTurn,
   type Actor,
   type InverseOp,
@@ -86,6 +87,7 @@ interface DecisionDbRow {
   question_id: string | null;
   all_projects: number;
   version: number;
+  agent_version: number;
   created_at: string;
   /** DKT-653, DKT-668: only in what an agent reads; its status as the answers given leave it. */
   agent_status?: DecisionDbRow['status'];
@@ -201,6 +203,45 @@ export function agentView(db: Db, id: string): DecisionRecord | undefined {
   return decisionById(db, id, true);
 }
 
+/** The fields whose change requires a new agent version in the write path. */
+export function agentVersionFingerprint(db: Db, id: string): string | null {
+  const view = agentView(db, id);
+  if (!view) return null;
+  const visible: Partial<DecisionRecord> = { ...view };
+  delete visible.version;
+  delete visible.source_event_seq;
+  return JSON.stringify(visible);
+}
+registerDecisionAgentFingerprint(agentVersionFingerprint);
+
+/** A question receipt can change older decisions without writing their rows. */
+export function withGivenAnswerDecisionVersions(
+  db: Db,
+  questionId: string,
+  give: () => void,
+): void {
+  const visible = db.sqlite
+    .prepare(
+      `WITH RECURSIVE affected(id) AS (
+         SELECT id FROM decision_records WHERE question_id = ?
+         UNION SELECT rule_replaces FROM questions WHERE id = ? AND rule_replaces IS NOT NULL
+         UNION SELECT d.supersedes_id FROM decision_records d JOIN affected a ON d.id = a.id
+           WHERE d.supersedes_id IS NOT NULL
+       )
+       SELECT DISTINCT d.id FROM affected a JOIN decision_records d ON d.id = a.id
+       WHERE ${seenByAgents('d')}`,
+    )
+    .all(questionId, questionId) as { id: string }[];
+  const before = visible.map(({ id }) => [id, agentVersionFingerprint(db, id)] as const);
+  give();
+  for (const [id, fingerprint] of before) {
+    if (fingerprint !== agentVersionFingerprint(db, id))
+      db.sqlite
+        .prepare('UPDATE decision_records SET agent_version = agent_version + 1 WHERE id = ?')
+        .run(id);
+  }
+}
+
 const missing = (id: string) =>
   new ToolError('not_found', `No decision ${id}. Check it with list_decisions include_inactive.`);
 
@@ -222,15 +263,17 @@ export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
   const build = decisionBuildState(db, d.building_ticket_id, d.build_kind);
   const own = d.agent_status ?? d.status;
   const retired = own === 'active' && build.state === 'retired';
-  const provenance = ownerDecisionProvenance(db, d);
+  const provenance = ownerDecisionProvenance(db, { ...d, status: own });
   let sourceEventSeq = provenance.sourceEventSeq;
   if (sourceEventSeq !== null) {
     const sourceVersion = (d.confirmed_at ? 2 : 1) + provenance.acknowledgments;
     // Most owner decisions have no build-link writes. Their matching version
     // proves provenance without scanning the event log on every read.
     if (
-      d.version < sourceVersion ||
-      (d.version > sourceVersion && d.version !== sourceVersion + buildLinkVersionBumps(db, d.id))
+      (d.agent_status === undefined ? d.version : d.agent_version) < sourceVersion ||
+      ((d.agent_status === undefined ? d.version : d.agent_version) > sourceVersion &&
+        (d.agent_status === undefined ? d.version : d.agent_version) !==
+          sourceVersion + buildLinkVersionBumps(db, d.id))
     )
       sourceEventSeq = null;
   }
@@ -255,7 +298,7 @@ export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
     confirmed_at: d.confirmed_at,
     ...(d.provenance ? { provenance: d.provenance } : {}),
     ...(d.relayed_from ? { relayed_from: d.relayed_from } : {}),
-    version: d.version,
+    version: d.agent_status === undefined ? d.version : d.agent_version,
     source_event_seq: sourceEventSeq,
   };
 }
@@ -447,11 +490,6 @@ export function decisionsPrint(records: readonly object[]): string {
  * and is left out while it shows nothing more than the answer did when it was
  * published (version 1); a build link or any later write makes it count.
  *
- * Known gap (DKT-776): a decision held over for agents (DKT-653: `agentStatus`
- * differs from its stored status) shows them the stored version, which the owner's
- * answer raised. So for agents the print leaves out the version and
- * `source_event_seq` of any decision a rule question names, held or not: leaving
- * them out only while held would itself move the print when the hold starts.
  */
 export function decisionPrint(
   db: Db,
@@ -463,28 +501,10 @@ export function decisionPrint(
     .prepare('SELECT id, project_key, type, epic_id FROM items WHERE id = ?')
     .get(itemId) as Omit<ScopeSubject, 'labels'>;
   const rows = scopeRows(db, { ...item, labels: labelsOf(db, itemId) }, { forAgent });
-  const named = new Set(
-    forAgent
-      ? (
-          db.sqlite
-            .prepare(
-              `SELECT DISTINCT rule_replaces AS id FROM questions
-               WHERE rule_replaces IN (SELECT value FROM json_each(?))`,
-            )
-            .all(JSON.stringify(rows.map((row) => row.id))) as { id: string }[]
-        ).map((row) => row.id)
-      : [],
-  );
   const shown = rows.flatMap((row) => {
     const record = recordView(db, row);
     if (record.status !== 'active') return [];
     if (answers.includes(record.id) && record.version === 1) return [];
-    if (named.has(record.id)) {
-      const seen: Partial<DecisionRecord> = { ...record };
-      delete seen.version;
-      delete seen.source_event_seq;
-      return [seen];
-    }
     return [record];
   });
   return decisionsPrint(shown);
@@ -695,10 +715,22 @@ const ownerOnly = (what: string) =>
 // ---- The service ----
 
 export function createDecisionsService(deps: ServiceDeps): DecisionsService {
+  const writtenView = (w: WriteContext, id: string) =>
+    decisionById(w.db, id, w.actor.kind === 'agent')!;
   /** The record, or `not_found`; `conflict` with `current` on a stale expected version. */
   function load(w: WriteContext, id: string, expected?: number): DecisionDbRow {
     const stored = w.get('decision_records', id) as DecisionDbRow | undefined;
     if (stored && unseen(w.db, w.actor, stored)) throw missing(id);
+    if (w.actor.kind === 'agent' && stored) {
+      const seen = agentView(w.db, id)!;
+      if (expected !== undefined && seen.version !== expected)
+        throw new ToolError(
+          'conflict',
+          `${id} changed since you read it (now v${seen.version}, you sent v${expected}). Read the current state and retry only if your change still makes sense.`,
+          { current: seen },
+        );
+      return stored;
+    }
     try {
       return w.checkVersion('decision_records', id, expected) as unknown as DecisionDbRow;
     } catch (err) {
@@ -932,7 +964,7 @@ export function createDecisionsService(deps: ServiceDeps): DecisionsService {
         inverse,
         objects: [{ kind: 'decision', id }],
       });
-      return decisionById(w.db, id)!;
+      return writtenView(w, id);
     },
 
     list(r: ReadContext, input) {
@@ -1022,7 +1054,7 @@ export function createDecisionsService(deps: ServiceDeps): DecisionsService {
       }
       const kind = ticketId ? (input.build_kind ?? 'code') : null;
       if (row.building_ticket_id === ticketId && row.build_kind === kind)
-        return decisionById(w.db, row.id)!;
+        return writtenView(w, row.id);
       const inverse = w.update('decision_records', row.id, {
         building_ticket_id: ticketId,
         build_kind: kind,
@@ -1035,7 +1067,7 @@ export function createDecisionsService(deps: ServiceDeps): DecisionsService {
         inverse: [inverse],
         objects: [{ kind: 'decision', id: row.id }],
       });
-      return decisionById(w.db, row.id)!;
+      return writtenView(w, row.id);
     },
 
     withdraw(w, input) {
@@ -1079,7 +1111,7 @@ export function createDecisionsService(deps: ServiceDeps): DecisionsService {
           ],
         });
       }
-      return decisionById(w.db, row.id)!;
+      return writtenView(w, row.id);
     },
 
     confirm(w, input) {

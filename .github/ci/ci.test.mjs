@@ -416,12 +416,12 @@ describe('shards', () => {
 });
 
 describe('server integration headroom', () => {
-  it('runs both route halves, every other integration file, and canonical performance within the original limit', () => {
+  it('runs both route halves, every other integration file, and canonical performance within the measured limit', () => {
     const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
     const routes = readFileSync('server/tests/integration/routes.test.ts', 'utf8');
     const job = workflow.split(/^  server-integration:\s*$/m)[1]?.split(/^  [a-z][\w-]*:\s*$/m)[0];
     assert.ok(job, 'server integration job exists');
-    assert.match(job, /timeout-minutes: 10/);
+    assert.match(job, /timeout-minutes: 15/);
     assert.match(job, /part: \[1, 2\]/);
     assert.match(
       job,

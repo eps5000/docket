@@ -102,8 +102,8 @@ export function ChatAttachmentAction({ count, agent }: { count: number; agent: s
       </ComposerPrimitive.AddAttachment>
       {count > 0 && (
         <span>
-          {count === 1 ? 'This file goes' : 'These files go'} only to{' '}
-          {agent || 'the selected agent'}.
+          {count === 1 ? 'This file goes' : 'These files go'} to {agent || 'the selected agent'}{' '}
+          and, if a usage limit switches agents, to the next agent.
         </span>
       )}
     </div>

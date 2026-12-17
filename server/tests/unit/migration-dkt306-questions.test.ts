@@ -106,7 +106,7 @@ const NEW = {
   },
   // DKT-657 (0092): this test migrates to the latest schema.
   packets: { discussion_at: null, discussion_text: null, agreed: null, discussion_told_at: null },
-  decision_records: { question_id: null, all_projects: 0 },
+  decision_records: { question_id: null, all_projects: 0, agent_version: 1 },
 };
 
 describe('migration dkt306_questions', () => {

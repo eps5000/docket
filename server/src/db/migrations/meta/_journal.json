@@ -659,6 +659,13 @@
       "when": 1797444300000,
       "tag": "0093_dkt797_pdf_text",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "6",
+      "when": 1797444300001,
+      "tag": "0094_dkt776_agent_version",
+      "breakpoints": true
     }
   ]
 }
