@@ -78,6 +78,7 @@ export const ID_PREFIXES = {
   review_transfer: 'rtr',
   promotion: 'pro',
   packet_item: 'pki',
+  packet_check_waiver: 'pcw',
   packet_attachment: 'pka',
   idempotency: 'idem',
   /** Agent setup (decision 29; BUILD_SPEC §4, §5.17): files, their versions, workflow versions, installs. */

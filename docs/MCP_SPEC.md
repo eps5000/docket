@@ -313,6 +313,8 @@ For an epic with no declared human review item or packet, the Release engine mov
 
 **Epic Done pending-step guard (DKT-360).** A direct `set_status done` for an Epic refuses with `release_gates` while `workflow_state.pending_steps` is nonempty, naming each step and its `satisfied_by` evidence, including when release engine writes are enabled. The owner item PATCH has the same pending-step refusal. An owner may instead send a nonblank `override_reason` with the Epic Done PATCH; its `item.status_changed` event stores the reason, and status-only Undo restores the prior status and pin. An agent cannot use this exception. The release engine uses the evidenced review-environment or disposable check rule above for a no-review Epic; historical Production smoke checks never gate it.
 
+**Approved failed release checks (DKT-802).** On a new built-in Epic Release `submit_packet`, optional `failed_check_proposals: [{check_id, gap_index}]` names each proposed FAIL check and its specific gap. The server validates nonblank FAIL evidence and freezes exact check ID/text/version/evidence/gap in the packet hash and `packet_check_waivers`; an incidental ID or packet approval alone grants no consent. Owner review GET shows each proposal with an unchecked control. Ordinary `POST /api/review/:id/decisions` retains Undo and refuses consent fields. Separate non-undoable `POST /api/review/:id/decisions-with-failed-checks` accepts `accepted_failed_check_ids`, `waiver_token` and `expected_waiver_decision_version` with all approving human verdicts after a Cancel-focused owner confirmation. On a decided packet with stored proposals, `POST /api/review/:id/failed-check-waivers` accepts `{packet_id, token, expected_decision_version, check_ids, decision: confirm|decline|withdraw}` after the same confirmation. Both owner paths atomically revalidate the latest fully approved packet, hash, no later Build/commit, check version/evidence/gap and decision version. Decisions are append-only owner events; only the latest matching Confirm per check permits producer/engine Done, while Decline and withdrawal revoke it. A changed snapshot, replay, unrelated gap, unapproved failure or other release gate blocks. Packets without stored proposals gain no consent (DKT-805 owns their addendum). Checks remain `fail` with evidence and prior packet/review decisions unchanged. Agent `set_status done` remains engine-owned; the separate owner item PATCH with nonblank `override_reason` is owner-only and audited. Production Update is separate.
+
 ```ts
 type WorkflowState = {
   phase: 'inbox'|'planning'|'build'|'release'|'closed';
@@ -621,7 +623,7 @@ The format for each tool below:
 ### 5.1 Orientation
 
 #### `whoami`
-**Description:** "Check your connection: how the server identifies you, limits and server time. Call once at session start."
+**Description:** "Check server identity, limits and time once per session."
 - **Input:** none.
 - **Output:** `{ client, session_id, server_version, server_time, limits: { page_max: 50, changes_max: 200, document_mcp_bytes: 26214400, text_limits: {...} }, live_window_s, stale_after_s, lease_s }`.
 
@@ -784,7 +786,7 @@ For a built-in code-release Epic, a resolved review with at least one current ap
   - `design_review` (decision 39; §5.15): starting or closing an item whose change to an approved design the owner hasn't approved. Other items aren't affected.
   - `forbidden` (decision 58; BUILD_SPEC §5.41) with `details: { known_gaps, asked, question_id?, ask: 'the owner' }`: moving a Planning ticket with open, unapproved known gaps to `ready`. The refusal asks the owner for you, in a write of its own, through the question form: "Approve moving GF-1 to Ready with these gaps?", with *Approve with these gaps* (recommended) and *Keep it in Planning*. It asks once: while a question is open or an unread answer is deliverable to this caller, it says so and asks nothing. Another agent's unread answer does not stop the known-gaps question. The answer arrives in `get_item` as usual; on approval Docket records an owner decision on the ticket listing the gaps and moves it to Ready itself. A ticket with no open gaps moves as before.
   - `epic_not_ready` (DKT-265): starting a child ticket outside its computed Build or Release phase; the refusal names the phase and next action.
-  - `release_gates` (decision 67, revised by DKT-265; BUILD_SPEC §5.47): `details: { epic, release, gates: [{ gate, label, items }], ways_forward? }` names open tickets and bugs, unsettled gaps or partial exits, its own checklist, and unclassified mid-flight reasons before Review or Done. Postmortem and resource clean-up run after Done and never appear as refusal gates. Existing Release tickets complete in the Release phase; epics without one release on themselves.
+  - `release_gates` (decision 67, revised by DKT-265 and DKT-802; BUILD_SPEC §5.47): `details: { epic, release, gates: [{ gate, label, items }], ways_forward? }` names open tickets and bugs, unsettled gaps or partial exits, its own checklist, and unclassified mid-flight reasons before Review or Done. A failed built-in Epic check counts as settled only with active owner Confirm on its exact frozen packet/check/evidence snapshot. Postmortem and resource clean-up run after Done and never appear as refusal gates. Existing Release tickets complete in the Release phase; epics without one release on themselves.
   - `validation`: canceling a bug that is in an epic without a `reason` (decision 64: shipping without a bug is deliberate).
   - `validation` (decision 61; BUILD_SPEC §5.42) with `details: { reason: 'items_left', run_id, left: ExitLeft[], ways_forward: ['move_acceptance', 'split', 'link', 'ask_owner'] }`: an agent moving to `done` while the ticket's last partial exit still has items left and nobody has acted on it. Move them to the ticket that will do them (`move_acceptance` or a split), link that ticket, or ask the owner, then close (DKT-60 FR-111: never removal). The run that reported them may close it itself; the owner may always close it.
   - `validation` (decision 62; BUILD_SPEC §5.45) with `details: { reason, untriaged: [{ id, title, type }] }`: moving an epic to `done` while tickets added after it started are still in Inbox (untriaged). The message lists them and how to triage each: "Can't close epic GF-1: 2 tickets were added after it started and haven't been triaged: GF-9 (bug), GF-10 (story). Triage each one: …". It comes before the open-children check.
@@ -1006,6 +1008,7 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
   - `how: string[]` (1–15 steps). The first starts `Verify target:` and names a URL or `document <name> vN`; it cannot point to the production URL derived from server configuration. A Release ticket or epic release first step names the project's configured Workflow `Review environment`, its URL and candidate version. If that switch is unset, unreadable or explicitly `merge`, packet validation retains the legacy `docket-dev` name requirement. Names match as whole tokens with whitespace normalized, anywhere outside the URL. This packet compatibility fallback does not change the workflow engine's `merge` default for an unset switch;
   - `checked: [{ text, provenance, evidence }]`;
   - `gaps?: string[]`;
+  - `failed_check_proposals?: [{ check_id, gap_index }]` on an Epic Release: freeze each named FAIL check, nonblank evidence and selected gap in the packet hash; owner consent is separate;
   - `attachments?: [{ document_version_id, caption? }]`;
   - `changed_files?: string[]` (decision 36: every file the work changed, repo-relative, ≤ 2,000) and `branch?` (§5.15);
   - `agreed?: string[]` (DKT-657, several questions on): after the owner chose *Let's discuss* on the open packet, what you agreed, one plain sentence each (≤ 300 characters, ≤ 10). Required then, refused otherwise. The lengths of `how`, `checked`, `gaps`, `attachments` and `built_from_documents` (§3 Types) are checked on receipt and not repeated in the tool list.
@@ -1015,9 +1018,9 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
   - no first-step verify target, or a production URL;
   - a packet is already open and no Build ticket has closed since it was sent, or Build is still open (unless the owner is discussing it, below);
   - `agreed` missing while the owner discusses the open packet, given without such a talk, or not in plain words (`details.fields.agreed`);
-  - a failed agent check exists without a gap explaining it;
+  - a failed agent check exists without a gap explaining it; this submission rule only permits owner review and is never itself a Done waiver (DKT-802 requires a typed proposal and explicit owner Confirm);
   - the item is blocked.
-- **`release_gates`** (decision 67, DKT-155): the item is its epic's Release, or an epic releasing on itself (DKT-151), and one or more gates remain open; as on `set_status`, with "can't move to Review". Review allows checks marked `after_review` and work steps to remain open. Done requires them settled.
+- **`release_gates`** (decision 67, DKT-155, DKT-802): the item is its epic's Release, or an epic releasing on itself (DKT-151), and one or more gates remain open; as on `set_status`, with "can't move to Review". Review allows checks marked `after_review` and work steps to remain open. Done requires them settled except an evidenced failed built-in Epic check with active typed owner consent bound to the current reviewed packet and unchanged check snapshot.
 - **Notes:**
   - Submitting doesn't end your run. Usually you call `finish_run` next and stop.
   - On an epic releasing on itself, this submits an epic-level Release packet. The item read exposes each check's `after_review` and the open packet's `verify_target` for the Release tab.
@@ -1144,7 +1147,7 @@ Several questions are on by default from DKT-663. Ask one question per distinct 
 ### 5.8 Decisions
 
 #### `publish_decision`
-**Description:** "Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You may supersede agent decisions, never owner ones. Passing on an owner instruction: provenance relayed, with relayed_from."
+**Description:** "Record scoped decisions with rationale for other agents. Supersede agent, never owner decisions; owner relays need provenance relayed and relayed_from."
 - **Input:** `project`, `scope: { kind: 'project'|'epic'|'label'|'item'|'all', id? }` (`id` is required except for `project` and `all`), `title` (≤ 120), `decision` (≤ 4,000, Markdown), `rationale?` (≤ 4,000), `supersedes?: decision_id`, `building_ticket_id?: item_id`, `build_kind?: 'code'|'agent_file'`, `provenance?: 'agent'|'relayed'` and `relayed_from?` (≤ 200; DKT-60 FR-406, §5.18).
 - **Output:** `{ decision: DecisionRecord }` (`authority: 'agent'`).
 - **Relayed** (DKT-60 FR-406; §5.18): `provenance: 'relayed'` records an owner instruction you pass on, and `relayed_from` (required with it) says who said it, when and where ("owner in chat to the coordinator, 2026-11-27"). Any scope goes to the owner's decision cards; `get_context` and `list_decisions` show it `(relayed, unconfirmed)` until the owner confirms it, and it never unlocks a protected action.
@@ -1183,7 +1186,7 @@ Several questions are on by default from DKT-663. Ask one question per distinct 
 ### 5.9 Recovery
 
 #### `recovery_report`
-**Description:** "List interrupted, stale and parked runs, workspaces and resources after a crash; never prune one in use or at risk. Details: docket-coordinator crash-recovery."
+**Description:** "After a crash, list runs, workspaces and resources; never prune those in use or at risk. Details: docket-coordinator crash-recovery."
 - **Input:** `project?`, `since?` (ISO time; default the last 7 days), `include_briefs?: boolean = false` (include the brief text; otherwise only document version IDs), `cursor?`, `limit?`.
 - **Output:**
   ```ts
@@ -1240,7 +1243,7 @@ An agent sets up a project, or onboards a repo into one, from a fresh install wi
 - **Never Ready:** while its session is in progress, the client's `set_status` to `ready` on that project is `forbidden` ("You're onboarding GF: leave GF-3 in planning. The owner moves items to Ready after reviewing the onboarding.").
 
 #### `onboard_project`
-**Description:** "Set up a project or onboard a repo: creates it (pass name) or adopts it, and returns session_id, what it holds, the kit and the guide to follow. Pass idempotency_key."
+**Description:** "Create or adopt a project; receive session_id, holdings, kit and guide. Pass idempotency_key."
 - **Input:** `key` (2–5 uppercase letters, the project key rule), `name?` (≤ 100; required when creating), `color?` (`#rrggbb`), plus `run_id?` and `idempotency_key?`.
 - **Limits** (B29 resolutions): `name` is 1–100 characters, trimmed, and ignored when adopting; whether it is required depends on the key, so the service checks it (`validation`), not the schema.
 - **Output:** `{ project: { key, name, created: boolean }, session_id, guide, existing: { items, jira_items, documents }, kit? }`. `kit` (DKT-60 FR-203; §5.18): `{ defaults: { workflow, constitution, agents_paragraph }, notes_version, project_copies: string[] }`, the default versions to fill in ("Docket default 1.0", "starter 1.1.0", "paragraph 1.0"), the project's Workflow notes version (0 when none) and the agent files it has its own copy of (DKT-77). The guide carries Docket's three default texts the agent fills in (the bundled guide's `{{DEFAULT_NOTES}}`, `{{DEFAULT_CONSTITUTION}}` and `{{DEFAULT_PARAGRAPH}}`: the current `template:workflow`, `template:constitution` and `template:agents-paragraph`, without their leading comments).

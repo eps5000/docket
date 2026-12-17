@@ -757,6 +757,7 @@ export const EVENT_TYPES = [
   'packet.stale',
   'packet.withdrawn',
   'review.decided',
+  'review.failed_check_waiver_decided',
   'epic.release_accepted',
   // Messages
   'question.asked',

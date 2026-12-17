@@ -1267,16 +1267,11 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (w.actor.kind === 'agent' && item.status === 'review')
         assertNotDiscussed(w.db, item.id, input.status);
       if (item.type === 'Epic' && input.status === 'done') {
-        if (engineWrites(deps.config, 'release') && !releaseTicketOf(w.db, item.id))
-          assertDefinitionReleaseClear(
-            w.db,
-            deps.config,
-            item,
-            w.now,
-            'done',
-            !!input.override_reason && w.actor.kind === 'owner',
-          );
-        else {
+        if (engineWrites(deps.config, 'release') && !releaseTicketOf(w.db, item.id)) {
+          assertEpicTriaged(w.db, item);
+          if (!input.override_reason)
+            assertDefinitionReleaseClear(w.db, deps.config, item, w.now, 'done');
+        } else {
           assertEpicTriaged(w.db, item);
           if (!input.override_reason) assertReleaseClear(w.db, deps.config, item, 'done');
           if (!input.override_reason && !releaseTicketOf(w.db, item.id))

@@ -108,6 +108,29 @@ export const packetViewSchema = z.object({
     z.object({ text: z.string(), provenance: provenanceSchema, evidence: z.string() }),
   ),
   gaps: z.array(z.string()),
+  /** DKT-802: frozen proposals; consent starts unchecked. */
+  failed_check_waivers: z
+    .object({
+      token: z.string(),
+      decision_version: z.number().int(),
+      current: z.boolean(),
+      checks: z.array(
+        z.object({
+          check_id: z.string(),
+          check_text: z.string(),
+          check_version: z.number().int(),
+          fail_evidence: z.string(),
+          gap_index: z.number().int(),
+          gap_text: z.string(),
+          source: z.enum(['submitted']),
+          valid: z.boolean(),
+          consent: z.enum(['pending', 'confirm', 'decline', 'withdraw']),
+          decided_at: z.string().nullable(),
+          decided_by: z.string().nullable(),
+        }),
+      ),
+    })
+    .optional(),
   /** DKT-306: the owner is discussing this review (several questions on; DKT-657). */
   discussion: questionDiscussionSchema.optional(),
   /** DKT-306: what was agreed in the talk about the packet before (DKT-657). */
@@ -231,6 +254,9 @@ export const decideBody = input({
   verdicts: z.array(verdictInputSchema).min(1).max(50),
   /** Owner-only reason when approving a Bug without its RED/GREEN evidence. */
   override_reason: text(LIMITS.shared_decision_note).optional(),
+  accepted_failed_check_ids: z.array(objectId).max(LIMITS.packet_gaps_max).optional(),
+  waiver_token: z.string().optional(),
+  expected_waiver_decision_version: z.number().int().min(0).optional(),
 });
 export const decideResponse = ownerMutationOutput({
   /** `progress` for changes or a built-in Release awaiting promotion; `done` only when closed. */
@@ -244,6 +270,16 @@ export const decideResponse = ownerMutationOutput({
   unblocked: z.array(z.string()),
 });
 export type DecideResponse = z.infer<typeof decideResponse>;
+
+/** Explicit owner addendum on the latest fully approved Release packet. */
+export const failedCheckWaiverBody = input({
+  packet_id: objectId,
+  token: z.string().min(1),
+  expected_decision_version: z.number().int().min(0),
+  check_ids: z.array(objectId).min(1).max(LIMITS.packet_gaps_max),
+  decision: z.enum(['confirm', 'decline', 'withdraw']),
+});
+export const failedCheckWaiverResponse = ownerMutationOutput({ item: itemSummarySchema });
 
 // ---- POST /api/review/:id/refresh ----
 
@@ -344,6 +380,24 @@ export const reviewRoutes = {
     body: decideBody,
     response: json(decideResponse),
     undoable: true,
+  }),
+  'review.decideWithFailedChecks': route({
+    method: 'POST',
+    path: '/api/review/:id/decisions-with-failed-checks',
+    group: 'review',
+    params: reviewParams,
+    query: noInput,
+    body: decideBody,
+    response: json(decideResponse),
+  }),
+  'review.failedCheckWaivers': route({
+    method: 'POST',
+    path: '/api/review/:id/failed-check-waivers',
+    group: 'review',
+    params: reviewParams,
+    query: noInput,
+    body: failedCheckWaiverBody,
+    response: json(failedCheckWaiverResponse),
   }),
   'review.refresh': route({
     method: 'POST',

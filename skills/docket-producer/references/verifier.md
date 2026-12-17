@@ -13,6 +13,8 @@ When runtime wiring puts the computed knock-on result in context and readiness, 
 
 Before epic release, run a separate read-only coverage and integrated-readiness check against the current epic and its release path. Report gaps to the producer; this check does not perform owner review.
 
+If the owner explicitly accepted measured failed release checks, verify the current packet's frozen proposal or legacy addendum digest, its exact check IDs/versions/evidence/gaps, full human review approval and owner Confirm events. Each check must still read `fail` with unchanged evidence. A gap marker or human review approval alone grants no waiver; an incidental ID, stale snapshot or unapproved check remains a release hold. Report exact IDs, owner decisions and packet round to the producer.
+
 ## Epic start and soft dependencies
 
 No ticket starts while its epic is Inbox or Planning. The owner selects Start planning; a producer claims the epic and hosts planner and verifier child runs. After the owner confirms outcomes and approves the spec, plan and prototype set, a current verifier pass lets Docket move the epic and Build tickets to Ready in one write.

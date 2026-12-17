@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-802 adds optional failed-check proposals to release packet submission and a separate confirmed owner review-and-consent route. Ordinary review decisions retain Undo; older clients omit the new fields and keep their review behavior. Only packets with frozen proposals can receive later owner consent. Failed checks cannot be waived without an explicit owner decision. Existing route and enum values remain valid.",
+  "sources": ["api/review.ts", "enums.ts", "mcp/review.ts"]
+}

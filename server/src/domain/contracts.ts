@@ -1023,7 +1023,12 @@ export interface ReviewDecisionsService {
   decide(
     w: WriteContext,
     input: { id: string } & RouteBody<'review.decide'>,
+    allowFailedChecks?: boolean,
   ): OwnerOut<DecideResponse>;
+  failedCheckWaivers(
+    w: WriteContext,
+    input: { id: string } & RouteBody<'review.failedCheckWaivers'>,
+  ): ItemSummary;
   /** *Create test ticket* for a deferred item. */
   createFollowUp(
     w: WriteContext,
