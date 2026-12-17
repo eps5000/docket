@@ -2445,6 +2445,8 @@ export const decision_records = sqliteTable(
     }),
     /** DKT-306: this project record applies to every project. */
     all_projects: integer('all_projects', { mode: 'boolean' }).notNull().default(false),
+    /** DKT-776: version of the decision fields an agent is allowed to see. */
+    agent_version: integer('agent_version').notNull().default(1),
     version: version(),
     ...timestamps,
   },
