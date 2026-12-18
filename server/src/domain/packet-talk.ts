@@ -1,16 +1,13 @@
 /**
  * The one place that reads and writes a review packet's discussion state
  * (*Let's discuss*, DKT-657): `packets.discussion_at`, `discussion_text` and
- * `discussion_told_at`. Every read answers "not discussed" while several
- * questions are off, so a talk stored while the switch was on holds nothing,
- * ends no wait and tells nobody after it goes off; back on, it counts again.
+ * `discussion_told_at`.
  * Waits, wakes, finishing refusals, the review read, the notice and Needs you
  * all ask here. `tests/unit/dkt657-packet-talk-guard.test.ts` fails when any
  * other server file reads those columns off a packet.
  */
 import type { Db } from '../db/client.js';
 import type { InverseOp, WriteContext } from './write.js';
-import { severalOn } from './questions/switch.js';
 
 /** A review the owner is discussing. */
 export interface PacketTalk {
@@ -26,12 +23,11 @@ export interface PacketTalk {
 
 const COLUMNS = `p.id AS packet_id, p.item_id, p.round, p.discussion_at AS started_at,
   p.discussion_text AS text, p.discussion_told_at AS told_at`;
-/** An open packet whose talk is stored. Only ever used behind `severalOn`. */
+/** An open packet whose talk is stored. */
 const TALKING = "p.state = 'open' AND p.discussion_at IS NOT NULL";
 
-/** The talk on this packet, or null: not open, not discussed, or several questions off. */
+/** The talk on this packet, or null when not open or not discussed. */
 export function packetTalk(db: Db, packetId: string): PacketTalk | null {
-  if (!severalOn(db)) return null;
   const talk = db.sqlite
     .prepare(`SELECT ${COLUMNS} FROM packets p WHERE p.id = ? AND ${TALKING}`)
     .get(packetId) as PacketTalk | undefined;
@@ -40,7 +36,6 @@ export function packetTalk(db: Db, packetId: string): PacketTalk | null {
 
 /** The talk on this item's open packet, or null. */
 export function openPacketTalk(db: Db, itemId: string): PacketTalk | null {
-  if (!severalOn(db)) return null;
   const talk = db.sqlite
     .prepare(`SELECT ${COLUMNS} FROM packets p WHERE p.item_id = ? AND ${TALKING}`)
     .get(itemId) as PacketTalk | undefined;
@@ -49,7 +44,6 @@ export function openPacketTalk(db: Db, itemId: string): PacketTalk | null {
 
 /** Every talk on an open packet, oldest first (Needs you). */
 export function allPacketTalks(db: Db): PacketTalk[] {
-  if (!severalOn(db)) return [];
   return db.sqlite
     .prepare(`SELECT ${COLUMNS} FROM packets p WHERE ${TALKING} ORDER BY p.discussion_at, p.id`)
     .all() as PacketTalk[];
@@ -90,7 +84,6 @@ export function packetForTalk(
 
 /** Talks nobody was told of yet, on this item or its tickets, oldest first. */
 export function untoldPacketTalks(db: Db, itemId: string): PacketTalk[] {
-  if (!severalOn(db)) return [];
   return db.sqlite
     .prepare(
       `SELECT ${COLUMNS} FROM packets p JOIN items i ON i.id = p.item_id
@@ -101,12 +94,11 @@ export function untoldPacketTalks(db: Db, itemId: string): PacketTalk[] {
 }
 
 /**
- * A SQL condition on packets aliased `alias`: open and discussed. Always false
- * while several questions are off.
+ * A SQL condition on packets aliased `alias`: open and discussed.
  */
-export function packetTalkWhere(db: Db, alias: string): string {
+export function packetTalkWhere(_db: Db, alias: string): string {
   if (!/^[a-z_]+$/.test(alias)) throw new Error(`Bad alias ${alias}`);
-  return severalOn(db) ? TALKING.replace(/\bp\./g, `${alias}.`) : '0';
+  return TALKING.replace(/\bp\./g, `${alias}.`);
 }
 
 /** Mark this talk told, once. The caller checks who answers for it. */
@@ -135,9 +127,8 @@ export function startPacketTalk(w: WriteContext, packetId: string, text: string 
 }
 
 /**
- * End the talk, keeping the owner's words. It clears whatever is stored, with
- * the switch off too: a decided or replaced review must not come back as
- * discussed when it is turned on again. Returns what undoing restores.
+ * End the talk, keeping the owner's words. A decided or replaced review must
+ * not come back as discussed when it is read again. Returns what undoing restores.
  */
 export function endPacketTalk(w: WriteContext, packetId: string): InverseOp[] {
   const stored = w.get('packets', packetId) as { discussion_at: string | null } | undefined;

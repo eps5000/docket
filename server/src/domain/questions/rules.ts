@@ -1,8 +1,5 @@
 /**
- * What a new question must have, and the switch for several questions
- * (DKT-306). This is the only file that reads `severalQuestions`; only files in
- * this directory and `api/routes/questions.ts` may call `several`
- * (dkt306-switched-off.test.ts holds both). DKT-663 removes the switch.
+ * What a new question must have (DKT-306).
  */
 import {
   NONE_OF_THESE,
@@ -34,34 +31,28 @@ import { permissionHeld } from './permission.js';
 import { ownReach } from './store.js';
 import { withdrawQuestion } from './withdraw.js';
 
-/** An item can hold several open questions. Off until DKT-663. */
-export function several(deps: Pick<ServiceDeps, 'config'>): boolean {
-  return deps.config.severalQuestions;
-}
-
 /**
  * The group a question asked now joins (DKT-660): the running chat turn of the
- * caller, only while several questions are on; null otherwise. `askOwner` stores
+ * caller. `askOwner` stores
  * it in the `question.asked` event once, and the chat shows the questions that
  * share it as one card. A question without one keeps its own card for ever.
  */
-export function askGroup(w: WriteContext, deps: Pick<ServiceDeps, 'config'>): string | null {
-  return several(deps) ? (runningChatTurn(w.db, w.actor, w.now)?.id ?? null) : null;
+export function askGroup(w: WriteContext, _deps: Pick<ServiceDeps, 'config'>): string | null {
+  return runningChatTurn(w.db, w.actor, w.now)?.id ?? null;
 }
 
 /**
  * DKT-656: an answer from today's route names the version the owner read; an
- * older one is refused. With several questions on, an answer that names none
+ * older one is refused. An answer that names none
  * comes from a tab older than the questions it answers: refused, to reload.
  */
 export function assertAnswerVersion(
-  deps: Pick<ServiceDeps, 'config'>,
+  _deps: Pick<ServiceDeps, 'config'>,
   question: StoredQuestion,
   version: number | undefined,
 ): void {
   assertNotRetired(question);
   if (version !== undefined) return assertCurrent(question, version);
-  if (!several(deps)) return;
   throw new ToolError(
     'conflict',
     'This page is older than Docket. Reload it to answer; nothing was saved.',
@@ -119,11 +110,9 @@ function refuse(field: string, problem: string, message: string): never {
 }
 
 /** How far the answer applies, and the rule it sets (FR-002, FR-003). */
-function reachOf(deps: ServiceDeps, item: ItemRow, ask: Ask): QuestionReach | null {
+function reachOf(item: ItemRow, ask: Ask): QuestionReach | null {
   const { reach, rule } = ask;
   const own = ownReach(item);
-  // An agent that gives a rule knows the field, so leaving the reach out is a mistake.
-  if (reach === undefined && !several(deps) && !rule) return null;
   const askedFor = ask.form ? 'planning request' : ask.gap ? 'permission' : null;
   if (askedFor && (reach !== own || rule))
     refuse(
@@ -214,15 +203,10 @@ function replacedRule(r: ReadContext, item: ItemRow, ask: Ask): string | null {
 }
 
 /** The ticket that needs the answer, so the question can wait for it (FR-005). */
-function waitsFor(r: ReadContext, deps: ServiceDeps, item: ItemRow, ask: Ask): string | null {
+function waitsFor(r: ReadContext, item: ItemRow, ask: Ask): string | null {
   const target = ask.can_wait;
   if (target === undefined) return null;
   const no = (problem: string, message: string) => refuse('can_wait', problem, message);
-  if (!several(deps))
-    return no(
-      'is not available yet',
-      "can_wait isn't available yet. Leave it out, and ask when the work needs the answer.",
-    );
   if (ask.form)
     return no(
       'is not for a planning request',
@@ -286,8 +270,7 @@ const bare = (label: string) =>
 /**
  * The open question this one replaces (FR-006, FR-029): one of the same item that
  * nobody answered or closed, that the caller may withdraw, with what was agreed
- * when the owner discussed it. Several questions only; until then both fields are
- * refused as not available, as before.
+ * when the owner discussed it.
  */
 function replacedQuestion(
   r: ReadContext,
@@ -296,16 +279,6 @@ function replacedQuestion(
   ask: Ask,
   by: QuestionCaller,
 ): StoredQuestion | null {
-  if (!several(deps)) {
-    for (const field of ['replaces', 'agreed'] as const)
-      if (ask[field] !== undefined)
-        refuse(
-          field,
-          'is not available yet',
-          `${field} isn't available yet. Leave it out. To ask an open question in another way, withdraw it first with withdraw_decision (question_id, reason, run_id).`,
-        );
-    return null;
-  }
   const id = ask.replaces;
   if (id === undefined) {
     if (ask.agreed !== undefined)
@@ -575,34 +548,21 @@ function newFields(
   ask: Ask,
   by: QuestionCaller,
 ): { fields: QuestionFields; replace: StoredQuestion | null } {
-  // DKT-648: outcomes as a list come with several questions; the old form stays.
-  if (
-    !several(deps) &&
-    ask.form?.kind === 'confirm_outcomes' &&
-    typeof ask.form.outcomes !== 'string'
-  )
-    refuse(
-      'form.outcomes',
-      'is not available yet',
-      "Outcomes as a list aren't available yet. Send them as one text in outcomes.",
-    );
   const replace = replacedQuestion(r, deps, item, ask, by);
-  const reach = reachOf(deps, item, ask);
-  if (several(deps)) {
-    const taken = ask.options.findIndex((option) => bare(option.label) === bare(NONE_OF_THESE));
-    if (taken >= 0)
-      refuse(
-        `options[${taken}].label`,
-        'is reserved',
-        `options[${taken}].label: the owner can always answer "${NONE_OF_THESE}", so no option can have that name. Give this option another name that says what happens, or leave it out.`,
-      );
-  }
+  const reach = reachOf(item, ask);
+  const taken = ask.options.findIndex((option) => bare(option.label) === bare(NONE_OF_THESE));
+  if (taken >= 0)
+    refuse(
+      `options[${taken}].label`,
+      'is reserved',
+      `options[${taken}].label: the owner can always answer "${NONE_OF_THESE}", so no option can have that name. Give this option another name that says what happens, or leave it out.`,
+    );
   return {
     fields: {
       reach,
       rule: ask.rule?.text ?? null,
       rule_replaces: replacedRule(r, item, ask),
-      waits_for: waitsFor(r, deps, item, ask),
+      waits_for: waitsFor(r, item, ask),
       replaces_id: replace?.id ?? null,
       agreed: replace && ask.agreed ? JSON.stringify(ask.agreed) : null,
     },
@@ -630,8 +590,8 @@ const storedOptions = (options: Ask['options']) =>
   }));
 
 /**
- * What the owner reads that differs from the open question, with several
- * questions on: the agent asked something else, so the open one isn't returned.
+ * What the owner reads that differs from the open question: the agent asked
+ * something else, so the open one isn't returned.
  */
 function changedContent(
   w: WriteContext,
@@ -664,14 +624,13 @@ function changedContent(
  */
 function changedField(
   w: WriteContext,
-  deps: ServiceDeps,
+  _deps: ServiceDeps,
   item: ItemRow,
   open: StoredQuestion,
   form: StoredForm | null,
   ask: Ask,
   fields: QuestionFields,
 ): { changed: string | null; tie: string | null } {
-  const on = several(deps);
   let tie: string | null = null;
   const changed = (() => {
     if (ask.reach !== undefined && open.reach !== fields.reach) return 'reach';
@@ -679,10 +638,10 @@ function changedField(
       return 'rule';
     if (ask.can_wait !== undefined && open.waits_for !== fields.waits_for) {
       // A ticket named on the second call is taken over (workplan, "What an agent asks twice").
-      if (!on || fields.waits_for === WAITS_FOR_LATER) return 'can_wait';
+      if (fields.waits_for === WAITS_FOR_LATER) return 'can_wait';
       tie = fields.waits_for;
     }
-    return on ? changedContent(w, item, open, form, ask) : null;
+    return changedContent(w, item, open, form, ask);
   })();
   return { changed, tie: changed ? null : tie };
 }
@@ -710,7 +669,6 @@ export function acceptQuestion(
   const runId = by.run?.id ?? null;
   const askingSessionId = w.actor.kind === 'agent' ? w.actor.session_id : null;
   const planningForm = input.form;
-  const proposedGrant = input.proposed_grant;
   const { fields, replace } = newFields(w, deps, item, input, by);
   const openOnes = w.db.sqlite
     .prepare(
@@ -722,14 +680,13 @@ export function acceptQuestion(
     const oldForm = open.form
       ? (JSON.parse(open.form) as StoredForm & {
           gap?: { kind: 'non_action' } | ActionGap;
-          proposed_grant?: typeof proposedGrant;
+          proposed_grant?: typeof input.proposed_grant;
           grant_versions?: string[];
         })
       : null;
     const oldGap = oldForm?.gap;
     const currentAction = input.gap;
-    // With several questions on, other limits are a change of the same question:
-    // refused below with how to replace it, never a second one beside it.
+    // Other limits change the same question: offer replacement, never a second one.
     const sameAction =
       !!currentAction &&
       oldGap?.kind === 'action' &&
@@ -737,11 +694,7 @@ export function acceptQuestion(
       oldGap.target === currentAction.target &&
       oldGap.environment === currentAction.environment &&
       oldGap.role === currentAction.role &&
-      oldGap.uncovered_field === currentAction.uncovered_field &&
-      (several(deps) ||
-        (JSON.stringify(oldForm?.proposed_grant) === JSON.stringify(proposedGrant) &&
-          JSON.stringify(oldForm?.grant_versions) ===
-            JSON.stringify(grantVersions(w, item.id, input.gap))));
+      oldGap.uncovered_field === currentAction.uncovered_field;
     // Without a gap nothing asks for permission, and the open one doesn't either.
     const sameNonAction =
       !currentAction &&
@@ -758,26 +711,19 @@ export function acceptQuestion(
       if (changed)
         throw new ToolError(
           'validation',
-          `This question is open on ${item.id} already, with another ${changed}. ${
-            !several(deps)
-              ? 'Withdraw it with withdraw_decision (question_id, reason, run_id), then ask it again.'
-              : mayWithdraw(w, deps, by, open)
-                ? `To ask it this way instead, ask again with replaces: "${open.id}"${open.discussion_at ? ' and agreed' : ''}.`
-                : 'Wait for the owner to answer it, or have its coordinator withdraw it with withdraw_decision (question_id, reason, coordinator), then ask again.'
-          }`,
+          `This question is open on ${item.id} already, with another ${changed}. ${mayWithdraw(w, deps, by, open) ? `To ask it this way instead, ask again with replaces: "${open.id}"${open.discussion_at ? ' and agreed' : ''}.` : 'Wait for the owner to answer it, or have its coordinator withdraw it with withdraw_decision (question_id, reason, coordinator), then ask again.'}`,
           { details: { question_id: open.id, fields: { [changed]: 'differs' } } },
         );
       return { kind: 'existing', question: tie ? tieTo(w, item, open, tie) : open };
     }
   }
-  // With several questions on, only a second planning request is one too many.
-  const inTheWay = several(deps)
-    ? planningForm &&
-      openOnes.find((open) => open.id !== replace?.id && PLANNING_REQUESTS.includes(kindOf(open)))
-    : openOnes[0];
+  // Only a second planning request is one too many.
+  const inTheWay =
+    planningForm &&
+    openOnes.find((open) => open.id !== replace?.id && PLANNING_REQUESTS.includes(kindOf(open)));
   // FR-025: outcomes aren't put to the owner while a question needed now is open.
   const needed =
-    several(deps) && planningForm?.kind === 'confirm_outcomes' && !inTheWay
+    planningForm?.kind === 'confirm_outcomes' && !inTheWay
       ? holding(w, item.id).find(
           ({ question }) =>
             question.id !== replace?.id && !PLANNING_REQUESTS.includes(kindOf(question)),
@@ -793,9 +739,7 @@ export function acceptQuestion(
   if (inTheWay) {
     const next = !mayWithdraw(w, deps, by, inTheWay)
       ? 'Wait for the owner to answer it, or have its coordinator withdraw it with withdraw_decision (question_id, reason, coordinator) if it is out of date.'
-      : several(deps)
-        ? `Wait for the owner to answer it, or ask again with replaces: "${inTheWay.id}" to ask it in another way.`
-        : 'Wait for the owner to answer it, or withdraw it with withdraw_decision (question_id, reason, run_id) if it is out of date.';
+      : `Wait for the owner to answer it, or ask again with replaces: "${inTheWay.id}" to ask it in another way.`;
     throw new ToolError(
       'validation',
       `${item.id} already has an open question: ${quote(inTheWay.text)}. ${next}`,
@@ -803,7 +747,7 @@ export function acceptQuestion(
     );
   }
   // A question that names what it replaces is meant to change it, so it reaches the owner.
-  const names = several(deps) && (replace !== null || input.rule?.replaces !== undefined);
+  const names = replace !== null || input.rule?.replaces !== undefined;
   const settled = planningForm || names ? null : settledQuestion(w.db, deps, item, input.question);
   if (settled) return { kind: 'settled', settled };
   return { kind: 'new', fields, replace };
@@ -839,36 +783,26 @@ export function replaced(
 
 /**
  * An open question or an unread answer keeps an existing permission from being
- * relied on: `permissionHeld` (permission.ts) by the switch. Without the config
- * (a direct call), the stricter rule of the switch off.
+ * relied on: `permissionHeld` (permission.ts).
  */
 export function holdsPermission(
   r: ReadContext,
-  deps: Pick<ServiceDeps, 'config'> | undefined,
+  _deps: Pick<ServiceDeps, 'config'> | undefined,
   itemId: string,
 ): boolean {
-  return permissionHeld(r, deps ? several(deps) : false, itemId);
+  return permissionHeld(r, itemId);
 }
 
 /**
  * The open question that keeps Docket from asking its own question of `kind`
- * (known gaps, scope) on `itemId`. With several questions on, only an open
- * question of the same kind: Docket asks beside the others. With them off, as
- * before, the newest open question of any kind.
+ * (known gaps, scope) on `itemId`. Only an open question of the same kind
+ * holds it; Docket asks beside the others.
  */
 export function ownQuestionInTheWay(
   r: ReadContext,
-  deps: Pick<ServiceDeps, 'config'> | undefined,
+  _deps: Pick<ServiceDeps, 'config'> | undefined,
   itemId: string,
   kind: QuestionKind,
 ): StoredQuestion | null {
-  // Without the config (a direct call), as with the switch off.
-  if (deps && several(deps)) return openOfForm(r, itemId, kind);
-  return (
-    (r.db.sqlite
-      .prepare(
-        'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
-      )
-      .get(itemId) as StoredQuestion | undefined) ?? null
-  );
+  return openOfForm(r, itemId, kind);
 }

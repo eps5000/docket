@@ -578,7 +578,7 @@ it('a smaller reach on a question that sets no rule is refused, not stored witho
   expect(row()).toEqual(before);
 });
 
-describe('with several questions on', () => {
+describe('the current several-question path', () => {
   beforeEach(() => start({}));
 
   it('a second open question is accepted and stored beside the first', () => {

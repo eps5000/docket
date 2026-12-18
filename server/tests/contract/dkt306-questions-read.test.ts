@@ -5,6 +5,7 @@
  * MCP or the owner's route. All content is synthetic.
  */
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { askForm, readVersion } from '../helpers.js';
 import {
@@ -53,13 +54,8 @@ function givenAgain(seen: Seen & { text: string }, words: string): boolean {
 
 let h: ContractHarness;
 afterEach(() => h.close());
-const start = async (several = true, env: Record<string, string> = {}) => {
-  h = await startHarness({
-    env: {
-      ...(several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' }),
-      ...env,
-    },
-  });
+const start = async (env: Record<string, string> = {}) => {
+  h = await startHarness({ env });
 };
 const sql = () => h.server.runtime.db.sqlite;
 const minutes = (n: number) => h.server.clock.advance(n * MIN);
@@ -209,7 +205,7 @@ describe('one read returns everything', () => {
   });
 
   it('an agent that gets no structured results reads every answer in the text', async () => {
-    await start(true, PRODUCT_RESULT_MODES);
+    await start(PRODUCT_RESULT_MODES);
     const layout = /\bq_\w+/.exec(
       textOf(
         await h.call('ask_owner', {
@@ -253,42 +249,53 @@ describe('one read returns everything', () => {
 });
 
 describe('an agent that knows only `open_question`', () => {
-  it('one question: the reply is the same as with several questions off, and at most 5% longer', async () => {
-    const replies: Record<string, { text: string; structured: Json }[]> = {};
-    for (const several of [false, true]) {
-      await start(several);
-      const id = await ask(PLANNED, 'Which unit should a recipe show?');
-      // DKT-571: the reply that gives the answer lists the decision it wrote, and its
-      // token's print hashes decision ids: they differ from one start to the next.
-      const mask = (s: string) =>
-        s
-          .replaceAll(id, 'q_1')
-          .replace(/dec_[0-9A-Z]{26}/g, 'dec_1')
-          .replace(/(ws1\.\d+\.[\w-]+\.\d+)\.d[0-9a-f]{8}/g, '$1.d');
-      const read = async (tool: string, args: Json = {}) => {
-        const { text, structured } = expectOk(await h.call(tool, { id: PLANNED, ...args }));
-        return { text: mask(text), structured: JSON.parse(mask(JSON.stringify(structured))) };
-      };
-      const out = [await read('get_item'), await read('get_context', { budget: 'small' })];
-      await answer(PLANNED, id, { option: 'Per serving' });
-      out.push(await read('get_item'));
-      replies[String(several)] = out;
-      if (!several) await h.close();
-    }
-    const [off, on] = [replies.false!, replies.true!];
-    for (const [i, before] of off.entries()) {
-      const after = on[i]!;
-      const growth = (a: string, b: string) => tokens(b) / tokens(a) - 1;
-      const [a, b] = [JSON.stringify(before.structured), JSON.stringify(after.structured)];
-      console.log(
-        `DKT-649 ${['get_item open', 'get_context small, open', 'get_item answered'][i]}: text ${tokens(before.text)} -> ${tokens(after.text)}, structured ${tokens(a)} -> ${tokens(b)}`,
-      );
-      expect(growth(before.text, after.text)).toBeLessThanOrEqual(0.05);
-      expect(growth(a, b)).toBeLessThanOrEqual(0.05);
-      expect(b).not.toContain('"questions"');
-      // Only the reach is new.
-      expect(b.replaceAll(',"reach":"epic"', '')).toBe(a);
-      expect(after.text.replaceAll(' · reach epic', '')).toBe(before.text);
+  it('one question matches the pre-activation projection and stays at most 5% longer', async () => {
+    // DKT-649 off-path outputs captured on main Merge #1293, before removing
+    // the switch. The hashes preserve exact text and structured equivalence;
+    // only reach is new. Token counts retain the original 5% growth limit.
+    const baseline = [
+      {
+        textTokens: 214,
+        textHash: 'd57c9d91f58c598b6a7c56286f189d0fa01c7fccb752dc876c59b4b16b06447a',
+        bodyTokens: 723,
+        bodyHash: '3acea0e53d13459ae11ec6dc1095c689deb23d21f886346a96a6d8e117a50d2e',
+      },
+      {
+        textTokens: 323,
+        textHash: 'a6a8c6e352063e0d2921635c55de433c4efff46cef6ee4dfa1bfc3fe5be3550c',
+        bodyTokens: 622,
+        bodyHash: '5999433afc987d2e1a8e5d1660abcc7d2c084e1af789a0752a6b384bef6ca05e',
+      },
+      {
+        textTokens: 280,
+        textHash: 'dfdcc7393aff3240a62766a515f947ebaf21a811326a9f2ad6c812203731c407',
+        bodyTokens: 843,
+        bodyHash: 'ae52535d48a42211bc463849e120c7d830627d320ea8edea277282b7afd08219',
+      },
+    ] as const;
+    await start();
+    const id = await ask(PLANNED, 'Which unit should a recipe show?');
+    // DKT-571: answer decisions and token hashes vary between starts.
+    const mask = (s: string) =>
+      s
+        .replaceAll(id, 'q_1')
+        .replace(/dec_[0-9A-Z]{26}/g, 'dec_1')
+        .replace(/(ws1\.\d+\.[\w-]+\.\d+)\.d[0-9a-f]{8}/g, '$1.d');
+    const read = async (tool: string, args: Json = {}) => {
+      const { text, structured } = expectOk(await h.call(tool, { id: PLANNED, ...args }));
+      return { text: mask(text), body: mask(JSON.stringify(structured)) };
+    };
+    const out = [await read('get_item'), await read('get_context', { budget: 'small' })];
+    await answer(PLANNED, id, { option: 'Per serving' });
+    out.push(await read('get_item'));
+    const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+    for (const [i, after] of out.entries()) {
+      const before = baseline[i]!;
+      expect(tokens(after.text) / before.textTokens - 1).toBeLessThanOrEqual(0.05);
+      expect(tokens(after.body) / before.bodyTokens - 1).toBeLessThanOrEqual(0.05);
+      expect(after.body).not.toContain('"questions"');
+      expect(hash(after.text.replaceAll(' · reach epic', ''))).toBe(before.textHash);
+      expect(hash(after.body.replaceAll(',"reach":"epic"', ''))).toBe(before.bodyHash);
     }
   });
 

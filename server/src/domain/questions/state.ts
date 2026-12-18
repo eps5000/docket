@@ -21,7 +21,6 @@ import type { questions } from '../../db/schema.js';
 import type { ReadContext } from '../contracts.js';
 import { BlockIndex } from '../model.js';
 import { parseQuestionForm } from '../question-form.js';
-import { severalOn } from './switch.js';
 
 /** One row of `questions`, as stored (JSON columns are text). */
 export type StoredQuestion = typeof questions.$inferSelect;
@@ -309,9 +308,7 @@ export interface Holding {
  * - a question that waits for it as its ticket, waiting or not, until it is
  *   answered or withdrawn. It holds only that ticket, not the item that asked.
  *
- * A question that waits for a ticket holds nothing else while it waits. With
- * several questions off no question waits or is discussed, so every open
- * question holds its item, as before (`severalOn`).
+ * A question that waits for a ticket holds nothing else while it waits.
  */
 export function holdingOf(r: Facts, itemIds: readonly string[]): Map<string, Holding[]> {
   const out = new Map<string, Holding[]>(itemIds.map((id) => [id, []]));
@@ -323,20 +320,11 @@ export function holdingOf(r: Facts, itemIds: readonly string[]): Map<string, Hol
        ORDER BY created_at, id`,
     )
     .all(JSON.stringify(itemIds), JSON.stringify(itemIds)) as StoredQuestion[];
-  // With several questions off, every open question holds its item and nothing
-  // else, as before, also one stored while they were on.
-  const on = severalOn(r.db);
   for (const question of rows) {
     // Most questions wait for nothing and aren't discussed: needed, without reading more.
     const facts =
-      !on || (question.waits_for === null && question.discussion_at === null)
-        ? null
-        : factsOf(r, question);
+      question.waits_for === null && question.discussion_at === null ? null : factsOf(r, question);
     const state = facts ? stateOf(question, facts, r.now).state : 'needed';
-    if (!on) {
-      out.get(question.item_id)?.push({ question, state });
-      continue;
-    }
     const own = out.get(question.item_id);
     if (own && (state === 'needed' || (state === 'discussion' && !waitsForTicket(question))))
       own.push({ question, state });
@@ -366,7 +354,6 @@ export function waitingFor(r: Facts, ticketId: string): StoredQuestion[] {
  * be tied to a ticket or answered before the epic becomes Ready (FR-005).
  */
 export function untied(r: Pick<ReadContext, 'db'>, epicId: string): StoredQuestion[] {
-  if (!severalOn(r.db)) return [];
   return r.db.sqlite
     .prepare(
       `SELECT q.* FROM questions q JOIN items i ON i.id = q.item_id

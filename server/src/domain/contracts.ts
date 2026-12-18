@@ -1254,8 +1254,6 @@ export interface QuestionsService {
     r: ReadContext,
     input: { item_id: string; coordinator_dispatch_id?: string | undefined },
   ): number;
-  /** Whether several questions are on; only `api/routes/questions.ts` asks. */
-  several(): boolean;
   /**
    * DKT-608: the notices for discussions the calling run may read and wasn't
    * told of yet, each marked told. A mutating call adds them to its warnings.

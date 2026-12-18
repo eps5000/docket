@@ -108,7 +108,7 @@ async function ruleQuestion(
   return question_id;
 }
 
-describe('with several questions on', () => {
+describe('the current several-question path', () => {
   it('takes a list, each outcome for the epic or one of its tickets', async () => {
     await start();
     const list = [

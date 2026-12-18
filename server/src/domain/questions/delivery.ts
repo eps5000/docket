@@ -11,8 +11,7 @@
  * **sent** (`answer_ready_at` is set and the agent is told) at *Send*, at once
  * for a single question, or once it is ready and its item has no needed question
  * left. Both are worked out from what is stored, so a restart loses nothing and
- * tells nothing twice. With several questions off every answer is sent when it
- * is saved, as before.
+ * tells nothing twice.
  *
  * `questions.relay_id` names the relay an answer went with; acknowledging,
  * undoing and the item page go by it, never by its question.
@@ -42,9 +41,7 @@ export interface ReadyAnswer {
 }
 
 type Ctx = Pick<ReadContext, 'db' | 'now'>;
-/** What asks for the switch; through the service, because `rules.ts` imports this file. */
 type SwitchDeps = Pick<ServiceDeps, 'services'>;
-const on = (deps: SwitchDeps) => deps.services().questions.several();
 
 /** The item's answers nobody was given yet, in the order their questions were asked. */
 export function unreadAnswers(r: Pick<ReadContext, 'db'>, itemId: string): StoredQuestion[] {
@@ -61,12 +58,11 @@ export const reachOf = (q: StoredQuestion) => q.answer_reach ?? q.reach;
 
 /**
  * Whether an agent may have this saved answer now (FR-017): it was sent, or 2
- * minutes passed since the owner's last answer on the epic. With several
- * questions off, every saved answer is.
+ * minutes passed since the owner's last answer on the epic.
  */
-export function isReady(r: Ctx, deps: SwitchDeps, q: StoredQuestion): boolean {
+export function isReady(r: Ctx, _deps: SwitchDeps, q: StoredQuestion): boolean {
   if (q.answered_at === null || q.withdrawn_at !== null) return false;
-  if (!on(deps) || q.answer_ready_at !== null) return true;
+  if (q.answer_ready_at !== null) return true;
   return stateOf(q, factsOf(r as ReadContext, q), r.now).ready;
 }
 
@@ -131,7 +127,7 @@ export function toldAnswer(r: Pick<ReadContext, 'db'>, q: StoredQuestion): strin
 /** Mark these answers as given to the caller, each once. Bookkeeping, not an event. */
 export function give(
   r: ReceiptContext,
-  deps: ServiceDeps,
+  _deps: ServiceDeps,
   answers: readonly Pick<ReadyAnswer, 'question_id'>[],
   _run: QuestionCaller,
 ): void {
@@ -144,7 +140,7 @@ export function give(
     withGivenAnswerDecisionVersions(r.db, q.id, () => {
       sql.prepare('UPDATE questions SET read_by_agent_at = ? WHERE id = ?').run(r.now, q.id);
     });
-    if (q.run_id && !stillWaits(r, q.run_id, on(deps))) {
+    if (q.run_id && !stillWaits(r, q.run_id)) {
       sql
         .prepare(
           "UPDATE runs SET state = 'open', updated_at = ? WHERE id = ? AND state = 'needs_input'",
@@ -196,16 +192,16 @@ function alone(r: Pick<ReadContext, 'db'>, q: StoredQuestion): boolean {
 }
 
 /**
- * Whether saving this answer sends it at once: always with several questions
- * off, and for a question the owner answers alone. Otherwise it waits for
+ * Whether saving this answer sends it at once: for a question the owner answers
+ * alone. Otherwise it waits for
  * *Send* or the 2 minutes. `answers.save` says so on its event (`held`).
  */
 export function sendsAtOnce(
   r: Pick<ReadContext, 'db'>,
-  deps: SwitchDeps,
+  _deps: SwitchDeps,
   q: StoredQuestion,
 ): boolean {
-  return !on(deps) || alone(r, q);
+  return alone(r, q);
 }
 
 /**
@@ -247,18 +243,16 @@ const byItem = (answers: StoredQuestion[]) => {
 /** What `sendDue` would do now. */
 function due(r: Ctx, deps: SwitchDeps): Due {
   const sql = r.db.sqlite;
-  const ready = on(deps)
-    ? byItem(
-        (
-          sql
-            .prepare(
-              `SELECT * FROM questions WHERE answered_at IS NOT NULL AND withdrawn_at IS NULL
-               AND read_by_agent_at IS NULL AND answer_ready_at IS NULL ORDER BY created_at, id`,
-            )
-            .all() as StoredQuestion[]
-        ).filter((q) => isReady(r, deps, q)),
-      )
-    : new Map<string, StoredQuestion[]>();
+  const ready = byItem(
+    (
+      sql
+        .prepare(
+          `SELECT * FROM questions WHERE answered_at IS NOT NULL AND withdrawn_at IS NULL
+           AND read_by_agent_at IS NULL AND answer_ready_at IS NULL ORDER BY created_at, id`,
+        )
+        .all() as StoredQuestion[]
+    ).filter((q) => isReady(r, deps, q)),
+  );
   for (const itemId of [...ready.keys()])
     if (neededNow(r as ReadContext, itemId).length > 0) ready.delete(itemId);
   const owed = (
@@ -295,12 +289,12 @@ export function anythingDue(r: ReadContext, deps: SwitchDeps): boolean {
 
 /**
  * Send `answers`: each is ready from now and its agent is told, through one
- * `question.answers_sent` per item (several questions on) and the coordinator's
+ * `question.answers_sent` per item and the coordinator's
  * relay. `undoable` only inside the owner's answer, whose Undo takes it back.
  */
 function send(
   w: WriteContext,
-  deps: ServiceDeps,
+  _deps: ServiceDeps,
   answers: StoredQuestion[],
   { undoable, saved }: { undoable: boolean; saved?: string },
 ): void {
@@ -311,7 +305,7 @@ function send(
       mine.map((q) => [q.id, w.update('questions', q.id, { answer_ready_at: w.now })]),
     );
     // The answer just saved says by itself that it went; others that go with it need this.
-    if (on(deps) && mine.some((q) => q.id !== saved))
+    if (mine.some((q) => q.id !== saved))
       w.event({
         type: 'question.answers_sent',
         summary:
@@ -500,10 +494,9 @@ export function asked(w: WriteContext, _deps: ServiceDeps, q: StoredQuestion): I
 
 /**
  * An answer came in, changed or was undone: whether it goes now, the
- * coordinator's relay, and the run. With several questions on, the run stops
+ * coordinator's relay, and the run. The run stops
  * waiting for the owner when its last needed question is answered, before its
- * agent reads (FR-019), and waits again when that answer is undone. With them
- * off it waits until its agent reads the answer (`give`), as before.
+ * agent reads (FR-019), and waits again when that answer is undone.
  *
  * It is called after the answer's own event. What Undo restores goes with the
  * events written here; the relay, the time it was sent and the run's wait are
@@ -513,13 +506,13 @@ export function asked(w: WriteContext, _deps: ServiceDeps, q: StoredQuestion): I
 export function answerIn(w: WriteContext, deps: ServiceDeps, q: StoredQuestion): InverseOp[] {
   if (q.answered_at === null) {
     leaveRelay(w, q);
-    if (on(deps)) asked(w, deps, q);
+    asked(w, deps, q);
     return [];
   }
-  if (on(deps)) ownerDone(w, q);
+  ownerDone(w, q);
   if (!sendsAtOnce(w, deps, q)) return [];
   // *Send answer* on the one question sends everything saved with it.
-  const answers = on(deps) ? unsent(w, topOf(w, q.item_id).id) : [q];
+  const answers = unsent(w, topOf(w, q.item_id).id);
   send(w, deps, answers, { undoable: true, saved: q.id });
   return [];
 }
@@ -532,32 +525,18 @@ function ownerDone(w: WriteContext, q: StoredQuestion): void {
 }
 
 /**
- * Whether a run still waits for the owner. With several questions on
- * (`several`), only while a question it asked is needed now: an unread answer is
- * its agent's to read, not the owner's to give (FR-019). With them off, as
- * before, while any question it asked is open, whatever wait or discussion was
- * stored with it (DKT-654), and while the answer to one that didn't wait for a
- * ticket is unread.
+ * Whether a run still waits for the owner: only while a question it asked is
+ * needed now. An unread answer is its agent's to read (FR-019).
  */
-export function stillWaits(r: Ctx, runId: string, several = false): boolean {
-  if (several) return waitsForOwner(r, runId);
-  return (
-    r.db.sqlite
-      .prepare(
-        `SELECT 1 FROM questions WHERE run_id = ? AND withdrawn_at IS NULL
-         AND (answered_at IS NULL OR (read_by_agent_at IS NULL AND waits_for IS NULL)) LIMIT 1`,
-      )
-      .get(runId) !== undefined
-  );
+export function stillWaits(r: Ctx, runId: string): boolean {
+  return waitsForOwner(r, runId);
 }
 
 /**
- * Whether a run that goes on (from a park, or when a park ends) still waits:
- * `stillWaits` by the switch. With it off, also for its agent to read an
- * answer, so a permission isn't relied on before then (DKT-654).
+ * Whether a run that goes on (from a park, or when a park ends) still waits.
  */
-export function resumesWaiting(r: Ctx, deps: SwitchDeps, runId: string): boolean {
-  return stillWaits(r, runId, on(deps));
+export function resumesWaiting(r: Ctx, _deps: SwitchDeps, runId: string): boolean {
+  return stillWaits(r, runId);
 }
 
 /** Whether a run has a question that is needed now and not answered: it waits for the owner. */
@@ -574,12 +553,11 @@ export function waitsForOwner(r: Ctx, runId: string): boolean {
 /**
  * `q` was withdrawn or dismissed, and is stored so: its run goes on, unless it
  * still waits for something else, by the same rule as reading (`stillWaits`).
- * `several` is the switch, which `withdrawQuestion` asks: closing an item has
- * no services to give. Returns what undoing restores.
+ * Returns what undoing restores.
  */
-export function withdrawn(w: WriteContext, q: StoredQuestion, several: boolean): InverseOp[] {
+export function withdrawn(w: WriteContext, q: StoredQuestion): InverseOp[] {
   const run = q.run_id ? getRun(w.db, q.run_id) : undefined;
-  if (run?.state !== 'needs_input' || stillWaits(w, run.id, several)) return [];
+  if (run?.state !== 'needs_input' || stillWaits(w, run.id)) return [];
   return [w.update('runs', run.id, { state: 'open' })];
 }
 

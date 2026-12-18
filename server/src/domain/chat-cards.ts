@@ -3,7 +3,6 @@ import type { chatCardQuestionSchema } from '@docket/shared';
 import type { z } from 'zod';
 import type { ReadContext } from './contracts.js';
 import { QuestionFactsCache, factsOf, stateOf, type StoredQuestion } from './questions/state.js';
-import { severalOn } from './questions/switch.js';
 
 type ChatCardQuestion = z.infer<typeof chatCardQuestionSchema>;
 
@@ -85,7 +84,7 @@ function answerOf(question: Pick<StoredQuestion, 'answered_at' | 'answer' | 'ans
 }
 
 interface TurnMate {
-  /** The group stored when it was asked (DKT-660): the chat turn, only while several questions were on. */
+  /** The chat turn group stored when it was asked (DKT-660). */
   ask_group: string;
   seq: number;
   question_id: string;
@@ -94,8 +93,8 @@ interface TurnMate {
 /**
  * Every question asked together with one on this page: the questions whose
  * `question.asked` event stores the same group, on any page, so a group is the
- * same whichever page a read starts from. A question asked before the update,
- * or with several questions off, stores none and is never grouped (FR-034).
+ * same whichever page a read starts from. A question asked before the update
+ * stores no group and is never grouped (FR-034).
  */
 function turnMates(r: ReadContext, chatId: string, page: readonly TaggedEvent[]): TurnMate[] {
   const groups = [
@@ -191,7 +190,7 @@ export function cardsForChat(
   const scope = r.db.sqlite
     .prepare('SELECT item_id, project_key FROM chats WHERE id = ?')
     .get(chatId) as { item_id: string | null; project_key: string };
-  const together = severalOn(r.db) ? turnMates(r, chatId, page) : [];
+  const together = turnMates(r, chatId, page);
   const questions = mapRows(
     r.db.sqlite
       .prepare(

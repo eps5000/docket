@@ -14,7 +14,7 @@
  * DKT-658: the same notice path tells the lead once that Docket retired its
  * request because the subject changed (`questions/retire.ts`). A retired
  * request is withdrawn and never discussed again, so `discussion_told_at`
- * marks that notice as told; it is not switched off with several questions.
+ * marks that notice as told.
  */
 import { ToolError, type DiscussRequest } from '@docket/shared';
 import type { Db } from '../../db/client.js';
@@ -30,7 +30,6 @@ import {
   type QuestionCaller,
 } from './rights.js';
 import { DISCUSSION_QUIET_MS, kindOf, type StoredQuestion } from './state.js';
-import { severalOn } from './switch.js';
 import {
   endPacketTalk,
   markPacketTalkTold,
@@ -73,15 +72,10 @@ export function discussRefusal(
  */
 export function start(
   w: WriteContext,
-  deps: ServiceDeps,
+  _deps: ServiceDeps,
   request: DiscussRequest,
   text: string | null,
 ): void {
-  if (!deps.services().questions.several())
-    throw new ToolError(
-      'unavailable',
-      'Discussing a question is not available yet. Nothing was changed.',
-    );
   if (request.kind === 'packet') return startPacket(w, request.id, text);
   const q = w.require('questions', request.id) as StoredQuestion;
   const refusal = discussRefusal(q);
@@ -182,7 +176,7 @@ function mayTell(
 /** The discussions this caller may read and wasn't told of yet: the items of its run and their tickets. */
 function untold(r: ReadContext, deps: ServiceDeps, caller: QuestionCaller): StoredQuestion[] {
   const run = caller.run;
-  if (!run || !severalOn(r.db)) return [];
+  if (!run) return [];
   const rows = r.db.sqlite
     .prepare(
       `SELECT q.* FROM questions q JOIN items i ON i.id = q.item_id
@@ -290,8 +284,7 @@ export function retiredNotice(q: StoredQuestion & { changed: string }): string {
 
 /**
  * The retired requests this caller leads and wasn't told of, marked told, each
- * once: the same caller rule as a discussion (`mayTell`), with or without
- * several questions.
+ * once: the same caller rule as a discussion (`mayTell`).
  */
 function tellRetired(r: ReadContext, deps: ServiceDeps, caller: QuestionCaller): string[] {
   const run = caller.run;
@@ -321,14 +314,13 @@ export interface QuietDiscussion {
 
 /**
  * The open questions of these items that the owner asked to discuss a day ago
- * or more, oldest first. Worked out when read; nothing is scheduled. With
- * several questions off a stored discussion is ignored, as everywhere.
+ * or more, oldest first. Worked out when read; nothing is scheduled.
  */
 export function quietDiscussions(
   r: { db: Db; now: string },
   itemIds: readonly string[],
 ): QuietDiscussion[] {
-  if (itemIds.length === 0 || !severalOn(r.db)) return [];
+  if (itemIds.length === 0) return [];
   const before = new Date(Date.parse(r.now) - DISCUSSION_QUIET_MS).toISOString();
   return (
     r.db.sqlite

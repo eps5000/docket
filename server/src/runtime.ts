@@ -13,7 +13,6 @@ import { retireReleasePlaceholdersAtStart } from './domain/release-migration.js'
 import { ChangeWaiters } from './domain/change-wait.js';
 import type { Services } from './domain/contracts.js';
 import { createServices, type ServiceOverrides } from './domain/services.js';
-import { bindQuestions } from './domain/questions/switch.js';
 import { SYSTEM_ACTOR, WritePath } from './domain/write.js';
 import { projectWakeEvent, startChatWakes } from './domain/chat-wakes.js';
 import { startDispatcher } from './domain/dispatcher.js';
@@ -130,7 +129,6 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
       })),
   );
   // DKT-654: the workflow asks whether the owner holds an item with only the database.
-  bindQuestions(db, { services: () => services });
 
   let closed = false;
   const handlers = { ...TOOL_HANDLERS, ...opts.toolHandlers } as ToolHandlers;
