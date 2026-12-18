@@ -168,7 +168,71 @@ async function acceptedLegacyPacket(
   return result;
 }
 
+async function openLegacyPacket(epic: string, runId: string, checks: { id: string }[]) {
+  const packet = expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+      gaps: [
+        `Short pauses reached 0.79 s. (Failed check ${checks[0]!.id})`,
+        `First words took 26.9 s. (Failed check ${checks[1]!.id})`,
+      ],
+      failed_check_proposals: [],
+    }),
+  ).structured;
+  sql()
+    .prepare(
+      "UPDATE events SET data = json_remove(data, '$.failed_check_proposals') WHERE type = 'packet.submitted' AND json_extract(data, '$.packet_id') = ?",
+    )
+    .run(packet.packet_id);
+  return { packet, owner: await ownerApi() };
+}
+
 describe('DKT-805 decided legacy packet addendum', () => {
+  it('rejects combined review and legacy consent before recording any ordinary review decision', async () => {
+    const { epic, runId, reviews, checks } = await releaseFixture();
+    const { packet, owner } = await openLegacyPacket(epic, runId, checks);
+    const waiver = await readWaivers(owner, epic);
+    const combined = await owner(`/api/review/${epic}/decisions-with-failed-checks`, {
+      round: 1,
+      verdicts: reviews.map((review) => ({ hr_item_id: review.id, kind: 'approve' })),
+      accepted_failed_check_ids: checks.slice(0, 2).map((check) => check.id),
+      waiver_token: waiver.token,
+      expected_waiver_decision_version: waiver.decision_version,
+    });
+    expect(combined.status).toBe(409);
+    expect(
+      sql()
+        .prepare('SELECT count(*) AS n FROM review_decisions WHERE packet_id = ?')
+        .get(packet.packet_id),
+    ).toEqual({ n: 0 });
+    expect(sql().prepare('SELECT state FROM packets WHERE id = ?').get(packet.packet_id)).toEqual({
+      state: 'open',
+    });
+  });
+
+  it('offers legacy candidates only after a separate ordinary, undoable review decision', async () => {
+    const { epic, runId, reviews, checks } = await releaseFixture();
+    const { packet, owner } = await openLegacyPacket(epic, runId, checks);
+    expect((await readWaivers(owner, epic)).checks).toEqual([]);
+    const ordinary = await owner(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: reviews.map((review) => ({ hr_item_id: review.id, kind: 'approve' })),
+    });
+    expect(ordinary.status).toBe(200);
+    expect(sql().prepare('SELECT state FROM packets WHERE id = ?').get(packet.packet_id)).toEqual({
+      state: 'decided',
+    });
+    expect((await readWaivers(owner, epic)).checks.map((check) => check.source)).toEqual([
+      'legacy_candidate',
+      'legacy_candidate',
+    ]);
+  });
+
   it('shows the two exact failed checks but gives no waiver from gaps or review approvals', async () => {
     const { epic, runId, reviews, checks } = await releaseFixture();
     const { packet, owner } = await acceptedLegacyPacket(epic, runId, reviews, checks);
