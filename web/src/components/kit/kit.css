@@ -928,6 +928,25 @@
   margin: 0 0 6px auto;
 }
 
+@media (max-width: 700px) {
+  .tl .tabrow {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .tl .tabrow .tabs {
+    flex: 1 1 100%;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .tl .tabrow .tabs [role='tab']:focus-visible {
+    outline-offset: -2px;
+  }
+  .tl .tabrow .extra {
+    margin-left: 0;
+  }
+}
+
 /* ---------- ticket and epic cards ---------- */
 .tl .work-activity {
   display: grid;
