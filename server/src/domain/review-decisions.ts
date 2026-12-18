@@ -69,7 +69,7 @@ import { endChildrenForParent } from './run-children.js';
 import { productionUpdateMode } from './workflow-switches.js';
 import { lastBuildClose } from './workflow/last-build-close.js';
 import { reviewWorkOf } from './workflow/review-work.js';
-import { decideFailedChecks } from './packet-check-waivers.js';
+import { decideFailedChecks, hasSubmittedFailedCheckProposals } from './packet-check-waivers.js';
 import { end as endDiscussion } from './questions/discuss.js';
 
 const BUG_TITLE_MAX = 70;
@@ -576,6 +576,11 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           `${item.id} has no open packet; it was already decided or withdrawn. Reload to see the latest.`,
         );
       }
+      if (allowFailedChecks && !hasSubmittedFailedCheckProposals(w.db, packet.id))
+        throw new ToolError(
+          'conflict',
+          'This open packet has no submitted failed-check proposals. Decide the review first; any legacy addendum is a separate owner action.',
+        );
       // Decision 36 (FR-162): a packet held for undeclared shared changes keeps its review
       // gate closed until the owner decides the hold.
       if (packet.held_undeclared) {
