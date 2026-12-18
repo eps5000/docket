@@ -199,6 +199,66 @@ it('audits E=100 before reporting, then keeps a concurrent E+1 relay outside the
   expect(feedHead).toBe('101');
 });
 
+it('keeps the scanned E=100 when a new B=101 appears before the audit', async () => {
+  const store = openStore(dir.dir);
+  store.state.cursor = '0';
+  store.state.anchor = null;
+  store.state.hold = {
+    state: 'hold_reconcile',
+    reason: 'stale',
+    since: h.server.clock.now().toISOString(),
+    cursor: '0',
+  };
+  store.save();
+  const at = h.server.clock.now().toISOString();
+  const a = {
+    cursor: '100',
+    at,
+    type: 'owner_note.added',
+    item_id: ITEM,
+    actor: 'owner',
+    summary: 'A note was added',
+  };
+  let feedHead = '100';
+  const cuts: string[] = [];
+  const docket = {
+    wait: async ({ cursor }: { cursor: string }) => {
+      if (cursor === '0') {
+        // The scan was complete at 100; B is now born at 101 before audit.
+        feedHead = '101';
+      }
+      return { events: [a], next_cursor: '100', full: false };
+    },
+    currentCursor: async () => feedHead,
+    recordRelayDiscard: async (input: {
+      auditId: string;
+      throughCursor: string;
+      anchorAt: string;
+    }) => {
+      cuts.push(input.throughCursor);
+      return {
+        audit_id: input.auditId,
+        through_cursor: input.throughCursor,
+        anchor_at: input.anchorAt,
+        discarded_count: 1,
+        detached_count: 0,
+      };
+    },
+  };
+  expect(await reconcileSkip({ store, docket, log: () => {}, reason: 'Reviewed' })).toMatchObject({
+    ok: true,
+    backlog_known: true,
+  });
+  expect(feedHead).toBe('101');
+  expect(cuts).toEqual(['100']);
+  expect(store.state.cursor).toBe('100');
+  const audit = JSON.parse(
+    (await import('node:fs')).readFileSync(join(dir.dir, 'reconcile-audit.jsonl'), 'utf8'),
+  ) as { to_cursor: string; items: { item: string }[] };
+  expect(audit.to_cursor).toBe('100');
+  expect(audit.items).toEqual([expect.objectContaining({ item: ITEM })]);
+});
+
 it('settles the exact E once, detaches only post-E joins, and re-relays them once', async () => {
   const lead = await claim();
   const first = await ask(lead, 'First answer?');
