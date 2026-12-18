@@ -208,7 +208,8 @@ $script:runSession = ''
 function Rebind-Run {
   if (-not $run) { return }
   # The bridge rebinds the private run credential; only its session ID leaves Node.
-  $script:runSession = & node -e 'const fs=require("fs"); const c=require(process.argv[1])({url:process.argv[3]}); c.rebind(process.argv[2]).then(()=>{ const s=JSON.parse(fs.readFileSync(c.credentialPath(process.argv[2]),"utf8")).session_id; if(!s)process.exitCode=1; else process.stdout.write(s); }).catch(()=>{process.exitCode=1})' (Join-Path $here 'docket-mcp.cjs') $run $url
+  $bridgeJs = 'const fs=require("fs"); const c=require(process.argv[2])({url:process.argv[4]}); c.rebind(process.argv[3]).then(()=>{ const s=JSON.parse(fs.readFileSync(c.credentialPath(process.argv[3]),"utf8")).session_id; if(!s)process.exitCode=1; else process.stdout.write(s); }).catch(()=>{process.exitCode=1})'
+  $script:runSession = $bridgeJs | & node - (Join-Path $here 'docket-mcp.cjs') $run $url
   if ($LASTEXITCODE -ne 0 -or -not $script:runSession) { Stop-Wait 'run recovery failed' }
 }
 function Read-Body($res) {

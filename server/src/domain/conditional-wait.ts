@@ -146,7 +146,7 @@ function itemDecision(
     ? (
         runtime.db.sqlite
           .prepare(
-            `SELECT * FROM questions WHERE item_id = ? AND discussion_at IS NOT NULL
+            `SELECT * FROM questions WHERE item_id = ?
              AND answered_at IS NULL AND withdrawn_at IS NULL`,
           )
           .all(item) as StoredQuestion[]

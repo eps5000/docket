@@ -209,7 +209,13 @@ const shells = [
 ].filter(({ exe }) =>
   process.platform === 'win32' && exe.includes('/')
     ? existsSync(exe)
-    : spawnSync(exe, ['--version'], { stdio: 'ignore' }).status === 0,
+    : spawnSync(
+        exe,
+        process.platform === 'win32'
+          ? ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()']
+          : ['--version'],
+        { stdio: 'ignore' },
+      ).status === 0,
 );
 
 function scriptWait(
