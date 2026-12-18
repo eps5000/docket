@@ -1,7 +1,7 @@
 /**
  * DKT-647 (FR-002): permission comes only from an exact proposed grant that the
  * owner approves with its limits. Every other way to ask for a protected action,
- * answered yes, leaves the action refused, with several questions on and off.
+ * answered yes, leaves the action refused.
  * All content is synthetic.
  */
 import { readVersion } from '../helpers.js';
@@ -63,9 +63,9 @@ const grant = () => ({
 });
 const proposal = () => ({ approve_option: APPROVE, grant: grant() });
 
-async function start(several: boolean) {
+async function start() {
   h = await startHarness({
-    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+    env: {},
   });
   run_id = String(
     expectOk(await h.call('claim_lead', { id: TICKET, agent_label: 'cleaner' })).structured.run_id,
@@ -99,10 +99,7 @@ async function stillRefused() {
   expect(expectOk(await h.call('list_grants', { item_id: TICKET })).structured.grants).toEqual([]);
 }
 
-describe.each([
-  ['on', true],
-  ['off', false],
-])('with several questions %s', (_name, several) => {
+describe('with several questions', () => {
   const RULE = { text: 'Agents may delete a database once it was copied.' };
   describe.each<[string, Json]>([
     ['as a plain question', { reach: 'ticket' }],
@@ -113,7 +110,7 @@ describe.each([
     ['as a permission without its limits', { reach: 'ticket', gap: ACTION_GAP }],
   ])('asked %s', (_how, fields) => {
     it('a yes leaves the action refused', async () => {
-      await start(several);
+      await start();
       const id = await asked(fields);
       const answered = await answer(id, { option: APPROVE });
       expect(answered.status, await answered.clone().text()).toBe(200);
@@ -121,7 +118,7 @@ describe.each([
     });
 
     it('a yes that carries a grant is not accepted', async () => {
-      await start(several);
+      await start();
       const id = await asked(fields);
       expect((await answer(id, { option: APPROVE, grant: grant() })).status).toBe(400);
       await stillRefused();
@@ -133,7 +130,7 @@ describe.each([
     ['the old plain gap', () => ({ gap: PLAIN_GAP })],
     ['a gap for another target', () => ({ gap: { ...ACTION_GAP, target: 'host:recipes-new' } })],
   ])('limits with %s are refused, and nothing is asked', async (_what, gap) => {
-    await start(several);
+    await start();
     const error = expectToolError(
       await ask({ reach: 'ticket', ...gap(), proposed_grant: proposal() }),
       'validation',
@@ -152,7 +149,7 @@ describe.each([
       { gap: { ...PLAIN_GAP, category: 'protected_operation' } },
     ],
   ])('%s is refused', async (_what, fields) => {
-    await start(several);
+    await start();
     expectToolError(await ask({ reach: 'ticket', ...fields }), 'validation');
   });
 
@@ -164,7 +161,7 @@ describe.each([
   ])(
     'a permission with a reach of %s and %j is refused: it hides a rule',
     async (reach, fields) => {
-      await start(several);
+      await start();
       const error = expectToolError(
         await ask({ reach, ...fields, gap: ACTION_GAP, proposed_grant: proposal() }),
         'validation',
@@ -178,14 +175,14 @@ describe.each([
     ['the other option', { option: 'No, keep it' }],
     ['a written yes', { text: 'Yes, go ahead and delete it.' }],
   ])('with its limits, %s gives no permission', async (_what, body) => {
-    await start(several);
+    await start();
     const id = await asked({ reach: 'ticket', gap: ACTION_GAP, proposed_grant: proposal() });
     expect((await answer(id, body)).status).toBe(200);
     await stillRefused();
   });
 
   it('the approving option needs the reviewed limits, and then permits exactly that once', async () => {
-    await start(several);
+    await start();
     const id = await asked({ reach: 'ticket', gap: ACTION_GAP, proposed_grant: proposal() });
     expect((await answer(id, { option: APPROVE })).status).toBe(400);
     expectToolError(await act(), 'forbidden');
@@ -206,17 +203,16 @@ describe.each([
   });
 
   it('the plain form never counts as asking the open permission question again', async () => {
-    await start(several);
+    await start();
     const id = await asked({ reach: 'ticket', gap: ACTION_GAP, proposed_grant: proposal() });
     const again = await ask({ reach: 'ticket' });
-    if (several) expect(expectOk(again).structured.question_id).not.toBe(id);
-    else expectToolError(again, 'validation');
+    expect(expectOk(again).structured.question_id).not.toBe(id);
   });
 });
 
 describe('an open question and a permission the owner gave before', () => {
   async function permitted() {
-    await start(true);
+    await start();
     const id = await asked({ reach: 'ticket', gap: ACTION_GAP, proposed_grant: proposal() });
     expect((await answer(id, { option: APPROVE, grant: grant() })).status).toBe(200);
     expectOk(await h.call('get_item', { id: TICKET, run_id }));

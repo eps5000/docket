@@ -98,8 +98,8 @@ const count = (id: string) =>
   d.row<{ n: number }>('SELECT count(*) AS n FROM questions WHERE item_id = ?', id).n;
 
 /** A Planning epic with two tickets, claimed by its planner. */
-function planningEpic(several: 'on' | 'off' = 'on') {
-  d = startDomain({ seed: false, env: { DOCKET_SEVERAL_QUESTIONS: several } });
+function planningEpic() {
+  d = startDomain({ seed: false, env: {} });
   addProject(d, 'TST');
   planner = d.agent('codex', { label: 'planner' });
   const epic = create({ type: 'Epic', title: 'Synthetic pantry' });
@@ -173,7 +173,7 @@ describe('a question that waits for "later"', () => {
 
 describe('Docket’s own questions among several', () => {
   it('known gaps: Docket asks beside an open question and finds its own question among several', () => {
-    d = startDomain({ seed: false, env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+    d = startDomain({ seed: false, env: {} });
     addProject(d, 'TST');
     allowAgentReady(d, 'TST');
     planner = d.agent('claude', { label: 'planner' });
@@ -207,7 +207,7 @@ describe('Docket’s own questions among several', () => {
   });
 
   it('scope: Docket asks beside an open question, and withdraws its own one when it is out of date', () => {
-    d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+    d = startDomain({ env: {} });
     planner = d.agent('codex', { label: 'producer' });
     planner = claim('RCP-1', planner);
     const other = ask(planner, 'RCP-1', 'Which shelf comes first?');
@@ -244,8 +244,8 @@ describe('known gaps on a Planning epic its planner leads', () => {
     services: () => d.services,
   });
   /** The epic with one open gap; `planner` is its lead, with a run. */
-  function gappedEpic(several: 'on' | 'off') {
-    const { epic } = planningEpic(several);
+  function gappedEpic() {
+    const { epic } = planningEpic();
     d.write(planner, (w, s) =>
       s.items.update(w, {
         id: epic,
@@ -264,28 +264,25 @@ describe('known gaps on a Planning epic its planner leads', () => {
       return err;
     });
 
-  it.each(['on', 'off'] as const)(
-    'a lead without run_id is told to read its answer with run_id, not asked again (switch %s)',
-    (several) => {
-      const epic = gappedEpic(several);
-      const session = { ...planner, run_id: null };
-      proposeReady(session, epic);
-      const q = d.row<{ id: string; run_id: string }>(
-        'SELECT id, run_id FROM questions WHERE item_id = ?',
-        epic,
-      );
-      // Docket's question is bound to the lead's run.
-      expect(q.run_id).toBe(planner.run_id);
-      answer(q.id, GAP_KEEP_OPTION);
-      const again = proposeReady(session, epic);
-      expect(again.message).toContain('Read the owner');
-      expect(again.message).toContain(planner.run_id!);
-      expect(count(epic)).toBe(1);
-    },
-  );
+  it('a lead without run_id is told to read its answer with run_id, not asked again', () => {
+    const epic = gappedEpic();
+    const session = { ...planner, run_id: null };
+    proposeReady(session, epic);
+    const q = d.row<{ id: string; run_id: string }>(
+      'SELECT id, run_id FROM questions WHERE item_id = ?',
+      epic,
+    );
+    // Docket's question is bound to the lead's run.
+    expect(q.run_id).toBe(planner.run_id);
+    answer(q.id, GAP_KEEP_OPTION);
+    const again = proposeReady(session, epic);
+    expect(again.message).toContain('Read the owner');
+    expect(again.message).toContain(planner.run_id!);
+    expect(count(epic)).toBe(1);
+  });
 
   it('approving on the item page answers Docket’s question as any answer does: its run goes on', () => {
-    const epic = gappedEpic('on');
+    const epic = gappedEpic();
     proposeReady(planner, epic);
     const runState = () =>
       d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', planner.run_id).state;
@@ -301,9 +298,9 @@ describe('known gaps on a Planning epic its planner leads', () => {
   });
 });
 
-describe('with the switch off', () => {
-  it('an open question holds planning, as today', () => {
-    const { epic } = planningEpic('off');
+describe('planning waits', () => {
+  it('an open needed question holds planning', () => {
+    const { epic } = planningEpic();
     ask(planner, epic, 'Which shelf comes first?');
     const steps = planningStepsOf(d.server.runtime.db, requireItem(d.server.runtime.db, epic));
     expect(steps[0]).toMatchObject({ key: 'clarified_spec', state: 'blocked' });

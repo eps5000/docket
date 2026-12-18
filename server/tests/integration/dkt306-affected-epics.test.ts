@@ -12,14 +12,14 @@ import { projectPause } from '../../src/domain/project-pause.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { minutes, startDomain, type Domain } from '../us1-helpers.js';
-import { ORIGIN, SEVERAL_QUESTIONS_OFF, parseSetCookies } from './harness.js';
+import { ORIGIN, parseSetCookies } from './harness.js';
 
 let d: Domain;
 let lead: Actor;
 
 const RULE = 'Amounts are shown per serving everywhere.';
 
-function start(env: Record<string, string> = { DOCKET_SEVERAL_QUESTIONS: 'on' }) {
+function start(env: Record<string, string> = {}) {
   d = startDomain({ env });
   const actor = d.agent('claude');
   const { run_id } = d.write(actor, (w, s) =>
@@ -336,13 +336,6 @@ describe('a rule without a choice', () => {
     expect(row(id)).toEqual(before);
     // Nothing is picked for the owner: the window starts without a choice.
     expect(entryOf(id)).toMatchObject({ kind: 'rule', can: { recommendation: false } });
-  });
-
-  it('keeps today’s answer with several questions off', () => {
-    start(SEVERAL_QUESTIONS_OFF);
-    const id = askRule('project');
-    owner((w, s) => s.messages.answer(w, { id: 'RCP-17', question_id: id, text: 'Per serving.' }));
-    expect(row(id)).toMatchObject({ answer: 'Per serving.', answer_reach: null });
   });
 });
 

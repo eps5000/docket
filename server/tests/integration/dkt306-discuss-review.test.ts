@@ -22,7 +22,6 @@ import {
   type Domain,
 } from '../us1-helpers.js';
 import { decide, packetArgs } from '../us3-helpers.js';
-import { setSeveral } from '../perf/dkt659-fixture.js';
 
 const WORDS = 'I want to talk about the order of the checkout steps before this ships.';
 const AGREED = ['The address comes before the payment.', 'Nothing else changes in this release.'];
@@ -34,7 +33,7 @@ beforeEach(() => {
   d = startDomain({
     seed: false,
     now: new Date('2026-12-01T08:00:00.000Z'),
-    env: { DOCKET_SEVERAL_QUESTIONS: 'on' },
+    env: {},
   });
   addProject(d, 'TST');
   planner = d.agent('claude', { label: 'planner' });
@@ -213,56 +212,6 @@ describe("Let's discuss on a release review", () => {
       "SELECT summary FROM events WHERE type = 'packet.withdrawn' ORDER BY seq DESC LIMIT 1",
     );
     expect(event!.summary).toContain(reason);
-  });
-});
-
-/**
- * Review 1 (DKT-657): a talk stored while several questions were on is ignored
- * once the switch is off, on every path that reads it (packet-talk.ts).
- */
-describe('a talk stored before several questions went off', () => {
-  /** On, the owner discusses the release; then the switch goes off. */
-  function discussedThenOff() {
-    const held = releaseInReview();
-    discuss(held.epic);
-    setSeveral(d, false);
-    return held;
-  }
-
-  it('ends no wait: a named or an item wait reads the review as undecided', async () => {
-    const { epic } = discussedThenOff();
-    const runtime = d.server.runtime;
-    await expect(
-      waitForCondition(runtime, { until_decision: epic, decision_ref: packet(epic, 1).id }, 50),
-    ).resolves.toMatchObject({ condition_status: 'timeout' });
-    await expect(waitForCondition(runtime, { until_decision: epic }, 50)).resolves.toMatchObject({
-      condition_status: 'timeout',
-    });
-  });
-
-  it('is not shown, told, listed or held against the producer', () => {
-    const { epic, producer } = discussedThenOff();
-    const screen = d.services.packets.screen(d.read(OWNER_ACTOR), { id: epic });
-    expect(screen.packet.discussion).toBeUndefined();
-    expect(screen.packet.version).toBeUndefined();
-    expect(screen.queue.find((q) => q.item_id === epic)?.discussed).toBeUndefined();
-    const review = d.services.packets.getReview(d.read(producer), { id: epic });
-    expect(review.rounds.at(-1)?.discussion).toBeUndefined();
-    expect(d.services.questions.tellDiscussions(d.read(producer))).toEqual([]);
-    const view = d.services.views.needsYou(d.read(OWNER_ACTOR), { scope: 'all' });
-    expect((view.question_groups ?? []).flatMap((g) => g.discussion)).toEqual([]);
-    // The producer meets the release's usual gates, not the talk.
-    try {
-      d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'done' }));
-    } catch (err) {
-      expect((err as Error).message).not.toContain('discussing');
-    }
-    // Back on, the stored talk counts again: nothing was lost.
-    setSeveral(d, true);
-    if (status(epic) === 'review')
-      expect(
-        d.services.packets.screen(d.read(OWNER_ACTOR), { id: epic }).packet.discussion,
-      ).toBeDefined();
   });
 });
 
