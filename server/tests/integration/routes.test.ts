@@ -35,13 +35,8 @@ import {
   type TestServer,
 } from './harness.js';
 
-/**
- * DKT-306: answer "not available" while several questions are switched off.
- * Reading the set, answering and taking an answer back work without it (DKT-668).
- * Test servers run with the switch on (DKT-662), so here they work; the answer
- * with it off is checked in dkt306-switched-off.test.ts.
- */
-const SEVERAL_QUESTIONS_ROUTES: readonly RouteId[] = [
+/** These routes are implemented; the generic route probe supplies no question. */
+const QUESTION_ROUTES_WITH_NO_FIXTURE: readonly RouteId[] = [
   'questions.sendNow',
   'questions.recommend',
   'questions.later',
@@ -1194,8 +1189,8 @@ describe.each(routeIds)('%s', (id) => {
       return;
     }
     const err = await errorOf(res);
-    if (SEVERAL_QUESTIONS_ROUTES.includes(id)) {
-      // DKT-662: with the switch on they work; the request names no stored question.
+    if (QUESTION_ROUTES_WITH_NO_FIXTURE.includes(id)) {
+      // The route works; this request names no stored question.
       expect(res.status, `${label}: ${JSON.stringify(err)}`).toBe(404);
       expect(err.code).toBe('not_found');
       record(id, 'exists', 'yes');

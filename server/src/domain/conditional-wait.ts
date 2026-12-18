@@ -14,7 +14,6 @@ import {
 } from './questions/state.js';
 import { SYSTEM_ACTOR } from './write.js';
 import { packetTalk } from './packet-talk.js';
-import { severalOn } from './questions/switch.js';
 
 export interface ConditionalInput {
   until_production?: string;
@@ -94,13 +93,11 @@ function firstReady(r: ReadContext, answers: StoredQuestion[]): number | undefin
 function itemDecision(runtime: Runtime, r: ReadContext, item: string, since: number): Decision {
   const deps = { services: () => runtime.services };
   const { ready } = itemAnswers(r, deps, item);
-  // A review's talk counts only while several questions are on (packet-talk.ts).
+  // A review's discussion also ends the item decision wait (packet-talk.ts).
   const sent = runtime.db.sqlite
     .prepare(
       `SELECT 1 FROM events WHERE item_id = ? AND seq > ?
-       AND type IN ('question.answers_sent', 'question.discussion_started'${
-         severalOn(runtime.db) ? ", 'packet.discussion_started'" : ''
-       }) LIMIT 1`,
+       AND type IN ('question.answers_sent', 'question.discussion_started', 'packet.discussion_started') LIMIT 1`,
     )
     .get(item, since);
   const unready = unreadAnswers(r, item).filter((q) => !isReady(r, deps, q));
@@ -135,7 +132,7 @@ function decision(
     if (question) {
       if (question.withdrawn_at)
         throw new ToolError('conflict', 'That question was withdrawn. Read the item again.');
-      // A named question: its answer, once it is ready (at once with the switch off), or
+      // A named question: its answer, once it is ready, or
       // the owner's wish to discuss it (DKT-608): its agent has to talk, not wait. Or the
       // owner put it off until a ticket since the wait began (DKT-655): it can go on.
       return {
@@ -259,7 +256,7 @@ export async function waitForCondition(
       'question.discussion_started',
       // DKT-655: the owner put a question off until a ticket.
       'question.wait_set',
-      ...(severalOn(runtime.db) ? ['packet.discussion_started'] : []),
+      'packet.discussion_started',
       'packet.withdrawn',
       'question.withdrawn',
     ],

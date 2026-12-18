@@ -118,7 +118,7 @@ async function start() {
   expectOk(await h.call('get_item', { id: TICKET, run_id }));
 }
 
-describe('with several questions on', () => {
+describe('the current several-question path', () => {
   it('a question needed now and its unread answer hold the permission; a waiting one does not', async () => {
     await start();
     const needed = await plain('Should the copy keep its old name?');

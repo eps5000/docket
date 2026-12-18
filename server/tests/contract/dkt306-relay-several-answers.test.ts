@@ -111,11 +111,11 @@ async function ask(text: string, run_id = lead, client: Client = h.a) {
   );
   return String(expectOk(asked).structured.question_id);
 }
-const answer = (question_id: string) =>
+const answer = (question_id: string, text = SECRET) =>
   post(`/api/items/${ITEM}/answer`, {
     question_id,
     ...readVersion(h.server.runtime.db.sqlite, question_id),
-    text: SECRET,
+    text,
   });
 const sendNow = () => post(`/api/items/${ITEM}/questions/send`);
 
@@ -131,6 +131,17 @@ const relayOf = (id: string) =>
       relay_id: string | null;
     }
   ).relay_id;
+const revisionOf = (id: string) =>
+  (sql().prepare('SELECT revision FROM questions WHERE id = ?').get(id) as { revision: number })
+    .revision;
+const answerMutation = (id: string) =>
+  (
+    sql()
+      .prepare(
+        "SELECT mutation_id FROM events WHERE type = 'question.answered' AND json_extract(data, '$.question_id') = ? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(id) as { mutation_id: string }
+  ).mutation_id;
 const relays = () =>
   sql().prepare('SELECT id, question_id, attempt_count, state FROM question_relays').all() as {
     id: string;
@@ -148,6 +159,65 @@ const unread = () =>
   ).n;
 
 describe('DKT-650 several answers through the installed relay', () => {
+  it('keeps the current answer relay through Undo and uses a new relay for a new answer', async () => {
+    const id = await ask('Which unit should a recipe show?');
+    expect(relayOf(id)).toBeNull();
+    await answer(id, 'Grams.');
+    const first = relayOf(id);
+    expect(first).toMatch(/^qrl_/);
+    await post(`/api/mutations/${answerMutation(id)}/undo`);
+    expect(relayOf(id)).toBeNull();
+    expect(relays()).toEqual([]);
+    await answer(id, 'Ounces.');
+    expect(relayOf(id)).toMatch(/^qrl_/);
+    expect(relayOf(id)).not.toBe(first);
+    await post(`/api/mutations/${answerMutation(id)}/undo`);
+    expect(relayOf(id)).toBeNull();
+  });
+
+  it.each(['pending', 'acknowledged', 'withdrawn'])(
+    'does not reuse a %s relay left over from an earlier answer',
+    async (state) => {
+      const id = await ask('Which unit should a recipe show?');
+      const at = h.server.clock.now().toISOString();
+      sql()
+        .prepare(
+          `INSERT INTO question_relays (id, question_id, coordinator, state, attempt_count, version, created_at, updated_at)
+           VALUES ('qrl_left_over', ?, 'producer-x', ?, 0, 1, ?, ?)`,
+        )
+        .run(id, state, at, at);
+      await answer(id, 'Grams.');
+      expect(relayOf(id)).toMatch(/^qrl_/);
+      expect(relayOf(id)).not.toBe('qrl_left_over');
+      await post(`/api/mutations/${answerMutation(id)}/undo`);
+      expect(relayOf(id)).toBeNull();
+      sql().prepare('UPDATE runs SET orchestrator = NULL WHERE id = ?').run(lead);
+      await answer(id, 'Ounces.');
+      expect(relayOf(id)).toBeNull();
+    },
+  );
+
+  it('leaves relay_id empty when the asking run has no coordinator', async () => {
+    const id = await ask('Which unit should a recipe show?');
+    sql().prepare('UPDATE runs SET orchestrator = NULL WHERE id = ?').run(lead);
+    await answer(id, 'Grams.');
+    expect(relayOf(id)).toBeNull();
+  });
+
+  it('raises revision on save and Undo but not on relay attempt or agent read', async () => {
+    const id = await ask('Which unit should a recipe show?');
+    expect(revisionOf(id)).toBe(1);
+    await answer(id, 'Grams.');
+    expect(revisionOf(id)).toBe(2);
+    await post(`/api/mutations/${answerMutation(id)}/undo`);
+    expect(revisionOf(id)).toBe(3);
+    await answer(id, 'Ounces.');
+    expect(revisionOf(id)).toBe(4);
+    await step();
+    expectOk(await h.call('get_item', { id: ITEM, run_id: lead }));
+    expect(revisionOf(id)).toBe(4);
+  });
+
   it('six answers within two minutes are one relay and one message', async () => {
     const ids: string[] = [];
     for (let n = 1; n <= 6; n += 1) ids.push(await ask(`Which plan rule ${n} holds?`));

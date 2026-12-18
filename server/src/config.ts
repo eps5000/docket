@@ -101,12 +101,6 @@ export interface Config {
    */
   protectedMode: boolean;
   /**
-   * DKT-306: an item can hold several open questions (`DOCKET_SEVERAL_QUESTIONS`).
-   * On by default from DKT-663; the explicit off override remains until the
-   * DKT-306 cleanup. Only questions/rules.ts reads it.
-   */
-  severalQuestions: boolean;
-  /**
    * `clientInfo.name`s (lower-cased) whose sessions get text-only tool results:
    * no `outputSchema`, no `structuredContent` (MCP_SPEC §3 Results; owner decision 28).
    */
@@ -168,7 +162,6 @@ export const DEFAULTS = {
   DOCKET_TEXT_ONLY_CLIENTS: 'claude-code,codex-mcp-client',
   // Decision 32: local trust by default; `on` restores the owner unlock and the agent token.
   DOCKET_PROTECTED_MODE: 'off',
-  DOCKET_SEVERAL_QUESTIONS: 'on',
 } as const;
 
 /** Every setting the server reads; each one's old `TASKLITE_*` name still works (B28). */
@@ -365,13 +358,6 @@ export function loadConfig(
     );
   }
 
-  const severalValue = get('DOCKET_SEVERAL_QUESTIONS').toLowerCase();
-  if (!['on', 'off', 'true', 'false'].includes(severalValue)) {
-    throw new ConfigError(
-      `DOCKET_SEVERAL_QUESTIONS must be on or off (true or false also work; got "${severalValue}")`,
-    );
-  }
-
   const secrets = join(dataDir, 'secrets');
   const db = databaseFile(dataDir);
   return {
@@ -405,7 +391,6 @@ export function loadConfig(
     seedStress: ['1', 'on', 'true'].includes(stressValue),
     tz: env(source, 'TZ') ?? null,
     protectedMode: protectedValue === 'on' || protectedValue === 'true',
-    severalQuestions: severalValue === 'on' || severalValue === 'true',
     textOnlyClients,
     dataVolume: env(source, 'DOCKET_DATA_VOLUME') ?? null,
     deprecations,

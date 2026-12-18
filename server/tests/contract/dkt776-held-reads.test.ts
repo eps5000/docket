@@ -7,7 +7,7 @@ let h: ContractHarness;
 afterEach(() => h?.close());
 
 it('keeps list, item and every context budget stable in text and structured reads until the rule answer is given', async () => {
-  h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+  h = await startHarness();
   const run_id = String(
     expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'dkt776-contract' }))
       .structured.run_id,
@@ -110,7 +110,7 @@ it('keeps list, item and every context budget stable in text and structured read
 });
 
 it('advances an earlier given decision when a changed plain answer is delivered', async () => {
-  h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+  h = await startHarness();
   const run_id = String(
     expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'dkt776-change' })).structured
       .run_id,

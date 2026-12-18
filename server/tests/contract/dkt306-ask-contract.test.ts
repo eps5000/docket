@@ -265,7 +265,7 @@ describe('with several questions', () => {
   });
 });
 
-describe('with several questions on', () => {
+describe('the current several-question path', () => {
   it.each([TICKET, EPIC])('a question on %s without a reach is refused', async (id) => {
     await start();
     const message = await refused(id, {}, 'reach');

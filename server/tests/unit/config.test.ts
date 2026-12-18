@@ -180,14 +180,10 @@ describe('loadConfig', () => {
     ).toBe(false);
   });
 
-  it('DKT-663 turns several questions on by default and retains the explicit off override', () => {
-    expect(loadConfig({}).severalQuestions).toBe(true);
-    expect(loadConfig({ DOCKET_SEVERAL_QUESTIONS: 'on' }).severalQuestions).toBe(true);
-    expect(loadConfig({ DOCKET_SEVERAL_QUESTIONS: ' True ' }).severalQuestions).toBe(true);
-    expect(loadConfig({ DOCKET_SEVERAL_QUESTIONS: 'false' }).severalQuestions).toBe(false);
-    expect(() => loadConfig({ DOCKET_SEVERAL_QUESTIONS: 'yes' })).toThrow(
-      /DOCKET_SEVERAL_QUESTIONS/,
-    );
+  it('ignores the retired several-questions setting', () => {
+    expect(loadConfig({ DOCKET_SEVERAL_QUESTIONS: 'off' })).toEqual(loadConfig({}));
+    expect(loadConfig({ DOCKET_SEVERAL_QUESTIONS: 'invalid' })).toEqual(loadConfig({}));
+    expect(loadConfig({})).not.toHaveProperty('severalQuestions');
   });
 
   it('DOCKET_TEXT_ONLY_CLIENTS=none gives every client structured results', () => {

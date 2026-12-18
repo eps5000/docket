@@ -21,17 +21,6 @@ export const ORIGIN = 'http://127.0.0.1:7420';
 export const STRUCTURED_FOR_ALL = { DOCKET_TEXT_ONLY_CLIENTS: 'none' } as const;
 
 /**
- * DKT-662: test servers run with several questions on (FR-034), so the tests
- * that were there before prove that what Docket did with one question still
- * works. A test that needs it off says so (`DOCKET_SEVERAL_QUESTIONS: 'off'`),
- * as dkt306-switched-off.test.ts does. DKT-663 removes the switch.
- */
-export const SEVERAL_QUESTIONS_ON = { DOCKET_SEVERAL_QUESTIONS: 'on' } as const;
-
-/** The switch off, for the tests that prove Docket with it off (SC-006). */
-export const SEVERAL_QUESTIONS_OFF = { DOCKET_SEVERAL_QUESTIONS: 'off' } as const;
-
-/**
  * Protected mode (owner decision 32): the owner session on /api and the bearer
  * token on /mcp, as before the decision. Test servers default to local trust,
  * like the product; the session, CSRF and token suites pass this.
@@ -93,7 +82,7 @@ export function createTestServer(
   const clock = opts.clock ?? new TestClock();
   const runtime = createRuntime({
     dataDir,
-    env: { ...STRUCTURED_FOR_ALL, ...SEVERAL_QUESTIONS_ON, ...opts.env },
+    env: { ...STRUCTURED_FOR_ALL, ...opts.env },
     clock: clock.now,
     streamKeepAliveMs: opts.keepAliveMs,
     toolHandlers: opts.toolHandlers,

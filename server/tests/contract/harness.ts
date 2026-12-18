@@ -200,8 +200,6 @@ function fixtureReachArgs(
   args: Record<string, unknown>,
 ): Record<string, unknown> {
   if (name !== 'ask_owner' || 'reach' in args || typeof args.id !== 'string') return args;
-  // With the switch off a missing reach is still accepted (SC-006): leave it out.
-  if (!server.runtime.config.severalQuestions) return args;
   return { ...args, reach: itemReach(server.runtime.db.sqlite, args.id) };
 }
 

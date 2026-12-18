@@ -13,7 +13,6 @@ import { start, tellDiscussions } from './discuss.js';
 import { putOff } from './later.js';
 import { recommend } from './recommend.js';
 import { callingRun } from './rights.js';
-import { several } from './rules.js';
 import { questionSet } from './set.js';
 import type { StoredQuestion } from './state.js';
 
@@ -46,7 +45,6 @@ function requestItem(w: WriteContext, request: DiscussRequest, version: number):
 
 export function createQuestionsService(deps: ServiceDeps): QuestionsService {
   return {
-    several: () => several(deps),
     tellDiscussions: (r) => tellDiscussions(r, deps, { run: callingRun(r) }),
     ready: (r, { item_id, coordinator_dispatch_id }) =>
       readyAnswers(r, deps, item_id, {
