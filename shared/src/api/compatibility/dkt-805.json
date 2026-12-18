@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-805 extends the optional failed-check waiver source enum for a decided legacy packet addendum. Existing submitted proposals and ordinary review decisions remain valid; older clients ignore the optional field, and owner consent still uses the separate guarded route.",
+  "sources": ["api/review.ts"]
+}
