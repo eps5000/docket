@@ -112,6 +112,22 @@ async function controlsFit(page: Page) {
   for (let i = 0; i < (await allTabs.count()); i++) {
     await expect(allTabs.nth(i)).toBeFocused();
     await expect(allTabs.nth(i)).toBeInViewport();
+    const ring = await allTabs.nth(i).evaluate((el) => {
+      const style = getComputedStyle(el);
+      const tab = el.getBoundingClientRect();
+      const scrollport = el.parentElement!.getBoundingClientRect();
+      return {
+        visible: el.matches(':focus-visible'),
+        width: parseFloat(style.outlineWidth),
+        offset: parseFloat(style.outlineOffset),
+        top: tab.top >= scrollport.top,
+        bottom: tab.bottom <= scrollport.bottom,
+      };
+    });
+    expect(ring.visible).toBe(true);
+    expect(ring.width).toBeGreaterThanOrEqual(2);
+    expect(ring.offset + ring.width).toBeLessThanOrEqual(0);
+    expect(ring.top && ring.bottom).toBe(true);
     await page.keyboard.press('ArrowRight');
   }
   await tabs.getByRole('tab', { name: 'Chat' }).focus();

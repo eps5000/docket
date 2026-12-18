@@ -939,6 +939,9 @@
     overflow-x: auto;
     scrollbar-width: thin;
   }
+  .tl .tabrow .tabs [role='tab']:focus-visible {
+    outline-offset: -2px;
+  }
   .tl .tabrow .extra {
     margin-left: 0;
   }
