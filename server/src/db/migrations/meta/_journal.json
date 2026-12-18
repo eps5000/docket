@@ -673,6 +673,13 @@
       "when": 1797444300002,
       "tag": "0095_dkt802_packet_check_waiver",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "6",
+      "when": 1797444300003,
+      "tag": "0096_dkt805_legacy_packet_addendum",
+      "breakpoints": true
     }
   ]
 }
