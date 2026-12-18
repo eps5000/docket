@@ -3,7 +3,7 @@
  * official MCP client SDK against the in-process server:
  * - `initialize` returns the §2 instructions verbatim and advertises
  *   `tools` and `prompts` (each `listChanged: false`);
- * - `tools/list` has exactly the 50 §5 tools, in order, each with its §5
+ * - `tools/list` has exactly the 60 §5 tools, in order, each with its §5
  *   description verbatim, its fields, defaults and limits, and the §3
  *   annotations;
  * - `prompts/list` has exactly the §5.11 `onboard` prompt, with its
@@ -84,7 +84,7 @@ describe('initialize', () => {
 });
 
 describe('tools/list: names and descriptions (§5)', () => {
-  it('lists exactly 59 tools, in MCP_SPEC §5 order', () => {
+  it('lists exactly 60 tools, in MCP_SPEC §5 order', () => {
     expect(tools).toHaveLength(60);
     expect(tools.map((t) => t.name)).toEqual(specDescriptions().map(([name]) => name));
   });
@@ -1017,7 +1017,7 @@ describe('text-only sessions (§3 Results)', () => {
     expect(await t.a.getPrompt(args)).toEqual(await other.getPrompt(args));
   });
 
-  it('lists the same 59 tools, in order, with the §5 descriptions verbatim', () => {
+  it('lists the same 60 tools, in order, with the §5 descriptions verbatim', () => {
     expect(t.b.getServerVersion()?.name).toBe('docket');
     expect(textTools.map((x) => x.name)).toEqual(specDescriptions().map(([name]) => name));
     for (const [name, description] of specDescriptions()) {
