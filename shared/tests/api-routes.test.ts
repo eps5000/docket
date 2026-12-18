@@ -4,6 +4,7 @@
  * server and the web client rely on.
  */
 import { describe, expect, it } from 'vitest';
+import { healthWords, noticeWords, NOTICE_STATES } from '../src/notices/wording.js';
 import type { z } from 'zod';
 import {
   API_GROUPS,
@@ -841,5 +842,57 @@ describe('roadmap read (DKT-301)', () => {
       }).success,
     ).toBe(true);
     expect(roadmapResponse.safeParse(res).success).toBe(false);
+  });
+});
+
+const example = {
+  amount: 3,
+  laterAmount: 5,
+  tickets: 16,
+  laterTickets: 25,
+  usualTickets: 6,
+  share: 17,
+  outsideShare: 18,
+  agentShare: 22,
+  session: 'The coordinator',
+  ticket: 'DKT-486',
+  contextTokens: '850,000',
+  bug: 'DKT-9540',
+  readTime: '5:30 am',
+  provider: 'Codex',
+  limitPoints: 13,
+  usualPoints: 3,
+};
+
+const cases = {
+  busy: ['Busier than usual.', 'Agents used about 3 times the typical amount in the last 3 hours, because 16 tickets are being worked on instead of about 6. Nothing looks wrong.'],
+  grew: ['Still getting busier.', 'Agents used about 5 times the typical amount in the last 3 hours, because more sessions are working. Nothing looks wrong. You acknowledged this at 8:20 pm, when it was about 3 times.'],
+  look: ['One session is using far more than usual.', 'The coordinator used 17% of everything in the last 3 hours. Docket is reading its log to find out why.'],
+  bug: ['One session is using far more than usual.', 'The coordinator used 17% of everything in the last 3 hours, because each step re-reads a conversation of about 850,000 tokens. Docket filed DKT-9540 for you to triage.'],
+  both: ['One session is using far more than usual.', 'The coordinator used 17% of everything in the last 3 hours, because each step re-reads a conversation of about 850,000 tokens. Docket filed DKT-9540 for you to triage. It’s also busy: about 4 times the typical amount, with 25 tickets being worked on instead of about 6.'],
+  again: ['It happened again.', 'The coordinator is re-reading a very long conversation on every step, for the second time this week. Docket added it to DKT-9540, which is still in the Inbox.'],
+  agent: ['One session is using far more than usual.', 'DKT-486 used 22% of everything in the last 3 hours. Its log doesn’t show why, so one agent is looking into it. It has used 0.2M of its 1M tokens.'],
+  unclear: ['One session is using far more than usual.', 'DKT-486 used 22% of everything in the last 3 hours. Docket and one agent looked and couldn’t tell why. What they found is on DKT-9540 for you to triage.'],
+  miss: ['Usage isn’t known since 5:30 am.', 'Docket isn’t getting usage from this PC. It fills in the gap when the reader is back.'],
+  outside: ['One session outside your tickets is using far more than usual.', 'It used 18% of everything in the last 3 hours. Docket only counts sessions it can’t place, so it doesn’t look inside them or file a bug.'],
+  limit: ['The weekly Codex limit is going faster than the work explains.', 'It rose 13 points in 3 hours; 3 is typical. Docket counted no extra work, so something it can’t see may be using the limit.'],
+} as const;
+
+describe('prototype notice wording', () => {
+  it('covers every notice state', () => {
+    expect([...NOTICE_STATES].sort()).toEqual(Object.keys(cases).sort());
+  });
+
+  it.each(Object.entries(cases))('%s matches the approved prototype', (state, [title, detail]) => {
+    expect(noticeWords(state as keyof typeof cases, example)).toEqual({ title, detail });
+  });
+
+  it('uses a single health wording module for quiet, running, learning, off and missing states', () => {
+    expect(healthWords('ok', { age: '2 min' })).toBe('Usage checked 2 min ago');
+    expect(healthWords('run', { age: '2 min' })).toBe('Usage checked 2 min ago. One notice is still running');
+    expect(healthWords('learn', { seen: 31 })).toBe('Learning your usual usage: 31 of 48 working hours seen');
+    expect(healthWords('off', {})).toBe('Usage isn’t tracked. Turn it on in Settings');
+    expect(healthWords('miss', { readTime: '5:30 am' })).toBe('Usage last read 5:30 am');
+    expect(healthWords('part', { age: '2 min', provider: 'Claude' })).toBe('Usage checked 2 min ago. Claude’s plan limit isn’t available');
   });
 });
