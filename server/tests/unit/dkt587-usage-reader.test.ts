@@ -1,4 +1,5 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { open, opendir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -147,6 +148,101 @@ it('reports a grown log with no readable usage line as a changed-format signal',
   expect(result.records).toHaveLength(1);
 });
 
+it('counts only logs reached by a bounded read, then counts the deferred log next pass', async () => {
+  const roots = fixture();
+  const ctx = {
+    state: undefined as unknown,
+    settings: { enabled: true, workspaces: [work] },
+    log: () => {},
+    signal: new AbortController().signal,
+  };
+  const first = await source.collect(ctx, {
+    roots,
+    now: Date.parse('2026-12-18T12:01:00.000Z'),
+    limits: { maxRecords: 1 },
+  });
+  expect(first.records).toHaveLength(1);
+  expect(
+    first.provider_scan.reduce((sum: number, row: { logs_grew: number }) => sum + row.logs_grew, 0),
+  ).toBe(1);
+  const second = await source.collect(
+    { ...ctx, state: first.state },
+    {
+      roots,
+      now: Date.parse('2026-12-18T12:02:00.000Z'),
+    },
+  );
+  expect(
+    second.provider_scan.reduce(
+      (sum: number, row: { logs_grew: number }) => sum + row.logs_grew,
+      0,
+    ),
+  ).toBe(1);
+});
+
+it('does not call the same unchanged partial tail a grown log twice', async () => {
+  const roots = fixture();
+  writeFileSync(join(roots.claude, 'one.jsonl'), '{"type":"assistant"');
+  const ctx = {
+    state: undefined as unknown,
+    settings: { enabled: true, workspaces: [work] },
+    log: () => {},
+    signal: new AbortController().signal,
+  };
+  const first = await source.collect(ctx, {
+    roots,
+    now: Date.parse('2026-12-18T12:01:00.000Z'),
+  });
+  expect(first.provider_scan).toContainEqual({
+    client: 'claude-code',
+    logs_grew: 1,
+    usage_lines: 0,
+  });
+  const second = await source.collect(
+    { ...ctx, state: first.state },
+    {
+      roots,
+      now: Date.parse('2026-12-18T12:02:00.000Z'),
+    },
+  );
+  expect(second.provider_scan).toContainEqual({
+    client: 'claude-code',
+    logs_grew: 0,
+    usage_lines: 0,
+  });
+});
+
+it('does not report a statted log that could not be opened as grown', async () => {
+  const roots = fixture();
+  const result = await source.collect(
+    {
+      state: undefined,
+      settings: { enabled: true, workspaces: [work] },
+      log: () => {},
+      signal: new AbortController().signal,
+    },
+    {
+      roots,
+      now: Date.parse('2026-12-18T12:01:00.000Z'),
+      io: {
+        opendir,
+        stat,
+        open: (path: string) =>
+          path.startsWith(roots.claude)
+            ? Promise.reject(Error('fixture open failure'))
+            : open(path, 'r'),
+      },
+    },
+  );
+  expect(result.provider_scan).toContainEqual({
+    client: 'claude-code',
+    logs_grew: 0,
+    usage_lines: 0,
+  });
+  expect(result.provider_scan).toContainEqual({ client: 'codex', logs_grew: 1, usage_lines: 1 });
+  expect(result.coverage_complete).toBe(false);
+});
+
 it('accepts old and new pass shapes, preserving missing provider counts as missing', () => {
   domain = startDomain({ seed: false });
   addProject(domain, 'OV');
@@ -184,6 +280,146 @@ it('accepts old and new pass shapes, preserving missing provider counts as missi
   expect(JSON.parse(newPass.value).provider_scan).toEqual([
     { client: 'claude-code', logs_grew: 1, usage_lines: 0 },
     { client: 'codex', logs_grew: 0, usage_lines: 0 },
+  ]);
+});
+
+it('emits changed quarter keys for upserts and both attribution sides of a re-link', () => {
+  domain = startDomain({ seed: false });
+  addProject(domain, 'OV');
+  const ticket = domain.write(OWNER_ACTOR, (w, s) =>
+    s.items.create(w, {
+      project: 'OV',
+      type: 'Task',
+      title: 'Synthetic usage work',
+      priority: 2,
+      status: 'planning',
+    }),
+  ).id;
+  domain.sql.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
+  const agent = domain.agent('codex', { label: 'usage-fixture' });
+  domain.write(agent, (w, s) =>
+    s.runs.claim(w, {
+      id: ticket,
+      agent_label: 'usage-fixture',
+      workspace: { path: work, branch: 'fixture/usage' },
+    }),
+  );
+  domain.write(OWNER_ACTOR, (w, s) => s.usage.setSettings(w, { enabled: true }));
+  domain.clock.advance(60_000);
+  const at = domain.clock.now().toISOString();
+  const quarter_start = new Date(Math.floor(Date.parse(at) / 900_000) * 900_000).toISOString();
+  const record = {
+    key: 'codex:synthetic-1',
+    client: 'codex' as const,
+    session_id: 'synthetic-1',
+    at,
+    workspace: work,
+    model: 'fixture-model',
+    fresh_input: 10,
+    cached_input: 0,
+    cache_write: 0,
+    cache_write_1h: 0,
+    output: 2,
+  };
+  const run = { ok: true, interval_ms: 300_000 };
+  const events: unknown[][] = [];
+  const notify = (quarters: readonly unknown[]) => {
+    events.push([...quarters]);
+  };
+  const usage = domain.services.usage;
+
+  expect(usage.ingest(domain.read(), { records: [record], run }, notify)).toEqual({
+    accepted: 1,
+    changed: 1,
+    ignored: 0,
+  });
+  expect(events).toEqual([
+    [
+      {
+        client: 'codex',
+        session_id: 'synthetic-1',
+        quarter_start,
+        project_key: 'OV',
+        item_id: ticket,
+        link: 'ticket',
+      },
+    ],
+  ]);
+  events.length = 0;
+  expect(usage.ingest(domain.read(), { records: [record], run }, notify).changed).toBe(0);
+  expect(events).toEqual([]);
+
+  expect(
+    usage.ingest(
+      domain.read(),
+      {
+        records: [{ ...record, output: 3 }],
+        run,
+      },
+      notify,
+    ).changed,
+  ).toBe(1);
+  expect(events).toHaveLength(1);
+  events.length = 0;
+
+  domain.sql
+    .prepare("UPDATE usage_turns SET item_id = NULL, link = 'unlinked' WHERE key = ?")
+    .run(record.key);
+  expect(usage.ingest(domain.read(), { records: [], run }, notify)).toEqual({
+    accepted: 0,
+    changed: 0,
+    ignored: 0,
+  });
+  expect(events).toEqual([
+    [
+      {
+        client: 'codex',
+        session_id: 'synthetic-1',
+        quarter_start,
+        project_key: 'OV',
+        item_id: null,
+        link: 'unlinked',
+      },
+      {
+        client: 'codex',
+        session_id: 'synthetic-1',
+        quarter_start,
+        project_key: 'OV',
+        item_id: ticket,
+        link: 'ticket',
+      },
+    ],
+  ]);
+  events.length = 0;
+  domain.write(OWNER_ACTOR, (w, s) =>
+    s.usage.setSettings(
+      w,
+      {
+        enabled: true,
+        coordinator_folders: [{ project: 'OV', path: work }],
+      },
+      notify,
+    ),
+  );
+  expect(events).toEqual([
+    [
+      {
+        client: 'codex',
+        session_id: 'synthetic-1',
+        quarter_start,
+        project_key: 'OV',
+        item_id: ticket,
+        link: 'ticket',
+      },
+      {
+        client: 'codex',
+        session_id: 'synthetic-1',
+        quarter_start,
+        project_key: 'OV',
+        item_id: null,
+        link: 'overhead',
+      },
+    ],
   ]);
 });
 

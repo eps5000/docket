@@ -364,6 +364,7 @@ async function readNew(file, entry, known, records, budget, io) {
   try {
     const chunk = Buffer.allocUnsafe(budget.limits.chunkBytes);
     let position = entry.o;
+    let observedEnd = entry.o;
     let lineStart = entry.o;
     let parts = [];
     let held = 0;
@@ -371,6 +372,7 @@ async function readNew(file, entry, known, records, budget, io) {
     while (!budget.spent(records)) {
       const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
       if (bytesRead === 0) break;
+      observedEnd = Math.max(observedEnd, position + bytesRead);
       budget.bytes += bytesRead;
       let from = 0;
       while (from < bytesRead && !budget.spent(records)) {
@@ -418,6 +420,7 @@ async function readNew(file, entry, known, records, budget, io) {
       entry.o = lineStart;
       delete entry.x;
     }
+    return observedEnd;
   } finally {
     await handle.close();
   }
@@ -613,7 +616,6 @@ export async function collect(ctx, options = {}) {
   // starting end gives recent sessions bounded latency without starving the
   // historical backfill when fresh files keep arriving.
   const oldestFirst = previous.next === 'old';
-  for (const { file } of work) budget.providerScan[file.client].logs_grew += 1;
   work.sort(
     (a, b) => (oldestFirst ? a.mtime - b.mtime : b.mtime - a.mtime) || a.id.localeCompare(b.id),
   );
@@ -623,7 +625,14 @@ export async function collect(ctx, options = {}) {
     if (budget.spent(records)) break;
     const entry = { ...files[id] };
     try {
-      await readNew(file, entry, known, records, budget, io);
+      const before = budget.bytes;
+      const observedEnd = await readNew(file, entry, known, records, budget, io);
+      // The offset may remain at an incomplete line. Keep a separate byte
+      // high-water mark so rereading the same tail is not new log growth.
+      if (budget.bytes > before) {
+        if (observedEnd > (entry.s ?? 0)) budget.providerScan[file.client].logs_grew += 1;
+        entry.s = Math.max(entry.s ?? 0, observedEnd);
+      }
       files[id] = entry;
       if (entry.o >= size) pending.delete(id);
       read += 1;
