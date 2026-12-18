@@ -35,6 +35,7 @@ import { epicProducer, normaliseLabel } from './epic-producer.js';
 import { BlockIndex, OPEN_STORED_SQL, actorName, leaseExpired, ms, type RunRow } from './model.js';
 import { auditFreshAt, PARKED_AUDIT_FRESH_MS } from './orca-audit-freshness.js';
 import { pauseLiftedAt, projectPause, projectPauses } from './project-pause.js';
+import { factsOf, stateOf, type StoredQuestion } from './questions/state.js';
 import { clearedAt, parkInfo, parseJson, waitLink } from './recovery-model.js';
 import { ACTIVITY_EVENTS, projectCoordinators } from './run-activity.js';
 import { workEventSql } from './activity.js';
@@ -466,6 +467,17 @@ export class WaitReader {
   private personStep(id: string, since: string): string {
     const pending = this.ownerAction(id);
     if (pending) return `${id}: the owner has ${pending}`;
+    // A saved answer can still be held for Send or the two-minute deadline.
+    // Keep the wait card aligned with the answer the agent can actually read.
+    const answers = this.db.sqlite
+      .prepare(
+        `SELECT * FROM questions WHERE item_id = ? AND answered_at IS NOT NULL
+         AND withdrawn_at IS NULL AND read_by_agent_at IS NULL`,
+      )
+      .all(id) as StoredQuestion[];
+    const read = { db: this.db, now: this.now };
+    if (answers.some((q) => !stateOf(q, factsOf(read, q), this.now).ready))
+      return `${id}: the owner saved an answer; waiting for Send these now or the 2-minute deadline`;
     if (this.askedSince(id, since)) return `${id}: the owner has answered; resume it`;
     return `${id}: ask the owner what it waits for`;
   }
