@@ -16,7 +16,7 @@
 
 **Say what you wait on and who owes it:** "waiting for the schema ticket's merge, owed by its implementer", not "waiting". Ending your session too? Add `exit` (see the exit-reports reference).
 
-An owner question names its reach and whether it can wait (`can_wait` on `ask_owner`). A question tied to a later ticket holds that ticket when it is next; it does not stop independent work now. `docket-wait --decision <item-id>` without a question ID ends when all needed answers are ready, or when the owner sends saved answers now. Read the item to receive every ready answer; an unread answer is not a reason to ask it again.
+An owner question names its reach and whether it can wait (`can_wait` on `ask_owner`). A question tied to a later ticket holds that ticket when it is next; it does not stop independent work now. `docket-wait --decision <item-id> --run <run-id>` (or `DOCKET_RUN_ID`) ends when an answer that run may read is ready, even if another agent still has a needed question on the item. Without a run, it keeps the item-wide fallback: all needed answers must be ready, or the owner must send saved answers now. Read the item to receive every ready answer; an unread answer is not a reason to ask it again.
 
 ## While parked
 
@@ -38,7 +38,7 @@ bash .claude/docket-wait.sh --item <id> --cursor <cursor> --run <run_id> --timeo
 
 `docket-wait.ps1` on Windows without bash. Pass your run ID as `--run` (or `DOCKET_RUN_ID`): the installed `docket-mcp.cjs` bridge then rebinds after a server restart before the wait returns. The bridge stores each run's rotating credential under `~/.docket/run-resume/<server-hash>/<run-id>.json`, with a private directory and file mode on POSIX; keep that file out of the repository and agent messages. The bridge reads the credential from private MCP result metadata, and calls `recover_run_session` automatically after a lost session. Runs begun before this installation have no credential and retain the prior-session recovery path. Keep your shell tool's timeout above `--timeout`. Exit 0 means something changed, 2 means it timed out. **Never wait in a `sleep` loop.**
 
-For an owner packet or question, run `docket-wait --decision <item-id> --run <run_id> --timeout <seconds>`; it pins that request across reconnects and exits 0 only after its decision. On timeout, run another bounded wait while the dependency remains; do not ask the coordinator to relay it. Confirm a merged change on the project's review environment when its Workflow requires it, then close without waiting for production.
+For an owner packet or question, run `docket-wait --decision <item-id> --run <run_id> --timeout <seconds>`; it pins that request across reconnects and exits 0 when your answer is ready or the owner starts a discussion with you. After it changes, read the item with your run ID. On timeout, run another bounded wait while the dependency remains; do not ask the coordinator to relay it. Confirm a merged change on the project's review environment when its Workflow requires it, then close without waiting for production.
 
 ## A paused project
 
