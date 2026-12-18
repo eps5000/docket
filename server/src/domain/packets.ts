@@ -70,7 +70,6 @@ import {
   type PacketTalk,
 } from './packet-talk.js';
 import { leadsReviewedItem } from './questions/rights.js';
-import { severalOn } from './questions/switch.js';
 import { epicChatHosted } from './epic-chat.js';
 import { submissionProposals, storeProposals, waiverView } from './packet-check-waivers.js';
 
@@ -425,8 +424,6 @@ function assertAgreed(
   const refuse = (problem: string, message: string): never => {
     throw new ToolError('validation', message, { details: { fields: { agreed: problem } } });
   };
-  if (!severalOn(w.db) && agreed !== undefined)
-    refuse('is not available yet', "agreed isn't available yet. Leave it out.");
   if (!discussed) {
     if (agreed !== undefined)
       refuse(
@@ -934,12 +931,10 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       const discussed = openPacketTalk(r.db, item.id);
       const answers = !!discussed && leadsReviewedItem(r.db, r.actor, item.id, r.now);
       if (discussed && answers) markPacketsTold(r, [discussed]);
-      const several = severalOn(r.db);
       return {
         rounds: packetRows(r.db, item.id).map((p) => {
           const decisions = decisionsOf(r.db, p.id);
-          // With several questions off a stored list is ignored, as a stored talk is.
-          const agreed = several ? json<string[]>(p.agreed ?? null, []) : [];
+          const agreed = json<string[]>(p.agreed ?? null, []);
           const byHr = new Map(decisions.map((d) => [d.hr_item_id, d]));
           return {
             packet_id: p.id,
@@ -1037,10 +1032,9 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         type: string;
         round: number;
         estimate: string | null;
-        /** DKT-657: 1 while the owner discusses it (several questions on). */
+        /** DKT-657: 1 while the owner discusses it. */
         discussed: number;
       }[];
-      const several = severalOn(db);
       const ownerQueue = queueRows.filter(
         (q) =>
           q.type !== 'Epic' ||
@@ -1096,7 +1090,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         )
         .get(item.id, packet.id) as
         { reason: string | null; text: string | null; replaced_by: string | null } | undefined;
-      const agreed = several ? json<string[]>(packet.agreed ?? null, []) : [];
+      const agreed = json<string[]>(packet.agreed ?? null, []);
       const talk = packetTalk(db, packet.id);
       const index = new BlockIndex(db);
       return {
@@ -1145,8 +1139,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           ...(withdrawnEvent?.reason === 'withdrawn' && packet.state === 'withdrawn'
             ? { withdrawn_reason: 'withdrawn' as const, withdrawn_text: withdrawnEvent.text ?? '' }
             : {}),
-          // Only with several questions on: the page offers *Let's discuss* when it is there.
-          ...(several ? { version: packet.version } : {}),
+          version: packet.version,
           ...(talk
             ? {
                 discussion: {

@@ -10,7 +10,7 @@ let d: Domain;
 afterEach(() => d?.cleanup());
 
 it('keeps the agent version and changes-only print unchanged when a held plain answer supersedes a given decision', () => {
-  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+  d = startDomain();
   const actor = d.agent('claude');
   const { run_id } = d.write(actor, (w, s) =>
     s.runs.claim(w, { id: 'RCP-17', agent_label: 'dkt776-w1' } as In<'claim_lead'>),
@@ -196,7 +196,7 @@ it('checks agent writes against the agent version and raises it monotonically th
 });
 
 it('keeps a rule-named decision identical through held save, narrowing, widening and withdrawal', () => {
-  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+  d = startDomain();
   const actor = d.agent('claude');
   const { run_id } = d.write(actor, (w, s) =>
     s.runs.claim(w, { id: 'RCP-17', agent_label: 'dkt776-rule' } as In<'claim_lead'>),

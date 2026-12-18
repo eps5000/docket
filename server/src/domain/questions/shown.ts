@@ -8,7 +8,6 @@ import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { choiceField } from '../question-form.js';
 import { isReady, reachOf, readyAnswers, toldAnswer, unreadAnswers } from './delivery.js';
 import { mayRead, type QuestionCaller } from './rights.js';
-import { several } from './rules.js';
 import { factsOf, openByUrgency, stateOf, type StoredQuestion } from './state.js';
 
 const URGENCY: readonly QuestionState[] = ['needed', 'discussion', 'waiting'];
@@ -35,9 +34,7 @@ export interface QuestionsShown {
  *
  * The list has the ready answers, the open questions by urgency, and the
  * answers that are for another agent, without what they say. `open_question` is
- * the most urgent open one; without any, an answer. With several questions off
- * there is no list: the oldest ready answer comes before the open question, one
- * per read (DKT-400).
+ * the most urgent open one; without any, an answer.
  */
 export function questionsFor(
   r: ReadContext,
@@ -68,11 +65,6 @@ export function questionsFor(
   // DKT-650: an answer that isn't ready yet is still open for every agent.
   const saving = unread.filter((q) => !isReady(r, deps, q));
   const others = unread.filter((q) => !ready.includes(q.id) && !saving.includes(q));
-  if (!several(deps)) {
-    // Every saved answer is ready at once with the switch off.
-    const one = mine[0] ?? open[0]?.question ?? others.at(-1);
-    return { shown: { open_question: one ? view(one, ready.includes(one.id)) : null }, ready };
-  }
   const entry = (q: StoredQuestion, state: QuestionState, answer = false) => {
     // A reach the owner made smaller is part of the answer.
     const reach = answer ? reachOf(q) : q.reach;

@@ -167,7 +167,7 @@ describe('DKT-543 chat output read cost', () => {
         'stalled_chain',
         // Kept in the API kind union for old clients; failed deploys now create a Bug.
         'promote_failed',
-        // Raised only with several questions on, which this fixture leaves off (dkt608-discuss.test.ts).
+        // This fixture has no quiet discussion; dkt608-discuss.test.ts covers that problem.
         'discussion_quiet',
         // DKT-711: the planner's run.wait_flagged wakes; the Problem only if that woke nobody.
         'start_stopped',

@@ -1,7 +1,7 @@
 /**
  * The questions window (DKT-651, epic DKT-306; UI_SPEC §6.3): four questions of
  * an epic and its tickets, answered one at a time with the mouse and with the
- * keyboard alone; a lost connection; one question; and the switch off. Axe in
+ * keyboard alone; a lost connection; one question; and the capability fallback. Axe in
  * both themes at 1440 x 900. All content is synthetic.
  *
  * Set DOCKET_E2E_SCREENSHOTS to a folder to capture the PR's evidence.
@@ -299,14 +299,14 @@ test('one question looks as it does today', async ({ ownerPage: page }) => {
   await expect(toast(page, 'Answer posted to DOC-5. Delivery is pending.')).toBeVisible();
 });
 
-test('with several questions switched off, Answer opens today’s form without an error', async ({
+test('when can.several is false, Answer opens the single-answer form without an error', async ({
   ownerPage: page,
 }) => {
   await askFour();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(String(error)));
-  // What the server answers while the switch is off (server/src/domain/questions/set.ts):
-  // the questions, which can't be answered together. DKT-668 opened the read to it.
+  // An older server can advertise can.several false. Keep the browser fallback
+  // even though current servers always advertise true.
   await page.route('**/api/items/*/questions*', async (route) => {
     const response = await route.fetch();
     const { set } = await response.json();

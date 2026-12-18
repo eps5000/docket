@@ -112,7 +112,7 @@ function recommendedReleaseAnswer(question: HeadlineFact['questions'][number]): 
 }
 
 /**
- * DKT-659: with several questions on, the roll-up as the epic's entry says it.
+ * DKT-659: the roll-up as the epic's question entry says it.
  * Questions that can wait and what the owner discusses ask nothing. Several
  * questions needed now, or some already answered, are one row on the epic
  * that counts each one (`extra` more than the row itself), and opens the window.
@@ -169,7 +169,7 @@ function localHeadline(
   firstOwnerBlocks = false,
 ): EpicHeadline {
   const { item, workflowState: state, rollup } = fact;
-  // DKT-659: with several questions on, only those needed now ask the owner.
+  // DKT-659: only questions needed now ask the owner.
   const needed = new Set(fact.entry?.needed.map((q) => q.id) ?? []);
   const questions = fact.questions.filter(
     (q) => !q.answered_at && (fact.entry === undefined || needed.has(q.id)),

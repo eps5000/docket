@@ -25,7 +25,7 @@ import { answerIn, changeUndone, changedFrom, sendsAtOnce } from './delivery.js'
 import { end } from './discuss.js';
 import * as records from './records.js';
 import { isRetired } from './retire.js';
-import { outcomesChangedReason, several } from './rules.js';
+import { outcomesChangedReason } from './rules.js';
 import { kindOf, type StoredQuestion } from './state.js';
 
 /**
@@ -176,21 +176,20 @@ function resolveAnswer(
 
 /**
  * A rule is answered with one of its choices: its own words go in the note or
- * in *None of these*, so nothing is saved without a choice (FR-010). With
- * several questions switched off, today's dialog keeps its *Something else*. *Only this
+ * in *None of these*, so nothing is saved without a choice (FR-010). *Only this
  * epic* is the one smaller reach the owner can pick (FR-002, FR-003): on a rule
  * of an epic or one of its tickets, never on a permission or a plain question.
  * Returns the reach to store, or null when the question's reach holds.
  */
 function narrowedReach(
-  deps: ServiceDeps,
+  _deps: ServiceDeps,
   q: StoredQuestion,
   item: ItemRow,
   input: Pick<SaveAnswerInput, 'reach' | 'option' | 'none'>,
 ): 'epic' | null {
   const rule = kindOf(q) === 'rule';
   const choices = parseQuestionForm(q.form)?.options.length ?? 0;
-  if (rule && several(deps) && choices > 0 && input.option === undefined && !input.none)
+  if (rule && choices > 0 && input.option === undefined && !input.none)
     throw new ToolError(
       'validation',
       'This question sets a rule, so it needs one of its choices or “None of these”. Put your own words in the note.',

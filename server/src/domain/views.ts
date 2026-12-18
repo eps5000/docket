@@ -209,7 +209,6 @@ import { quietLeadsOf } from './quiet-lead.js';
 import { producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
 import { questionEntries, questionEntryOf } from './questions/entries.js';
 import { questionFormNow } from './questions/rules.js';
-import { severalOn } from './questions/switch.js';
 import { packetTalk } from './packet-talk.js';
 import { QuestionFactsCache } from './questions/state.js';
 import { typeFields } from './ticket-types.js';
@@ -687,7 +686,7 @@ interface OpenQuestion {
   version: number;
 }
 
-/** Unanswered questions, one per item: the last one asked, as before several questions. */
+/** The newest unanswered question per item for a single-row projection. */
 function openQuestions(db: Db, itemIds: string[]): Map<string, OpenQuestion> {
   const out = new Map<string, OpenQuestion>();
   for (const q of openQuestionRows(db, itemIds)) out.set(q.item_id, q);
@@ -2309,9 +2308,8 @@ export function createViewsService(
     return { packets, questions, asked };
   }
 
-  /** DKT-659: the entries when several questions are on; null keeps what is shown today. */
-  const questionGroups = (r: ReadContext): QuestionGroup[] | null =>
-    severalOn(r.db) ? questionEntries(r, deps, null) : null;
+  /** DKT-659: the question entries shared by every owner summary. */
+  const questionGroups = (r: ReadContext): QuestionGroup[] | null => questionEntries(r, deps, null);
   /** Each needed question's entry, for the router: all of them are one owner action. */
   const groupByQuestion = (groups: readonly QuestionGroup[] | null) =>
     groups ? new Map(groups.flatMap((g) => g.needed.map((q) => [q.id, g] as const))) : undefined;
@@ -4175,9 +4173,9 @@ export function createViewsService(
             row.id,
           )
         : undefined;
-      // DKT-659: with several questions on, the rows show the epic's one entry.
+      // DKT-659: the rows show the epic's one entry.
       const shownRollup =
-        rollup && row.type === 'Epic' && severalOn(r.db)
+        rollup && row.type === 'Epic'
           ? entryRollup(rollup, questionEntryOf(r, deps, row.id), row).rollup
           : rollup;
       const headlineRows =
@@ -4247,10 +4245,10 @@ export function createViewsService(
         from_review,
         answer_unread: unreadAnswer,
         latest_question_status: latestQuestionStatus,
-        // DKT-659: the one entry of its epic, as Needs you shows it, with the switch on.
-        // DKT-668: its answers, each with *Change*, with or without the switch.
+        // DKT-659: the one entry of its epic, as Needs you shows it.
+        // DKT-668: its answers, each with *Change*.
         questions: {
-          group: severalOn(r.db) ? questionEntryOf(r, deps, row.id) : null,
+          group: questionEntryOf(r, deps, row.id),
           answers: itemAnswers(r, row.id),
         },
         question_form:

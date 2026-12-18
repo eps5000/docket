@@ -7,15 +7,14 @@
  * (`delivery`), the decision (`records`) and a discussion (`discuss`).
  *
  * US6 (T120):
- * - `ask_owner` creates an open question (at most one per item) and puts
- *   the asking run in `needs_input`: the run the call names, else the
+ * - `ask_owner` creates one open question per decision and puts
+ *   the asking run in `needs_input` when its answer is needed now: the run the call names, else the
  *   caller's own open lead on the item. A run that has ended gets
  *   `conflict`. An unread answer never blocks another question; get_item
- *   chooses a deliverable answer before a newer open question.
+ *   includes every ready answer and every open question in one read.
  * - The owner answers (`question.answered`, undoable) and leaves notes
- *   (`owner_note.added`, undoable). With several questions off, answering
- *   doesn't touch the run: it stays `needs_input` until the agent reads the
- *   answer. With them on, the last needed answer ends the wait (DKT-650).
+ *   (`owner_note.added`, undoable). The last needed answer ends the run's
+ *   owner wait before the agent reads it (DKT-650).
  *
  * Decision 48 (B61): `withdraw` retracts an unanswered question, for the run
  * that asked it, its recorded coordinator or a registered one, and, once that
@@ -361,8 +360,8 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           question_id: id,
           run_id: boundRunId,
           ...(midEpicCause ? { mid_epic_cause: midEpicCause } : {}),
-          // DKT-660: questions asked in one chat turn while several questions are on
-          // are asked together. Only this stored group joins them on one card.
+          // DKT-660: questions asked in one chat turn are asked together.
+          // Only this stored group joins them on one card.
           ...(askGroup ? { ask_group: askGroup } : {}),
         },
         inverse: inverses.length > 0 ? [questionInverse, ...inverses] : undefined,
