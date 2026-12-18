@@ -339,7 +339,7 @@ interface RelayRow {
   id: string;
   question_id: string;
   coordinator: string;
-  state: 'pending' | 'acknowledged' | 'withdrawn';
+  state: 'pending' | 'acknowledged' | 'withdrawn' | 'discarded';
   attempt_count: number;
   acknowledged_at: string | null;
 }
@@ -394,7 +394,19 @@ function relay(
     if (!coordinator) continue;
     const open = openRelay(w, item.id);
     if (open) {
-      if (open.coordinator === coordinator.name) w.update('questions', q.id, { relay_id: open.id });
+      if (open.coordinator === coordinator.name) {
+        const joined = w.update('questions', q.id, { relay_id: open.id });
+        // The quiet join position distinguishes an answer saved before a skipped
+        // cutoff from the later moment it actually joined the old relay.
+        w.event({
+          type: 'question.relay_joined',
+          summary: 'Answer joined an unattempted coordinator relay',
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { question_id: q.id, relay_id: open.id },
+          inverse: undo?.has(q.id) ? [joined] : null,
+        });
+      }
       continue;
     }
     const relayId = newId('qrl', ms(w.now));
@@ -601,7 +613,13 @@ export function acknowledgeRelay(
   const relay = q?.relay_id
     ? (w.get('question_relays', q.relay_id) as RelayRow | undefined)
     : undefined;
-  if (!q || !relay || relay.state === 'withdrawn' || relay.coordinator !== input.coordinator)
+  if (
+    !q ||
+    !relay ||
+    relay.state === 'withdrawn' ||
+    relay.state === 'discarded' ||
+    relay.coordinator !== input.coordinator
+  )
     throw new ToolError('not_found', 'No active relay for this coordinator.');
   const item = requireItem(w.db, q.item_id);
   // The relay went to the coordinator of the run its event names.
@@ -657,7 +675,7 @@ export function recordRelayAttempt(
     throw new ToolError('forbidden', 'Only the Docket relay client records delivery attempts.');
   }
   const relay = w.get('question_relays', input.relay_id) as RelayRow | undefined;
-  if (!relay || relay.state === 'withdrawn')
+  if (!relay || relay.state === 'withdrawn' || relay.state === 'discarded')
     throw new ToolError('not_found', 'No active answer relay.');
   // The run its event names; its answers may have come from another run since.
   const q = w.db.sqlite
@@ -691,4 +709,117 @@ export function recordRelayAttempt(
     objects: [{ kind: 'question', id: relay.question_id }],
   });
   return { relay_id: relay.id, attempt_count: next, state: relay.state };
+}
+
+/** The host's exact audited boundary closes zero-attempt relays whose events it discarded. */
+export function recordRelayDiscard(
+  w: WriteContext,
+  _deps: ServiceDeps,
+  input: Parameters<MessagesService['recordRelayDiscard']>[1],
+): ReturnType<MessagesService['recordRelayDiscard']> {
+  if (w.actor.kind !== 'agent' || w.actor.client !== 'docket-relay')
+    throw new ToolError('forbidden', 'Only the Docket relay client records a discarded feed.');
+  if (input.dispatch_id && !input.relay_id)
+    throw new ToolError('validation', 'A dispatch needs a named relay.');
+
+  // The event survives the ordinary idempotency cache and gives a restart one result.
+  const previous = w.db.sqlite
+    .prepare(
+      "SELECT data FROM events WHERE type = 'question.relay_discarded' AND json_extract(data, '$.audit_id') = ? LIMIT 1",
+    )
+    .get(input.audit_id) as { data: string } | undefined;
+  if (previous) {
+    const saved = JSON.parse(previous.data) as ReturnType<MessagesService['recordRelayDiscard']> & {
+      relay_id?: string;
+      dispatch_id?: string;
+    };
+    if (
+      saved.through_cursor !== input.through_cursor ||
+      saved.anchor_at !== input.anchor_at ||
+      saved.relay_id !== input.relay_id ||
+      saved.dispatch_id !== input.dispatch_id
+    )
+      throw new ToolError(
+        'validation',
+        'This audit ID already names a different discard boundary.',
+      );
+    return {
+      audit_id: saved.audit_id,
+      through_cursor: saved.through_cursor,
+      anchor_at: saved.anchor_at,
+      discarded_count: saved.discarded_count,
+      detached_count: saved.detached_count,
+    };
+  }
+
+  const cutoff = Number(input.through_cursor);
+  if (!Number.isSafeInteger(cutoff) || cutoff < 0)
+    throw new ToolError('validation', 'The audited feed cursor must be a safe integer.');
+  const anchor = cutoff
+    ? (w.db.sqlite.prepare('SELECT at FROM events WHERE seq = ?').get(cutoff) as
+        { at: string } | undefined)
+    : null;
+  if ((cutoff === 0 && input.anchor_at !== null) || (cutoff > 0 && anchor?.at !== input.anchor_at))
+    throw new ToolError('conflict', 'The audited feed cursor and anchor no longer match Docket.');
+
+  const candidates = w.db.sqlite
+    .prepare(
+      `SELECT qr.id, qr.question_id, qr.coordinator, e.seq AS source_seq
+       FROM question_relays qr JOIN events e ON e.type = 'question.relayed'
+         AND json_extract(e.data, '$.relay_id') = qr.id
+       WHERE qr.state = 'pending' AND qr.attempt_count = 0 AND e.seq <= ?
+         AND (? IS NULL OR qr.id = ?)
+       ORDER BY e.seq, qr.id`,
+    )
+    .all(cutoff, input.relay_id ?? null, input.relay_id ?? null) as {
+    id: string;
+    question_id: string;
+    coordinator: string;
+    source_seq: number;
+  }[];
+  if (input.relay_id && candidates.length !== 1)
+    throw new ToolError('conflict', 'The named zero-attempt relay is outside this boundary.');
+  let detachedCount = 0;
+  for (const relay of candidates) {
+    if (input.dispatch_id) {
+      const question = w.db.sqlite
+        .prepare('SELECT run_id FROM questions WHERE id = ?')
+        .get(relay.question_id) as { run_id: string | null } | undefined;
+      const coordinator = question ? coordinatorOf(w, question) : null;
+      if (coordinator?.name !== relay.coordinator || coordinator.dispatch_id !== input.dispatch_id)
+        throw new ToolError('forbidden', 'The relay belongs to another dispatch.');
+    }
+    w.update('question_relays', relay.id, { state: 'discarded' });
+    // A question answered after the original event may have joined the old ID.
+    // Leave initial answers attached; the next owner sweep re-relays later joins.
+    const joined = w.db.sqlite
+      .prepare(
+        `SELECT q.id FROM questions q WHERE q.relay_id = ?
+           AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL
+           AND q.read_by_agent_at IS NULL AND q.answer_ready_at IS NOT NULL
+           AND EXISTS (SELECT 1 FROM events a WHERE a.seq > ?
+             AND json_extract(a.data, '$.question_id') = q.id
+             AND (a.type = 'question.answered' OR
+               (a.type = 'question.relay_joined'
+                 AND json_extract(a.data, '$.relay_id') = ?)))`,
+      )
+      .all(relay.id, cutoff, relay.id) as { id: string }[];
+    for (const q of joined) {
+      w.update('questions', q.id, { relay_id: null });
+      detachedCount += 1;
+    }
+  }
+  const result = {
+    audit_id: input.audit_id,
+    through_cursor: input.through_cursor,
+    anchor_at: input.anchor_at,
+    discarded_count: candidates.length,
+    detached_count: detachedCount,
+  };
+  w.event({
+    type: 'question.relay_discarded',
+    summary: 'Audited relay discard boundary recorded',
+    data: { ...result, relay_id: input.relay_id, dispatch_id: input.dispatch_id },
+  });
+  return result;
 }

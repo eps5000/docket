@@ -1241,6 +1241,23 @@ export interface MessagesService {
     w: WriteContext,
     input: { relay_id: string; attempt_key: string; dispatch_id: string },
   ): { relay_id: string; attempt_count: number; state: 'pending' | 'acknowledged' | 'withdrawn' };
+  /** Host's audited feed boundary; never reads an answer or signals a run. */
+  recordRelayDiscard(
+    w: WriteContext,
+    input: {
+      audit_id: string;
+      through_cursor: string;
+      anchor_at: string | null;
+      relay_id?: string | undefined;
+      dispatch_id?: string | undefined;
+    },
+  ): {
+    audit_id: string;
+    through_cursor: string;
+    anchor_at: string | null;
+    discarded_count: number;
+    detached_count: number;
+  };
 }
 
 /**

@@ -340,6 +340,7 @@ describe('the service stubs', () => {
       'withdraw',
       'acknowledgeRelay',
       'recordRelayAttempt',
+      'recordRelayDiscard',
     ],
     // DKT-306 (DKT-646): wired; its modules are filled by the later tickets.
     // DKT-650: anythingDue and sendDue, for Docket's own clock.

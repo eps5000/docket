@@ -178,6 +178,13 @@ export const TOOLS = [
     review.recordQuestionRelayAttemptInput,
     review.recordQuestionRelayAttemptOutput,
   ),
+  def(
+    'record_question_relay_discard',
+    'review',
+    'mutating',
+    review.recordQuestionRelayDiscardInput,
+    review.recordQuestionRelayDiscardOutput,
+  ),
   // §5.8 Decisions
   def('list_grants', 'decisions', 'read', review.listGrantsInput, review.listGrantsOutput),
   def(

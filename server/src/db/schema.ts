@@ -2590,7 +2590,7 @@ export const question_relays = sqliteTable(
       .notNull()
       .references(() => questions.id),
     coordinator: text('coordinator').notNull(),
-    state: text('state', { enum: ['pending', 'acknowledged', 'withdrawn'] })
+    state: text('state', { enum: ['pending', 'acknowledged', 'withdrawn', 'discarded'] })
       .notNull()
       .default('pending'),
     attempt_count: integer('attempt_count').notNull().default(0),
