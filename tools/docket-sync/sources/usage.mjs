@@ -560,7 +560,7 @@ export async function collect(ctx, options = {}) {
         continue;
       }
       const inode = String(info.ino);
-      if (!entry || entry.i !== inode || info.size < entry.o) {
+      if (!entry || entry.i !== inode || info.size < Math.max(entry.o, entry.s ?? 0)) {
         entry = { o: 0, i: inode };
       } else if (becameKnown(entry, known)) {
         entry = { o: 0, i: inode };

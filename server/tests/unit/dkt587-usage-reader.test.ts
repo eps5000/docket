@@ -212,6 +212,40 @@ it('does not call the same unchanged partial tail a grown log twice', async () =
   });
 });
 
+it('treats an in-place truncation below the byte high-water as new log data', async () => {
+  const roots = fixture();
+  const path = join(roots.claude, 'one.jsonl');
+  writeFileSync(path, '{"type":"assistant"');
+  const ctx = {
+    state: undefined as unknown,
+    settings: { enabled: true, workspaces: [work] },
+    log: () => {},
+    signal: new AbortController().signal,
+  };
+  const first = await source.collect(ctx, {
+    roots,
+    now: Date.parse('2026-12-18T12:01:00.000Z'),
+  });
+  expect(first.provider_scan).toContainEqual({
+    client: 'claude-code',
+    logs_grew: 1,
+    usage_lines: 0,
+  });
+  writeFileSync(path, '{"type":');
+  const second = await source.collect(
+    { ...ctx, state: first.state },
+    {
+      roots,
+      now: Date.parse('2026-12-18T12:02:00.000Z'),
+    },
+  );
+  expect(second.provider_scan).toContainEqual({
+    client: 'claude-code',
+    logs_grew: 1,
+    usage_lines: 0,
+  });
+});
+
 it('does not report a statted log that could not be opened as grown', async () => {
   const roots = fixture();
   const result = await source.collect(
