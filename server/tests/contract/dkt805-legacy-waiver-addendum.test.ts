@@ -7,7 +7,7 @@ import type { ReviewResponse } from '@docket/shared';
 
 let h: ContractHarness;
 beforeEach(async () => {
-  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'release' } });
+  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'release', DOCKET_PROTECTED_MODE: 'on' } });
 });
 afterEach(async () => {
   await h.close();
@@ -138,26 +138,6 @@ async function acceptPacket(
   return { packet, owner };
 }
 
-async function confirmChecks(
-  epic: string,
-  packetId: string,
-  owner: Awaited<ReturnType<typeof ownerApi>>,
-  checkIds: string[],
-) {
-  const waiver = await readWaivers(owner, epic);
-  expect(waiver.checks.filter((c) => checkIds.includes(c.check_id))).toHaveLength(checkIds.length);
-  expect(waiver.checks.every((c) => c.consent === 'pending')).toBe(true);
-  const decided = await postWaiver(owner, epic, {
-    packet_id: packetId,
-    token: waiver.token,
-    expected_decision_version: waiver.decision_version,
-    check_ids: checkIds,
-    decision: 'confirm',
-  });
-  expect(decided.status).toBe(200);
-  return waiver;
-}
-
 type OwnerApi = Awaited<ReturnType<typeof ownerApi>>;
 type Waiver = NonNullable<ReviewResponse['packet']['failed_check_waivers']>;
 async function readWaivers(owner: OwnerApi, epic: string): Promise<Waiver> {
@@ -214,4 +194,216 @@ describe('DKT-805 decided legacy packet addendum', () => {
     expect(waiver.checks[0]!.fail_evidence).toContain('0.79 s');
     expect(waiver.checks[1]!.gap_text).toContain('DKT-645');
   });
+
+  it('closes only after a separate owner confirmation and preserves the decided record', async () => {
+    const { epic, runId, reviews, checks } = await releaseFixture();
+    const { packet, owner } = await acceptedLegacyPacket(epic, runId, reviews, checks);
+    const original = {
+      packet: sql()
+        .prepare('SELECT content_hash, gaps, state FROM packets WHERE id = ?')
+        .get(packet.packet_id),
+      checks: checks
+        .slice(0, 2)
+        .map((c) =>
+          sql()
+            .prepare('SELECT state, evidence, text, version FROM agent_checks WHERE id = ?')
+            .get(c.id),
+        ),
+      decisions: sql()
+        .prepare(
+          'SELECT hr_item_id, kind FROM review_decisions WHERE packet_id = ? ORDER BY hr_item_id',
+        )
+        .all(packet.packet_id),
+    };
+    const waiver = await readWaivers(owner, epic);
+    expect(waiver.checks.map((c) => c.source)).toEqual(['legacy_candidate', 'legacy_candidate']);
+    const body = {
+      packet_id: packet.packet_id,
+      token: waiver.token,
+      expected_decision_version: waiver.decision_version,
+      check_ids: checks.slice(0, 2).map((c) => c.id),
+      decision: 'confirm',
+    };
+    expect((await postWaiver(owner, epic, body)).status).toBe(200);
+    expect((await postWaiver(owner, epic, body)).status).toBe(409);
+    expect(status(epic)).toBe('done');
+    expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual(body.check_ids);
+    expect(
+      sql()
+        .prepare('SELECT content_hash, gaps, state FROM packets WHERE id = ?')
+        .get(packet.packet_id),
+    ).toEqual(original.packet);
+    expect(
+      checks
+        .slice(0, 2)
+        .map((c) =>
+          sql()
+            .prepare('SELECT state, evidence, text, version FROM agent_checks WHERE id = ?')
+            .get(c.id),
+        ),
+    ).toEqual(original.checks);
+    expect(
+      sql()
+        .prepare(
+          'SELECT hr_item_id, kind FROM review_decisions WHERE packet_id = ? ORDER BY hr_item_id',
+        )
+        .all(packet.packet_id),
+    ).toEqual(original.decisions);
+    expect(
+      sql()
+        .prepare(
+          'SELECT DISTINCT source, packet_content_hash FROM packet_check_waivers WHERE packet_id = ?',
+        )
+        .all(packet.packet_id),
+    ).toEqual([
+      {
+        source: 'owner_addendum',
+        packet_content_hash: (original.packet as { content_hash: string }).content_hash,
+      },
+    ]);
+    expect(
+      sql()
+        .prepare(
+          "SELECT actor_kind FROM events WHERE item_id = ? AND type = 'review.failed_check_waiver_decided'",
+        )
+        .get(epic),
+    ).toEqual({ actor_kind: 'owner' });
+  });
+
+  it('decline, withdrawal and a later confirmation each require a fresh owner action', async () => {
+    const { epic, runId, reviews, checks } = await releaseFixture();
+    const { packet, owner } = await acceptedLegacyPacket(epic, runId, reviews, checks);
+    const first = await readWaivers(owner, epic);
+    const base = {
+      packet_id: packet.packet_id,
+      token: first.token,
+      expected_decision_version: 0,
+      check_ids: [checks[0]!.id],
+    };
+    expect((await postWaiver(owner, epic, { ...base, decision: 'decline' })).status).toBe(200);
+    expect((await postWaiver(owner, epic, { ...base, decision: 'confirm' })).status).toBe(409);
+    expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual([]);
+    expect(
+      (
+        await postWaiver(owner, epic, {
+          ...base,
+          expected_decision_version: 1,
+          decision: 'confirm',
+        })
+      ).status,
+    ).toBe(200);
+    expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual([checks[0]!.id]);
+    expect(
+      (
+        await postWaiver(owner, epic, {
+          ...base,
+          expected_decision_version: 2,
+          decision: 'withdraw',
+        })
+      ).status,
+    ).toBe(200);
+    expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual([]);
+    expect(status(epic)).not.toBe('done');
+  });
+
+  it('rejects changed evidence, stale token and agent bearer before recording an addendum', async () => {
+    const { epic, runId, reviews, checks } = await releaseFixture();
+    const { packet, owner } = await acceptedLegacyPacket(epic, runId, reviews, checks);
+    const waiver = await readWaivers(owner, epic);
+    const body = {
+      packet_id: packet.packet_id,
+      token: waiver.token,
+      expected_decision_version: 0,
+      check_ids: [checks[0]!.id],
+      decision: 'confirm',
+    };
+    const bearer = await h.server.app.request(`${ORIGIN}/api/review/${epic}/failed-check-waivers`, {
+      method: 'POST',
+      headers: {
+        origin: ORIGIN,
+        authorization: `Bearer ${h.server.runtime.secrets.agentToken()}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    expect(bearer.status).toBe(401);
+    sql()
+      .prepare('UPDATE agent_checks SET evidence = ? WHERE id = ?')
+      .run('Re-measured 1.2 s.', checks[0]!.id);
+    expect((await postWaiver(owner, epic, body)).status).toBe(409);
+    expect(
+      sql()
+        .prepare('SELECT count(*) AS n FROM packet_check_waivers WHERE packet_id = ?')
+        .get(packet.packet_id),
+    ).toEqual({ n: 0 });
+    expect(status(epic)).not.toBe('done');
+  });
+
+  it('does not turn a future packet without proposals into a legacy addendum', async () => {
+    const { epic, runId, reviews, checks } = await releaseFixture();
+    const { packet, owner } = await acceptPacket(epic, runId, reviews, [
+      `Pause missed. (Failed check ${checks[0]!.id})`,
+      `First text missed. (Failed check ${checks[1]!.id})`,
+    ]);
+    expect((await readWaivers(owner, epic)).checks).toEqual([]);
+    expect(
+      (
+        await postWaiver(owner, epic, {
+          packet_id: packet.packet_id,
+          token: 'invented',
+          expected_decision_version: 0,
+          check_ids: [checks[0]!.id],
+          decision: 'confirm',
+        })
+      ).status,
+    ).toBe(409);
+  });
+
+  it.each(['gap', 'newer packet', 'later Build commit'] as const)(
+    'rejects a %s after the owner displayed the legacy snapshot',
+    async (change) => {
+      const { epic, runId, reviews, checks } = await releaseFixture();
+      const { packet, owner } = await acceptedLegacyPacket(epic, runId, reviews, checks);
+      const waiver = await readWaivers(owner, epic);
+      const body = {
+        packet_id: packet.packet_id,
+        token: waiver.token,
+        expected_decision_version: 0,
+        check_ids: [checks[0]!.id],
+        decision: 'confirm',
+      };
+      if (change === 'gap')
+        sql()
+          .prepare('UPDATE packets SET gaps = ? WHERE id = ?')
+          .run(
+            JSON.stringify([
+              `Changed measurement. (Failed check ${checks[0]!.id})`,
+              `First words took 26.9 s. (Failed check ${checks[1]!.id})`,
+            ]),
+            packet.packet_id,
+          );
+      else if (change === 'newer packet')
+        sql()
+          .prepare(
+            `INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at)
+          SELECT 'pkt_newer', item_id, round + 1, content_hash, created_by, 'decided', created_at, updated_at
+          FROM packets WHERE id = ?`,
+          )
+          .run(packet.packet_id);
+      else
+        sql()
+          .prepare(
+            `INSERT INTO commits (id, item_id, sha, reported_by, reported_at, created_at, updated_at)
+          VALUES ('cmt_later', ?, ?, 'agent', '9999-01-01T00:00:00.000Z', '9999-01-01T00:00:00.000Z', '9999-01-01T00:00:00.000Z')`,
+          )
+          .run(epic, 'b'.repeat(40));
+      expect((await postWaiver(owner, epic, body)).status).toBe(409);
+      expect(
+        sql()
+          .prepare('SELECT count(*) AS n FROM packet_check_waivers WHERE packet_id = ?')
+          .get(packet.packet_id),
+      ).toEqual({ n: 0 });
+      expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual([]);
+    },
+  );
 });

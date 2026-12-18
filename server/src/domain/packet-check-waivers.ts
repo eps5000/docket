@@ -1,4 +1,4 @@
-/** DKT-802: immutable failed-check proposals and explicit owner decisions. */
+/** Immutable failed-check proposals and explicit owner decisions, including DKT-805 legacy addenda. */
 import { createHash } from 'node:crypto';
 import { ToolError } from '@docket/shared';
 import type { Db } from '../db/client.js';
@@ -24,7 +24,7 @@ type Stored = Proposal & {
   packet_id: string;
   packet_content_hash: string;
   proposal_hash: string;
-  source: 'submitted';
+  source: 'submitted' | 'owner_addendum';
 };
 type Decision = {
   decision: 'confirm' | 'decline' | 'withdraw';
@@ -123,7 +123,12 @@ export function submissionProposals(
   });
 }
 
-export function storeProposals(w: WriteContext, packet: Packet, proposals: Proposal[]): void {
+export function storeProposals(
+  w: WriteContext,
+  packet: Packet,
+  proposals: Proposal[],
+  source: Stored['source'] = 'submitted',
+): void {
   const digest = proposalDigest(packet.content_hash, proposals);
   for (const p of proposals)
     w.insert('packet_check_waivers', {
@@ -132,7 +137,7 @@ export function storeProposals(w: WriteContext, packet: Packet, proposals: Propo
       packet_content_hash: packet.content_hash,
       proposal_hash: digest,
       ...p,
-      source: 'submitted',
+      source,
     });
 }
 
@@ -140,6 +145,42 @@ function stored(db: Db, packetId: string): Stored[] {
   return db.sqlite
     .prepare('SELECT * FROM packet_check_waivers WHERE packet_id = ? ORDER BY check_id')
     .all(packetId) as Stored[];
+}
+
+/** Only packets submitted before typed proposals existed may gain an addendum. */
+function legacyPacket(db: Db, packetId: string): boolean {
+  return !!db.sqlite
+    .prepare(
+      `SELECT 1 FROM events WHERE type = 'packet.submitted'
+       AND json_extract(data, '$.packet_id') = ?
+       AND json_type(data, '$.failed_check_proposals') IS NULL LIMIT 1`,
+    )
+    .get(packetId);
+}
+
+/** Gap markers identify the two old measured failures; they never grant consent. */
+function legacyCandidates(db: Db, packet: Packet): Proposal[] {
+  const gaps = gapsOf(packet);
+  const checks = db.sqlite
+    .prepare(
+      "SELECT id, item_id, text, version, state, evidence FROM agent_checks WHERE item_id = ? AND state = 'fail' ORDER BY position, id",
+    )
+    .all(packet.item_id) as Check[];
+  return checks.flatMap((check) => {
+    if (!check.evidence?.trim()) return [];
+    const gap_index = gaps.findIndex((gap) => gap.trim().endsWith(`(Failed check ${check.id})`));
+    if (gap_index < 0) return [];
+    return [
+      {
+        check_id: check.id,
+        check_text: check.text,
+        check_version: check.version,
+        fail_evidence: check.evidence,
+        gap_index,
+        gap_text: gaps[gap_index]!,
+      },
+    ];
+  });
 }
 
 export function packetFullyApproved(db: Db, packet: Packet): boolean {
@@ -215,7 +256,12 @@ function decisions(
 
 export function waiverView(db: Db, packet: Packet) {
   const rows = stored(db, packet.id);
-  const digest = proposalDigest(packet.content_hash, rows);
+  const proposals = rows.length
+    ? rows
+    : legacyPacket(db, packet.id)
+      ? legacyCandidates(db, packet)
+      : [];
+  const digest = proposalDigest(packet.content_hash, proposals);
   const token = rows[0]?.proposal_hash ?? digest;
   const history = decisions(db, packet, digest);
   const current = packetFullyApproved(db, packet);
@@ -223,8 +269,9 @@ export function waiverView(db: Db, packet: Packet) {
     token,
     decision_version: history.version,
     current,
-    checks: rows.map((p) => ({
+    checks: proposals.map((p) => ({
       ...p,
+      source: rows.length ? (p as Stored).source : ('legacy_candidate' as const),
       valid: token === digest && valid(db, packet, p),
       consent: history.byCheck.get(p.check_id)?.decision ?? ('pending' as const),
       decided_at: history.byCheck.get(p.check_id)?.at ?? null,
@@ -278,7 +325,8 @@ export function decideFailedChecks(
     );
   if (!input.check_ids.length || new Set(input.check_ids).size !== input.check_ids.length)
     throw new ToolError('validation', 'Select each failed check once.');
-  if (!stored(w.db, packet.id).length)
+  const rows = stored(w.db, packet.id);
+  if (!rows.length && !legacyPacket(w.db, packet.id))
     throw new ToolError('conflict', 'This packet has no stored failed-check proposals.');
   const selected = input.check_ids.map((id) => view.checks.find((p) => p.check_id === id));
   if (selected.some((p) => !p || !p.valid))
@@ -296,6 +344,26 @@ export function decideFailedChecks(
       'conflict',
       'This failed check is already accepted. Reload before another decision.',
     );
+  if (!rows.length) {
+    if (input.decision === 'withdraw')
+      throw new ToolError('conflict', 'There is no owner consent to withdraw. Reload.');
+    // The owner action and its exact independent digest are committed together.
+    storeProposals(
+      w,
+      packet,
+      view.checks.map(
+        ({
+          valid: _valid,
+          consent: _consent,
+          decided_at: _at,
+          decided_by: _by,
+          source: _source,
+          ...p
+        }) => p,
+      ),
+      'owner_addendum',
+    );
+  }
   return w.event({
     type: 'review.failed_check_waiver_decided',
     item_id: itemId,

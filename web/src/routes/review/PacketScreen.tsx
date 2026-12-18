@@ -1120,7 +1120,13 @@ export function WaiverChecks({
             Accept measured failure for {check.check_id}
           </label>
           <strong>{check.check_text}</strong>
-          <div className="src">Proposed in this packet</div>
+          <div className="src">
+            {check.source === 'legacy_candidate'
+              ? 'Older packet: candidate for owner addendum'
+              : check.source === 'owner_addendum'
+                ? 'Recorded in an owner addendum'
+                : 'Proposed in this packet'}
+          </div>
           <div className="src">
             FAIL evidence (check v{check.check_version}): {check.fail_evidence}
           </div>
