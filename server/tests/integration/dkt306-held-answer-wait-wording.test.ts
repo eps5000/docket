@@ -119,3 +119,58 @@ it('routes a discussion to the agent, then names the withdrawn request', () => {
   expect(card().next_owner.step).toBe('RCP-17: the question was withdrawn; resume it');
   expect(card().resumes_when).toContain('the question is withdrawn');
 });
+
+it('waits for readiness when a discussion ends with an answer held beside another saved answer', () => {
+  d = startDomain();
+  const actor = d.agent('claude');
+  const { run_id } = d.write(actor, (w, s) =>
+    s.runs.claim(w, { id: 'RCP-17', agent_label: 'waiter' } as In<'claim_lead'>),
+  );
+  const lead = { ...actor, run_id };
+  const ask = (text: string) =>
+    (
+      d.write(lead, (w, s) =>
+        s.messages.askOwner(w, { id: 'RCP-17', ...askForm(text), reach: 'ticket', run_id }),
+      ) as { question_id: string }
+    ).question_id;
+  const first = ask('Which synthetic unit?');
+  const second = ask('Which synthetic date?');
+  d.write(lead, (w, s) =>
+    s.runs.park(w, { run_id, reason: 'Waiting for the owner', waiting_on: { person: true } }),
+  );
+  const owner = <T>(fn: (w: WriteContext, s: Services) => T) => d.write(OWNER_ACTOR, fn);
+  const version = (id: string) =>
+    d.row<{ revision: number }>('SELECT revision FROM questions WHERE id = ?', id).revision;
+  const card = () =>
+    d.services.context.getContext(d.read(), { id: 'RCP-17', budget: 'small' }).wait!;
+
+  owner((w, s) =>
+    s.questions.answer(w, {
+      question_id: second,
+      expected_version: version(second),
+      option: 'Per 100 g',
+    }),
+  );
+  owner((w, s) =>
+    s.questions.discuss(w, {
+      request: { kind: 'question', id: first },
+      expected_version: version(first),
+      text: 'Please explain the tradeoff.',
+    }),
+  );
+  expect(card().resumes_when).toContain('or its answer becomes ready');
+  owner((w, s) =>
+    s.questions.answer(w, {
+      question_id: first,
+      expected_version: version(first),
+      option: 'Per 100 g',
+    }),
+  );
+  expect(card().next_owner.step).toContain('waiting for Send these now');
+  expect(card().resumes_when).toContain('Send these now is pressed or the 2-minute deadline');
+  expect(
+    d.services.context
+      .getContext(d.read(lead), { id: 'RCP-17', budget: 'small' })
+      .item.questions?.filter((q) => q.answer !== null),
+  ).toEqual([]);
+});

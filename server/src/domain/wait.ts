@@ -484,7 +484,8 @@ export class WaitReader {
     if (discussion)
       return {
         step: `${id}: the owner asked to discuss; the agent responds, reasks or withdraws the question`,
-        wakesWhen: 'the discussion ends with an answer, a new request or a withdrawal',
+        wakesWhen:
+          'the discussion ends with a new request or withdrawal, or its answer becomes ready',
         discussing: true,
       };
     // A saved answer can still be held for Send or the two-minute deadline.
