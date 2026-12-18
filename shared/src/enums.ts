@@ -864,6 +864,9 @@ export const EVENT_TYPES = [
   // The host collector (decision 49; B62): one event per batch that changed something, which
   // never wakes a waiter (QUIET_EVENT_TYPES), and the owner's GitHub settings
   'sync.ingested',
+  'notice.raised',
+  'notice.updated',
+  'notice.acknowledged',
   'github.sync_health_changed',
   'github.merge_queue_health_changed',
   'github.settings_changed',
