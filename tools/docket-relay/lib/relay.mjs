@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { runContinuationLoop } from './continuation.mjs';
 import { recordEvent } from './batch.mjs';
 import { buildMessage, orderKinds } from './classify.mjs';
-import { checkFeed, holdRecord, pageIsCoherent, readAnchor } from './hold.mjs';
+import { checkFeed, completeQuietTail, holdRecord, pageIsCoherent, readAnchor } from './hold.mjs';
 import { stateProblem } from './invariants.mjs';
 import { requestIdFor } from './orca.mjs';
 import { liveLead, partialLead, resolveCoordinator } from './target.mjs';
@@ -564,7 +564,8 @@ export function createRelay({
       feedVerified = true;
     }
     // While catching up, don't wait: what's already held shouldn't sit behind a long-poll.
-    return docket.wait({ cursor: s.cursor, timeoutS: draining ? 0 : timeoutS, signal });
+    const page = await docket.wait({ cursor: s.cursor, timeoutS: draining ? 0 : timeoutS, signal });
+    return page ? completeQuietTail(docket, page, s.cursor, signal) : page;
   }
 
   async function pollOnce(signal, timeoutS = opts.pollTimeoutS) {

@@ -1,8 +1,8 @@
 /**
  * The relay's Docket feed and item reads, plus one bounded attempt write.
  *
- * - `GET /agent/changes/wait`: the long-poll. It asks for every type and
- *   filters here, because the server refuses a type it doesn't know yet.
+ * - `GET /agent/changes/wait`: the long-poll. Normal reads exclude quiet
+ *   bookkeeping; exact anchor probes also ask for every quiet type.
  * - `GET /api/items/:id`: the owner's item read, which local trust serves
  *   without a session. Unlike MCP `get_item` it records no delivery, so the
  *   agent's answer stays unread until the agent reads it. Only the run and
@@ -12,6 +12,20 @@
  */
 
 const PAGE = 200;
+
+// Standalone host install cannot import the shared package. Keep this mirror
+// equal to shared/src/enums.ts; the relay contract test checks both lists.
+export const QUIET_EVENT_TYPES = [
+  'question.relay_joined',
+  'question.relay_discarded',
+  'chat.mention_catalog',
+  'sync.ingested',
+  'update.requested',
+  'update.canceled',
+  'update.finished',
+  'run.activity_declared',
+  'worker.updated',
+];
 
 export class DocketError extends Error {
   constructor(code, status = null, retryAfterMs = null) {
@@ -314,11 +328,12 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
      * Waits for events after `cursor`. Null when the wait was cut off. `full`
      * means the page hit its limit, so more may follow at once.
      */
-    async wait({ cursor, timeoutS, limit = PAGE, signal }) {
+    async wait({ cursor, timeoutS, limit = PAGE, types, signal }) {
       const query = new URLSearchParams({
         cursor,
         timeout_s: String(timeoutS),
         limit: String(limit),
+        ...(types ? { types: types.join(',') } : {}),
       });
       const response = await get(`/agent/changes/wait?${query}`, {
         signal,

@@ -257,7 +257,7 @@ describe('DKT-650 several answers through the installed relay', () => {
     expect(holds).toEqual([]);
   });
 
-  it('an answer sent before the first attempt joins the relay, without another event', async () => {
+  it('an answer sent before the first attempt joins the relay, without another coordinator event', async () => {
     const first = await ask('Which unit should a recipe show?');
     const second = await ask('Which order should a list use?');
     const third = await ask('Which colour should a tag have?');
@@ -267,6 +267,13 @@ describe('DKT-650 several answers through the installed relay', () => {
     // The last question, answered alone, goes at once and rides along.
     await answer(third);
     expect(relayed()).toHaveLength(1);
+    expect(
+      sql()
+        .prepare(
+          "SELECT json_extract(data, '$.question_id') AS id FROM events WHERE type = 'question.relay_joined'",
+        )
+        .all(),
+    ).toEqual([{ id: third }]);
     await step();
     expect(sent).toHaveLength(1);
     expect([first, second, third].map(relayOf)).toEqual(Array(3).fill(relays()[0]!.id));

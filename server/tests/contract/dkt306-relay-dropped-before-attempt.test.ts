@@ -13,7 +13,7 @@ const lib = (name: string) => import(/* @vite-ignore */ pathToFileURL(join(TOOL,
 const { createDocket } = await lib('docket.mjs');
 const { createRelay } = await lib('relay.mjs');
 const { openStore } = await lib('store.mjs');
-const { reconcileSkip } = await lib('hold.mjs');
+const { checkFeed, reconcileSkip } = await lib('hold.mjs');
 const ITEM = 'RCP-17';
 const ORCHESTRATOR = { name: 'producer-x', dispatch_id: 'ctx_real1', run_id: 'run_home1' };
 
@@ -325,6 +325,7 @@ it('audits and settles a skip when its exact feed tip is quiet', async () => {
   });
   expect(store.state.cursor).toBe(String(quiet.seq));
   expect(store.state.anchor).toEqual({ cursor: String(quiet.seq), at: quiet.at });
+  expect(await checkFeed(docket, store.state)).toBeNull();
 });
 
 it('refuses a foreign client and a false anchor without changing relay state', async () => {

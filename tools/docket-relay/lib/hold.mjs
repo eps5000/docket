@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { recordEvent } from './batch.mjs';
 import { classifyEvent, ITEM_RE, KNOWN_KINDS } from './classify.mjs';
-import { DocketError } from './docket.mjs';
+import { DocketError, QUIET_EVENT_TYPES } from './docket.mjs';
 import { stateProblem } from './invariants.mjs';
 
 export const HOLD_STATE = 'hold_reconcile';
@@ -43,16 +43,41 @@ export function pageIsCoherent(page, cursor) {
   return Number(page.next_cursor) === previous;
 }
 
-/** The feed's row at `cursor`, kept so a replaced feed can be told from the one we read. */
-export async function readAnchor(docket, cursor, signal) {
-  if (Number(cursor) === 0) return null;
-  const page = await docket.wait({
+/** Probe both normal and quiet feed views for the exact physical event row. */
+async function rowAt(docket, cursor, signal) {
+  const query = {
     cursor: String(Number(cursor) - 1),
     timeoutS: 0,
     limit: 1,
     signal,
-  });
-  const row = page?.events[0];
+  };
+  const page = await docket.wait(query);
+  if (!page) throw new DocketError('bad_response');
+  const row = page.events[0];
+  if (String(row?.cursor) === String(cursor)) return row;
+  const quiet = await docket.wait({ ...query, types: QUIET_EVENT_TYPES });
+  if (!quiet) throw new DocketError('bad_response');
+  const quietRow = quiet.events[0];
+  return String(quietRow?.cursor) === String(cursor) ? quietRow : row;
+}
+
+/** A short default page can scan past quiet rows; verify and retain its quiet tip. */
+export async function completeQuietTail(docket, page, cursor, signal) {
+  const lastCursor = page.events.at(-1)?.cursor ?? cursor;
+  if (Number(page.next_cursor) <= Number(lastCursor)) return page;
+  // Re-read the visible view so an omitted deliverable row never passes as quiet.
+  const visible = await docket.wait({ cursor: lastCursor, timeoutS: 0, limit: 1, signal });
+  if (!visible) throw new DocketError('bad_response');
+  if (visible.events.some((event) => Number(event.cursor) <= Number(page.next_cursor))) return page;
+  const tip = await rowAt(docket, page.next_cursor, signal);
+  if (!tip || !QUIET_EVENT_TYPES.includes(tip.type)) return page;
+  return { ...page, events: [...page.events, tip] };
+}
+
+/** The feed's row at `cursor`, kept so a replaced feed can be told from the one we read. */
+export async function readAnchor(docket, cursor, signal) {
+  if (Number(cursor) === 0) return null;
+  const row = await rowAt(docket, cursor, signal);
   if (!row || String(row.cursor) !== String(cursor)) throw new DocketError('bad_response');
   return { cursor: String(row.cursor), at: row.at };
 }
@@ -60,14 +85,7 @@ export async function readAnchor(docket, cursor, signal) {
 /** Null when the feed still holds the row we stopped at, or the reason it can't be trusted. */
 export async function checkFeed(docket, s, signal) {
   if (!s.anchor) return null;
-  const page = await docket.wait({
-    cursor: String(Number(s.anchor.cursor) - 1),
-    timeoutS: 0,
-    limit: 1,
-    signal,
-  });
-  if (!page) throw new DocketError('bad_response');
-  const row = page.events[0];
+  const row = await rowAt(docket, s.anchor.cursor, signal);
   if (!row) return 'cursor_ahead';
   return String(row.cursor) === s.anchor.cursor && row.at === s.anchor.at ? null : 'feed_reset';
 }
@@ -78,8 +96,9 @@ async function scanFeed(docket, from, onEvent, signal) {
   let total = 0;
   let last = null;
   for (;;) {
-    const page = await docket.wait({ cursor, timeoutS: 0, signal });
-    if (!page) throw new DocketError('bad_response');
+    const raw = await docket.wait({ cursor, timeoutS: 0, signal });
+    if (!raw) throw new DocketError('bad_response');
+    const page = await completeQuietTail(docket, raw, cursor, signal);
     if (Number(page.next_cursor) < Number(cursor)) throw new DocketError('cursor_ahead');
     if (!pageIsCoherent(page, cursor)) throw new DocketError('feed_reset');
     for (const event of page.events) {
@@ -273,7 +292,11 @@ export async function reconcileSkip({ store, docket, log, now = Date.now, reason
         tally.addBatches(s);
       }
     }
-    end ??= await docket.currentCursor({ signal });
+    const latest = await docket.currentCursor({ signal });
+    if (end === null || Number(latest) !== Number(end)) {
+      end = latest;
+      backlogKnown = false;
+    }
     const anchor = await readAnchor(docket, end, signal);
 
     const t = now();

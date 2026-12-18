@@ -394,7 +394,19 @@ function relay(
     if (!coordinator) continue;
     const open = openRelay(w, item.id);
     if (open) {
-      if (open.coordinator === coordinator.name) w.update('questions', q.id, { relay_id: open.id });
+      if (open.coordinator === coordinator.name) {
+        const joined = w.update('questions', q.id, { relay_id: open.id });
+        // The quiet join position distinguishes an answer saved before a skipped
+        // cutoff from the later moment it actually joined the old relay.
+        w.event({
+          type: 'question.relay_joined',
+          summary: 'Answer joined an unattempted coordinator relay',
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { question_id: q.id, relay_id: open.id },
+          inverse: undo?.has(q.id) ? [joined] : null,
+        });
+      }
       continue;
     }
     const relayId = newId('qrl', ms(w.now));
@@ -785,10 +797,13 @@ export function recordRelayDiscard(
         `SELECT q.id FROM questions q WHERE q.relay_id = ?
            AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL
            AND q.read_by_agent_at IS NULL AND q.answer_ready_at IS NOT NULL
-           AND EXISTS (SELECT 1 FROM events a WHERE a.type = 'question.answered'
-             AND json_extract(a.data, '$.question_id') = q.id AND a.seq > ?)`,
+           AND EXISTS (SELECT 1 FROM events a WHERE a.seq > ?
+             AND json_extract(a.data, '$.question_id') = q.id
+             AND (a.type = 'question.answered' OR
+               (a.type = 'question.relay_joined'
+                 AND json_extract(a.data, '$.relay_id') = ?)))`,
       )
-      .all(relay.id, cutoff) as { id: string }[];
+      .all(relay.id, cutoff, relay.id) as { id: string }[];
     for (const q of joined) {
       w.update('questions', q.id, { relay_id: null });
       detachedCount += 1;

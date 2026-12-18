@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { QUIET_EVENT_TYPES as SERVER_QUIET_EVENT_TYPES } from '@docket/shared';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const TOOL = join(ROOT, 'tools', 'docket-relay');
@@ -33,7 +34,7 @@ const lib = (name: string) =>
 const { classifyEvent, buildMessage } = await lib('classify.mjs');
 const { isCoordinatorAddress, liveLead, partialLead, resolveCoordinator } = await lib('target.mjs');
 const { childEnv, createOrca, findOrca, requestIdFor } = await lib('orca.mjs');
-const { createDocket } = await lib('docket.mjs');
+const { createDocket, QUIET_EVENT_TYPES } = await lib('docket.mjs');
 const { acquireLock, openStore, requestStop } = await lib('store.mjs');
 const { reconcileDeliver, reconcileSkip } = await lib('hold.mjs');
 const { createRelay } = await lib('relay.mjs');
@@ -51,6 +52,10 @@ const hasPowerShell =
     stdio: 'ignore',
     timeout: 30_000,
   }).status === 0;
+
+it('keeps the standalone host quiet-event probe equal to the server contract', () => {
+  expect(QUIET_EVENT_TYPES).toEqual(SERVER_QUIET_EVENT_TYPES);
+});
 
 /** Runs before Node would load a script, so the copied binary acts as `orca`. */
 const FAKE_ORCA = `

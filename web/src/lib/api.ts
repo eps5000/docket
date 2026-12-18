@@ -628,6 +628,7 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
     'chat',
   ],
   'question.relayed': ['item', 'needsYou', 'bootstrap', 'agents'],
+  'question.relay_joined': ['item', 'agents'],
   'question.relay_attempted': ['item', 'agents'],
   'question.relay_discarded': ['item', 'agents'],
   'question.relay_acknowledged': ['item', 'agents'],
