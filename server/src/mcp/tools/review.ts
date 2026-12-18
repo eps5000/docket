@@ -16,6 +16,7 @@ export const reviewHandlers: Pick<
   | 'ask_owner'
   | 'ack_question_relay'
   | 'record_question_relay_attempt'
+  | 'record_question_relay_discard'
 > = {
   submit_packet: (args, ctx) =>
     ctx.mutate((w) => ctx.services.packets.submit(w, serviceArgs(args))),
@@ -37,4 +38,6 @@ export const reviewHandlers: Pick<
         dispatch_id: args.dispatch_id,
       }),
     ),
+  record_question_relay_discard: (args, ctx) =>
+    ctx.mutate((w) => ctx.services.messages.recordRelayDiscard(w, serviceArgs(args))),
 };

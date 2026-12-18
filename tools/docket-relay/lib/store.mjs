@@ -42,6 +42,9 @@ export const emptyState = () => ({
   active_at: null,
   /** Set while in `hold_reconcile`. Only the `reconcile` command clears it. */
   hold: null,
+  /** Durable audited skip awaiting an exact server settlement. */
+  pending_skip: null,
+  pending_discards: {},
   /** What each `reconcile` did, newest last. */
   reconciles: [],
   seen: {},
@@ -113,6 +116,10 @@ function parseState(text) {
     !cursorOk ||
     !batchesOk ||
     !isMap(parsed.seen) ||
+    (parsed.pending_skip !== undefined &&
+      parsed.pending_skip !== null &&
+      !isMap(parsed.pending_skip)) ||
+    (parsed.pending_discards !== undefined && !isMap(parsed.pending_discards)) ||
     (parsed.continuations !== undefined && !isMap(parsed.continuations)) ||
     !isMap(parsed.rate) ||
     !isMap(parsed.counters) ||

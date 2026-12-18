@@ -404,6 +404,25 @@ export const recordQuestionRelayAttemptOutput = mutationOutput({
   attempt_count: z.number().int(),
   state: z.enum(['pending', 'acknowledged', 'withdrawn']),
 });
+/** Host-only boundary: the feed cursor and anchor come from the durable skip audit. */
+export const recordQuestionRelayDiscardInput = z.strictObject({
+  audit_id: z.string().uuid(),
+  through_cursor: z.string().regex(/^\d{1,15}$/),
+  anchor_at: z.string().nullable(),
+  relay_id: objectId.optional(),
+  dispatch_id: z
+    .string()
+    .regex(/^ctx_[A-Za-z0-9_-]{1,96}$/)
+    .optional(),
+  idempotency_key: idempotencyKey.optional(),
+});
+export const recordQuestionRelayDiscardOutput = mutationOutput({
+  audit_id: z.string(),
+  through_cursor: z.string(),
+  anchor_at: z.string().nullable(),
+  discarded_count: z.number().int().nonnegative(),
+  detached_count: z.number().int().nonnegative(),
+});
 export const ackQuestionRelayOutput = mutationOutput({
   question_id: z.string(),
   coordinator: z.string(),

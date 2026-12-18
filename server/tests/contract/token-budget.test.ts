@@ -142,8 +142,12 @@ export const BEFORE_TEXT = 12_990;
  * its packet result are paid for by not advertising the lengths of submit_packet's lines (checked
  * on receipt) and shorter copy for both tools. Measured against main fe637496: structured 17,169 →
  * 17,168 (-1), text-only 12,758 → 12,750 (-8). No cap rises; the list is no longer (SC-006). */
-const STRUCTURED_BUDGET = 17_180;
-const TEXT_BUDGET = 12_765;
+/** DKT-806: adding the host-only exact discard tool after trimming its copy and
+ * keeping its required inputs lean. Measured 59-tool main: 17,178 structured /
+ * 12,752 text-only; 60-tool head: 17,480 / 12,949. Caps rise only to the measured
+ * totals from 17,180 / 12,765; see docs/decisions/DKT-806.md. */
+const STRUCTURED_BUDGET = 17_480;
+const TEXT_BUDGET = 12_949;
 const ASK_OWNER_STRUCTURED_MAX = 529;
 /** DKT-254 T93, after DKT-206: project_override and proposal_id plus trimmed
  * copy move text 12,600 → 12,594 and structured 17,000 → 17,001. Caps unchanged. */

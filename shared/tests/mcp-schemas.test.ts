@@ -91,14 +91,14 @@ it('DKT-571: a changes-only reply carries the changed parts, never a rejection',
 });
 
 describe('the registry', () => {
-  it('has 59 tools with unique names: 15 read, 1 delivering (get_item), 43 mutating', () => {
-    expect(TOOLS).toHaveLength(59);
-    expect(new Set(TOOLS.map((t) => t.name)).size).toBe(59);
+  it('has 60 tools with unique names: 15 read, 1 delivering (get_item), 44 mutating', () => {
+    expect(TOOLS).toHaveLength(60);
+    expect(new Set(TOOLS.map((t) => t.name)).size).toBe(60);
     const kinds = TOOLS.reduce<Record<string, number>>(
       (acc, t) => ({ ...acc, [t.kind]: (acc[t.kind] ?? 0) + 1 }),
       {},
     );
-    expect(kinds).toEqual({ read: 15, delivering: 1, mutating: 43 });
+    expect(kinds).toEqual({ read: 15, delivering: 1, mutating: 44 });
   });
 
   it('groups tools into the thirteen server files', () => {
@@ -125,7 +125,7 @@ describe('the registry', () => {
       runs: 8,
       checklist: 8,
       evidence: 4,
-      review: 5,
+      review: 6,
       decisions: 8,
       recovery: 1,
       agent_files: 2,
@@ -184,9 +184,12 @@ describe('common fields', () => {
     for (const t of TOOLS) {
       const fields = Object.keys(inputJsonSchema(t).properties as object);
       if (
-        ['ack_question_relay', 'record_question_relay_attempt', 'recover_run_session'].includes(
-          t.name,
-        )
+        [
+          'ack_question_relay',
+          'record_question_relay_attempt',
+          'record_question_relay_discard',
+          'recover_run_session',
+        ].includes(t.name)
       ) {
         expect(fields, t.name).not.toContain('run_id');
         // A mutating relay call must not resume the implementer's parked run.
