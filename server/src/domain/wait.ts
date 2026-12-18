@@ -35,7 +35,7 @@ import { epicProducer, normaliseLabel } from './epic-producer.js';
 import { BlockIndex, OPEN_STORED_SQL, actorName, leaseExpired, ms, type RunRow } from './model.js';
 import { auditFreshAt, PARKED_AUDIT_FRESH_MS } from './orca-audit-freshness.js';
 import { pauseLiftedAt, projectPause, projectPauses } from './project-pause.js';
-import { factsOf, stateOf, type StoredQuestion } from './questions/state.js';
+import { factsOf, questionTalkStarted, stateOf, type StoredQuestion } from './questions/state.js';
 import { clearedAt, parkInfo, parseJson, waitLink } from './recovery-model.js';
 import { ACTIVITY_EVENTS, projectCoordinators } from './run-activity.js';
 import { workEventSql } from './activity.js';
@@ -332,10 +332,18 @@ export class WaitReader {
           this.owner.set(row.item_id, action);
       }
     };
-    fill(
-      'SELECT item_id FROM questions WHERE answered_at IS NULL AND withdrawn_at IS NULL AND discussion_at IS NULL',
-      'an open question to answer',
-    );
+    for (const question of sql
+      .prepare(
+        'SELECT * FROM questions WHERE item_id IN (SELECT value FROM json_each(?)) AND answered_at IS NULL AND withdrawn_at IS NULL',
+      )
+      .all(JSON.stringify(ids)) as StoredQuestion[]) {
+      if (
+        wanted.has(question.item_id) &&
+        !questionTalkStarted(question) &&
+        this.owner.get(question.item_id) === null
+      )
+        this.owner.set(question.item_id, 'an open question to answer');
+    }
     fill("SELECT item_id FROM packets WHERE state = 'open'", 'a review packet to decide');
     fill("SELECT item_id FROM resolutions WHERE state = 'open'", 'a proposed resolution to decide');
     for (const row of sql
@@ -402,10 +410,12 @@ export class WaitReader {
          WHERE r.item_id = ? AND p.state = 'pending' ORDER BY p.created_at, p.id LIMIT 1`,
       )
       .get(id) as { file_key: string } | undefined;
-    const action = has(
-      'SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL AND discussion_at IS NULL',
-      id,
-    )
+    const questions = sql
+      .prepare(
+        'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
+      )
+      .all(id) as StoredQuestion[];
+    const action = questions.some((q) => !questionTalkStarted(q))
       ? 'an open question to answer'
       : has("SELECT 1 FROM packets WHERE item_id = ? AND state = 'open'", id)
         ? 'a review packet to decide'
@@ -478,11 +488,10 @@ export class WaitReader {
       };
     const discussion = this.db.sqlite
       .prepare(
-        `SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NULL
-         AND withdrawn_at IS NULL AND discussion_at IS NOT NULL LIMIT 1`,
+        'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
       )
-      .get(id);
-    if (discussion)
+      .all(id) as StoredQuestion[];
+    if (discussion.some(questionTalkStarted))
       return {
         step: `${id}: the owner asked to discuss; the agent responds, reasks or withdraws the question`,
         wakesWhen: 'the discussed question is resolved and any saved answers become ready',
