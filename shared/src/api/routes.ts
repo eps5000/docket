@@ -44,6 +44,7 @@ import { updaterRoutes } from './updater.js';
 import { usageRoutes } from './usage.js';
 import { deliveryRoutes } from './delivery-metrics.js';
 import { estimateTrendsRoutes } from './estimate-trends.js';
+import { noticesRoutes } from './notices.js';
 
 export const API_ROUTES = {
   ...chatsRoutes,
@@ -75,6 +76,7 @@ export const API_ROUTES = {
   ...onboardingRoutes,
   ...sharedChangesRoutes,
   ...usageRoutes,
+  ...noticesRoutes,
   ...deliveryRoutes,
   ...estimateTrendsRoutes,
   ...updaterRoutes,

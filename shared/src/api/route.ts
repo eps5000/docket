@@ -40,6 +40,7 @@ export const API_GROUPS = [
   'onboarding',
   'shared',
   'usage',
+  'notices',
   'undo',
   'upload',
 ] as const;
