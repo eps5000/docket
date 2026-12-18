@@ -1,8 +1,8 @@
 /**
  * The relay's Docket feed and item reads, plus one bounded attempt write.
  *
- * - `GET /agent/changes/wait`: the long-poll. It asks for every type and
- *   filters here, because the server refuses a type it doesn't know yet.
+ * - `GET /agent/changes/wait`: the long-poll. Normal reads exclude quiet
+ *   bookkeeping; exact anchor probes also ask for every quiet type.
  * - `GET /api/items/:id`: the owner's item read, which local trust serves
  *   without a session. Unlike MCP `get_item` it records no delivery, so the
  *   agent's answer stays unread until the agent reads it. Only the run and
@@ -12,6 +12,20 @@
  */
 
 const PAGE = 200;
+
+// Standalone host install cannot import the shared package. Keep this mirror
+// equal to shared/src/enums.ts; the relay contract test checks both lists.
+export const QUIET_EVENT_TYPES = [
+  'question.relay_joined',
+  'question.relay_discarded',
+  'chat.mention_catalog',
+  'sync.ingested',
+  'update.requested',
+  'update.canceled',
+  'update.finished',
+  'run.activity_declared',
+  'worker.updated',
+];
 
 export class DocketError extends Error {
   constructor(code, status = null, retryAfterMs = null) {
@@ -233,6 +247,72 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
       }
       return record.structuredContent.attempt_count;
     },
+    /** Audited skip or terminal drop; never supplies an implementer run ID. */
+    async recordRelayDiscard({
+      auditId,
+      throughCursor,
+      anchorAt,
+      relayId,
+      dispatchId,
+      signal,
+    } = {}) {
+      if (
+        !/^[0-9a-f-]{36}$/i.test(auditId ?? '') ||
+        !/^\d{1,15}$/.test(throughCursor ?? '') ||
+        (anchorAt !== null && (typeof anchorAt !== 'string' || anchorAt.length === 0)) ||
+        (relayId !== undefined && !/^qrl_[A-Za-z0-9_-]{1,96}$/.test(relayId)) ||
+        (dispatchId !== undefined && !/^ctx_[A-Za-z0-9_-]{1,96}$/.test(dispatchId)) ||
+        (dispatchId !== undefined && relayId === undefined)
+      )
+        throw new DocketError('invalid_relay_discard');
+      const initialized = await postMcp(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'docket-relay', version: '1.0' },
+          },
+        },
+        null,
+        signal,
+      );
+      if (!initialized.sessionId) throw new DocketError('bad_response');
+      const called = await postMcp(
+        {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'record_question_relay_discard',
+            arguments: {
+              audit_id: auditId,
+              through_cursor: throughCursor,
+              anchor_at: anchorAt,
+              ...(relayId ? { relay_id: relayId } : {}),
+              ...(dispatchId ? { dispatch_id: dispatchId } : {}),
+              idempotency_key: auditId,
+            },
+          },
+        },
+        initialized.sessionId,
+        signal,
+      );
+      const record = called.result?.result;
+      const result = record?.structuredContent;
+      if (
+        record?.isError ||
+        result?.audit_id !== auditId ||
+        result.through_cursor !== throughCursor ||
+        result.anchor_at !== anchorAt ||
+        !Number.isInteger(result.discarded_count) ||
+        !Number.isInteger(result.detached_count)
+      )
+        throw new DocketError('relay_discard_rejected');
+      return result;
+    },
     /** The end of the feed, without waiting. */
     async currentCursor({ signal } = {}) {
       const response = await get('/agent/changes/wait?timeout_s=0&limit=1', {
@@ -248,11 +328,12 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
      * Waits for events after `cursor`. Null when the wait was cut off. `full`
      * means the page hit its limit, so more may follow at once.
      */
-    async wait({ cursor, timeoutS, limit = PAGE, signal }) {
+    async wait({ cursor, timeoutS, limit = PAGE, types, signal }) {
       const query = new URLSearchParams({
         cursor,
         timeout_s: String(timeoutS),
         limit: String(limit),
+        ...(types ? { types: types.join(',') } : {}),
       });
       const response = await get(`/agent/changes/wait?${query}`, {
         signal,

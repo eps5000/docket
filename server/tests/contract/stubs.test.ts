@@ -108,6 +108,7 @@ export const US1_TOOLS: readonly ToolName[] = [
   // DKT-36 typed owner grants and run-bound answer relays.
   'ack_question_relay',
   'record_question_relay_attempt',
+  'record_question_relay_discard',
   'list_grants',
   'reserve_grant_action',
   'reconcile_grant_action',

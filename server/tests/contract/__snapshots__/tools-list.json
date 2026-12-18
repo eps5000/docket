@@ -4575,6 +4575,93 @@
     }
   },
   {
+    "name": "record_question_relay_discard",
+    "description": "Relay client: retire zero-attempt answer relays through one audited feed cursor.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "audit_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "through_cursor": {
+          "type": "string",
+          "pattern": "^\\d{1,15}$"
+        },
+        "anchor_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "relay_id": {
+          "type": "string"
+        },
+        "dispatch_id": {
+          "type": "string",
+          "pattern": "^ctx_[A-Za-z0-9_-]{1,96}$"
+        },
+        "idempotency_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "anchor_at",
+        "audit_id",
+        "through_cursor"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "audit_id": {
+              "type": "string"
+            },
+            "through_cursor": {
+              "type": "string"
+            },
+            "anchor_at": {},
+            "discarded_count": {
+              "type": "integer"
+            },
+            "detached_count": {
+              "type": "integer"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "warnings": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "audit_id",
+            "through_cursor",
+            "anchor_at",
+            "discarded_count",
+            "detached_count"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
     "name": "list_grants",
     "description": "List current typed owner grants and provenance; prose is not authority.",
     "inputSchema": {
