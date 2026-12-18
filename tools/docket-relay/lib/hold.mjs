@@ -288,6 +288,7 @@ export async function reconcileSkip({ store, docket, log, now = Date.now, reason
       hold_reason: heldFor,
       from_cursor: from,
       to_cursor: end,
+      anchor_at: anchor?.at ?? null,
       backlog_known: backlogKnown,
       ...facts,
     };

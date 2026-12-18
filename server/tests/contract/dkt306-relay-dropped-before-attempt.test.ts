@@ -169,9 +169,10 @@ it('audits E=100 before reporting, then keeps a concurrent E+1 relay outside the
       calls.push(input);
       const audit = JSON.parse(
         (await import('node:fs')).readFileSync(join(dir.dir, 'reconcile-audit.jsonl'), 'utf8'),
-      ) as { audit_id: string; to_cursor: string };
+      ) as { audit_id: string; to_cursor: string; anchor_at: string };
       expect(audit.audit_id).toBe(input.auditId);
       expect(audit.to_cursor).toBe('100');
+      expect(audit.anchor_at).toBe(anchorAt);
       const intent = JSON.parse(
         (await import('node:fs')).readFileSync(join(dir.dir, 'state.json'), 'utf8'),
       ) as { pending_skip?: { to_cursor: string; audit_id: string } };
