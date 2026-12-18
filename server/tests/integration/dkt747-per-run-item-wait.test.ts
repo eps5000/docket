@@ -206,8 +206,11 @@ const powershell = process.platform === 'win32' ? 'powershell' : 'pwsh';
 const shells = [
   { name: 'bash', exe: bash, file: 'docket-wait.sh' },
   { name: 'PowerShell', exe: powershell, file: 'docket-wait.ps1' },
-].filter(({ exe }) =>
-  process.platform === 'win32' && exe.includes('/')
+];
+const shellAvailable = ({ name, exe }: (typeof shells)[number]) => {
+  if (name === 'bash' && spawnSync('curl', ['--version'], { stdio: 'ignore' }).status !== 0)
+    return false;
+  return process.platform === 'win32' && exe.includes('/')
     ? existsSync(exe)
     : spawnSync(
         exe,
@@ -215,8 +218,11 @@ const shells = [
           ? ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()']
           : ['--version'],
         { stdio: 'ignore' },
-      ).status === 0,
-);
+      ).status === 0;
+};
+const availableShells = shells.filter(shellAvailable);
+for (const shell of shells.filter((candidate) => !shellAvailable(candidate)))
+  it.skip(`${shell.name} helper integration: shell or curl unavailable`, () => {});
 
 function scriptWait(
   shell: (typeof shells)[number],
@@ -243,7 +249,7 @@ function scriptWait(
   });
 }
 
-it.each(shells)(
+it.each(availableShells)(
   '$name forwards --run and DOCKET_RUN_ID without exposing the run credential',
   async (shell) => {
     const port = await freePort();
