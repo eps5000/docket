@@ -240,8 +240,11 @@ test('continuous mixed questions from chat and epic at 375px', async ({ ownerPag
     await expect(picker.locator('option')).toHaveText([`${tied} Print a week plan`]);
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
+    // The keyboard event starts an async save; wait for Docket's persisted state.
+    await expect
+      .poll(async () => (await set(page)).questions.find((q) => q.id === ids[3])?.state)
+      .toBe('waiting');
     const after = await set(page);
-    expect(after.questions.find((q) => q.id === ids[3])?.state).toBe('waiting');
     expect(after.questions.slice(0, 3).map((q) => q.answer?.reach)).toEqual([
       'ticket',
       'epic',
