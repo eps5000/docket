@@ -1,7 +1,7 @@
 /**
  * DKT-647: what `ask_owner` accepts and refuses about how far an answer
  * reaches (FR-002, FR-003), what a question waits for (FR-005) and the old
- * plain `gap` (FR-034), with several questions on and off. Every call goes
+ * plain `gap` (FR-034). Every call goes
  * through MCP. All content is synthetic.
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -26,9 +26,9 @@ const ALONE = 'DOC-5';
 const RULE = 'Every recipe card shows amounts per serving.';
 
 let h: ContractHarness;
-const start = async (several: boolean) => {
+const start = async () => {
   h = await startHarness({
-    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+    env: {},
   });
 };
 afterEach(() => h.close());
@@ -74,10 +74,7 @@ const anOwnerDecision = (project = 'RCP', status = 'active') => {
   return id;
 };
 
-describe.each([
-  ['on', true],
-  ['off', false],
-])('with several questions %s', (_name, several) => {
+describe('with several questions', () => {
   describe('how far the answer reaches', () => {
     it.each([
       [TICKET, 'ticket'],
@@ -85,7 +82,7 @@ describe.each([
       [EPIC, 'epic'],
       [ALONE, 'ticket'],
     ])('%s asks with reach %s', async (id, reach) => {
-      await start(several);
+      await start();
       expect(await stored(id, { reach })).toMatchObject({
         reach,
         rule: null,
@@ -95,7 +92,7 @@ describe.each([
     });
 
     it.each(['project', 'all'])('a reach of %s is stored with its rule', async (reach) => {
-      await start(several);
+      await start();
       expect(await stored(TICKET, { reach, rule: { text: RULE } })).toMatchObject({
         reach,
         rule: RULE,
@@ -104,7 +101,7 @@ describe.each([
     });
 
     it.each(['project', 'all'])('a reach of %s without its rule is refused', async (reach) => {
-      await start(several);
+      await start();
       const message = await refused(TICKET, { reach }, 'rule');
       expect(message).toContain('rule: { text }');
       expect(message).toContain('one sentence');
@@ -112,26 +109,26 @@ describe.each([
     });
 
     it.each(['ticket', 'epic'])('a rule with reach %s is refused', async (reach) => {
-      await start(several);
+      await start();
       const message = await refused(TICKET, { reach, rule: { text: RULE } }, 'reach');
       expect(message).toContain('"project" or "all"');
       expect(message).toContain('leave out rule');
     });
 
     it('a rule without any reach is refused, never stored as an ordinary question', async () => {
-      await start(several);
+      await start();
       await refused(TICKET, { rule: { text: RULE } }, 'reach');
     });
 
     it('an unknown reach is refused with the four it can be', async () => {
-      await start(several);
+      await start();
       expect(await refused(TICKET, { reach: 'everyone' }, 'reach')).toContain(
         '"ticket", "epic", "project", "all"',
       );
     });
 
     it('a ticket reach on an epic, or an epic reach without an epic, says what to use', async () => {
-      await start(several);
+      await start();
       expect(await refused(EPIC, { reach: 'ticket' }, 'reach')).toContain('Use "epic"');
       expect(await refused(ALONE, { reach: 'epic' }, 'reach')).toContain('Use "ticket"');
     });
@@ -144,7 +141,7 @@ describe.each([
       ['nothing', ' '],
       ['too much text', 'a'.repeat(301)],
     ])('a rule with %s is refused', async (_what, text) => {
-      await start(several);
+      await start();
       await refused(TICKET, { reach: 'project', rule: { text } }, 'rule.text');
     });
 
@@ -153,7 +150,7 @@ describe.each([
       'Apps follow Node.js v22.12, i.e. the pinned one',
       'Cards show approx. amounts with max. two decimals',
     ])('“%s” is one sentence', async (text) => {
-      await start(several);
+      await start();
       expect(await stored(TICKET, { reach: 'project', rule: { text } })).toMatchObject({
         rule: text,
       });
@@ -164,7 +161,7 @@ describe.each([
     const rule = (replaces: string) => ({ reach: 'project', rule: { text: RULE, replaces } });
 
     it('is a decision that counts, or an open question about a rule', async () => {
-      await start(several);
+      await start();
       const decision = anOwnerDecision();
       expect(await stored(TICKET, rule(decision))).toMatchObject({ rule_replaces: decision });
       const open = await stored(SIBLING, { reach: 'project', rule: { text: 'Cards use grams.' } });
@@ -174,7 +171,7 @@ describe.each([
     });
 
     it('is refused when it names something else', async () => {
-      await start(several);
+      await start();
       const plain = await stored(SIBLING, { reach: 'ticket' });
       for (const id of [
         'dec_missing',
@@ -188,7 +185,7 @@ describe.each([
     });
 
     it('can be a decision of another project for a rule in every project', async () => {
-      await start(several);
+      await start();
       const replaces = anOwnerDecision('DOC');
       expect(await stored(TICKET, { reach: 'all', rule: { text: RULE, replaces } })).toMatchObject({
         rule_replaces: replaces,
@@ -196,28 +193,27 @@ describe.each([
     });
   });
 
-  // DKT-666 makes both work with several questions on (dkt306-replace-question.test.ts).
-  it(`refuses replaces and agreed ${several ? 'that name nothing of this item' : 'as not available'}`, async () => {
-    await start(several);
+  // DKT-666 checks replacements against the item (dkt306-replace-question.test.ts).
+  it('refuses replaces and agreed that name nothing of this item', async () => {
+    await start();
     const { id } = await stored(SIBLING, { reach: 'ticket' });
     const message = await refused(TICKET, { reach: 'ticket', replaces: id }, 'replaces');
-    expect(message).toContain(several ? `is on ${SIBLING}` : "isn't available");
-    if (!several) expect(message).toContain('withdraw_decision');
+    expect(message).toContain(`is on ${SIBLING}`);
     expect(
       await refused(TICKET, { reach: 'ticket', agreed: ['Per serving it is.'] }, 'agreed'),
-    ).toContain(several ? 'Add replaces' : "isn't available");
+    ).toContain('Add replaces');
   });
 
   describe('the old plain gap', () => {
     it('is accepted and ignored', async () => {
-      await start(several);
+      await start();
       const question = await stored(TICKET, { reach: 'ticket', gap: PLAIN_GAP });
       expect(JSON.parse(String(question.form))).not.toHaveProperty('gap');
       expect(JSON.parse(String(question.form))).toMatchObject({ context: FORM.context });
     });
 
     it('is still refused when it names a protected operation', async () => {
-      await start(several);
+      await start();
       await refused(
         TICKET,
         { reach: 'ticket', gap: { ...PLAIN_GAP, category: 'protected_operation' } },
@@ -226,7 +222,7 @@ describe.each([
     });
 
     it('makes no second question of the same one', async () => {
-      await start(several);
+      await start();
       const { id } = await stored(TICKET, { reach: 'ticket', gap: PLAIN_GAP });
       expect((await stored(TICKET, { reach: 'ticket' })).id).toBe(id);
       const other = { ...PLAIN_GAP, choice: 'Another wording.' };
@@ -235,7 +231,7 @@ describe.each([
   });
 
   it('never takes the same question with another reach for the one that is open', async () => {
-    await start(several);
+    await start();
     const { id } = await stored(TICKET, { reach: 'ticket' });
     for (const fields of [{ reach: 'epic' }, { reach: 'project', rule: { text: RULE } }]) {
       const before = count();
@@ -248,7 +244,7 @@ describe.each([
   });
 
   it('a request to confirm outcomes reaches its epic, never further', async () => {
-    await start(several);
+    await start();
     const outcomes = {
       form: { kind: 'confirm_outcomes', outcomes: 'Cards show amounts.' },
       options: [
@@ -271,7 +267,7 @@ describe.each([
 
 describe('with several questions on', () => {
   it.each([TICKET, EPIC])('a question on %s without a reach is refused', async (id) => {
-    await start(true);
+    await start();
     const message = await refused(id, {}, 'reach');
     expect(message).toContain('Add reach');
     for (const reach of ['"epic"', '"project"', '"all"']) expect(message).toContain(reach);
@@ -279,7 +275,7 @@ describe('with several questions on', () => {
   });
 
   it('a permission or planning request without a reach is told the one it can have', async () => {
-    await start(true);
+    await start();
     const gap = {
       kind: 'action',
       operation: 'merge',
@@ -297,23 +293,23 @@ describe('with several questions on', () => {
     const waiting = (can_wait: string) => ({ reach: 'epic', can_wait });
 
     it('is nothing when the agent says nothing', async () => {
-      await start(true);
+      await start();
       expect(await stored(TICKET, { reach: 'ticket' })).toMatchObject({ waits_for: null });
     });
 
     it.each([EPIC, TICKET])('can be a ticket of the epic, asked on %s', async (id) => {
-      await start(true);
+      await start();
       expect(await stored(id, waiting(SIBLING))).toMatchObject({ waits_for: SIBLING });
     });
 
     it('can be later during planning', async () => {
-      await start(true);
+      await start();
       expect(await stored(PLANNED_EPIC, waiting('later'))).toMatchObject({ waits_for: 'later' });
       expect(await stored(PLANNED_TICKET, waiting('later'))).toMatchObject({ waits_for: 'later' });
     });
 
     it('is not later once the epic is being built', async () => {
-      await start(true);
+      await start();
       const message = await refused(TICKET, waiting('later'), 'can_wait');
       expect(message).toContain('planning');
       expect(message).toContain('Name the ticket');
@@ -327,14 +323,14 @@ describe('with several questions on', () => {
       ['a finished ticket', TICKET, 'RCP-11', 'done'],
       ['a ticket that does not exist', TICKET, 'RCP-9999', 'No ticket'],
     ])('is not %s', async (_what, id, target, says) => {
-      await start(true);
+      await start();
       const message = await refused(id, waiting(target), 'can_wait');
       expect(message).toContain(target);
       expect(message).toContain(says);
     });
 
     it('is not a canceled or archived ticket', async () => {
-      await start(true);
+      await start();
       sql().prepare("UPDATE items SET status = 'canceled' WHERE id = ?").run(SIBLING);
       expect(await refused(TICKET, waiting(SIBLING), 'can_wait')).toContain('canceled');
       sql()
@@ -344,14 +340,14 @@ describe('with several questions on', () => {
     });
 
     it('is no ticket when the question is on a ticket without an epic', async () => {
-      await start(true);
+      await start();
       expect(await refused(ALONE, { reach: 'ticket', can_wait: 'DOC-7' }, 'can_wait')).toContain(
         'has no epic',
       );
     });
 
     it('is nothing for a request to confirm outcomes', async () => {
-      await start(true);
+      await start();
       await refused(
         PLANNED_EPIC,
         {
@@ -368,7 +364,7 @@ describe('with several questions on', () => {
 
     // DKT-666: asked again with its ticket, the open question waits for that ticket.
     it('ties a question that is open already to the ticket named when it is asked again', async () => {
-      await start(true);
+      await start();
       const { id } = await stored(TICKET, { reach: 'epic' });
       expect((await stored(TICKET, waiting(SIBLING))).id).toBe(id);
       expect(row(id)).toMatchObject({ waits_for: SIBLING });
@@ -382,7 +378,7 @@ describe('with several questions on', () => {
     'None-of-these',
     'none of these',
   ])('refuses an option named “%s”, which the owner always has', async (label) => {
-    await start(true);
+    await start();
     const options = [FORM.options[0], { ...FORM.options[1], label }];
     const message = await refused(TICKET, { reach: 'ticket', options }, 'options[1].label');
     expect(message).toContain('None of these');
@@ -390,54 +386,15 @@ describe('with several questions on', () => {
   });
 
   it('takes an option that only contains those words', async () => {
-    await start(true);
+    await start();
     const options = [FORM.options[0], { ...FORM.options[1], label: 'None of these two units' }];
     await stored(TICKET, { reach: 'ticket', options });
   });
 });
 
-describe('with several questions off, an agent of today', () => {
-  it('asks as before, and the reach is not recorded', async () => {
-    await start(false);
-    expect(await stored(TICKET, { gap: PLAIN_GAP })).toMatchObject({
-      reach: null,
-      rule: null,
-      rule_replaces: null,
-      waits_for: null,
-      replaces_id: null,
-      agreed: null,
-    });
-    expect((await stored(TICKET, { gap: PLAIN_GAP })).text).toBe(FORM.question);
-    expect(await stored(EPIC)).toMatchObject({ reach: null });
-    expect(count()).toBeGreaterThan(1);
-  });
-
-  it('asks again without a reach for a question that has one', async () => {
-    await start(false);
-    const { id } = await stored(TICKET, { reach: 'ticket' });
-    expect((await stored(TICKET, { gap: PLAIN_GAP })).id).toBe(id);
-  });
-
-  it('can name an option “None of these”', async () => {
-    await start(false);
-    await stored(TICKET, {
-      options: [FORM.options[0], { ...FORM.options[1], label: 'None of these' }],
-    });
-  });
-
-  it('is told that can_wait is not available', async () => {
-    await start(false);
-    for (const can_wait of [SIBLING, 'later']) {
-      const message = await refused(TICKET, { can_wait }, 'can_wait');
-      expect(message).toContain("isn't available");
-      expect(message).toContain('Leave it out');
-    }
-  });
-});
-
 describe('the old single-text call', () => {
   it('learns how to say the reach', async () => {
-    await start(false);
+    await start();
     const result = await h.call('ask_owner', { id: TICKET, question: 'Per serving?' });
     expect(textOf(result)).toContain('reach');
   });

@@ -21,7 +21,7 @@ import { openScopeQuestion } from '../../src/domain/workflow/scope.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
 import { askForm, readVersion } from '../helpers.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
-import { ORIGIN, SEVERAL_QUESTIONS_OFF, parseSetCookies } from './harness.js';
+import { ORIGIN, parseSetCookies } from './harness.js';
 
 /** The real modules, with every function counted. */
 const counted = vi.hoisted(
@@ -70,8 +70,7 @@ async function calls(moment: () => unknown): Promise<Record<string, number>> {
 
 let d: Domain;
 let lead: Actor;
-// Written when tests ran with several questions off: today's rules stay off (DKT-662).
-const start = (env: Record<string, string> = SEVERAL_QUESTIONS_OFF) => {
+const start = (env: Record<string, string> = {}) => {
   d = startDomain({ env });
   const actor = d.agent('claude');
   const { run_id } = d.write(actor, (w, s) =>
@@ -274,8 +273,8 @@ describe('each moment calls its module once', () => {
     const stored = vi.mocked(records.answered).mock.lastCall![2];
     expect(stored).toMatchObject({ id, answer: 'Grams.' });
     expect(d.rows('SELECT id FROM question_relays WHERE question_id = ?', id)).toHaveLength(1);
-    // Today the run waits until the agent reads the answer.
-    expect(runState()).toBe('needs_input');
+    // The run can continue as soon as the owner answers its last needed question.
+    expect(runState()).toBe('open');
   });
 
   it('undone with the Undo button: the decision and the relay are told once, for an answer only', async () => {
@@ -311,7 +310,7 @@ describe('each moment calls its module once', () => {
       'rights.mayRead': 1,
     });
     expect(given()).toBeNull();
-    expect(runState()).toBe('needs_input');
+    expect(runState()).toBe('open');
 
     expect(await calls(() => d.services.messages.markDelivered(d.read(lead), receipt))).toEqual({
       'rights.mayRead': 1,
@@ -451,7 +450,7 @@ describe('each moment calls its module once', () => {
       expect(epicState()).toBe(state);
     });
 
-    it('a run that still waits for an unread answer stays as it is', () => {
+    it('an unread answer does not keep a run waiting after its question closes', () => {
       const id = scopeQuestion();
       const row = d.row<Record<string, unknown>>('SELECT * FROM questions WHERE id = ?', id);
       const other = {
@@ -470,7 +469,7 @@ describe('each moment calls its module once', () => {
       epicRunIs('needs_input');
       cancelTicket();
       expect(stored(id).withdrawn_at).not.toBeNull();
-      expect(epicState()).toBe('needs_input');
+      expect(epicState()).toBe('open');
     });
   });
 
@@ -527,7 +526,7 @@ describe('each moment calls its module once', () => {
 });
 
 describe('a permission, while a question that can wait is open', () => {
-  /** Asked with the switch on, and then read with the switch as it is now. */
+  /** A waiting question remains visible while a permission is evaluated. */
   const waiting = () => {
     const gap = permission();
     const id = asked('Which unit?');
@@ -539,16 +538,8 @@ describe('a permission, while a question that can wait is open', () => {
     return () => ask('May I merge it?', { gap });
   };
 
-  it('is held with the switch off, as by every open question', () => {
-    start();
-    const result = waiting();
-    expect(d.fails(lead, () => result(), 'conflict').message).toContain(
-      'An earlier owner question or answer is unresolved.',
-    );
-  });
-
-  it('can be used with the switch on', () => {
-    start({ DOCKET_SEVERAL_QUESTIONS: 'on' });
+  it('can be used while the waiting question is open', () => {
+    start({});
     expect(waiting()()).toHaveProperty('covered');
   });
 });
@@ -588,7 +579,7 @@ it('a smaller reach on a question that sets no rule is refused, not stored witho
 });
 
 describe('with several questions on', () => {
-  beforeEach(() => start({ DOCKET_SEVERAL_QUESTIONS: 'on' }));
+  beforeEach(() => start({}));
 
   it('a second open question is accepted and stored beside the first', () => {
     const first = asked('Which unit?');

@@ -233,17 +233,14 @@ it.each([
 /**
  * DKT-662: with several questions on, a Work read makes four more statements, each once:
  * the open discussions for problems (DKT-608), and the question entries of the epic
- * headlines with their review talks and item tops (DKT-659, DKT-657). Off stays at 65.
+ * headlines with their review talks and item tops (DKT-659, DKT-657).
  */
-it.each([
-  ['off', 65],
-  ['on', 69],
-] as const)(
-  'keeps Work query count independent of the number of epics (switch %s)',
-  async (several, ceiling) => {
+it.each([['current', 69]] as const)(
+  'keeps Work query count independent of the number of epics (%s)',
+  async (mode, ceiling) => {
     const counts: number[] = [];
     for (const size of [2, 12]) {
-      d = startDomain({ seed: false, env: { DOCKET_SEVERAL_QUESTIONS: several } });
+      d = startDomain({ seed: false });
       addProject(d, 'AL');
       for (let n = 0; n < size; n++) epic('AL', `Measured epic ${size}-${n}`);
       const read = () => {
@@ -322,7 +319,7 @@ it.each([
       await d.cleanup();
       d = undefined;
     }
-    console.log(`Work executed statements for 2/12 epics (switch ${several}): ${counts.join('/')}`);
+    console.log(`Work executed statements for 2/12 epics (${mode}): ${counts.join('/')}`);
     expect(counts[1]).toBe(counts[0]);
     expect(counts[1]).toBeLessThanOrEqual(ceiling);
   },

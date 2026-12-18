@@ -6,7 +6,7 @@
  * run that leads the asking item is told once, in the `warnings` line of a
  * mutating call (DKT-608's notice path). An answer to the retired request is
  * refused with what changed on every save route, and nothing is stored. It
- * works with several questions off and on. All content is synthetic.
+ * All content is synthetic.
  */
 import { GAP_APPROVE_OPTION } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -189,10 +189,10 @@ async function planningRequest() {
 const putPlanning = (id: string, run_id: string, name: string, text: string) =>
   h.call('put_document', { item_id: id, name, kind: 'planning', content_text: text, run_id });
 
-for (const several of [false, true]) {
-  describe(`several questions ${several ? 'on' : 'off'}`, () => {
+describe('retired requests', () => {
+  describe('with concurrent questions', () => {
     const start = async () => {
-      h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: several ? 'on' : 'off' } });
+      h = await startHarness({ env: {} });
     };
 
     describe('known gaps change (acceptance 1)', () => {
@@ -426,33 +426,28 @@ for (const several of [false, true]) {
         const { id, run_id, q } = await gapsRequest();
         const { revision } = question(q);
         // The page names every question it takes; the route needs two at least.
-        const other = several
-          ? String(
-              expectOk(
-                await h.call('ask_owner', {
-                  id,
-                  run_id,
-                  reach: 'ticket',
-                  ...askForm('How is nutrition shown?'),
-                }),
-              ).structured.question_id,
-            )
-          : // The route is refused before it reads the questions it names.
-            'q_not_read_while_off';
+        const other = String(
+          expectOk(
+            await h.call('ask_owner', {
+              id,
+              run_id,
+              reach: 'ticket',
+              ...askForm('How is nutrition shown?'),
+            }),
+          ).structured.question_id,
+        );
         expectOk(await changeGaps(id, run_id, [{ gap: NEW_GAP }]));
         const reply = await post(`/api/items/${id}/questions/recommend`, {
           questions: [
             { id: q, expected_version: revision },
-            { id: other, expected_version: several ? question(other).revision : 1 },
+            { id: other, expected_version: question(other).revision },
           ],
         });
-        // With several questions off the route isn't available; nothing is saved either way.
-        if (!several) expect(reply.status).toBe(503);
-        else refusedWithWhatChanged(reply, NEW_GAP);
+        refusedWithWhatChanged(reply, NEW_GAP);
         expect(question(q).answered_at).toBeNull();
-        if (several) expect(question(other).answered_at).toBeNull();
+        expect(question(other).answered_at).toBeNull();
         expect(decisionsOn('item', id)).toBe(0);
       });
     });
   });
-}
+});

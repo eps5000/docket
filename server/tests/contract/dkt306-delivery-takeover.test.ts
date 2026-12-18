@@ -21,7 +21,7 @@ let h: ContractHarness;
 let next: Client;
 beforeEach(async () => {
   h = await startHarness({
-    env: { DOCKET_SEVERAL_QUESTIONS: 'on', DOCKET_HOST_RECEIPT_KEY: KEY },
+    env: { DOCKET_HOST_RECEIPT_KEY: KEY },
   });
   next = await h.connect({ name: 'claude-code', version: '1.0.0' });
   h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(TICKET);
@@ -173,7 +173,7 @@ describe('DKT-650 answers that go together, across a handover', () => {
     const again = createTestServer({
       clock: h.server.clock,
       dataDir: h.server.dataDir,
-      env: { DOCKET_SEVERAL_QUESTIONS: 'on' },
+      env: {},
     });
     try {
       h.server.clock.advance(2 * MIN);

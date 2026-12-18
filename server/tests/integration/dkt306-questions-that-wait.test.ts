@@ -35,8 +35,8 @@ const blocks = (from: string, to: string) =>
   d.write(planner, (w, s) => s.links.link(w, { from, to, type: 'blocks' }));
 
 /** An epic in Planning, claimed by its planner, with the chain T1 → T2 → T3, all Ready. */
-function start(several: 'on' | 'off' = 'on') {
-  d = startDomain({ seed: false, env: { DOCKET_SEVERAL_QUESTIONS: several } });
+function start() {
+  d = startDomain({ seed: false, env: {} });
   addProject(d, 'TST');
   planner = d.agent('codex', { label: 'planner' });
   epic = create({ type: 'Epic', title: 'Synthetic meal planner' });
@@ -190,10 +190,10 @@ describe('a waiting question becomes needed now', () => {
   });
 });
 
-describe('with the switch off', () => {
-  it('an open question holds its item, as today, and no claim is refused for it', () => {
+describe('an open needed question', () => {
+  it('holds its item and does not refuse a claim', () => {
     d.cleanup();
-    start('off');
+    start();
     ask('Should the steps show amounts per serving?');
     expect(held(epic)).toBe(true);
     expect(workflow(epic).next_owner).toBe('owner');

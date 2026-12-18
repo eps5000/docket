@@ -3,7 +3,7 @@
  * FR-032, FR-034). The questions an agent asks in one chat turn, for one epic,
  * are one card that lists each with its state now, read from the stored
  * questions on every read, so a reload shows it the same. Only questions
- * asked while several questions are on carry the stored group (the turn, in
+ * asked after the update carry the stored group (the turn, in
  * their `question.asked` event), so a turn from before the update keeps one
  * card per question whatever it recorded. A chat shows only questions in its
  * own scope: its epic and the epic's tickets, or its project for the Advisor.
@@ -26,8 +26,8 @@ let d: Domain;
 let runs: Map<string, Actor>;
 afterEach(() => d.cleanup());
 
-const start = (several: 'on' | 'off' = 'on') => {
-  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: several } });
+const start = () => {
+  d = startDomain();
   runs = new Map(
     ['RCP-1', 'RCP-17', 'RCP-2', 'DOC-10'].map((id) => {
       const agent = d.agent('codex');
@@ -81,6 +81,16 @@ const read = (epic?: string) =>
 
 const stored = (id: string) =>
   d.sql.prepare('SELECT * FROM questions WHERE id = ?').get(id) as StoredQuestion;
+
+/** Remove the chat group stored by the current path; older questions may have recorded reach. */
+const beforeUpdate = (id: string, keepReach = false) => {
+  if (!keepReach) d.sql.prepare('UPDATE questions SET reach = NULL WHERE id = ?').run(id);
+  d.sql
+    .prepare(
+      "UPDATE events SET data = json_remove(data, '$.ask_group') WHERE type = 'question.asked' AND json_extract(data, '$.question_id') = ?",
+    )
+    .run(id);
+};
 
 describe('questions asked in one turn', () => {
   it('are one card that lists each question with its state', () => {
@@ -163,27 +173,29 @@ describe('questions asked in one turn', () => {
     expect(cards[1]!.questions).toBeUndefined();
   });
 
-  it('with several questions off, each question keeps its own card', () => {
-    start('off');
+  it('questions stored before the update keep separate cards', () => {
+    start();
     turn();
     const a = ask('Who may change a shared plan?');
     const b = ask('Where does the week go after a reload?', 'RCP-17');
+    beforeUpdate(a);
+    beforeUpdate(b);
     const cards = read();
     expect(cards.map((card) => card.record_id)).toEqual([a, b]);
     expect(cards.every((card) => card.questions === undefined)).toBe(true);
   });
 
   it('an old chat, asked before the update, shows its cards unchanged (FR-034)', () => {
-    start('off');
+    start();
     turn();
-    const a = ask('Who may change a shared plan?', 'RCP-1', null);
-    const b = ask('Where does the week go after a reload?', 'RCP-17', null);
+    const a = ask('Who may change a shared plan?');
+    const b = ask('Where does the week go after a reload?', 'RCP-17');
+    beforeUpdate(a);
+    beforeUpdate(b);
     const before = read();
     expect(before.map((card) => card.record_id)).toEqual([a, b]);
-    // The update turns several questions on; the stored chat reads the same.
-    d.server.runtime.config.severalQuestions = true;
     expect(read()).toEqual(before);
-    // The switch is on: a turn after the update groups its questions.
+    // A turn after the update groups its questions.
     turn('And now?');
     const c = ask('Which paper sizes must a printed plan fit?');
     ask('Should the week stay after a sign-out?', 'RCP-17');
@@ -196,13 +208,16 @@ describe('questions asked in one turn', () => {
 
 describe('review round 1 (acd2c6c0)', () => {
   it('a turn from before the update keeps two cards when its questions recorded a reach', () => {
-    start('off');
+    start();
     turn();
     const a = ask('Who may change a shared plan?');
     const b = ask('Where does the week go after a reload?', 'RCP-17');
+    beforeUpdate(a, true);
+    beforeUpdate(b, true);
+    expect(stored(a).reach).toBe('epic');
+    expect(stored(b).reach).toBe('epic');
     const before = read();
     expect(before.map((card) => card.record_id)).toEqual([a, b]);
-    d.server.runtime.config.severalQuestions = true;
     expect(read()).toEqual(before);
   });
 
@@ -238,11 +253,11 @@ describe('review round 1 (acd2c6c0)', () => {
     expect(cards[0]!.questions).toBeUndefined();
   });
 
-  it('a question asked while the switch is on stores its group; one asked with it off stores none', () => {
-    start('off');
+  it('a question stored before the update has no group; a new one does', () => {
+    start();
     turn();
     const old = ask('Who may change a shared plan?');
-    d.server.runtime.config.severalQuestions = true;
+    beforeUpdate(old);
     const now = ask('Where does the week go after a reload?', 'RCP-17');
     const group = (id: string) =>
       (
