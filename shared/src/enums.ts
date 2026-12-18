@@ -861,12 +861,13 @@ export const EVENT_TYPES = [
   // DKT-136 (BUILD_SPEC §5.53): a declared check-in passed with no word from the run, once per
   // check-in; it wakes the producer's wait and the relay points the run's coordinator at it
   'run.check_in_overdue',
-  // The host collector (decision 49; B62): one event per batch that changed something, which
-  // never wakes a waiter (QUIET_EVENT_TYPES), and the owner's GitHub settings
+  // The host collector (decision 49; B62): one event per changed batch, quiet to agents.
   'sync.ingested',
+  // DKT-599: notice traffic updates the owner UI without waking an agent.
   'notice.raised',
   'notice.updated',
   'notice.acknowledged',
+  // The owner's GitHub settings.
   'github.sync_health_changed',
   'github.merge_queue_health_changed',
   'github.settings_changed',
@@ -891,6 +892,9 @@ export const QUIET_EVENT_TYPES: readonly string[] = [
   'question.relay_discarded',
   'chat.mention_catalog',
   'sync.ingested',
+  'notice.raised',
+  'notice.updated',
+  'notice.acknowledged',
   // DKT-100: updating Docket concerns the owner, never an agent's turn.
   'update.requested',
   'update.canceled',

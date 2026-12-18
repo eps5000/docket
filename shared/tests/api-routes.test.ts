@@ -11,6 +11,7 @@ import {
   API_ROUTES,
   EVENT_TYPES,
   FOR_YOU_EVENT_TYPES,
+  QUIET_EVENT_TYPES,
   NOTICE_REASONS,
   NOTICE_ROLES,
   NOTICE_KINDS,
@@ -975,11 +976,12 @@ describe('prototype notice wording', () => {
     expect(NOTICE_ROLES).toContain('outside');
   });
 
-  it('streams exactly three notice updates, none for the owner', () => {
+  it('streams exactly three notice updates, none waking owner or agents by default', () => {
     const events = EVENT_TYPES.filter((type) => type.startsWith('notice.'));
     expect(events).toEqual(['notice.raised', 'notice.updated', 'notice.acknowledged']);
     for (const event of events) {
       expect(FOR_YOU_EVENT_TYPES).not.toContain(event);
+      expect(QUIET_EVENT_TYPES).toContain(event);
     }
   });
 
