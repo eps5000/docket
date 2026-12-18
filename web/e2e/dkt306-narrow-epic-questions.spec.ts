@@ -1,6 +1,7 @@
 import {
   test,
   expect,
+  expectAxeClean,
   askForm,
   connectAgent,
   resetSeededContainer,
@@ -91,6 +92,34 @@ async function menu(page: Page, ids: string[]) {
   }));
   console.log('LAYOUT', JSON.stringify(layout));
   expect(layout.scrollWidth).toBeLessThanOrEqual(layout.innerWidth);
+  expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth);
+}
+async function controlsFit(page: Page) {
+  const bounds = await page.evaluate(() =>
+    ['.crumbs', '.tabs', '.tabrow .extra'].map((selector) => {
+      const element = document.querySelector(selector)!;
+      const rect = element.getBoundingClientRect();
+      return { selector, left: rect.left, right: rect.right, viewport: innerWidth };
+    }),
+  );
+  for (const bound of bounds) {
+    expect(bound.left, bound.selector).toBeGreaterThanOrEqual(0);
+    expect(bound.right, bound.selector).toBeLessThanOrEqual(bound.viewport + 1);
+  }
+  const tabs = page.getByRole('tablist', { name: 'Epic views' });
+  const allTabs = tabs.getByRole('tab');
+  await allTabs.first().focus();
+  for (let i = 0; i < (await allTabs.count()); i++) {
+    await expect(allTabs.nth(i)).toBeFocused();
+    await expect(allTabs.nth(i)).toBeInViewport();
+    await page.keyboard.press('ArrowRight');
+  }
+  await tabs.getByRole('tab', { name: 'Chat' }).focus();
+  await page.keyboard.press('Enter');
+  const extra = page.getByRole('button', { name: '+ New item in this epic' });
+  await extra.focus();
+  await expect(extra).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 }
 test('continuous mixed questions from chat and epic at 375px', async ({ ownerPage: page }) => {
   await resetSeededContainer();
@@ -134,10 +163,18 @@ test('continuous mixed questions from chat and epic at 375px', async ({ ownerPag
     await menu(page, ids);
     let d = page.getByRole('dialog', { name: /^Questions on RCP-1 / });
     await expect(d.getByRole('heading', { name: WORDS[0], exact: true })).toBeFocused();
-    await page.screenshot({ path: '/tmp/dkt306-chat-375.png' });
+    await expectAxeClean(page, '375px chat questions', { include: '.dlg' });
     await page.keyboard.press('Escape');
     await expect(d).toHaveCount(0);
+    await controlsFit(page);
+    await expectAxeClean(page, '375px epic page', { include: '.itempage' });
     await page.goto('/items/RCP-1');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expectAxeClean(page, '1440px epic page', { include: '.itempage' });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      1440,
+    );
+    await page.setViewportSize({ width: 375, height: 812 });
     const header = page.locator('.epic-headline-page');
     const more = header.getByRole('button', { name: 'Show all' });
     if (await more.isVisible()) await more.click();
@@ -150,7 +187,16 @@ test('continuous mixed questions from chat and epic at 375px', async ({ ownerPag
     await menu(page, ids);
     d = page.getByRole('dialog', { name: /^Questions on RCP-1 / });
     await expect(d.getByRole('heading', { name: WORDS[0], exact: true })).toBeFocused();
-    await page.screenshot({ path: '/tmp/dkt306-epic-375.png' });
+    await expectAxeClean(page, '375px epic questions', { include: '.dlg' });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    for (const words of WORDS)
+      await expect(d.getByText(words, { exact: true }).first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      1440,
+    );
+    await expectAxeClean(page, '1440px epic questions', { include: '.dlg' });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await menu(page, ids);
     const save = d.getByRole('button', { name: 'Save and next' });
     await save.focus();
     await page.keyboard.press('Enter');
