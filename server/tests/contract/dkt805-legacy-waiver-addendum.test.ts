@@ -231,6 +231,12 @@ describe('DKT-805 decided legacy packet addendum', () => {
       'legacy_candidate',
       'legacy_candidate',
     ]);
+    const undone = await owner(`/api/mutations/${String(ordinary.body.mutation_id)}/undo`, {});
+    expect(undone.status).toBe(200);
+    expect(sql().prepare('SELECT state FROM packets WHERE id = ?').get(packet.packet_id)).toEqual({
+      state: 'open',
+    });
+    expect((await readWaivers(owner, epic)).checks).toEqual([]);
   });
 
   it('shows the two exact failed checks but gives no waiver from gaps or review approvals', async () => {

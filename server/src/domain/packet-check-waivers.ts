@@ -147,6 +147,15 @@ function stored(db: Db, packetId: string): Stored[] {
     .all(packetId) as Stored[];
 }
 
+/** Combined review consent is reserved for typed proposals stored at submission. */
+export function hasSubmittedFailedCheckProposals(db: Db, packetId: string): boolean {
+  return !!db.sqlite
+    .prepare(
+      "SELECT 1 FROM packet_check_waivers WHERE packet_id = ? AND source = 'submitted' LIMIT 1",
+    )
+    .get(packetId);
+}
+
 /** Only packets submitted before typed proposals existed may gain an addendum. */
 function legacyPacket(db: Db, packetId: string): boolean {
   return !!db.sqlite
@@ -256,15 +265,15 @@ function decisions(
 
 export function waiverView(db: Db, packet: Packet) {
   const rows = stored(db, packet.id);
+  const current = packetFullyApproved(db, packet);
   const proposals = rows.length
     ? rows
-    : legacyPacket(db, packet.id)
+    : current && legacyPacket(db, packet.id)
       ? legacyCandidates(db, packet)
       : [];
   const digest = proposalDigest(packet.content_hash, proposals);
   const token = rows[0]?.proposal_hash ?? digest;
   const history = decisions(db, packet, digest);
-  const current = packetFullyApproved(db, packet);
   return {
     token,
     decision_version: history.version,

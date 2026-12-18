@@ -91,3 +91,38 @@ test('measured legacy addendum is unchecked, accessible, and Cancel sends no req
   await page.getByRole('button', { name: 'Cancel' }).click();
   expect(writes).toBe(0);
 });
+
+test('open legacy review keeps ordinary review controls and hides addendum choices', async ({
+  ownerPage: page,
+}) => {
+  await page.route('**/api/review/RCP-12**', async (route) => {
+    if (route.request().method() !== 'GET') return route.abort();
+    const response = await route.fetch();
+    const data = await response.json();
+    data.packet.state = 'open';
+    data.packet.failed_check_waivers = {
+      token: 'legacy-open-snapshot',
+      decision_version: 0,
+      current: false,
+      checks: [
+        {
+          check_id: 'chk_DKT635',
+          check_text: 'Short pauses under 250 ms',
+          check_version: 4,
+          fail_evidence: 'Measured 0.79 s and 0.97 s.',
+          gap_index: 0,
+          gap_text: 'Target missed. (Failed check chk_DKT635)',
+          source: 'legacy_candidate',
+          valid: true,
+          consent: 'pending',
+          decided_at: null,
+          decided_by: null,
+        },
+      ],
+    };
+    await route.fulfill({ response, json: data });
+  });
+  await page.goto('/review/RCP-12');
+  await expect(page.locator('[data-failed-check-waivers]')).toHaveCount(0);
+  await expect(page.locator('[data-action="submit-decision"]')).toBeVisible();
+});
