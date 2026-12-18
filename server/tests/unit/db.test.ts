@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
@@ -13,6 +14,8 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { migrateDb, migrationsFolder, migrationStatus, openDb } from '../../src/db/client.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { addProject, startDomain } from '../us1-helpers.js';
 import {
   expectedMigrationCount,
   createTestDb,
@@ -32,6 +35,140 @@ afterEach(() => t.cleanup());
 const pragma = (name: string) => t.db.sqlite.pragma(name, { simple: true });
 const run = (sql: string, ...params: unknown[]) => t.db.sqlite.prepare(sql).run(...params);
 const ts = '2026-11-14T00:00:00.000Z';
+
+describe('DKT-586 notice storage', () => {
+  const quarter = '2026-12-13T20:00:00.000Z';
+  const code = createHash('sha256').update('random-session-id-for-test').digest('hex');
+
+  it('stores outside usage under a one-way session code and quarter hour, with no name-bearing columns', () => {
+    const columns = (
+      t.db.sqlite.prepare('PRAGMA table_info(usage_outside)').all() as { name: string }[]
+    ).map(({ name }) => name);
+    expect(columns).toContain('session_code');
+    expect(columns).toContain('quarter_start');
+    expect(columns).not.toEqual(
+      expect.arrayContaining(['session_id', 'workspace', 'folder', 'file', 'path']),
+    );
+
+    const insert = t.db.sqlite.prepare(
+      'INSERT INTO usage_outside (id, session_code, quarter_start, provider, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    insert.run('outside-1', code, quarter, 'codex', ts, ts);
+    expect(() => insert.run('outside-2', code, quarter, 'codex', ts, ts)).toThrow(
+      /UNIQUE constraint failed/,
+    );
+    expect(() => insert.run('outside-3', 'raw-session-name', quarter, 'codex', ts, ts)).toThrow(
+      /CHECK constraint failed/,
+    );
+  });
+
+  it('deletes only the project-linked slot, notice and session rows', async () => {
+    const domain = startDomain({ seed: false });
+    try {
+      addProject(domain, 'OV');
+      addProject(domain, 'OW');
+      const sql = domain.sql;
+      for (const project of ['OV', 'OW']) {
+        sql
+          .prepare(
+            'INSERT INTO usage_slots (id, project_key, session_id, quarter_start, provider, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          )
+          .run(`slot-${project}`, project, `session-${project}`, quarter, 'codex', ts, ts);
+        sql
+          .prepare(
+            'INSERT INTO notices (id, project_key, check_name, kind, subject, started_at, last_seen_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          )
+          .run(`notice-${project}`, project, 'usage', 'expected', 'busy', ts, ts, ts, ts);
+        sql
+          .prepare(
+            'INSERT INTO notice_sessions (id, notice_id, project_key, session_code, asked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          )
+          .run(`check-${project}`, `notice-${project}`, project, code, ts, ts, ts);
+      }
+      sql
+        .prepare(
+          'INSERT INTO usage_outside (id, session_code, quarter_start, provider, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run('unplaced', code, quarter, 'codex', ts, ts);
+
+      domain.write(OWNER_ACTOR, (w, services) =>
+        services.projects.delete(w, { key: 'OV', confirm_key: 'OV' }),
+      );
+      for (const table of ['usage_slots', 'notices', 'notice_sessions']) {
+        expect(sql.prepare(`SELECT id FROM ${table} ORDER BY id`).all(), table).toEqual([
+          {
+            id: `${table === 'usage_slots' ? 'slot' : table === 'notices' ? 'notice' : 'check'}-OW`,
+          },
+        ]);
+      }
+      expect(sql.prepare('SELECT id FROM usage_outside').all()).toEqual([{ id: 'unplaced' }]);
+      expect(sql.pragma('foreign_key_check')).toEqual([]);
+    } finally {
+      await domain.cleanup();
+    }
+  });
+
+  it('upgrades a production-sized copy in under five seconds without changing old rows', () => {
+    const temp = tempDir('docket-notices-upgrade-');
+    try {
+      const prior = priorMigrations(temp.dir, '0096_dkt805_legacy_packet_addendum', true);
+      const db = openDb(join(temp.dir, 'docket.db'));
+      try {
+        migrate(drizzle(db.sqlite), { migrationsFolder: prior });
+        db.sqlite
+          .prepare(
+            "INSERT INTO projects (id, key, name, short_name, color, created_at, updated_at) VALUES ('prj_1', 'OV', 'Old', 'Old', '#000', ?, ?)",
+          )
+          .run(ts, ts);
+        const insert = db.sqlite.prepare(
+          "INSERT INTO usage_turns (key, project_key, link, client, session_id, at, workspace, received_at) VALUES (?, 'OV', 'ticket', 'codex', 'random-test-session', ?, 'c:/made-up/work', ?)",
+        );
+        db.sqlite.transaction(() => {
+          for (let i = 0; i < 238_000; i++) insert.run(`turn-${i}`, ts, ts);
+        })();
+        const oldTables = (
+          db.sqlite
+            .prepare(
+              "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '__drizzle_migrations' ORDER BY name",
+            )
+            .all() as { name: string }[]
+        ).map(({ name }) => name);
+        const digest = () => {
+          const hash = createHash('sha256');
+          for (const table of oldTables) {
+            hash.update(table);
+            for (const row of db.sqlite.prepare(`SELECT * FROM \"${table}\"`).iterate())
+              hash.update(JSON.stringify(row));
+          }
+          return hash.digest('hex');
+        };
+        const before = digest();
+        const started = performance.now();
+        migrateDb(db);
+        const elapsed = performance.now() - started;
+        expect(elapsed).toBeLessThan(5_000);
+        expect(digest()).toBe(before);
+        const added = db.sqlite
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('usage_slots', 'usage_outside', 'usage_limit_readings', 'notices', 'notice_sessions') ORDER BY name",
+          )
+          .all() as { name: string }[];
+        expect(added.map(({ name }) => name)).toEqual([
+          'notice_sessions',
+          'notices',
+          'usage_limit_readings',
+          'usage_outside',
+          'usage_slots',
+        ]);
+        expect(migrationStatus(db).current).toBe(true);
+      } finally {
+        db.sqlite.close();
+      }
+    } finally {
+      temp.cleanup();
+    }
+  }, 30_000);
+});
 
 /** Keep historical upgrade fixtures pinned to the migration they precede. */
 function priorMigrations(target: string, boundary: string, includeBoundary = false): string {
