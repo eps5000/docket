@@ -51,6 +51,9 @@ it.each(['Send these now', 'two-minute deadline'])(
       d.services.context.getContext(d.read(lead), { id: 'RCP-17', budget: 'small' });
 
     save(first);
+    expect(card().next_owner.step).toContain('an open question to answer');
+    expect(card().resumes_when).toContain('any saved answers become ready');
+    expect(card().resumes_when).not.toContain('External wake: a person answers');
     save(second);
     expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', run_id).state).toBe(
       'parked',
@@ -110,7 +113,7 @@ it('routes a discussion to the agent, then names the withdrawn request', () => {
     kind: 'lead',
     step: expect.stringContaining('the agent responds'),
   });
-  expect(card().resumes_when).toContain('the discussion ends');
+  expect(card().resumes_when).toContain('the discussed question is resolved');
   expect(card().resumes_when).not.toContain('a person answers');
 
   d.write(lead, (w, s) =>
@@ -158,7 +161,7 @@ it('waits for readiness when a discussion ends with an answer held beside anothe
       text: 'Please explain the tradeoff.',
     }),
   );
-  expect(card().resumes_when).toContain('or its answer becomes ready');
+  expect(card().resumes_when).toContain('any saved answers become ready');
   owner((w, s) =>
     s.questions.answer(w, {
       question_id: first,

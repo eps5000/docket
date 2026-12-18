@@ -472,7 +472,7 @@ export class WaitReader {
     if (pending)
       return {
         step: `${id}: the owner has ${pending}`,
-        wakesWhen: 'a person answers',
+        wakesWhen: 'the pending owner action is resolved and any saved answers become ready',
         discussing: false,
       };
     const discussion = this.db.sqlite
@@ -484,8 +484,7 @@ export class WaitReader {
     if (discussion)
       return {
         step: `${id}: the owner asked to discuss; the agent responds, reasks or withdraws the question`,
-        wakesWhen:
-          'the discussion ends with a new request or withdrawal, or its answer becomes ready',
+        wakesWhen: 'the discussed question is resolved and any saved answers become ready',
         discussing: true,
       };
     // A saved answer can still be held for Send or the two-minute deadline.
