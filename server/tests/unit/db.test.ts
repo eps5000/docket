@@ -98,6 +98,26 @@ describe('DKT-586 notice storage', () => {
       }
       sql
         .prepare(
+          'INSERT INTO notices (id, check_name, kind, subject, started_at, last_seen_at, ended_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run('notice-cross', 'limits', 'expected', 'busy', ts, ts, ts, ts, ts);
+      for (const project of ['OV', 'OW']) {
+        sql
+          .prepare(
+            'INSERT INTO notice_sessions (id, notice_id, project_key, session_code, asked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          )
+          .run(
+            `check-cross-${project}`,
+            'notice-cross',
+            project,
+            createHash('sha256').update(`cross-${project}`).digest('hex'),
+            ts,
+            ts,
+            ts,
+          );
+      }
+      sql
+        .prepare(
           'INSERT INTO usage_outside (id, session_code, quarter_start, provider, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
         )
         .run('unplaced', code, quarter, 'codex', ts, ts);
@@ -105,13 +125,17 @@ describe('DKT-586 notice storage', () => {
       domain.write(OWNER_ACTOR, (w, services) =>
         services.projects.delete(w, { key: 'OV', confirm_key: 'OV' }),
       );
-      for (const table of ['usage_slots', 'notices', 'notice_sessions']) {
-        expect(sql.prepare(`SELECT id FROM ${table} ORDER BY id`).all(), table).toEqual([
-          {
-            id: `${table === 'usage_slots' ? 'slot' : table === 'notices' ? 'notice' : 'check'}-OW`,
-          },
-        ]);
-      }
+      expect(sql.prepare('SELECT id FROM usage_slots ORDER BY id').all()).toEqual([
+        { id: 'slot-OW' },
+      ]);
+      expect(sql.prepare('SELECT id FROM notices ORDER BY id').all()).toEqual([
+        { id: 'notice-OW' },
+        { id: 'notice-cross' },
+      ]);
+      expect(sql.prepare('SELECT id FROM notice_sessions ORDER BY id').all()).toEqual([
+        { id: 'check-OW' },
+        { id: 'check-cross-OW' },
+      ]);
       expect(sql.prepare('SELECT id FROM usage_outside').all()).toEqual([{ id: 'unplaced' }]);
       expect(sql.pragma('foreign_key_check')).toEqual([]);
     } finally {
