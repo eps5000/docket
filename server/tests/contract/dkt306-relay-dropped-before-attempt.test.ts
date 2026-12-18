@@ -244,6 +244,89 @@ it('settles the exact E once, detaches only post-E joins, and re-relays them onc
   expect(((await read()).structured.item as { questions?: unknown[] }).questions).toBeUndefined();
 });
 
+it('re-relays an answer saved before E but joined to old A only after E', async () => {
+  const lead = await claim();
+  const first = await ask(lead, 'First answer?');
+  await answer(first);
+  const oldRelay = relayOf(first);
+  const held = await ask(lead, 'Held answer?');
+  const last = await ask(lead, 'Last answer?');
+  await answer(held);
+  expect(relayOf(held)).toBeNull();
+  const boundary = sql().prepare('SELECT seq, at FROM events ORDER BY seq DESC LIMIT 1').get() as {
+    seq: number;
+    at: string;
+  };
+  await answer(last);
+  h.server.clock.advance(2 * 60_000);
+  expect(answersOnce(h.server.runtime)).toBe(1);
+  expect(relayOf(held)).toBe(oldRelay);
+  expect(relayOf(last)).toBe(oldRelay);
+  const docket = createDocket({
+    baseUrl: ORIGIN,
+    fetchImpl: (url: string, init: RequestInit) => h.server.request(url.slice(ORIGIN.length), init),
+  });
+  expect(
+    await docket.recordRelayDiscard({
+      auditId: randomUUID(),
+      throughCursor: String(boundary.seq),
+      anchorAt: boundary.at,
+    }),
+  ).toMatchObject({ discarded_count: 1, detached_count: 2 });
+  expect(relayOf(held)).toBeNull();
+  expect(relayOf(last)).toBeNull();
+  expect(answersOnce(h.server.runtime)).toBe(1);
+  expect(relayOf(held)).toMatch(/^qrl_/);
+  expect(relayOf(held)).toBe(relayOf(last));
+  expect(relayOf(held)).not.toBe(oldRelay);
+  expect(relayed()).toHaveLength(2);
+  expect(answersOnce(h.server.runtime)).toBe(0);
+});
+
+it('audits and settles a skip when its exact feed tip is quiet', async () => {
+  const lead = await claim();
+  const first = await ask(lead, 'One answer?');
+  await answer(first);
+  const docket = createDocket({
+    baseUrl: ORIGIN,
+    fetchImpl: (url: string, init: RequestInit) => h.server.request(url.slice(ORIGIN.length), init),
+  });
+  const before = sql().prepare('SELECT seq, at FROM events ORDER BY seq DESC LIMIT 1').get() as {
+    seq: number;
+    at: string;
+  };
+  await docket.recordRelayDiscard({
+    auditId: randomUUID(),
+    throughCursor: String(before.seq),
+    anchorAt: before.at,
+  });
+  const quiet = sql()
+    .prepare('SELECT seq, at, type FROM events ORDER BY seq DESC LIMIT 1')
+    .get() as {
+    seq: number;
+    at: string;
+    type: string;
+  };
+  expect(quiet.type).toBe('question.relay_discarded');
+  const store = openStore(dir.dir);
+  store.state.cursor = '0';
+  store.state.anchor = null;
+  store.state.hold = {
+    state: 'hold_reconcile',
+    reason: 'state_unreadable',
+    since: h.server.clock.now().toISOString(),
+    cursor: '0',
+  };
+  store.save();
+  expect(
+    await reconcileSkip({ store, docket, log: () => {}, reason: 'Audited quiet tip' }),
+  ).toMatchObject({
+    ok: true,
+  });
+  expect(store.state.cursor).toBe(String(quiet.seq));
+  expect(store.state.anchor).toEqual({ cursor: String(quiet.seq), at: quiet.at });
+});
+
 it('refuses a foreign client and a false anchor without changing relay state', async () => {
   const lead = await claim();
   const first = await ask(lead, 'One answer?');
