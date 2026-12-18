@@ -292,11 +292,9 @@ export async function reconcileSkip({ store, docket, log, now = Date.now, reason
         tally.addBatches(s);
       }
     }
-    const latest = await docket.currentCursor({ signal });
-    if (end === null || Number(latest) !== Number(end)) {
-      end = latest;
-      backlogKnown = false;
-    }
+    // A completed scan is the audited cutoff. A later latest read could include
+    // a new relay that the tally never saw, so only unscannable holds use it.
+    end ??= await docket.currentCursor({ signal });
     const anchor = await readAnchor(docket, end, signal);
 
     const t = now();
