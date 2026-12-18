@@ -13,7 +13,7 @@ Docket runs in a container and can't call the host's `orca` CLI, so this bridges
 
    > GF-243 was updated from the owner side in Docket (acceptance, decision). The implementer, for information only: Docket run r_12, dispatch ctx_34. You're told as its coordinator, and this notice carries no owner authority. Decide whether and when to relay it, under your own gates. Don't call get_item GF-243 on the implementer's behalf, because that uses up its one-time delivery.
 
-For an answer relay, it records one bounded, idempotent Docket attempt before the Orca send; that record alone does not prove delivery, and a failed send remains undelivered while transient retries reuse the same request key. It doesn't resume, park, claim, change a status or call MCP `get_item`.
+For an answer relay, it records one bounded, idempotent Docket attempt before the Orca send; that record alone does not prove delivery, and a failed send remains undelivered while transient retries reuse the same request key. A known zero-attempt relay dropped because its run or item is out of view first gets a durable audit and exact server discard receipt; a refusal or unknown result keeps the batch for retry. It doesn't resume, park, claim, change a status or call MCP `get_item`.
 
 ## Docket producer continuation (DKT-38)
 
@@ -89,7 +89,7 @@ Start-ScheduledTask -TaskName 'Docket Relay'
 
 Keep the reason to one line of at most 200 characters, with no ticket text. If Docket can't be read, `reconcile` changes nothing.
 
-`--skip-to-end` first appends one line to `reconcile-audit.jsonl` with the reason, cursors, counts, time range and **every** skipped ticket with its kinds, with no content and no cap. If that write fails, the skip doesn't happen.
+`--skip-to-end` first appends one line to `reconcile-audit.jsonl` with the reason, exact cursor E and anchor, counts, time range and **every** skipped ticket with its kinds, with no content and no cap. It persists the audit ID and cutoff as an intent under the hold, then asks Docket to retire zero-attempt relays at or before E. Only a matching server receipt moves the local cursor. If the audit, intent save, or server settlement fails or is unknown, the hold remains; retry after restart uses the same ID and E. A relay newly created after E remains in the feed, and an answer joined to an older relay after E gets a fresh post-E pointer.
 
 ## Install on Windows
 

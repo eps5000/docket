@@ -2075,6 +2075,7 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
       : s('ask_owner', { id: str(a.id), question_id: r.question_id }),
   ack_question_relay: (r) => s('ack_question_relay', { question_id: r.question_id }),
   record_question_relay_attempt: (r) => s('record_question_relay_attempt', r),
+  record_question_relay_discard: (r) => s('record_question_relay_discard', r),
   list_grants: (r) =>
     [
       s('list_grants', { count: r.grants.length }),

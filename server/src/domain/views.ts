@@ -4080,7 +4080,7 @@ export function createViewsService(
             answered_at: string;
             read_by_agent_at: string | null;
             coordinator: string | null;
-            relay_state: 'pending' | 'acknowledged' | 'withdrawn' | null;
+            relay_state: 'pending' | 'acknowledged' | 'withdrawn' | 'discarded' | null;
             attempt_count: number | null;
             acknowledged_at: string | null;
           }

@@ -367,6 +367,11 @@ export const VALID_ARGS: Record<ToolName, Record<string, unknown>> = {
     attempt_key: 'attempt-1',
     dispatch_id: 'ctx_example',
   },
+  record_question_relay_discard: {
+    audit_id: 'be23aa66-35d6-4ef5-a123-c6f4761dcb5b',
+    through_cursor: '100',
+    anchor_at: '2026-11-06T11:02:00.000Z',
+  },
   list_grants: { item_id: 'RCP-14' },
   reserve_grant_action: {
     item_id: 'RCP-14',

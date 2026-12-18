@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { recordEvent } from './batch.mjs';
 import { classifyEvent, ITEM_RE, KNOWN_KINDS } from './classify.mjs';
-import { DocketError } from './docket.mjs';
+import { DocketError, QUIET_EVENT_TYPES } from './docket.mjs';
 import { stateProblem } from './invariants.mjs';
 
 export const HOLD_STATE = 'hold_reconcile';
@@ -26,7 +26,11 @@ export const holdRecord = (reason, t, cursor = null, detail = null) => ({
 
 /** Whether `--deliver` has a position it can read the backlog from. */
 export const canDeliver = (s) =>
-  s.cursor !== null && !NO_POSITION.has(s.hold?.reason) && stateProblem(s) === null;
+  s.cursor !== null &&
+  !s.pending_skip &&
+  Object.keys(s.pending_discards ?? {}).length === 0 &&
+  !NO_POSITION.has(s.hold?.reason) &&
+  stateProblem(s) === null;
 
 /** A page must continue exactly from `cursor`, in order, and end at its `next_cursor`. */
 export function pageIsCoherent(page, cursor) {
@@ -39,16 +43,41 @@ export function pageIsCoherent(page, cursor) {
   return Number(page.next_cursor) === previous;
 }
 
-/** The feed's row at `cursor`, kept so a replaced feed can be told from the one we read. */
-export async function readAnchor(docket, cursor, signal) {
-  if (Number(cursor) === 0) return null;
-  const page = await docket.wait({
+/** Probe both normal and quiet feed views for the exact physical event row. */
+async function rowAt(docket, cursor, signal) {
+  const query = {
     cursor: String(Number(cursor) - 1),
     timeoutS: 0,
     limit: 1,
     signal,
-  });
-  const row = page?.events[0];
+  };
+  const page = await docket.wait(query);
+  if (!page) throw new DocketError('bad_response');
+  const row = page.events[0];
+  if (String(row?.cursor) === String(cursor)) return row;
+  const quiet = await docket.wait({ ...query, types: QUIET_EVENT_TYPES });
+  if (!quiet) throw new DocketError('bad_response');
+  const quietRow = quiet.events[0];
+  return String(quietRow?.cursor) === String(cursor) ? quietRow : row;
+}
+
+/** A short default page can scan past quiet rows; verify and retain its quiet tip. */
+export async function completeQuietTail(docket, page, cursor, signal) {
+  const lastCursor = page.events.at(-1)?.cursor ?? cursor;
+  if (Number(page.next_cursor) <= Number(lastCursor)) return page;
+  // Re-read the visible view so an omitted deliverable row never passes as quiet.
+  const visible = await docket.wait({ cursor: lastCursor, timeoutS: 0, limit: 1, signal });
+  if (!visible) throw new DocketError('bad_response');
+  if (visible.events.some((event) => Number(event.cursor) <= Number(page.next_cursor))) return page;
+  const tip = await rowAt(docket, page.next_cursor, signal);
+  if (!tip || !QUIET_EVENT_TYPES.includes(tip.type)) return page;
+  return { ...page, events: [...page.events, tip] };
+}
+
+/** The feed's row at `cursor`, kept so a replaced feed can be told from the one we read. */
+export async function readAnchor(docket, cursor, signal) {
+  if (Number(cursor) === 0) return null;
+  const row = await rowAt(docket, cursor, signal);
   if (!row || String(row.cursor) !== String(cursor)) throw new DocketError('bad_response');
   return { cursor: String(row.cursor), at: row.at };
 }
@@ -56,14 +85,7 @@ export async function readAnchor(docket, cursor, signal) {
 /** Null when the feed still holds the row we stopped at, or the reason it can't be trusted. */
 export async function checkFeed(docket, s, signal) {
   if (!s.anchor) return null;
-  const page = await docket.wait({
-    cursor: String(Number(s.anchor.cursor) - 1),
-    timeoutS: 0,
-    limit: 1,
-    signal,
-  });
-  if (!page) throw new DocketError('bad_response');
-  const row = page.events[0];
+  const row = await rowAt(docket, s.anchor.cursor, signal);
   if (!row) return 'cursor_ahead';
   return String(row.cursor) === s.anchor.cursor && row.at === s.anchor.at ? null : 'feed_reset';
 }
@@ -74,8 +96,9 @@ async function scanFeed(docket, from, onEvent, signal) {
   let total = 0;
   let last = null;
   for (;;) {
-    const page = await docket.wait({ cursor, timeoutS: 0, signal });
-    if (!page) throw new DocketError('bad_response');
+    const raw = await docket.wait({ cursor, timeoutS: 0, signal });
+    if (!raw) throw new DocketError('bad_response');
+    const page = await completeQuietTail(docket, raw, cursor, signal);
     if (Number(page.next_cursor) < Number(cursor)) throw new DocketError('cursor_ahead');
     if (!pageIsCoherent(page, cursor)) throw new DocketError('feed_reset');
     for (const event of page.events) {
@@ -175,6 +198,7 @@ function recordProblem(store, log, problem) {
 export async function reconcileDeliver({ store, docket, log, now = Date.now, signal }) {
   const s = store.state;
   if (!s.hold) return { ok: false, code: 'not_in_hold' };
+  if (s.pending_skip) return { ok: false, code: 'needs_skip', reason: 'pending_skip' };
   if (!canDeliver(s)) return { ok: false, code: 'needs_skip', reason: s.hold.reason };
   const problem = await checkFeed(docket, s, signal);
   if (problem) return recordProblem(store, log, problem);
@@ -249,46 +273,82 @@ export async function reconcileSkip({ store, docket, log, now = Date.now, reason
   if (!s.hold) return { ok: false, code: 'not_in_hold' };
   const why = cleanReason(reason);
   if (!why) return { ok: false, code: 'reason_required' };
-
-  let tally = createTally();
-  tally.addBatches(s);
-  let end = null;
-  let backlogKnown = false;
-  if (canDeliver(s) && (await checkFeed(docket, s, signal)) === null) {
-    try {
-      const scan = await scanFeed(docket, s.cursor, (event) => tally.addFeedEvent(event), signal);
-      end = scan.end;
-      backlogKnown = true;
-    } catch (err) {
-      if (err.code !== 'cursor_ahead' && err.code !== 'feed_reset') throw err;
-      // A partial count would mislead: go back to what the state file holds.
-      tally = createTally();
-      tally.addBatches(s);
+  if (s.pending_skip && stateProblem(s)) throw new DocketError('pending_skip_invalid');
+  let intent = s.pending_skip;
+  if (!intent) {
+    let tally = createTally();
+    tally.addBatches(s);
+    let end = null;
+    let backlogKnown = false;
+    if (canDeliver(s) && (await checkFeed(docket, s, signal)) === null) {
+      try {
+        const scan = await scanFeed(docket, s.cursor, (event) => tally.addFeedEvent(event), signal);
+        end = scan.end;
+        backlogKnown = true;
+      } catch (err) {
+        if (err.code !== 'cursor_ahead' && err.code !== 'feed_reset') throw err;
+        // A partial count would mislead: go back to what the state file holds.
+        tally = createTally();
+        tally.addBatches(s);
+      }
     }
-  }
-  end ??= await docket.currentCursor({ signal });
-  const anchor = await readAnchor(docket, end, signal);
+    // A completed scan is the audited cutoff. A later latest read could include
+    // a new relay that the tally never saw, so only unscannable holds use it.
+    end ??= await docket.currentCursor({ signal });
+    const anchor = await readAnchor(docket, end, signal);
 
-  const t = now();
-  const facts = tally.facts();
-  const from = s.cursor;
-  const heldFor = s.hold.reason;
-  const summary = {
-    audit_id: randomUUID(),
-    at: new Date(t).toISOString(),
-    action: 'skip',
-    reason: why,
-    hold_reason: heldFor,
-    from_cursor: from,
-    to_cursor: end,
-    backlog_known: backlogKnown,
-    ...facts,
+    const t = now();
+    const facts = tally.facts();
+    const from = s.cursor;
+    const heldFor = s.hold.reason;
+    const summary = {
+      audit_id: randomUUID(),
+      at: new Date(t).toISOString(),
+      action: 'skip',
+      reason: why,
+      hold_reason: heldFor,
+      from_cursor: from,
+      to_cursor: end,
+      anchor_at: anchor?.at ?? null,
+      backlog_known: backlogKnown,
+      ...facts,
+    };
+    store.appendAudit({ ...summary, items: tally.items() });
+    intent = { ...summary, anchor };
+    s.pending_skip = intent;
+    store.save();
+  }
+
+  // Retrying after an unknown result reuses the same durable audit and exact E.
+  const { anchor, ...summary } = intent;
+  const settled = await docket.recordRelayDiscard({
+    auditId: summary.audit_id,
+    throughCursor: summary.to_cursor,
+    anchorAt: anchor?.at ?? null,
+    signal,
+  });
+  if (
+    settled?.audit_id !== summary.audit_id ||
+    settled.through_cursor !== summary.to_cursor ||
+    settled.anchor_at !== (anchor?.at ?? null)
+  )
+    throw new DocketError('relay_discard_rejected');
+  const facts = {
+    events: summary.events,
+    tickets: summary.tickets,
+    first_at: summary.first_at,
+    last_at: summary.last_at,
   };
-  store.appendAudit({ ...summary, items: tally.items() });
+  const end = summary.to_cursor;
+  const t = now();
+  const from = summary.from_cursor;
+  const heldFor = summary.hold_reason;
+  const backlogKnown = summary.backlog_known;
 
   remember(s, summary);
   s.counters.skipped = (s.counters.skipped ?? 0) + facts.events;
   s.batches = {};
+  s.pending_discards = {};
   // A replaced feed can end lower than the old one: its keys no longer mean anything.
   s.seen = Object.fromEntries(
     Object.entries(s.seen).filter(([key]) => Number(key.split(':', 1)[0]) <= Number(end)),
@@ -296,6 +356,7 @@ export async function reconcileSkip({ store, docket, log, now = Date.now, reason
   s.cursor = end;
   s.anchor = anchor;
   s.hold = null;
+  s.pending_skip = null;
   s.active_at = t;
   store.save();
   log('reconcile_skip', {
