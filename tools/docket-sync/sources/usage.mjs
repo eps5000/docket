@@ -10,9 +10,10 @@
  *   parsed, the allowed fields are copied out one by one and validated, and the
  *   parsed line is dropped. No message text is put in a record, the state or a
  *   log line. Parse errors are never logged, because they can quote the input.
- * - A session whose folder isn't a known workspace of a Docket project is never
- *   sent. Its folder isn't kept either, only short hashes, so the turns can be
- *   picked up if that folder later becomes known.
+ * - A response whose folder isn't known is not sent as a usage record. Only
+ *   short hashes are kept, so it can be picked up if the folder becomes known.
+ *   The separate outside-totals seam may later send anonymous counts, never
+ *   that folder or its session ID.
  *
  * Read-only and incremental by byte offset. A partial last line waits for the
  * next pass, a rotated file starts again (keys make a re-read harmless), and
@@ -34,6 +35,9 @@ import { open, opendir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
+import { collectLimits } from './usage-limits.mjs';
+import { collectOutside } from './usage-outside.mjs';
+import { collectSession } from './usage-session.mjs';
 
 export const name = 'usage';
 export const intervalMs = 5 * 60_000;
@@ -231,12 +235,21 @@ function claudeLine(line, entry, known, records) {
   if (typeof line.sessionId !== 'string' || !SESSION_ID.test(line.sessionId)) return;
   const at = timeOf(line.timestamp);
   if (!at) return;
+  const details = usage.cache_creation;
+  const counts = {
+    fresh_input: whole(usage.input_tokens),
+    cached_input: whole(usage.cache_read_input_tokens),
+    cache_write: whole(usage.cache_creation_input_tokens),
+    cache_write_1h:
+      details && typeof details === 'object' ? whole(details.ephemeral_1h_input_tokens) : 0,
+    output: whole(usage.output_tokens),
+  };
+  if (!hasTokens(counts)) return;
   const workspace = matchWorkspace(line.cwd, known);
   if (!workspace) {
     rememberUnknown(entry, line.cwd);
-    return;
+    return true;
   }
-  const details = usage.cache_creation;
   const record = {
     key: `claude-code:${message.id}`,
     client: 'claude-code',
@@ -245,15 +258,11 @@ function claudeLine(line, entry, known, records) {
     workspace,
     model: modelOf(message.model),
     // Claude reports these separately: input_tokens excludes both cache counts.
-    fresh_input: whole(usage.input_tokens),
-    cached_input: whole(usage.cache_read_input_tokens),
-    cache_write: whole(usage.cache_creation_input_tokens),
-    cache_write_1h:
-      details && typeof details === 'object' ? whole(details.ephemeral_1h_input_tokens) : 0,
-    output: whole(usage.output_tokens),
+    ...counts,
   };
   record.cache_write_1h = Math.min(record.cache_write_1h, record.cache_write);
   if (hasTokens(record)) addRecord(records, record);
+  return true;
 }
 
 // ---- Codex ----
@@ -297,8 +306,10 @@ function codexLine(line, entry, known, records, lineOffset) {
   if (line.type !== 'event_msg' || payload.type !== 'token_count') return;
   const last = payload.info?.last_token_usage;
   if (!last || typeof last !== 'object' || !entry.sid) return;
+  const counts = codexTokens(last);
+  if (!hasTokens(counts)) return;
   // `entry.ws` comes from an earlier pass, and that folder may no longer be known.
-  if (!entry.ws || !known.set.has(entry.ws)) return;
+  if (!entry.ws || !known.set.has(entry.ws)) return true;
   const at = timeOf(line.timestamp);
   if (!at) return;
   const cumulative = payload.info.total_token_usage;
@@ -310,9 +321,10 @@ function codexLine(line, entry, known, records, lineOffset) {
     at,
     workspace: entry.ws,
     model: entry.model ?? null,
-    ...codexTokens(last),
+    ...counts,
   };
   if (hasTokens(record)) addRecord(records, record);
+  return true;
 }
 
 function codexFolder(cwd, entry, known) {
@@ -342,8 +354,8 @@ function handleLine(bytes, file, entry, known, records, lineOffset) {
     return;
   }
   if (!line || typeof line !== 'object') return;
-  if (file.client === 'codex') codexLine(line, entry, known, records, lineOffset);
-  else claudeLine(line, entry, known, records);
+  if (file.client === 'codex') return codexLine(line, entry, known, records, lineOffset) === true;
+  return claudeLine(line, entry, known, records) === true;
 }
 
 /** Read complete lines from `entry.o`. Stops at the budget; `entry.o` is where to resume. */
@@ -352,6 +364,7 @@ async function readNew(file, entry, known, records, budget, io) {
   try {
     const chunk = Buffer.allocUnsafe(budget.limits.chunkBytes);
     let position = entry.o;
+    let observedEnd = entry.o;
     let lineStart = entry.o;
     let parts = [];
     let held = 0;
@@ -359,6 +372,7 @@ async function readNew(file, entry, known, records, budget, io) {
     while (!budget.spent(records)) {
       const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
       if (bytesRead === 0) break;
+      observedEnd = Math.max(observedEnd, position + bytesRead);
       budget.bytes += bytesRead;
       let from = 0;
       while (from < bytesRead && !budget.spent(records)) {
@@ -382,7 +396,9 @@ async function readNew(file, entry, known, records, budget, io) {
           break;
         }
         if (!skipping && held > 0) {
-          handleLine(Buffer.concat(parts, held), file, entry, known, records, lineStart);
+          if (handleLine(Buffer.concat(parts, held), file, entry, known, records, lineStart)) {
+            budget.providerScan[file.client].usage_lines += 1;
+          }
         }
         parts = [];
         held = 0;
@@ -404,6 +420,7 @@ async function readNew(file, entry, known, records, budget, io) {
       entry.o = lineStart;
       delete entry.x;
     }
+    return observedEnd;
   } finally {
     await handle.close();
   }
@@ -489,6 +506,10 @@ export async function collect(ctx, options = {}) {
     limits,
     bytes: 0,
     longLines: 0,
+    providerScan: {
+      'claude-code': { client: 'claude-code', logs_grew: 0, usage_lines: 0 },
+      codex: { client: 'codex', logs_grew: 0, usage_lines: 0 },
+    },
     spent(held) {
       return (
         this.bytes >= limits.maxBytes ||
@@ -604,7 +625,14 @@ export async function collect(ctx, options = {}) {
     if (budget.spent(records)) break;
     const entry = { ...files[id] };
     try {
-      await readNew(file, entry, known, records, budget, io);
+      const before = budget.bytes;
+      const observedEnd = await readNew(file, entry, known, records, budget, io);
+      // The offset may remain at an incomplete line. Keep a separate byte
+      // high-water mark so rereading the same tail is not new log growth.
+      if (budget.bytes > before) {
+        if (observedEnd > (entry.s ?? 0)) budget.providerScan[file.client].logs_grew += 1;
+        entry.s = Math.max(entry.s ?? 0, observedEnd);
+      }
       files[id] = entry;
       if (entry.o >= size) pending.delete(id);
       read += 1;
@@ -619,6 +647,7 @@ export async function collect(ctx, options = {}) {
   }
 
   const out = [...records.values()];
+  const acceptsExtras = Object.hasOwn(settings, 'session_check');
   // Counts only: no path, session or line ever reaches the log.
   log?.('usage_read', {
     files: read,
@@ -628,6 +657,14 @@ export async function collect(ctx, options = {}) {
   });
   return {
     records: out,
+    provider_scan: Object.values(budget.providerScan),
+    ...(acceptsExtras
+      ? {
+          plan_limits: collectLimits(),
+          outside_totals: collectOutside(),
+          session_check: collectSession(settings.session_check),
+        }
+      : {}),
     // Diagnostic for a bounded pass, computed from the same count-only rows.
     // The runner does not send this to Docket; the server measures persisted
     // per-turn lag from `at` and `received_at` for task observations.

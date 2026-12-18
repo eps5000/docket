@@ -58,6 +58,7 @@ import { localDay } from './forecast.js';
 import { ms, requireItem, type RunRow } from './model.js';
 import { OVERVIEW_WINDOW_MS } from './overview.js';
 import { endedAt, parseJson } from './recovery-model.js';
+import { ingestUsageExtras } from './usage-ingest/index.js';
 
 const SETTING_KEY = 'usage_source';
 const SEEN_KEY = 'usage_helper_seen_at';
@@ -177,6 +178,29 @@ export interface TurnLink {
   project_key: string;
   item_id: string | null;
   link: UsageLink;
+}
+
+/** Internal DKT-588 handoff: the attribution scope of one session and UTC quarter. */
+export interface UsageTouchedQuarter extends TurnLink {
+  client: UsageClient;
+  session_id: string;
+  quarter_start: string;
+}
+
+export type UsageQuarterHandoff = (quarters: readonly UsageTouchedQuarter[]) => void;
+
+function quarterTouches() {
+  const touched = new Map<string, UsageTouchedQuarter>();
+  return {
+    add(client: UsageClient, session_id: string, at: string, link: TurnLink) {
+      const quarter_start = new Date(Math.floor(ms(at) / 900_000) * 900_000).toISOString();
+      const key = JSON.stringify([client, session_id, quarter_start, link]);
+      touched.set(key, { client, session_id, quarter_start, ...link });
+    },
+    emit(to?: UsageQuarterHandoff) {
+      if (touched.size) to?.([...touched.values()]);
+    },
+  };
 }
 
 /** Where one turn belongs; null when its folder isn't a known workspace. */
@@ -555,10 +579,18 @@ export interface UsageService {
   /** One ticket, or an epic with its tickets. */
   item(r: ReadContext, input: RouteParams<'usage.item'>): UsageItemResponse;
   settings(r: ReadContext): UsageSettingsResponse;
-  setSettings(w: WriteContext, input: RouteBody<'usageSettings.set'>): UsageSettingsResponse;
+  setSettings(
+    w: WriteContext,
+    input: RouteBody<'usageSettings.set'>,
+    onTouchedQuarters?: UsageQuarterHandoff,
+  ): UsageSettingsResponse;
   /** What the collector reads first: whether to read at all, and the folders it may report. */
   syncConfig(r: ReadContext): UsageSyncConfigResponse;
-  ingest(r: ReadContext, body: UsageSyncBody): UsageSyncResponse;
+  ingest(
+    r: ReadContext,
+    body: UsageSyncBody,
+    onTouchedQuarters?: UsageQuarterHandoff,
+  ): UsageSyncResponse;
 }
 
 function spanOf(
@@ -598,15 +630,21 @@ function relink(
   a: Attribution,
   where: string,
   params: unknown[] = [],
-  touched?: (link: TurnLink, workspace: string, at: string) => void,
+  touched?: (
+    before: TurnLink,
+    after: TurnLink,
+    row: { client: UsageClient; session_id: string; workspace: string; at: string },
+  ) => void,
 ): void {
   const rows = db.sqlite
     .prepare(
-      `SELECT key, workspace, at, project_key, item_id, link FROM usage_turns
+      `SELECT key, client, session_id, workspace, at, project_key, item_id, link FROM usage_turns
        WHERE ${where} ORDER BY at DESC LIMIT ${RELINK_LIMIT}`,
     )
     .all(...params) as ({
     key: string;
+    client: UsageClient;
+    session_id: string;
     workspace: string;
     at: string;
   } & TurnLink)[];
@@ -622,7 +660,7 @@ function relink(
       next.project_key !== row.project_key
     ) {
       update.run(next.project_key, next.item_id, next.link, row.key);
-      touched?.(next, row.workspace, row.at);
+      touched?.({ project_key: row.project_key, item_id: row.item_id, link: row.link }, next, row);
     }
   }
 }
@@ -809,7 +847,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
       return settingsView(r.db, r.now);
     },
 
-    setSettings(w, input) {
+    setSettings(w, input, onTouchedQuarters) {
       const was = usageSetting(w.db);
       const live = liveProjects(w.db);
       const folders = input.coordinator_folders ?? was.coordinator_folders;
@@ -837,13 +875,22 @@ export function createUsageService(deps: ServiceDeps): UsageService {
         w.now,
       );
       if (foldersChanged) {
+        const quarters = quarterTouches();
         const paths = [
           ...was.coordinator_folders.map((f) => normalizeWorkspace(f.path)),
           ...next.coordinator_folders.map((f) => f.path),
         ];
-        relink(w.db, attributionOf(w.db), 'workspace IN (SELECT value FROM json_each(?))', [
-          JSON.stringify(paths),
-        ]);
+        relink(
+          w.db,
+          attributionOf(w.db),
+          'workspace IN (SELECT value FROM json_each(?))',
+          [JSON.stringify(paths)],
+          (before, after, row) => {
+            quarters.add(row.client, row.session_id, row.at, before);
+            quarters.add(row.client, row.session_id, row.at, after);
+          },
+        );
+        quarters.emit(onTouchedQuarters);
       }
       // Paths aren't in the event: the activity log has no need of them.
       w.event({
@@ -871,6 +918,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
               enabled: true,
               workspaces: knownWorkspaces(attributionOf(r.db)),
               orca_worktrees: true,
+              session_check: null,
             }
           : { enabled: false, workspaces: [], orca_worktrees: false },
         status: {
@@ -884,12 +932,14 @@ export function createUsageService(deps: ServiceDeps): UsageService {
       };
     },
 
-    ingest(r, { records, run }) {
+    ingest(r, body, onTouchedQuarters) {
+      const { records, run } = body;
       const db = r.db;
       const out: UsageSyncResponse = { accepted: 0, changed: 0, ignored: 0 };
       // Checked here too: turning the source off stops storage even if a pass is in flight.
       if (!usageSetting(db).enabled) return { ...out, ignored: records.length };
       const attribution = attributionOf(db);
+      const quarters = quarterTouches();
       const enqueue = db.sqlite.prepare(
         `INSERT INTO usage_budget_pending (run_id) VALUES (?)
          ON CONFLICT (run_id) DO UPDATE SET state = 'pending', reason = NULL`,
@@ -975,10 +1025,17 @@ export function createUsageService(deps: ServiceDeps): UsageService {
             out.accepted += 1;
             if (changes > 0) {
               out.changed += 1;
+              quarters.add(record.client, record.session_id, at, link);
               touch(link, workspace, at);
             }
           }
-          relink(db, attribution, "link = 'unlinked'", [], touch);
+          relink(db, attribution, "link = 'unlinked'", [], (before, after, row) => {
+            quarters.add(row.client, row.session_id, row.at, before);
+            quarters.add(row.client, row.session_id, row.at, after);
+            touch(after, row.workspace, row.at);
+          });
+          ingestUsageExtras(db, body);
+          quarters.emit(onTouchedQuarters);
           // "Last read" is the last pass that finished, so a failing helper can't look healthy.
           if (run.ok && !run.partial) writeSettingValue(db, SEEN_KEY, r.now, r.now);
           const previousPass = readSettingValue(db, PASS_KEY) as {
@@ -991,6 +1048,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
             {
               at: r.now,
               backlog_files: run.backlog_files ?? null,
+              provider_scan: run.ok && !run.partial ? (run.provider_scan ?? null) : null,
               coverage_start_at: run.partial
                 ? (previousPass?.coverage_start_at ?? null)
                 : complete

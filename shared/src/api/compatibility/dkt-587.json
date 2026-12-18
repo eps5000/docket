@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-587 adds bounded optional usage upload fields, optional per-provider pass diagnostics and an optional session-check request in the settings reply. Old helpers omit them; the new helper sends them only when the settings reply advertises support. Existing usage records and responses keep their meaning.",
+  "sources": ["api/usage.ts"]
+}

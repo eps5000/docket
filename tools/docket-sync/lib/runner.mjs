@@ -20,6 +20,7 @@ const BACKOFF_MAX_MS = 30 * 60_000;
 const RATE_BACKOFF_MS = 15 * 60_000;
 
 const SOURCES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'sources');
+const USAGE_SEAMS = new Set(['usage-limits.mjs', 'usage-outside.mjs', 'usage-session.mjs']);
 
 const isSource = (mod) =>
   typeof mod?.name === 'string' &&
@@ -33,7 +34,7 @@ const isSource = (mod) =>
 export async function loadSources(log, dir = SOURCES_DIR) {
   const sources = [];
   for (const file of readdirSync(dir)
-    .filter((f) => f.endsWith('.mjs'))
+    .filter((f) => f.endsWith('.mjs') && !USAGE_SEAMS.has(f))
     .sort()) {
     try {
       const imported = await import(pathToFileURL(join(dir, file)).href);
@@ -211,15 +212,28 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       const total = source.local === true ? 0 : Math.max(1, Math.ceil(records.length / size));
       for (let i = 0; i < total; i += 1) {
         const batch = records.slice(i * size, (i + 1) * size);
+        const last = i === total - 1;
+        // The settings reply is the additive capability signal. Old servers
+        // omit session_check and must never receive any of these new fields.
+        const usageExtras =
+          source.name === 'usage' && last && Object.hasOwn(settings, 'session_check');
         await docket.post(
           source.name,
           {
             records: batch,
+            ...(usageExtras
+              ? {
+                  plan_limits: result.plan_limits ?? [],
+                  outside_totals: result.outside_totals ?? [],
+                  ...(result.session_check ? { session_check: result.session_check } : {}),
+                }
+              : {}),
             // The last batch closes the run, so a run cut short never looks finished.
             run: {
-              ok: i === total - 1,
-              partial: i < total - 1,
+              ok: last,
+              partial: !last,
               interval_ms: source.intervalMs,
+              ...(usageExtras ? { provider_scan: result.provider_scan ?? [] } : {}),
               ...(source.name === 'usage' && capabilities.usageRunMetadata && i === total - 1
                 ? {
                     coverage_complete: result.coverage_complete === true,

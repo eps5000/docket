@@ -18,7 +18,7 @@ Docket can show how many tokens each ticket and epic used. It's **off** until yo
 
 Go to **Settings → Connections → Measure token use from local agent logs**. The note beside the switch says:
 
-> Turn this on for more accurate token use per ticket and epic. To do this, a helper on this computer needs access to your local Codex and Claude Code session logs, which include your conversations with those agents. Docket doesn't use that content. The helper keeps only token counts, model, session ID, time and working folder, and nothing else is stored or sent. Turn this off at any time to stop reading the logs.
+> Turn this on for more accurate token use per ticket and epic. To do this, a helper on this computer needs access to your local Codex and Claude Code session logs, which include your conversations with those agents. Docket doesn't use that content. For sessions Docket can place, the helper keeps token counts, model, session ID, time and working folder. For sessions it can't place, it may send anonymous totals per session and quarter hour, with no folder or session name. A requested session check keeps counts and tool names, never conversation text, commands, file names or paths. Turn this off at any time to stop reading the logs.
 
 The status beside the switch is one of:
 
@@ -30,9 +30,11 @@ The status beside the switch is one of:
 
 ## What the helper keeps
 
-Only token counts, model, session ID, time and working folder. It doesn't keep your messages, the agents' replies, tool output or file contents.
+For sessions in a known workspace, the helper keeps token counts, model, session ID, time and working folder. It doesn't keep your messages, the agents' replies, tool output or file contents.
 
-It sends nothing for a session whose working folder isn't a known workspace of a Docket project. A workspace is known when a run recorded it, when you added it as a coordinator folder, or when Orca registered a dedicated worktree in the same repository with an exact ticket key in its folder and branch. Detached review worktrees can use the folder key. Docket reads no conversation content from Orca.
+For a session Docket can't place, it may send anonymous token totals per quarter hour and a one-way code for the random session ID. It doesn't send the folder path or session name. These totals count as **Outside tickets**, with no ticket guessed. A workspace is known when a run recorded it, when you added it as a coordinator folder, or when Orca registered a dedicated worktree in the same repository with an exact ticket key in its folder and branch. Detached review worktrees can use the folder key. Docket reads no conversation content from Orca.
+
+If one known session stands out, Docket may ask the helper for a **session check**. The helper counts steps, context size, tools used by name, repeated calls, large outputs and errors from that one log. It keeps no message text, commands, file names or paths. It checks at most one session at a time, at low priority, no more than once an hour.
 
 ## How tokens reach a ticket
 
