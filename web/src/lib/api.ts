@@ -608,6 +608,7 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'packet.stale': ['item', 'review', 'needsYou'],
   'packet.withdrawn': ['item', 'review', 'work', 'needsYou', 'bootstrap'],
   'review.decided': ['item', 'review', 'work', 'needsYou', 'bootstrap', 'labels', 'burndown'],
+  'review.failed_check_waiver_decided': ['item', 'review', 'work', 'needsYou', 'bootstrap'],
   'epic.release_accepted': ['item', 'review', 'work', 'needsYou', 'bootstrap'],
   'question.asked': ['item', 'needsYou', 'bootstrap', 'agents', 'work', 'chat'],
   'question.answered': ['item', 'needsYou', 'bootstrap', 'agents', 'chat'],

@@ -72,6 +72,7 @@ import {
 import { leadsReviewedItem } from './questions/rights.js';
 import { severalOn } from './questions/switch.js';
 import { epicChatHosted } from './epic-chat.js';
+import { submissionProposals, storeProposals, waiverView } from './packet-check-waivers.js';
 
 export interface PacketRow {
   id: string;
@@ -792,6 +793,14 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
             .prepare('SELECT coalesce(max(round), 0) AS n FROM packets WHERE item_id = ?')
             .get(item.id) as { n: number }
         ).n + 1;
+      const failedCheckProposals = builtInRelease
+        ? submissionProposals(w.db, item.id, gaps, input.failed_check_proposals ?? [])
+        : [];
+      if (!builtInRelease && input.failed_check_proposals?.length)
+        throw new ToolError(
+          'validation',
+          'Failed-check proposals belong only to a built-in Epic release.',
+        );
       const snapshot = {
         item: item.id,
         round,
@@ -802,6 +811,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         how: input.how,
         checked: input.checked,
         gaps,
+        ...(builtInRelease ? { failed_check_proposals: failedCheckProposals } : {}),
         attachments,
       };
       const contentHash = createHash('sha256').update(canonicalJson(snapshot)).digest('hex');
@@ -825,6 +835,19 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         ...(discussed ? { agreed: JSON.stringify(agreed) } : {}),
         version: 1,
       });
+      if (failedCheckProposals.length)
+        storeProposals(
+          w,
+          {
+            id: packetId,
+            item_id: item.id,
+            content_hash: contentHash,
+            state: 'open',
+            created_at: w.now,
+            gaps: JSON.stringify(gaps),
+          },
+          failedCheckProposals,
+        );
       // B41: the hand-off's branch joins the item's reported branches.
       addReportedBranch(w, item.id, input.branch);
       for (const h of chosen) {
@@ -857,6 +880,9 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           built_from_commit: sha,
           ...(documents ? { built_from_documents: documents } : {}),
           hr_item_ids: chosen.map((h) => h.id),
+          ...(builtInRelease
+            ? { failed_check_proposals: failedCheckProposals.map((p) => p.check_id) }
+            : {}),
           ...(replacedRound === null ? {} : { replaces_round: replacedRound }),
         },
         objects: [{ kind: 'packet', id: packetId }],
@@ -1150,6 +1176,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           how: json<string[]>(packet.how, []),
           checked: json<ReviewResponse['packet']['checked']>(packet.checked, []),
           gaps: json<string[]>(packet.gaps, []),
+          ...(releaseEngine ? { failed_check_waivers: waiverView(db, packet) } : {}),
           attachments,
           shared: sharedOf(db, item.id, packet),
         },

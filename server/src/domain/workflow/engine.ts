@@ -23,7 +23,7 @@ import {
 import { obsoleteProductionSmoke } from '../production-check.js';
 import { openPartialExit } from '../exit-reports.js';
 import { declaredOwnerSteps } from '../owner-step-requirements.js';
-import { releaseGates } from '../release.js';
+import { acceptedFailedReleaseCheckIds, releaseGates } from '../release.js';
 import { definitionFor } from './definition-for.js';
 import { computeFacts, type FactSet, type PrFactSource, type TicketFactSnapshot } from './facts.js';
 import { planningOwnerWaits } from './planning-approval.js';
@@ -323,7 +323,15 @@ export function evaluate(
         : [];
     const unsettled = failed.find((gate) => gate.gate === 'unsettled');
     const midflight = failed.find((gate) => gate.gate === 'midflight_unclassified');
-    const unfinished = checks.find((row) => row.state !== 'pass' && row.state !== 'skipped');
+    const acceptedFailed = checks.some((row) => row.state === 'fail')
+      ? acceptedFailedReleaseCheckIds(db, itemId)
+      : new Set<string>();
+    const unfinished = checks.find(
+      (row) =>
+        row.state !== 'pass' &&
+        row.state !== 'skipped' &&
+        !(row.state === 'fail' && row.evidence?.trim() && acceptedFailed.has(row.id)),
+    );
     const withoutEvidence = checks.find((row) => row.state === 'pass' && !row.evidence?.trim());
     const lastBuildAt = checks.some((row) => row.state === 'pass' && !!row.evidence?.trim())
       ? opts.snapshot

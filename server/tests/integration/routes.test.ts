@@ -122,6 +122,8 @@ const B2_ROUTES: readonly RouteId[] = [
   // US3 (B9, T094): the packet screen, the deferred follow-up and human review items.
   'review.get',
   'review.decide',
+  'review.decideWithFailedChecks',
+  'review.failedCheckWaivers',
   'review.refresh',
   'deferred.followUp',
   'humanReview.add',
@@ -494,6 +496,16 @@ const VALID: Record<RouteId, Req> = {
   'search.get': { query: { q: 'pantry' } },
   'stream.get': {},
   'review.get': { params: { id: 'RCP-12' }, query: { round: '2' } },
+  'review.failedCheckWaivers': {
+    params: { id: 'RCP-12' },
+    body: {
+      packet_id: seedId('pkt', 'RCP-12', 0),
+      token: 'snapshot',
+      expected_decision_version: 0,
+      check_ids: [seedId('chk', 'RCP-12', 0)],
+      decision: 'confirm',
+    },
+  },
   'review.decide': {
     params: { id: 'RCP-12' },
     body: {
@@ -507,6 +519,16 @@ const VALID: Record<RouteId, Req> = {
           into: 'bug',
         },
       ],
+    },
+  },
+  'review.decideWithFailedChecks': {
+    params: { id: 'RCP-12' },
+    body: {
+      round: 2,
+      verdicts: [{ hr_item_id: seedId('hr', 'RCP-12', 0), kind: 'approve' }],
+      accepted_failed_check_ids: [seedId('chk', 'RCP-12', 0)],
+      waiver_token: 'snapshot',
+      expected_waiver_decision_version: 0,
     },
   },
   'review.refresh': { params: { id: 'RCP-12' }, body: { packet_id: 'pkt_1' } },

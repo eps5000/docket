@@ -56,6 +56,7 @@ import type { InverseOp, WriteContext } from './write.js';
 import { manualStatusMove, ownerManualStatusMove } from './workflow/transitions.js';
 import { endChildrenForParent } from './run-children.js';
 import { obsoleteProductionSmoke } from './production-check.js';
+import { acceptedFailedCheckIds } from './packet-check-waivers.js';
 
 const OPEN: ReadonlySet<Status> = new Set(OPEN_STATUSES);
 const inJson = (ids: readonly string[]) => JSON.stringify(ids);
@@ -231,6 +232,11 @@ export function releaseHoldOf(
 
 // ---- The gates ----
 
+/** One predicate for the engine, release facts, and direct Done refusal. */
+export function acceptedFailedReleaseCheckIds(db: Db, epicId: string): ReadonlySet<string> {
+  return acceptedFailedCheckIds(db, epicId);
+}
+
 export interface FailedGate {
   gate: ReleaseGate;
   /** The tickets (or, for `checklist`, the steps and checks) that fail it. */
@@ -244,6 +250,7 @@ export function releaseGates(
   item: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
   settlingPartialRunId?: string,
   to: 'review' | 'done' = 'done',
+  candidateFailedCheckIds?: ReadonlySet<string>,
 ): FailedGate[] {
   const epic = gatedEpicOf(db, item);
   if (!epic) return [];
@@ -290,9 +297,20 @@ export function releaseGates(
       ? []
       : currentSteps(db, item.id).filter((s) => s.state !== 'done' && s.state !== 'skipped');
   const eligibleChecks = checkRows(db, item.id).filter((c) => !obsoleteProductionSmoke(c.text));
+  const acceptedFailed =
+    to === 'done' && item.type === 'Epic' && eligibleChecks.some((c) => c.state === 'fail')
+      ? acceptedFailedReleaseCheckIds(db, item.id)
+      : new Set<string>();
   const checks = eligibleChecks.filter(
     (c) =>
-      (c.state !== 'pass' && c.state !== 'skipped' && (to === 'done' || !c.after_review)) ||
+      (c.state !== 'pass' &&
+        c.state !== 'skipped' &&
+        !(
+          c.state === 'fail' &&
+          c.evidence?.trim() &&
+          (acceptedFailed.has(c.id) || (item.type === 'Epic' && candidateFailedCheckIds?.has(c.id)))
+        ) &&
+        (to === 'done' || !c.after_review)) ||
       (to === 'done' && c.after_review === 1 && c.state === 'skipped' && !c.evidence?.trim()),
   );
   if (steps.length + checks.length > 0) {

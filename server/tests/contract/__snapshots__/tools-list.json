@@ -1,7 +1,7 @@
 [
   {
     "name": "whoami",
-    "description": "Check your connection: how the server identifies you, limits and server time. Call once at session start.",
+    "description": "Check server identity, limits and time once per session.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4064,6 +4064,27 @@
             "type": "string"
           }
         },
+        "failed_check_proposals": {
+          "maxItems": 15,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "check_id": {
+                "type": "string"
+              },
+              "gap_index": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "check_id",
+              "gap_index"
+            ],
+            "additionalProperties": false
+          }
+        },
         "attachments": {
           "type": "array",
           "items": {
@@ -4851,7 +4872,7 @@
   },
   {
     "name": "publish_decision",
-    "description": "Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You may supersede agent decisions, never owner ones. Passing on an owner instruction: provenance relayed, with relayed_from.",
+    "description": "Record scoped decisions with rationale for other agents. Supersede agent, never owner decisions; owner relays need provenance relayed and relayed_from.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5211,7 +5232,7 @@
   },
   {
     "name": "recovery_report",
-    "description": "List interrupted, stale and parked runs, workspaces and resources after a crash; never prune one in use or at risk. Details: docket-coordinator crash-recovery.",
+    "description": "After a crash, list runs, workspaces and resources; never prune those in use or at risk. Details: docket-coordinator crash-recovery.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5435,7 +5456,7 @@
   },
   {
     "name": "onboard_project",
-    "description": "Set up a project or onboard a repo: creates it (pass name) or adopts it, and returns session_id, what it holds, the kit and the guide to follow. Pass idempotency_key.",
+    "description": "Create or adopt a project; receive session_id, holdings, kit and guide. Pass idempotency_key.",
     "inputSchema": {
       "type": "object",
       "properties": {

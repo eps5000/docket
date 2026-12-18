@@ -20,6 +20,20 @@ export function reviewRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void
     return { mutation_id, ...result };
   });
 
+  defineRoute(api, 'review.decideWithFailedChecks', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.reviewDecisions.decide(w, { id: params.id, ...body }, true),
+    );
+    return { mutation_id, ...result };
+  });
+
+  defineRoute(api, 'review.failedCheckWaivers', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.reviewDecisions.failedCheckWaivers(w, { id: params.id, ...body }),
+    );
+    return { mutation_id, item: result };
+  });
+
   defineRoute(api, 'review.refresh', deps, ({ services, mutate, params, body }) => {
     const { result, mutation_id } = mutate((w) =>
       services.packets.refresh(w, { id: params.id, ...body }),
