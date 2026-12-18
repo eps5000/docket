@@ -11,6 +11,7 @@ const lib = (name: string) => import(/* @vite-ignore */ pathToFileURL(join(TOOL,
 const { createDocket } = await lib('docket.mjs');
 const { createRelay } = await lib('relay.mjs');
 const { openStore } = await lib('store.mjs');
+const { reconcileSkip } = await lib('hold.mjs');
 const ITEM = 'RCP-17';
 const ORCHESTRATOR = { name: 'producer-x', dispatch_id: 'ctx_real1', run_id: 'run_home1' };
 
@@ -131,4 +132,60 @@ it('creates a new coordinator message after a zero-attempt relay was dropped', a
   ).toHaveLength(2);
   const secondRead = await read();
   expect((secondRead.structured.item as { questions?: unknown[] }).questions).toBeUndefined();
+});
+
+it('audits E=100 before reporting, then keeps a concurrent E+1 relay outside the skip', async () => {
+  const store = openStore(dir.dir);
+  store.state.cursor = '0';
+  store.state.hold = {
+    state: 'hold_reconcile',
+    reason: 'state_unreadable',
+    since: h.server.clock.now().toISOString(),
+    cursor: '0',
+  };
+  store.save();
+  const anchorAt = h.server.clock.now().toISOString();
+  let feedHead = '100';
+  const calls: { auditId: string; throughCursor: string; anchorAt: string }[] = [];
+  const append = store.appendAudit;
+  store.appendAudit = (record: { audit_id: string }) => {
+    append(record);
+    // B is saved and receives a new relay at 101 after the operator audited E.
+    feedHead = '101';
+  };
+  const docket = {
+    currentCursor: async () => feedHead,
+    wait: async () => ({
+      events: [{ cursor: '100', at: anchorAt }],
+      next_cursor: '100',
+    }),
+    recordRelayDiscard: async (input: {
+      auditId: string;
+      throughCursor: string;
+      anchorAt: string;
+    }) => {
+      calls.push(input);
+      const audit = JSON.parse(
+        (await import('node:fs')).readFileSync(join(dir.dir, 'reconcile-audit.jsonl'), 'utf8'),
+      ) as { audit_id: string; to_cursor: string };
+      expect(audit.audit_id).toBe(input.auditId);
+      expect(audit.to_cursor).toBe('100');
+      const intent = JSON.parse(
+        (await import('node:fs')).readFileSync(join(dir.dir, 'state.json'), 'utf8'),
+      ) as { pending_skip?: { to_cursor: string; audit_id: string } };
+      expect(intent.pending_skip).toMatchObject({ to_cursor: '100', audit_id: input.auditId });
+      return { through_cursor: input.throughCursor, anchor_at: input.anchorAt };
+    },
+  };
+  const result = await reconcileSkip({
+    store,
+    docket,
+    log: () => {},
+    reason: 'Operator reviewed the skipped feed',
+    now: () => h.server.clock.now().getTime(),
+  });
+  expect(result).toMatchObject({ ok: true, audit_id: expect.any(String) });
+  expect(calls).toEqual([{ auditId: result.audit_id, throughCursor: '100', anchorAt }]);
+  expect(store.state.cursor).toBe('100');
+  expect(feedHead).toBe('101');
 });
