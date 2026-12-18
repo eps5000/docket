@@ -58,6 +58,7 @@ import { localDay } from './forecast.js';
 import { ms, requireItem, type RunRow } from './model.js';
 import { OVERVIEW_WINDOW_MS } from './overview.js';
 import { endedAt, parseJson } from './recovery-model.js';
+import { ingestUsageExtras } from './usage-ingest/index.js';
 
 const SETTING_KEY = 'usage_source';
 const SEEN_KEY = 'usage_helper_seen_at';
@@ -871,6 +872,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
               enabled: true,
               workspaces: knownWorkspaces(attributionOf(r.db)),
               orca_worktrees: true,
+              session_check: null,
             }
           : { enabled: false, workspaces: [], orca_worktrees: false },
         status: {
@@ -884,7 +886,8 @@ export function createUsageService(deps: ServiceDeps): UsageService {
       };
     },
 
-    ingest(r, { records, run }) {
+    ingest(r, body) {
+      const { records, run } = body;
       const db = r.db;
       const out: UsageSyncResponse = { accepted: 0, changed: 0, ignored: 0 };
       // Checked here too: turning the source off stops storage even if a pass is in flight.
@@ -979,6 +982,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
             }
           }
           relink(db, attribution, "link = 'unlinked'", [], touch);
+          ingestUsageExtras(db, body);
           // "Last read" is the last pass that finished, so a failing helper can't look healthy.
           if (run.ok && !run.partial) writeSettingValue(db, SEEN_KEY, r.now, r.now);
           const previousPass = readSettingValue(db, PASS_KEY) as {
@@ -991,6 +995,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
             {
               at: r.now,
               backlog_files: run.backlog_files ?? null,
+              provider_scan: run.ok && !run.partial ? (run.provider_scan ?? null) : null,
               coverage_start_at: run.partial
                 ? (previousPass?.coverage_start_at ?? null)
                 : complete

@@ -52,8 +52,18 @@ describe('DKT-587 additive usage upload', () => {
       { plan_limits: [{ ...extensions.plan_limits[0], account: 'private@example.com' }] },
       { outside_totals: [{ ...extensions.outside_totals[0], workspace: '/private/work' }] },
       { outside_totals: [{ ...extensions.outside_totals[0], fresh_input: -1 }] },
+      {
+        outside_totals: [
+          { ...extensions.outside_totals[0], quarter_start: '2026-12-18T12:01:00.000Z' },
+        ],
+      },
       { session_check: { ...extensions.session_check, message: 'private conversation' } },
-      { session_check: { ...extensions.session_check, tools: Array.from({ length: 41 }, () => ({ name: 'tool', count: 1 })) } },
+      {
+        session_check: {
+          ...extensions.session_check,
+          tools: Array.from({ length: 41 }, () => ({ name: 'tool', count: 1 })),
+        },
+      },
       { plan_limits: Array.from({ length: 101 }, () => extensions.plan_limits[0]) },
       { outside_totals: Array.from({ length: 501 }, () => extensions.outside_totals[0]) },
     ]) {
@@ -75,13 +85,23 @@ describe('DKT-587 additive usage upload', () => {
       },
     };
     expect(usageSyncConfigResponse.safeParse(config).success).toBe(true);
-    expect(usageSyncConfigResponse.safeParse({
-      ...config,
-      settings: { ...config.settings, session_check: { client: 'codex', session_id: 'safe-session-1' } },
-    }).success).toBe(true);
-    expect(usageSyncConfigResponse.safeParse({
-      ...config,
-      settings: { ...config.settings, session_check: { client: 'codex', session_id: '/private/path' } },
-    }).success).toBe(false);
+    expect(
+      usageSyncConfigResponse.safeParse({
+        ...config,
+        settings: {
+          ...config.settings,
+          session_check: { client: 'codex', session_id: 'safe-session-1' },
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      usageSyncConfigResponse.safeParse({
+        ...config,
+        settings: {
+          ...config.settings,
+          session_check: { client: 'codex', session_id: '/private/path' },
+        },
+      }).success,
+    ).toBe(false);
   });
 });

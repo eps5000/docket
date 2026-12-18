@@ -5,8 +5,9 @@
  * API-equivalent estimate (`usage-prices.ts`). Off by default, and when it's off
  * every read says `enabled: false` and the UI shows nothing.
  *
- * Only numbers, model, session ID, time and working folder ever reach this API:
- * the sync body is strict, so any other field is refused.
+ * The sync body is strict: usage records keep only numbers, model, session ID,
+ * time and known working folder. Optional anonymous totals and session counts
+ * below cannot carry conversation text or an unknown folder.
  * Shared contract file (tasks.md, Slice rules).
  */
 import { z } from 'zod';
@@ -211,6 +212,14 @@ export const usageSyncConfigResponse = jsonResponse({
     workspaces: z.array(z.string()),
     /** Registered Orca worktrees in the same repository can supply dedicated review folders. */
     orca_worktrees: z.boolean(),
+    /** Present even when null on a server that accepts the optional upload fields. */
+    session_check: z
+      .strictObject({
+        client: z.enum(USAGE_CLIENTS),
+        session_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+      })
+      .nullable()
+      .optional(),
   }),
   status: z.object({
     last_report_at: z.string().nullable(),
@@ -224,6 +233,55 @@ export const usageSyncConfigResponse = jsonResponse({
 export type UsageSyncConfigResponse = z.infer<typeof usageSyncConfigResponse>;
 
 const safeId = z.string().regex(/^[A-Za-z0-9._:-]{1,200}$/);
+const safeSessionId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const isoTime = z.iso.datetime();
+const quarterStart = isoTime.refine((value) => Date.parse(value) % (15 * 60_000) === 0, {
+  error: 'Use the UTC start of a quarter hour.',
+});
+
+/** The three optional upload shapes have bounded, content-free fields. */
+export const usagePlanLimitSchema = z.strictObject({
+  client: z.enum(USAGE_CLIENTS),
+  account: z.string().regex(/^account [1-9][0-9]{0,3}$/),
+  window_minutes: z.number().int().min(1).max(43_200),
+  percent_used: z.number().int().min(0).max(100),
+  source: z.literal('session_log'),
+  read_at: isoTime,
+  resets_at: isoTime.nullable(),
+});
+
+export const usageOutsideTotalSchema = z.strictObject({
+  client: z.enum(USAGE_CLIENTS),
+  /** One-way code from a random session ID; never its folder or name. */
+  session_code: z.string().regex(/^[0-9a-f]{64}$/),
+  quarter_start: quarterStart,
+  responses: count,
+  fresh_input: count,
+  cached_input: count,
+  cache_write: count,
+  output: count,
+});
+
+export const usageSessionCheckSchema = z.strictObject({
+  client: z.enum(USAGE_CLIENTS),
+  session_id: safeSessionId,
+  checked_at: isoTime,
+  steps: count,
+  largest_context_tokens: count,
+  tools: z
+    .array(z.strictObject({ name: z.string().regex(/^[A-Za-z][A-Za-z0-9._-]{0,59}$/), count }))
+    .max(40),
+  most_repeated_call_count: count,
+  largest_output_bytes: count,
+  errors: count,
+  helpers_started: count,
+});
+
+export const usageProviderScanSchema = z.strictObject({
+  client: z.enum(USAGE_CLIENTS),
+  logs_grew: count.max(20_000),
+  usage_lines: count.max(1_000_000),
+});
 
 /** One model response. Strict: a field that isn't a number or an identifier is refused. */
 export const usageRecordSchema = z.strictObject({
@@ -246,6 +304,9 @@ export type UsageRecord = z.infer<typeof usageRecordSchema>;
 
 export const usageSyncBody = input({
   records: z.array(usageRecordSchema).max(USAGE_SYNC_MAX_RECORDS),
+  plan_limits: z.array(usagePlanLimitSchema).max(100).optional(),
+  outside_totals: z.array(usageOutsideTotalSchema).max(500).optional(),
+  session_check: usageSessionCheckSchema.optional(),
   /** How the pass went. The last batch of a pass has `ok: true` and no `partial`. */
   run: z.strictObject({
     ok: z.boolean(),
@@ -253,6 +314,7 @@ export const usageSyncBody = input({
     /** True only after a complete inventory and all known log bytes were read. */
     coverage_complete: z.boolean().optional(),
     backlog_files: count.optional(),
+    provider_scan: z.array(usageProviderScanSchema).max(USAGE_CLIENTS.length).optional(),
     error: z
       .string()
       .regex(/^[a-z0-9_]{1,40}$/)
