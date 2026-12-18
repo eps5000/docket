@@ -57,16 +57,65 @@ it.each(['Send these now', 'two-minute deadline'])(
     );
     expect(card().next_owner.step).not.toContain('resume it');
     expect(card().next_owner.step).toMatch(/waiting|Send|2 minutes/i);
+    expect(card().resumes_when).toContain('Send these now is pressed or the 2-minute deadline');
+    expect(card().resumes_when).not.toContain('a person answers');
     expect(shown().item.questions?.filter((q) => q.answer !== null)).toEqual([]);
 
     if (delivery === 'Send these now')
       owner((w, s) => s.questions.sendNow(w, { item_id: 'RCP-17' }));
     else d.clock.advance(2 * 60_000);
     expect(card().next_owner.step).toBe('RCP-17: the owner has answered; resume it');
+    expect(card().resumes_when).toContain('the saved answer is ready');
     const delivered = shown()
       .item.questions?.filter((q) => q.answer !== null)
       .map((q) => q.id);
     expect(delivered).toEqual([first, second]);
     expect(shown().item.questions?.filter((q) => q.answer !== null) ?? []).toEqual([]);
+    expect(card().resumes_when).toContain('the saved answer is ready');
   },
 );
+
+it('routes a discussion to the agent, then names the withdrawn request', () => {
+  d = startDomain();
+  const actor = d.agent('claude');
+  const { run_id } = d.write(actor, (w, s) =>
+    s.runs.claim(w, { id: 'RCP-17', agent_label: 'waiter' } as In<'claim_lead'>),
+  );
+  const lead = { ...actor, run_id };
+  const { question_id } = d.write(lead, (w, s) =>
+    s.messages.askOwner(w, {
+      id: 'RCP-17',
+      ...askForm('Which unit belongs on the synthetic card?'),
+      reach: 'ticket',
+      run_id,
+    }),
+  ) as { question_id: string };
+  d.write(lead, (w, s) =>
+    s.runs.park(w, { run_id, reason: 'Waiting for the owner', waiting_on: { person: true } }),
+  );
+  const card = () =>
+    d.services.context.getContext(d.read(), { id: 'RCP-17', budget: 'small' }).wait!;
+  const version = () =>
+    d.row<{ revision: number }>('SELECT revision FROM questions WHERE id = ?', question_id)
+      .revision;
+
+  d.write(OWNER_ACTOR, (w, s) =>
+    s.questions.discuss(w, {
+      request: { kind: 'question', id: question_id },
+      expected_version: version(),
+      text: 'Please explain the tradeoff.',
+    }),
+  );
+  expect(card().next_owner).toMatchObject({
+    kind: 'lead',
+    step: expect.stringContaining('the agent responds'),
+  });
+  expect(card().resumes_when).toContain('the discussion ends');
+  expect(card().resumes_when).not.toContain('a person answers');
+
+  d.write(lead, (w, s) =>
+    s.messages.withdraw(w, { question_id, reason: 'The question is no longer needed.' }),
+  );
+  expect(card().next_owner.step).toBe('RCP-17: the question was withdrawn; resume it');
+  expect(card().resumes_when).toContain('the question is withdrawn');
+});

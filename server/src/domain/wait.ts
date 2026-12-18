@@ -333,7 +333,7 @@ export class WaitReader {
       }
     };
     fill(
-      'SELECT item_id FROM questions WHERE answered_at IS NULL AND withdrawn_at IS NULL',
+      'SELECT item_id FROM questions WHERE answered_at IS NULL AND withdrawn_at IS NULL AND discussion_at IS NULL',
       'an open question to answer',
     );
     fill("SELECT item_id FROM packets WHERE state = 'open'", 'a review packet to decide');
@@ -403,7 +403,7 @@ export class WaitReader {
       )
       .get(id) as { file_key: string } | undefined;
     const action = has(
-      'SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
+      'SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL AND discussion_at IS NULL',
       id,
     )
       ? 'an open question to answer'
@@ -463,10 +463,30 @@ export class WaitReader {
     );
   }
 
-  /** The next step of a wait on a person: what's in front of the owner, or that it was answered. */
-  private personStep(id: string, since: string): string {
+  /** The next step and wake condition of a wait on a person. */
+  private personWait(
+    id: string,
+    since: string,
+  ): { step: string; wakesWhen: string; discussing: boolean } {
     const pending = this.ownerAction(id);
-    if (pending) return `${id}: the owner has ${pending}`;
+    if (pending)
+      return {
+        step: `${id}: the owner has ${pending}`,
+        wakesWhen: 'a person answers',
+        discussing: false,
+      };
+    const discussion = this.db.sqlite
+      .prepare(
+        `SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NULL
+         AND withdrawn_at IS NULL AND discussion_at IS NOT NULL LIMIT 1`,
+      )
+      .get(id);
+    if (discussion)
+      return {
+        step: `${id}: the owner asked to discuss; the agent responds, reasks or withdraws the question`,
+        wakesWhen: 'the discussion ends with an answer, a new request or a withdrawal',
+        discussing: true,
+      };
     // A saved answer can still be held for Send or the two-minute deadline.
     // Keep the wait card aligned with the answer the agent can actually read.
     const answers = this.db.sqlite
@@ -477,9 +497,37 @@ export class WaitReader {
       .all(id) as StoredQuestion[];
     const read = { db: this.db, now: this.now };
     if (answers.some((q) => !stateOf(q, factsOf(read, q), this.now).ready))
-      return `${id}: the owner saved an answer; waiting for Send these now or the 2-minute deadline`;
-    if (this.askedSince(id, since)) return `${id}: the owner has answered; resume it`;
-    return `${id}: ask the owner what it waits for`;
+      return {
+        step: `${id}: the owner saved an answer; waiting for Send these now or the 2-minute deadline`,
+        wakesWhen: 'Send these now is pressed or the 2-minute deadline makes the answer ready',
+        discussing: false,
+      };
+    const withdrawn = this.db.sqlite
+      .prepare('SELECT 1 FROM questions WHERE item_id = ? AND withdrawn_at >= ? LIMIT 1')
+      .get(id, since);
+    if (withdrawn)
+      return {
+        step: `${id}: the question was withdrawn; resume it`,
+        wakesWhen: 'the question is withdrawn',
+        discussing: false,
+      };
+    if (this.askedSince(id, since))
+      return {
+        step: `${id}: the owner has answered; resume it`,
+        wakesWhen: this.db.sqlite
+          .prepare(
+            'SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NOT NULL AND withdrawn_at IS NULL LIMIT 1',
+          )
+          .get(id)
+          ? 'the saved answer is ready'
+          : 'a person answers',
+        discussing: false,
+      };
+    return {
+      step: `${id}: ask the owner what it waits for`,
+      wakesWhen: 'a person answers',
+      discussing: false,
+    };
   }
 
   /** Every recorded wait of a run, oldest first: its parks and a coordinator's changes. */
@@ -608,6 +656,9 @@ export class WaitReader {
     const live = blocker ? this.lead(blocker.moves.id) : null;
     // DKT-758: a wait on the orchestrator goes to the agent that relays it, never the owner.
     const relay = waitRelay(this.db, run);
+    const personWait = waiting.person
+      ? this.personWait(run.item_id, first.get('person') ?? parkedAt)
+      : null;
     const fallback: Pick<WaitCard['next_owner'], 'kind' | 'name'> =
       relay && (waiting.orchestrator || relay.kind !== 'lead')
         ? { kind: relay.kind, name: relay.name }
@@ -616,14 +667,16 @@ export class WaitReader {
           : { kind: 'owner', name: 'the owner' };
     const who: Pick<WaitCard['next_owner'], 'kind' | 'name'> = held_by
       ? { kind: 'owner', name: 'the owner' }
-      : waiting.orchestrator && waiting.wake && !blocker
-        ? { kind: 'orchestrator', name: waiting.wake.actor }
-        : live && live.state !== 'parked'
-          ? {
-              kind: 'lead',
-              name: actorName({ kind: 'agent', client: live.client, label: live.label }),
-            }
-          : fallback;
+      : personWait?.discussing && !blocker
+        ? { kind: 'lead', name: actorName({ kind: 'agent', client: run.client, label: run.label }) }
+        : waiting.orchestrator && waiting.wake && !blocker
+          ? { kind: 'orchestrator', name: waiting.wake.actor }
+          : live && live.state !== 'parked'
+            ? {
+                kind: 'lead',
+                name: actorName({ kind: 'agent', client: live.client, label: live.label }),
+              }
+            : fallback;
     const step = held_by
       ? HELD_STEP
       : waiting.orchestrator && this.wakeCycle(run)
@@ -633,7 +686,7 @@ export class WaitReader {
           : blocker
             ? this.stepFor(blocker.moves, blocker.waiting)
             : waiting.person
-              ? this.personStep(run.item_id, first.get('person') ?? parkedAt)
+              ? personWait!.step
               : waiting.orchestrator
                 ? waiting.wake
                   ? `${run.item_id}: on ${waiting.wake.event}, relay by ${waiting.wake.due_at}`
@@ -685,7 +738,15 @@ export class WaitReader {
       },
       resumes_when: held_by
         ? `${HELD_STEP}: ${relayText(run, orchestrator, this.now)}.`
-        : resumeSentence(run, open, waiting, orchestrator, info.resume_ready, this.now),
+        : resumeSentence(
+            run,
+            open,
+            waiting,
+            orchestrator,
+            info.resume_ready,
+            this.now,
+            personWait?.wakesWhen,
+          ),
       resume_ready: info.resume_ready,
       flags: flagsNow,
       held_by,
@@ -840,6 +901,7 @@ function resumeSentence(
   orchestrator: OrchestratorRef | null,
   ready: boolean,
   now: string,
+  personWakesWhen?: string,
 ): string {
   const relay = relayText(run, orchestrator, now);
   if (ready)
@@ -863,7 +925,7 @@ function resumeSentence(
     waiting.until ? `it is ${waiting.until}` : null,
   ].filter(Boolean);
   const external = [
-    waiting.person ? 'a person answers' : null,
+    waiting.person ? (personWakesWhen ?? 'a person answers') : null,
     waiting.orchestrator
       ? 'the coordinator explicitly relays it; Docket cannot wake that session'
       : null,
