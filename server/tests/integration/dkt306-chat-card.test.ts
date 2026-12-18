@@ -82,9 +82,9 @@ const read = (epic?: string) =>
 const stored = (id: string) =>
   d.sql.prepare('SELECT * FROM questions WHERE id = ?').get(id) as StoredQuestion;
 
-/** A question asked before the update had no stored chat group or reach. */
-const beforeUpdate = (id: string) => {
-  d.sql.prepare('UPDATE questions SET reach = NULL WHERE id = ?').run(id);
+/** Remove the chat group stored by the current path; older questions may have recorded reach. */
+const beforeUpdate = (id: string, keepReach = false) => {
+  if (!keepReach) d.sql.prepare('UPDATE questions SET reach = NULL WHERE id = ?').run(id);
   d.sql
     .prepare(
       "UPDATE events SET data = json_remove(data, '$.ask_group') WHERE type = 'question.asked' AND json_extract(data, '$.question_id') = ?",
@@ -212,8 +212,10 @@ describe('review round 1 (acd2c6c0)', () => {
     turn();
     const a = ask('Who may change a shared plan?');
     const b = ask('Where does the week go after a reload?', 'RCP-17');
-    beforeUpdate(a);
-    beforeUpdate(b);
+    beforeUpdate(a, true);
+    beforeUpdate(b, true);
+    expect(stored(a).reach).toBe('epic');
+    expect(stored(b).reach).toBe('epic');
     const before = read();
     expect(before.map((card) => card.record_id)).toEqual([a, b]);
     expect(read()).toEqual(before);

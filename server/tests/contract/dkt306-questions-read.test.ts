@@ -53,8 +53,13 @@ function givenAgain(seen: Seen & { text: string }, words: string): boolean {
 
 let h: ContractHarness;
 afterEach(() => h.close());
-const start = async (env: Record<string, string> = {}) => {
-  h = await startHarness({ env });
+const start = async (several = true, env: Record<string, string> = {}) => {
+  h = await startHarness({
+    env: {
+      ...(several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' }),
+      ...env,
+    },
+  });
 };
 const sql = () => h.server.runtime.db.sqlite;
 const minutes = (n: number) => h.server.clock.advance(n * MIN);
@@ -204,7 +209,7 @@ describe('one read returns everything', () => {
   });
 
   it('an agent that gets no structured results reads every answer in the text', async () => {
-    await start(PRODUCT_RESULT_MODES);
+    await start(true, PRODUCT_RESULT_MODES);
     const layout = /\bq_\w+/.exec(
       textOf(
         await h.call('ask_owner', {
@@ -248,6 +253,45 @@ describe('one read returns everything', () => {
 });
 
 describe('an agent that knows only `open_question`', () => {
+  it('one question: the reply is the same as with several questions off, and at most 5% longer', async () => {
+    const replies: Record<string, { text: string; structured: Json }[]> = {};
+    for (const several of [false, true]) {
+      await start(several);
+      const id = await ask(PLANNED, 'Which unit should a recipe show?');
+      // DKT-571: the reply that gives the answer lists the decision it wrote, and its
+      // token's print hashes decision ids: they differ from one start to the next.
+      const mask = (s: string) =>
+        s
+          .replaceAll(id, 'q_1')
+          .replace(/dec_[0-9A-Z]{26}/g, 'dec_1')
+          .replace(/(ws1\.\d+\.[\w-]+\.\d+)\.d[0-9a-f]{8}/g, '$1.d');
+      const read = async (tool: string, args: Json = {}) => {
+        const { text, structured } = expectOk(await h.call(tool, { id: PLANNED, ...args }));
+        return { text: mask(text), structured: JSON.parse(mask(JSON.stringify(structured))) };
+      };
+      const out = [await read('get_item'), await read('get_context', { budget: 'small' })];
+      await answer(PLANNED, id, { option: 'Per serving' });
+      out.push(await read('get_item'));
+      replies[String(several)] = out;
+      if (!several) await h.close();
+    }
+    const [off, on] = [replies.false!, replies.true!];
+    for (const [i, before] of off.entries()) {
+      const after = on[i]!;
+      const growth = (a: string, b: string) => tokens(b) / tokens(a) - 1;
+      const [a, b] = [JSON.stringify(before.structured), JSON.stringify(after.structured)];
+      console.log(
+        `DKT-649 ${['get_item open', 'get_context small, open', 'get_item answered'][i]}: text ${tokens(before.text)} -> ${tokens(after.text)}, structured ${tokens(a)} -> ${tokens(b)}`,
+      );
+      expect(growth(before.text, after.text)).toBeLessThanOrEqual(0.05);
+      expect(growth(a, b)).toBeLessThanOrEqual(0.05);
+      expect(b).not.toContain('"questions"');
+      // Only the reach is new.
+      expect(b.replaceAll(',"reach":"epic"', '')).toBe(a);
+      expect(after.text.replaceAll(' · reach epic', '')).toBe(before.text);
+    }
+  });
+
   it('one current-path question keeps a compact legacy projection', async () => {
     await start();
     const id = await ask(PLANNED, 'Which unit should a recipe show?');
