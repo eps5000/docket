@@ -1192,13 +1192,13 @@ export const packet_check_waivers = sqliteTable(
     fail_evidence: text('fail_evidence').notNull(),
     gap_index: integer('gap_index').notNull(),
     gap_text: text('gap_text').notNull(),
-    source: text('source', { enum: ['submitted'] }).notNull(),
+    source: text('source', { enum: ['submitted', 'owner_addendum'] }).notNull(),
     ...timestamps,
   },
   (t) => [
     uniqueIndex('packet_check_waivers_packet_check').on(t.packet_id, t.check_id),
     check('packet_check_waivers_evidence', sql.raw('length(trim("fail_evidence")) > 0')),
-    check('packet_check_waivers_source', oneOf('source', ['submitted'])),
+    check('packet_check_waivers_source', oneOf('source', ['submitted', 'owner_addendum'])),
   ],
 );
 

@@ -837,8 +837,12 @@ function DecisionPanel({
   const items = data?.packet.items ?? [];
   const t = tally(items, drafts);
   const waiver = data?.packet.failed_check_waivers;
+  const combinedWaiver = waiver?.checks.every((check) => check.source === 'submitted')
+    ? waiver
+    : undefined;
   const waiverKey = `${data?.packet.packet_id ?? ''}:${waiver?.token ?? ''}:${waiver?.decision_version ?? 0}`;
   const selected = waiverDraft.key === waiverKey ? waiverDraft.ids : [];
+  const selectedForReview = combinedWaiver ? selected : [];
   const toggleWaiver = (id: string) =>
     setWaiverDraft({
       key: waiverKey,
@@ -968,7 +972,7 @@ function DecisionPanel({
       document.getElementById(`note-${missing}`)?.focus();
       return;
     }
-    if (selected.length && !confirmed) {
+    if (selectedForReview.length && !confirmed) {
       setWaiverAction('review');
       return;
     }
@@ -977,16 +981,16 @@ function DecisionPanel({
     try {
       const res = await runOwnerMutation(
         () =>
-          apiClient[selected.length ? 'review.decideWithFailedChecks' : 'review.decide']({
+          apiClient[selectedForReview.length ? 'review.decideWithFailedChecks' : 'review.decide']({
             params: { id: data.item.id },
             body: {
               round: data.packet.round,
               verdicts: verdictsOf(items, drafts),
-              ...(selected.length && waiver
+              ...(selectedForReview.length && combinedWaiver
                 ? {
-                    accepted_failed_check_ids: selected,
-                    waiver_token: waiver.token,
-                    expected_waiver_decision_version: waiver.decision_version,
+                    accepted_failed_check_ids: selectedForReview,
+                    waiver_token: combinedWaiver.token,
+                    expected_waiver_decision_version: combinedWaiver.decision_version,
                   }
                 : {}),
               ...(data.item.type === 'Bug' && overrideReason.trim()
@@ -1010,10 +1014,12 @@ function DecisionPanel({
   };
   return (
     <div className="stack" data-column="decision">
-      {waiverAction && waiver && (
+      {waiverAction && combinedWaiver && (
         <WaiverConfirmation
           action={waiverAction}
-          checks={waiver.checks.filter((check) => selected.includes(check.check_id))}
+          checks={combinedWaiver.checks.filter((check) =>
+            selectedForReview.includes(check.check_id),
+          )}
           onCancel={() => setWaiverAction(null)}
           onConfirm={() => {
             const action = waiverAction;
@@ -1046,13 +1052,13 @@ function DecisionPanel({
             </div>
           </>
         )}
-        {waiver && waiver.checks.length > 0 && (
+        {combinedWaiver && combinedWaiver.checks.length > 0 && (
           <>
             <h4>Measured failed checks</h4>
             <div className="src">Each checkbox is separate from approving the review items.</div>
             <WaiverChecks
-              waiver={waiver}
-              selected={selected}
+              waiver={combinedWaiver}
+              selected={selectedForReview}
               onToggle={toggleWaiver}
               disabled={!!data?.packet.stale || busy}
             />
@@ -1120,7 +1126,13 @@ export function WaiverChecks({
             Accept measured failure for {check.check_id}
           </label>
           <strong>{check.check_text}</strong>
-          <div className="src">Proposed in this packet</div>
+          <div className="src">
+            {check.source === 'legacy_candidate'
+              ? 'Older packet: candidate for owner addendum'
+              : check.source === 'owner_addendum'
+                ? 'Recorded in an owner addendum'
+                : 'Proposed in this packet'}
+          </div>
           <div className="src">
             FAIL evidence (check v{check.check_version}): {check.fail_evidence}
           </div>

@@ -108,7 +108,7 @@ export const packetViewSchema = z.object({
     z.object({ text: z.string(), provenance: provenanceSchema, evidence: z.string() }),
   ),
   gaps: z.array(z.string()),
-  /** DKT-802: frozen proposals; consent starts unchecked. */
+  /** Frozen proposals or read-only legacy candidates; consent starts unchecked. */
   failed_check_waivers: z
     .object({
       token: z.string(),
@@ -122,7 +122,7 @@ export const packetViewSchema = z.object({
           fail_evidence: z.string(),
           gap_index: z.number().int(),
           gap_text: z.string(),
-          source: z.enum(['submitted']),
+          source: z.enum(['submitted', 'owner_addendum', 'legacy_candidate']),
           valid: z.boolean(),
           consent: z.enum(['pending', 'confirm', 'decline', 'withdraw']),
           decided_at: z.string().nullable(),
