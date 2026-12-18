@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { askForm, readVersion, tempDir, type TempDir } from '../helpers.js';
 import { ORIGIN } from '../integration/harness.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { answersOnce } from '../../src/jobs/sweeper.js';
+import { randomUUID } from 'node:crypto';
 
 const TOOL = join(import.meta.dirname, '..', '..', '..', 'tools', 'docket-relay', 'lib');
 const lib = (name: string) => import(/* @vite-ignore */ pathToFileURL(join(TOOL, name)).href);
@@ -91,7 +93,7 @@ const relayOf = (id: string) =>
     }
   ).relay_id;
 const relayed = () =>
-  sql().prepare("SELECT id FROM events WHERE type = 'question.relayed' ORDER BY seq").all();
+  sql().prepare("SELECT seq FROM events WHERE type = 'question.relayed' ORDER BY seq").all();
 
 it('creates a new coordinator message after a zero-attempt relay was dropped', async () => {
   let lead = await claim();
@@ -174,7 +176,13 @@ it('audits E=100 before reporting, then keeps a concurrent E+1 relay outside the
         (await import('node:fs')).readFileSync(join(dir.dir, 'state.json'), 'utf8'),
       ) as { pending_skip?: { to_cursor: string; audit_id: string } };
       expect(intent.pending_skip).toMatchObject({ to_cursor: '100', audit_id: input.auditId });
-      return { through_cursor: input.throughCursor, anchor_at: input.anchorAt };
+      return {
+        audit_id: input.auditId,
+        through_cursor: input.throughCursor,
+        anchor_at: input.anchorAt,
+        discarded_count: 1,
+        detached_count: 0,
+      };
     },
   };
   const result = await reconcileSkip({
@@ -188,4 +196,121 @@ it('audits E=100 before reporting, then keeps a concurrent E+1 relay outside the
   expect(calls).toEqual([{ auditId: result.audit_id, throughCursor: '100', anchorAt }]);
   expect(store.state.cursor).toBe('100');
   expect(feedHead).toBe('101');
+});
+
+it('settles the exact E once, detaches only post-E joins, and re-relays them once', async () => {
+  const lead = await claim();
+  const first = await ask(lead, 'First answer?');
+  await answer(first);
+  const oldRelay = relayOf(first);
+  const boundary = sql().prepare('SELECT seq, at FROM events ORDER BY seq DESC LIMIT 1').get() as {
+    seq: number;
+    at: string;
+  };
+  const second = await ask(lead, 'Second answer?');
+  await answer(second);
+  expect(relayOf(second)).toBe(oldRelay);
+  const docket = createDocket({
+    baseUrl: ORIGIN,
+    fetchImpl: (url: string, init: RequestInit) => h.server.request(url.slice(ORIGIN.length), init),
+  });
+  const input = {
+    auditId: randomUUID(),
+    throughCursor: String(boundary.seq),
+    anchorAt: boundary.at,
+  };
+  const firstResult = await docket.recordRelayDiscard(input);
+  expect(firstResult).toMatchObject({
+    audit_id: input.auditId,
+    through_cursor: input.throughCursor,
+    discarded_count: 1,
+    detached_count: 1,
+  });
+  expect(await docket.recordRelayDiscard(input)).toMatchObject(firstResult);
+  expect(relayOf(first)).toBe(oldRelay);
+  expect(relayOf(second)).toBeNull();
+  expect(answersOnce(h.server.runtime)).toBe(1);
+  expect(relayOf(second)).toMatch(/^qrl_/);
+  expect(relayOf(second)).not.toBe(oldRelay);
+  expect(relayed()).toHaveLength(2);
+  expect(answersOnce(h.server.runtime)).toBe(0);
+  const later = sql()
+    .prepare("SELECT seq FROM events WHERE type = 'question.relayed' ORDER BY seq DESC LIMIT 1")
+    .get() as { seq: number };
+  expect(later.seq).toBeGreaterThan(boundary.seq);
+  const read = async () => expectOk(await h.call('get_item', { id: ITEM, run_id: lead }));
+  expect(((await read()).structured.item as { questions?: unknown[] }).questions).toHaveLength(2);
+  expect(((await read()).structured.item as { questions?: unknown[] }).questions).toBeUndefined();
+});
+
+it('refuses a foreign client and a false anchor without changing relay state', async () => {
+  const lead = await claim();
+  const first = await ask(lead, 'One answer?');
+  await answer(first);
+  const boundary = sql().prepare('SELECT seq, at FROM events ORDER BY seq DESC LIMIT 1').get() as {
+    seq: number;
+    at: string;
+  };
+  const input = {
+    audit_id: randomUUID(),
+    through_cursor: String(boundary.seq),
+    anchor_at: boundary.at,
+  };
+  const foreign = await h.call('record_question_relay_discard', input, h.b);
+  expect(foreign.isError).toBe(true);
+  const docket = createDocket({
+    baseUrl: ORIGIN,
+    fetchImpl: (url: string, init: RequestInit) => h.server.request(url.slice(ORIGIN.length), init),
+  });
+  await expect(
+    docket.recordRelayDiscard({
+      auditId: input.audit_id,
+      throughCursor: input.through_cursor,
+      anchorAt: 'false-anchor',
+    }),
+  ).rejects.toMatchObject({ code: 'relay_discard_rejected' });
+  expect(
+    (
+      sql().prepare('SELECT state FROM question_relays WHERE id = ?').get(relayOf(first)) as {
+        state: string;
+      }
+    ).state,
+  ).toBe('pending');
+});
+
+it('leaves an attempted A and a fresh B relay after E untouched', async () => {
+  const lead = await claim();
+  const first = await ask(lead, 'First answer?');
+  await answer(first);
+  const oldRelay = relayOf(first)!;
+  const boundary = sql().prepare('SELECT seq, at FROM events ORDER BY seq DESC LIMIT 1').get() as {
+    seq: number;
+    at: string;
+  };
+  const docket = createDocket({
+    baseUrl: ORIGIN,
+    fetchImpl: (url: string, init: RequestInit) => h.server.request(url.slice(ORIGIN.length), init),
+  });
+  expect(
+    await docket.recordRelayAttempt({
+      relayId: oldRelay,
+      attemptKey: randomUUID(),
+      dispatchId: 'ctx_real1',
+    }),
+  ).toBe(1);
+  const second = await ask(lead, 'Second answer?');
+  await answer(second);
+  const fresh = relayOf(second);
+  expect(fresh).not.toBe(oldRelay);
+  const result = await docket.recordRelayDiscard({
+    auditId: randomUUID(),
+    throughCursor: String(boundary.seq),
+    anchorAt: boundary.at,
+  });
+  expect(result).toMatchObject({ through_cursor: String(boundary.seq), discarded_count: 0 });
+  const rows = sql()
+    .prepare('SELECT id, state, attempt_count FROM question_relays WHERE id IN (?, ?) ORDER BY id')
+    .all(oldRelay, fresh) as { id: string; state: string; attempt_count: number }[];
+  expect(rows).toContainEqual({ id: oldRelay, state: 'pending', attempt_count: 1 });
+  expect(rows).toContainEqual({ id: fresh!, state: 'pending', attempt_count: 0 });
 });

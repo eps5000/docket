@@ -43,7 +43,13 @@ import { newId } from './ids.js';
 import { evaluateGrant } from './owner-grants.js';
 import { activeLead, assertCallerRun, callerName, ms, requireItem } from './model.js';
 import { questionView, quote, save } from './questions/answers.js';
-import { acknowledgeRelay, asked, give, recordRelayAttempt } from './questions/delivery.js';
+import {
+  acknowledgeRelay,
+  asked,
+  give,
+  recordRelayAttempt,
+  recordRelayDiscard,
+} from './questions/delivery.js';
 import { end, markTold } from './questions/discuss.js';
 import {
   callingRun,
@@ -506,5 +512,6 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
 
     acknowledgeRelay: (w, input) => acknowledgeRelay(w, deps, input),
     recordRelayAttempt: (w, input) => recordRelayAttempt(w, deps, input),
+    recordRelayDiscard: (w, input) => recordRelayDiscard(w, deps, input),
   };
 }

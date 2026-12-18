@@ -85,7 +85,7 @@ describe('initialize', () => {
 
 describe('tools/list: names and descriptions (§5)', () => {
   it('lists exactly 59 tools, in MCP_SPEC §5 order', () => {
-    expect(tools).toHaveLength(59);
+    expect(tools).toHaveLength(60);
     expect(tools.map((t) => t.name)).toEqual(specDescriptions().map(([name]) => name));
   });
 
@@ -384,6 +384,10 @@ const INPUTS: Record<string, [string[], string[]]> = {
   ],
   ack_question_relay: [['question_id', 'coordinator', 'agent_label', 'dispatch_id'], []],
   record_question_relay_attempt: [['relay_id', 'attempt_key', 'dispatch_id'], []],
+  record_question_relay_discard: [
+    ['audit_id', 'through_cursor', 'anchor_at'],
+    ['relay_id', 'dispatch_id'],
+  ],
   list_grants: [['item_id'], []],
   reserve_grant_action: [
     ['item_id', 'operation', 'target', 'environment', 'role', 'action_key'],
@@ -477,6 +481,13 @@ const OUTPUTS: Record<string, string[]> = {
   ask_owner: [],
   ack_question_relay: ['question_id', 'coordinator', 'acknowledged_at'],
   record_question_relay_attempt: ['relay_id', 'attempt_count', 'state'],
+  record_question_relay_discard: [
+    'audit_id',
+    'through_cursor',
+    'anchor_at',
+    'discarded_count',
+    'detached_count',
+  ],
   list_grants: ['grants'],
   reserve_grant_action: ['reservation_id', 'grant_id', 'status', 'lease_expires_at'],
   reconcile_grant_action: ['reservation_id', 'status'],
@@ -586,7 +597,11 @@ describe('tools/list: input schemas (§3, §5)', () => {
     const common =
       name === 'recover_run_session'
         ? []
-        : name === 'record_question_relay_attempt' || name === 'ack_question_relay'
+        : [
+              'record_question_relay_attempt',
+              'record_question_relay_discard',
+              'ack_question_relay',
+            ].includes(name)
           ? ['idempotency_key']
           : MUTATING.includes(name)
             ? ['run_id', 'idempotency_key']
@@ -613,13 +628,16 @@ describe('tools/list: input schemas (§3, §5)', () => {
   });
 
   it('session recovery and relay bookkeeping reject run_id before the parked-run signal hook', () => {
-    expect(MUTATING).toHaveLength(43);
+    expect(MUTATING).toHaveLength(44);
     for (const t of tools) {
       const props = input(t.name).properties!;
       if (
-        ['record_question_relay_attempt', 'ack_question_relay', 'recover_run_session'].includes(
-          t.name,
-        )
+        [
+          'record_question_relay_attempt',
+          'record_question_relay_discard',
+          'ack_question_relay',
+          'recover_run_session',
+        ].includes(t.name)
       )
         expect(props.run_id).toBeUndefined();
       else expect(props.run_id, t.name).toBeDefined();

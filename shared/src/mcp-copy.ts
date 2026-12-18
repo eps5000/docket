@@ -105,6 +105,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   ack_question_relay: 'Acknowledge a recorded coordinator relay without reading its answer.',
   record_question_relay_attempt:
     'Relay client: record an idempotent attempt before sending an answer pointer.',
+  record_question_relay_discard:
+    'Relay client: retire zero-attempt answer relays through one audited feed cursor.',
   list_grants: 'List current typed owner grants and provenance; prose is not authority.',
   reserve_grant_action:
     'Reserve one exact protected action before execution; uncertain outcomes hold the slot.',
@@ -189,6 +191,7 @@ export const TOOL_SUMMARIES: Record<ToolName, string> = {
   ask_owner: 'Asked the owner on {id} · {question_id} · your run needs input',
   ack_question_relay: 'Coordinator acknowledged answer relay {question_id}',
   record_question_relay_attempt: 'Answer relay attempt {attempt_count} recorded',
+  record_question_relay_discard: 'Relay discard through {through_cursor} recorded',
   list_grants: 'Typed owner grants: {count}',
   reserve_grant_action: 'Reserved grant {grant_id} · {reservation_id} · {status}',
   reconcile_grant_action: 'Grant reservation {reservation_id} · {status}',

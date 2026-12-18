@@ -3546,6 +3546,7 @@
                     "grant.withdrawn",
                     "question.relayed",
                     "question.relay_attempted",
+                    "question.relay_discarded",
                     "question.relay_acknowledged",
                     "question.successor_reviewed",
                     "agent_file.updated",
@@ -8796,6 +8797,7 @@
                 "grant.withdrawn",
                 "question.relayed",
                 "question.relay_attempted",
+                "question.relay_discarded",
                 "question.relay_acknowledged",
                 "question.successor_reviewed",
                 "agent_file.updated",
@@ -15147,6 +15149,7 @@
               "grant.withdrawn",
               "question.relayed",
               "question.relay_attempted",
+              "question.relay_discarded",
               "question.relay_acknowledged",
               "question.successor_reviewed",
               "agent_file.updated",
@@ -16334,6 +16337,48 @@
       "relay_id",
       "attempt_count",
       "state"
+    ],
+    "additionalProperties": false
+  },
+  "record_question_relay_discard": {
+    "type": "object",
+    "properties": {
+      "audit_id": {
+        "type": "string"
+      },
+      "through_cursor": {
+        "type": "string"
+      },
+      "anchor_at": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "discarded_count": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "detached_count": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "replayed": {
+        "type": "boolean"
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "audit_id",
+      "through_cursor",
+      "anchor_at",
+      "discarded_count",
+      "detached_count"
     ],
     "additionalProperties": false
   },

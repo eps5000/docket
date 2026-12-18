@@ -928,6 +928,15 @@ const SAMPLES: Record<ToolName, { result: unknown; args?: Record<string, unknown
   record_question_relay_attempt: {
     result: { relay_id: 'qrl_2', attempt_count: 1, state: 'pending' },
   },
+  record_question_relay_discard: {
+    result: {
+      audit_id: 'be23aa66-35d6-4ef5-a123-c6f4761dcb5b',
+      through_cursor: '100',
+      anchor_at: '2026-11-06T11:02:00.000Z',
+      discarded_count: 1,
+      detached_count: 0,
+    },
+  },
   list_grants: {
     result: {
       grants: [

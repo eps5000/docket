@@ -233,6 +233,72 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
       }
       return record.structuredContent.attempt_count;
     },
+    /** Audited skip or terminal drop; never supplies an implementer run ID. */
+    async recordRelayDiscard({
+      auditId,
+      throughCursor,
+      anchorAt,
+      relayId,
+      dispatchId,
+      signal,
+    } = {}) {
+      if (
+        !/^[0-9a-f-]{36}$/i.test(auditId ?? '') ||
+        !/^\d{1,15}$/.test(throughCursor ?? '') ||
+        (anchorAt !== null && (typeof anchorAt !== 'string' || anchorAt.length === 0)) ||
+        (relayId !== undefined && !/^qrl_[A-Za-z0-9_-]{1,96}$/.test(relayId)) ||
+        (dispatchId !== undefined && !/^ctx_[A-Za-z0-9_-]{1,96}$/.test(dispatchId)) ||
+        (dispatchId !== undefined && relayId === undefined)
+      )
+        throw new DocketError('invalid_relay_discard');
+      const initialized = await postMcp(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'docket-relay', version: '1.0' },
+          },
+        },
+        null,
+        signal,
+      );
+      if (!initialized.sessionId) throw new DocketError('bad_response');
+      const called = await postMcp(
+        {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'record_question_relay_discard',
+            arguments: {
+              audit_id: auditId,
+              through_cursor: throughCursor,
+              anchor_at: anchorAt,
+              ...(relayId ? { relay_id: relayId } : {}),
+              ...(dispatchId ? { dispatch_id: dispatchId } : {}),
+              idempotency_key: auditId,
+            },
+          },
+        },
+        initialized.sessionId,
+        signal,
+      );
+      const record = called.result?.result;
+      const result = record?.structuredContent;
+      if (
+        record?.isError ||
+        result?.audit_id !== auditId ||
+        result.through_cursor !== throughCursor ||
+        result.anchor_at !== anchorAt ||
+        !Number.isInteger(result.discarded_count) ||
+        !Number.isInteger(result.detached_count)
+      )
+        throw new DocketError('relay_discard_rejected');
+      return result;
+    },
     /** The end of the feed, without waiting. */
     async currentCursor({ signal } = {}) {
       const response = await get('/agent/changes/wait?timeout_s=0&limit=1', {

@@ -799,6 +799,7 @@ export const EVENT_TYPES = [
   'grant.withdrawn',
   'question.relayed',
   'question.relay_attempted',
+  'question.relay_discarded',
   'question.relay_acknowledged',
   'question.successor_reviewed',
   // Agent setup (decision 29; BUILD_SPEC §5.17)
@@ -882,6 +883,7 @@ export type EventType = (typeof EVENT_TYPES)[number];
  * background sync costs no agent a turn (decision 49). Asking for the type by name still works.
  */
 export const QUIET_EVENT_TYPES: readonly string[] = [
+  'question.relay_discarded',
   'chat.mention_catalog',
   'sync.ingested',
   // DKT-100: updating Docket concerns the owner, never an agent's turn.

@@ -704,7 +704,14 @@ export const itemDetailResponse = jsonResponse({
       question_id: z.string(),
       answered_at: z.string(),
       coordinator: z.string().nullable(),
-      relay_state: z.enum(['none', 'pending', 'attempted', 'acknowledged', 'withdrawn']),
+      relay_state: z.enum([
+        'none',
+        'pending',
+        'attempted',
+        'acknowledged',
+        'withdrawn',
+        'discarded',
+      ]),
       relay_attempt_count: z.number().int().nonnegative(),
       relay_acknowledged_at: z.string().nullable(),
       /** Both names reflect the same persisted run-bound read timestamp. */

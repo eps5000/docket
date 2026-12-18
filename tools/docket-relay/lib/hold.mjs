@@ -26,7 +26,11 @@ export const holdRecord = (reason, t, cursor = null, detail = null) => ({
 
 /** Whether `--deliver` has a position it can read the backlog from. */
 export const canDeliver = (s) =>
-  s.cursor !== null && !NO_POSITION.has(s.hold?.reason) && stateProblem(s) === null;
+  s.cursor !== null &&
+  !s.pending_skip &&
+  Object.keys(s.pending_discards ?? {}).length === 0 &&
+  !NO_POSITION.has(s.hold?.reason) &&
+  stateProblem(s) === null;
 
 /** A page must continue exactly from `cursor`, in order, and end at its `next_cursor`. */
 export function pageIsCoherent(page, cursor) {
@@ -175,6 +179,7 @@ function recordProblem(store, log, problem) {
 export async function reconcileDeliver({ store, docket, log, now = Date.now, signal }) {
   const s = store.state;
   if (!s.hold) return { ok: false, code: 'not_in_hold' };
+  if (s.pending_skip) return { ok: false, code: 'needs_skip', reason: 'pending_skip' };
   if (!canDeliver(s)) return { ok: false, code: 'needs_skip', reason: s.hold.reason };
   const problem = await checkFeed(docket, s, signal);
   if (problem) return recordProblem(store, log, problem);
@@ -249,46 +254,79 @@ export async function reconcileSkip({ store, docket, log, now = Date.now, reason
   if (!s.hold) return { ok: false, code: 'not_in_hold' };
   const why = cleanReason(reason);
   if (!why) return { ok: false, code: 'reason_required' };
-
-  let tally = createTally();
-  tally.addBatches(s);
-  let end = null;
-  let backlogKnown = false;
-  if (canDeliver(s) && (await checkFeed(docket, s, signal)) === null) {
-    try {
-      const scan = await scanFeed(docket, s.cursor, (event) => tally.addFeedEvent(event), signal);
-      end = scan.end;
-      backlogKnown = true;
-    } catch (err) {
-      if (err.code !== 'cursor_ahead' && err.code !== 'feed_reset') throw err;
-      // A partial count would mislead: go back to what the state file holds.
-      tally = createTally();
-      tally.addBatches(s);
+  if (s.pending_skip && stateProblem(s)) throw new DocketError('pending_skip_invalid');
+  let intent = s.pending_skip;
+  if (!intent) {
+    let tally = createTally();
+    tally.addBatches(s);
+    let end = null;
+    let backlogKnown = false;
+    if (canDeliver(s) && (await checkFeed(docket, s, signal)) === null) {
+      try {
+        const scan = await scanFeed(docket, s.cursor, (event) => tally.addFeedEvent(event), signal);
+        end = scan.end;
+        backlogKnown = true;
+      } catch (err) {
+        if (err.code !== 'cursor_ahead' && err.code !== 'feed_reset') throw err;
+        // A partial count would mislead: go back to what the state file holds.
+        tally = createTally();
+        tally.addBatches(s);
+      }
     }
-  }
-  end ??= await docket.currentCursor({ signal });
-  const anchor = await readAnchor(docket, end, signal);
+    end ??= await docket.currentCursor({ signal });
+    const anchor = await readAnchor(docket, end, signal);
 
-  const t = now();
-  const facts = tally.facts();
-  const from = s.cursor;
-  const heldFor = s.hold.reason;
-  const summary = {
-    audit_id: randomUUID(),
-    at: new Date(t).toISOString(),
-    action: 'skip',
-    reason: why,
-    hold_reason: heldFor,
-    from_cursor: from,
-    to_cursor: end,
-    backlog_known: backlogKnown,
-    ...facts,
+    const t = now();
+    const facts = tally.facts();
+    const from = s.cursor;
+    const heldFor = s.hold.reason;
+    const summary = {
+      audit_id: randomUUID(),
+      at: new Date(t).toISOString(),
+      action: 'skip',
+      reason: why,
+      hold_reason: heldFor,
+      from_cursor: from,
+      to_cursor: end,
+      backlog_known: backlogKnown,
+      ...facts,
+    };
+    store.appendAudit({ ...summary, items: tally.items() });
+    intent = { ...summary, anchor };
+    s.pending_skip = intent;
+    store.save();
+  }
+
+  // Retrying after an unknown result reuses the same durable audit and exact E.
+  const { anchor, ...summary } = intent;
+  const settled = await docket.recordRelayDiscard({
+    auditId: summary.audit_id,
+    throughCursor: summary.to_cursor,
+    anchorAt: anchor?.at ?? null,
+    signal,
+  });
+  if (
+    settled?.audit_id !== summary.audit_id ||
+    settled.through_cursor !== summary.to_cursor ||
+    settled.anchor_at !== (anchor?.at ?? null)
+  )
+    throw new DocketError('relay_discard_rejected');
+  const facts = {
+    events: summary.events,
+    tickets: summary.tickets,
+    first_at: summary.first_at,
+    last_at: summary.last_at,
   };
-  store.appendAudit({ ...summary, items: tally.items() });
+  const end = summary.to_cursor;
+  const t = now();
+  const from = summary.from_cursor;
+  const heldFor = summary.hold_reason;
+  const backlogKnown = summary.backlog_known;
 
   remember(s, summary);
   s.counters.skipped = (s.counters.skipped ?? 0) + facts.events;
   s.batches = {};
+  s.pending_discards = {};
   // A replaced feed can end lower than the old one: its keys no longer mean anything.
   s.seen = Object.fromEntries(
     Object.entries(s.seen).filter(([key]) => Number(key.split(':', 1)[0]) <= Number(end)),
@@ -296,6 +334,7 @@ export async function reconcileSkip({ store, docket, log, now = Date.now, reason
   s.cursor = end;
   s.anchor = anchor;
   s.hold = null;
+  s.pending_skip = null;
   s.active_at = t;
   store.save();
   log('reconcile_skip', {

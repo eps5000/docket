@@ -63,6 +63,32 @@ function batchProblem(item, batch, cursor) {
 
 /** A short code for the first broken invariant, or null. */
 export function stateProblem(s) {
+  if (!isMap(s.pending_discards)) return 'pending_discards';
+  for (const [relayId, pending] of Object.entries(s.pending_discards)) {
+    if (
+      !/^qrl_[A-Za-z0-9_-]{1,96}$/.test(relayId) ||
+      !isMap(pending) ||
+      !UUID.test(pending.audit_id ?? '') ||
+      !CURSOR.test(pending.to_cursor ?? '') ||
+      typeof pending.anchor_at !== 'string' ||
+      pending.anchor_at.length === 0
+    )
+      return 'pending_discards';
+  }
+  if (s.pending_skip !== null && s.pending_skip !== undefined) {
+    const pending = s.pending_skip;
+    if (
+      !s.hold ||
+      !isMap(pending) ||
+      !UUID.test(pending.audit_id ?? '') ||
+      !CURSOR.test(pending.to_cursor ?? '') ||
+      (pending.anchor !== null &&
+        (!isMap(pending.anchor) ||
+          pending.anchor.cursor !== pending.to_cursor ||
+          typeof pending.anchor.at !== 'string'))
+    )
+      return 'pending_skip';
+  }
   const continuation = continuationProblem(s.continuations);
   if (continuation) return continuation;
   if (s.cursor === null) {

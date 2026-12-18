@@ -200,7 +200,7 @@ export function createRelay({
     store.save();
   }
 
-  function undeliver(batch, handled, reason) {
+  function undeliver(batch, handled, reason, settledRelayId = null) {
     if (s.hold) return;
     s.counters.undelivered += 1;
     s.undelivered.push({
@@ -211,7 +211,49 @@ export function createRelay({
     });
     s.undelivered = s.undelivered.slice(-opts.undeliveredLimit);
     log('undelivered', { item: batch.item_id, kinds: kindsOf(handled), reason });
+    if (settledRelayId) delete s.pending_discards[settledRelayId];
     settle(batch, handled);
+  }
+
+  /** A known zero-attempt pointer is removed only after its exact server boundary settles. */
+  async function discardRelay(batch, event, reason, signal) {
+    const relayId = event.relay_id;
+    let intent = s.pending_discards[relayId];
+    if (!intent) {
+      intent = {
+        audit_id: requestIdFor(batch.id, 'discard', relayId),
+        at: new Date(now()).toISOString(),
+        action: 'relay_drop',
+        relay_id: relayId,
+        item: batch.item_id,
+        reason,
+        to_cursor: event.cursor,
+        anchor_at: event.key.slice(event.cursor.length + 1),
+      };
+      store.appendAudit(intent);
+      s.pending_discards[relayId] = intent;
+      store.save();
+    }
+    try {
+      const result = await docket.recordRelayDiscard({
+        auditId: intent.audit_id,
+        throughCursor: intent.to_cursor,
+        anchorAt: intent.anchor_at,
+        relayId,
+        signal,
+      });
+      if (
+        result.audit_id !== intent.audit_id ||
+        result.through_cursor !== intent.to_cursor ||
+        result.anchor_at !== intent.anchor_at ||
+        result.discarded_count !== 1
+      )
+        throw new Error('relay_discard_rejected');
+    } catch {
+      defer(batch, 'relay_discard_unconfirmed');
+      return;
+    }
+    undeliver(batch, [event], reason, relayId);
   }
 
   /** Try again later. A batch past the window is never expired: it puts the relay in a hold. */
@@ -294,12 +336,19 @@ export function createRelay({
       detail = await docket.readItem(item, { signal });
     } catch (err) {
       if (signal?.aborted || blocked()) return null;
-      if (err.code === 'needs_local_trust') undeliver(batch, events, 'needs_local_trust');
-      else defer(batch, 'docket_unavailable');
+      if (err.code === 'needs_local_trust') {
+        if (events.some((event) => event.relay_id)) enterHold('answer_relay_untrusted');
+        else undeliver(batch, events, 'needs_local_trust');
+      } else defer(batch, 'docket_unavailable');
       return null;
     }
     if (blocked()) return null;
     if (detail === null) {
+      const relayEvent = events.find((event) => event.relay_id);
+      if (relayEvent) {
+        await discardRelay(batch, relayEvent, 'answer_relay_item_missing', signal);
+        return null;
+      }
       s.counters.no_live_lead += 1;
       settle(batch, events);
       return null;
@@ -337,7 +386,7 @@ export function createRelay({
     if (relayEvent?.run_id && !relayRun) {
       // The item read caps ended runs. Never guess the recipient from a later
       // lead, and do not stop unrelated batches when this run is out of view.
-      undeliver(batch, [relayEvent], 'answer_relay_run_missing');
+      await discardRelay(batch, relayEvent, 'answer_relay_run_missing', signal);
       return null;
     }
     // Decision 61: a partial exit goes to the producer of the run that left it, live or ended.
@@ -346,6 +395,10 @@ export function createRelay({
       : ((partial ? partialLead(detail.runs) : null) ?? currentLead);
     if (!lead) {
       s.counters.no_live_lead += 1;
+      if (relayEvent) {
+        await discardRelay(batch, relayEvent, 'answer_relay_no_live_lead', signal);
+        return null;
+      }
       log('no_live_lead', { item, kinds: kindsOf(genuine) });
       settle(batch, events);
       return null;

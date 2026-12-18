@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-806 adds the quiet question.relay_discarded event and optional discarded relay status after audited host settlement. Existing consumers can ignore the new event, and existing status values retain their meaning.",
+  "sources": ["enums.ts", "api/read.ts", "mcp/review.ts"]
+}

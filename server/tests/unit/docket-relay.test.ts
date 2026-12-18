@@ -602,6 +602,7 @@ describe('DKT-38 durable completed-dispatch continuation', () => {
 class FakeDocket {
   rows: Row[] = [];
   runs = new Map<string, FakeRun[]>();
+  protectedItems = new Set<string>();
   itemReads = 0;
   otherRequests: string[] = [];
   /** The next page reports a cursor one past its last event. */
@@ -660,7 +661,16 @@ class FakeDocket {
       const request = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
         id: number;
         method: string;
-        params?: { arguments?: { relay_id?: string; run_id?: string } };
+        params?: {
+          name?: string;
+          arguments?: {
+            relay_id?: string;
+            run_id?: string;
+            audit_id?: string;
+            through_cursor?: string;
+            anchor_at?: string | null;
+          };
+        };
       };
       if (request.method === 'initialize') {
         res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'fake-relay' });
@@ -672,14 +682,25 @@ class FakeDocket {
           }),
         );
       } else if (request.method === 'tools/call' && !request.params?.arguments?.run_id) {
+        const discard = request.params?.name === 'record_question_relay_discard';
         this.json(res, 200, {
           jsonrpc: '2.0',
           id: request.id,
           result: {
             structuredContent: {
-              relay_id: request.params?.arguments?.relay_id,
-              attempt_count: 1,
-              state: 'pending',
+              ...(discard
+                ? {
+                    audit_id: request.params?.arguments?.audit_id,
+                    through_cursor: request.params?.arguments?.through_cursor,
+                    anchor_at: request.params?.arguments?.anchor_at,
+                    discarded_count: 1,
+                    detached_count: 0,
+                  }
+                : {
+                    relay_id: request.params?.arguments?.relay_id,
+                    attempt_count: 1,
+                    state: 'pending',
+                  }),
             },
           },
         });
@@ -720,6 +741,10 @@ class FakeDocket {
     const item = /^\/api\/items\/([^/]+)$/.exec(parsed.pathname)?.[1];
     if (method === 'GET' && item) {
       this.itemReads += 1;
+      if (this.protectedItems.has(item)) {
+        this.json(res, 403, { error: { code: 'forbidden' } });
+        return;
+      }
       if (!this.runs.has(item)) {
         this.json(res, 404, { error: { code: 'not_found' } });
         return;
@@ -1324,7 +1349,9 @@ describe('delivery', () => {
       await h.step(relay);
       expect(h.sends()).toHaveLength(0);
       expect(relay.state.counters.no_live_lead).toBe(1);
-      expect(relay.state.undelivered).toEqual([]);
+      expect(relay.state.undelivered).toContainEqual(
+        expect.objectContaining({ reason: 'answer_relay_no_live_lead' }),
+      );
       expect(relay.state.batches).toEqual({});
     },
   );
@@ -1337,7 +1364,21 @@ describe('delivery', () => {
     h.docket.push({ ...ANSWER, item_id: 'GF-404' }, h.clock.t);
     await h.step(relay);
     expect(h.sends()).toHaveLength(0);
-    expect(relay.state.undelivered).toEqual([]);
+    expect(relay.state.undelivered.map((entry) => entry.reason)).toEqual([
+      'answer_relay_no_live_lead',
+      'answer_relay_item_missing',
+    ]);
+  });
+
+  it('holds an answer pointer when the item read needs local trust', async () => {
+    const h = await harness();
+    const relay = await started(h);
+    h.docket.protectedItems.add('GF-243');
+    h.docket.push(ANSWER, h.clock.t);
+    await h.step(relay);
+    expect(h.sends()).toHaveLength(0);
+    expect(relay.state.hold?.reason).toBe('answer_relay_untrusted');
+    expect(relay.state.batches['GF-243']).toBeDefined();
   });
 
   it('drops an event the item shows was not the owner, whatever the feed called it', async () => {
@@ -2184,6 +2225,46 @@ describe('hold_reconcile', () => {
     expect(audit.items).toHaveLength(tickets);
     expect(audit.items[149]).toEqual({ item: 'GF-150', kinds: ['answer', 'note'], events: 2 });
     expect(saved(h).reconciles.at(-1)).toMatchObject({ audit_id: audit.audit_id, tickets });
+  });
+
+  it('keeps a durable skip intent after an unknown server result and replays its exact E', async () => {
+    const h = await harness();
+    await stopped(h);
+    h.docket.push(ANSWER, h.clock.t);
+    h.clock.t += DAY;
+    await h.step(h.make());
+    const args = reconcileArgs(h);
+    const original = args.docket.recordRelayDiscard;
+    const calls: { auditId: string; throughCursor: string; anchorAt: string | null }[] = [];
+    args.docket.recordRelayDiscard = async (input: (typeof calls)[number]) => {
+      calls.push(input);
+      await original(input);
+      throw new Error('response_lost');
+    };
+    const before = saved(h).cursor;
+    await expect(reconcileSkip({ ...args, reason: 'Reviewed' })).rejects.toThrow('response_lost');
+    const pending = saved(h) as Relay['state'] & {
+      pending_skip: { audit_id: string; to_cursor: string };
+    };
+    expect(pending.cursor).toBe(before);
+    expect(pending.hold).not.toBeNull();
+    expect(pending.pending_skip).toMatchObject({
+      audit_id: calls[0]!.auditId,
+      to_cursor: calls[0]!.throughCursor,
+    });
+    const restarted = reconcileArgs(h);
+    restarted.docket.recordRelayDiscard = async (input: (typeof calls)[number]) => {
+      calls.push(input);
+      return original(input);
+    };
+    expect(await reconcileSkip({ ...restarted, reason: 'Reviewed again' })).toMatchObject({
+      ok: true,
+      audit_id: calls[0]!.auditId,
+    });
+    expect(calls[1]).toMatchObject(calls[0]!);
+    expect(saved(h).hold).toBeNull();
+    const audits = readFileSync(join(h.home, 'reconcile-audit.jsonl'), 'utf8').trim().split('\n');
+    expect(audits).toHaveLength(1);
   });
 
   it('the audit is append-only across skips', async () => {

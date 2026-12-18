@@ -76,6 +76,7 @@ const WORK_EVENT: Record<EventType, boolean> = {
   'grant.withdrawn': true,
   'question.relayed': true,
   'question.relay_attempted': false,
+  'question.relay_discarded': false,
   'question.relay_acknowledged': true,
   'question.successor_reviewed': true,
   'agent_file.updated': true,
