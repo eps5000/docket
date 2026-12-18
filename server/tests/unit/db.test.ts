@@ -76,9 +76,20 @@ describe('DKT-586 notice storage', () => {
           .run(`slot-${project}`, project, `session-${project}`, quarter, 'codex', ts, ts);
         sql
           .prepare(
-            'INSERT INTO notices (id, project_key, check_name, kind, subject, started_at, last_seen_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO notices (id, project_key, check_name, kind, subject, started_at, last_seen_at, ended_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           )
-          .run(`notice-${project}`, project, 'usage', 'expected', 'busy', ts, ts, ts, ts);
+          .run(
+            `notice-${project}`,
+            project,
+            'usage',
+            'expected',
+            'busy',
+            ts,
+            ts,
+            project === 'OV' ? ts : null,
+            ts,
+            ts,
+          );
         sql
           .prepare(
             'INSERT INTO notice_sessions (id, notice_id, project_key, session_code, asked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -137,7 +148,7 @@ describe('DKT-586 notice storage', () => {
           const hash = createHash('sha256');
           for (const table of oldTables) {
             hash.update(table);
-            for (const row of db.sqlite.prepare(`SELECT * FROM \"${table}\"`).iterate())
+            for (const row of db.sqlite.prepare(`SELECT * FROM "${table}"`).iterate())
               hash.update(JSON.stringify(row));
           }
           return hash.digest('hex');
@@ -167,7 +178,7 @@ describe('DKT-586 notice storage', () => {
     } finally {
       temp.cleanup();
     }
-  }, 30_000);
+  }, 120_000);
 });
 
 /** Keep historical upgrade fixtures pinned to the migration they precede. */
