@@ -467,6 +467,7 @@ export class WaitReader {
   private personWait(
     id: string,
     since: string,
+    reason: string | null,
   ): { step: string; wakesWhen: string; discussing: boolean } {
     const pending = this.ownerAction(id);
     if (pending)
@@ -505,7 +506,7 @@ export class WaitReader {
     const withdrawn = this.db.sqlite
       .prepare('SELECT 1 FROM questions WHERE item_id = ? AND withdrawn_at >= ? LIMIT 1')
       .get(id, since);
-    if (withdrawn)
+    if (withdrawn && !saysOwnerDecisionPending(reason))
       return {
         step: `${id}: the question was withdrawn; resume it`,
         wakesWhen: 'the question is withdrawn',
@@ -657,7 +658,7 @@ export class WaitReader {
     // DKT-758: a wait on the orchestrator goes to the agent that relays it, never the owner.
     const relay = waitRelay(this.db, run);
     const personWait = waiting.person
-      ? this.personWait(run.item_id, first.get('person') ?? parkedAt)
+      ? this.personWait(run.item_id, first.get('person') ?? parkedAt, run.parked_reason)
       : null;
     const fallback: Pick<WaitCard['next_owner'], 'kind' | 'name'> =
       relay && (waiting.orchestrator || relay.kind !== 'lead')
