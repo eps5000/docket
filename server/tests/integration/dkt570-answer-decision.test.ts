@@ -1,7 +1,6 @@
 /**
  * DKT-570: the owner's answer is a decision in the owner's name, where the
- * answer applies, written in the same change as the answer. Live at merge, so
- * every case runs with several questions off and on. All content is synthetic.
+ * answer applies, written in the same change as the answer. All content is synthetic.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderContext, type ContextBundle, type DecisionRecord } from '@docket/shared';
@@ -18,11 +17,6 @@ vi.mock('../../src/domain/questions/state.js', async (original) => {
   const real = await original<typeof StateModule>();
   return { ...real, kindOf: vi.fn(real.kindOf) };
 });
-
-const SWITCHES = [
-  ['off', {}],
-  ['on', { DOCKET_SEVERAL_QUESTIONS: 'on' }],
-] as const;
 
 interface DecisionRow {
   id: string;
@@ -119,8 +113,8 @@ async function undoButton() {
 
 afterEach(() => d.cleanup());
 
-describe.each(SWITCHES)('with several questions %s', (_name, env) => {
-  beforeEach(() => start(env));
+describe('owner answer decisions', () => {
+  beforeEach(() => start({}));
 
   it('writes one owner decision per answer, in the place its reach names', () => {
     const cases = [
@@ -165,9 +159,23 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
     }
   });
 
-  it('without a recorded reach it goes on the item that asked', () => {
-    if (env !== SWITCHES[0][1]) return; // A missing reach is refused with the switch on.
-    const onTicket = ask('Which amount on the ticket?');
+  it('refuses a question without an explicit reach', () => {
+    const error = refused(lead, (w) =>
+      d.server.runtime.services.messages.askOwner(w, {
+        id: 'RCP-17',
+        run_id: lead.run_id,
+        ...askForm('Which amount on the ticket?'),
+      } as In<'ask_owner'>),
+    );
+    expect(error.code).toBe('validation');
+    expect(error.message).toMatch(/Add reach/);
+  });
+
+  it('answers questions stored before reach was required at their asking item', () => {
+    const beforeUpdate = (id: string) =>
+      d.sql.prepare('UPDATE questions SET reach = NULL WHERE id = ?').run(id);
+    const onTicket = ask('Which amount on the ticket?', { reach: 'ticket' });
+    beforeUpdate(onTicket);
     pick(onTicket);
     expect(only(onTicket)).toMatchObject({ scope_kind: 'item', scope_id: 'RCP-17' });
 
@@ -175,7 +183,11 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
     const { run_id } = d.write(producer, (w, s) =>
       s.runs.claim(w, { id: 'RCP-2', agent_label: 'dkt570-p1' } as In<'claim_lead'>),
     );
-    const onEpic = ask('Which amount on the epic?', {}, 'RCP-2', { ...producer, run_id });
+    const onEpic = ask('Which amount on the epic?', { reach: 'epic' }, 'RCP-2', {
+      ...producer,
+      run_id,
+    });
+    beforeUpdate(onEpic);
     pick(onEpic, undefined, 'RCP-2');
     expect(only(onEpic)).toMatchObject({ scope_kind: 'epic', scope_id: 'RCP-2' });
   });

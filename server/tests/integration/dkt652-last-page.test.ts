@@ -20,8 +20,8 @@ let d: Domain;
 let epic: Actor;
 let lead: Actor;
 
-const start = (several: 'on' | 'off' = 'on') => {
-  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: several } });
+const start = () => {
+  d = startDomain({ env: {} });
   const claim = (client: string, id: string) => {
     const actor = d.agent(client);
     const { run_id } = d.write(actor, (w, s) => s.runs.claim(w, { id } as In<'claim_lead'>));
@@ -263,13 +263,6 @@ describe('which questions Take the recommendation includes', () => {
       }
     });
   });
-
-  it('is never offered while several questions are off', async () => {
-    await d.cleanup();
-    start('off');
-    ask(lead, 'RCP-17', 'Where does the week go after a reload?');
-    expect(set().questions[0]!.can.recommendation).toBe(false);
-  });
 });
 
 describe('Take the recommendation', () => {
@@ -425,14 +418,6 @@ describe('Take the recommendation', () => {
       );
       const elsewhere = ask({ ...other, run_id }, 'DOC-5', 'Which pages are searched?');
       await refusedWith(named(plain, elsewhere), 'validation');
-    });
-
-    it('while several questions are off', async () => {
-      await d.cleanup();
-      start('off');
-      const a = ask(lead, 'RCP-17', 'Where does the week go after a reload?');
-      const b = ask(epic, 'RCP-1', 'Who may change a shared plan?');
-      await refusedWith(named(a, b), 'unavailable');
     });
   });
 });

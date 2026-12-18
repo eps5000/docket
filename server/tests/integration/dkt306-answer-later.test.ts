@@ -43,8 +43,8 @@ const blocks = (from: string, to: string) =>
   d.write(planner, (w, s) => s.links.link(w, { from, to, type: 'blocks' }));
 
 /** An epic in Planning led by its planner, with the chain T1 → T2 → T3 and a ticket of another epic. */
-function start(several: 'on' | 'off' = 'on') {
-  d = startDomain({ seed: false, env: { DOCKET_SEVERAL_QUESTIONS: several } });
+function start() {
+  d = startDomain({ seed: false, env: {} });
   addProject(d, 'TST');
   planner = d.agent('codex', { label: 'planner' });
   epic = create({ type: 'Epic', title: 'Synthetic meal planner' });
@@ -422,31 +422,5 @@ describe('a question the owner put off', () => {
     expect(entry(q).state).toBe('needed');
     answer(q);
     expect(question(q).answered_at).not.toBeNull();
-  });
-});
-
-describe('with several questions off', () => {
-  it('offers nothing and refuses the route, as today', async () => {
-    start('off');
-    const q = ask(planner, epic, 'Should the third step show amounts per serving?');
-    expect(set().can.later).toBe(false);
-    expect(entry(q).can.later).toBe(false);
-    const res = await d.server.request(`/api/questions/${q}/later`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ expected_version: version(q), ticket_id: chain[2] }),
-    });
-    expect(res.status).toBe(503);
-    d.fails(
-      OWNER_ACTOR,
-      (w, s) =>
-        s.questions.putOff(w, {
-          question_id: q,
-          expected_version: version(q),
-          ticket_id: chain[2],
-        }),
-      'unavailable',
-    );
-    expect(question(q).waits_for).toBeNull();
   });
 });

@@ -95,9 +95,9 @@ const runState = () =>
   ).state;
 
 /** RCP-17 is claimed and the owner granted the action once, read by its agent. */
-async function start(several: boolean) {
+async function start() {
   h = await startHarness({
-    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+    env: {},
   });
   run_id = String(
     expectOk(await h.call('claim_lead', { id: TICKET, agent_label: 'cleaner' })).structured.run_id,
@@ -120,7 +120,7 @@ async function start(several: boolean) {
 
 describe('with several questions on', () => {
   it('a question needed now and its unread answer hold the permission; a waiting one does not', async () => {
-    await start(true);
+    await start();
     const needed = await plain('Should the copy keep its old name?');
     expectToolError(await act(), 'forbidden');
     await answer(needed, { option: 'Per serving' });
@@ -134,7 +134,7 @@ describe('with several questions on', () => {
   });
 
   it('a permission question that can wait still holds it', async () => {
-    await start(true);
+    await start();
     await ask({
       ...permissionForm(),
       question: 'May I delete the second old database?',
@@ -143,33 +143,5 @@ describe('with several questions on', () => {
     });
     expect(runState()).toBe('open');
     expectToolError(await act(), 'conflict');
-  });
-});
-
-describe('with several questions off', () => {
-  it('a run that resumes from a park with an unread answer waits for its agent to read it', async () => {
-    await start(false);
-    const needed = await plain('Should the copy keep its old name?');
-    expectOk(await h.call('park_run', { run_id, reason: 'Waiting for the owner' }));
-    await answer(needed, { option: 'Per serving' });
-    expectOk(await h.call('heartbeat', { run_id, note: 'Back' }));
-    expect(runState()).toBe('needs_input');
-    expectToolError(await act(), 'forbidden');
-    expectOk(await h.call('get_item', { id: TICKET, run_id }));
-    expect(runState()).toBe('open');
-    expectOk(await act());
-  });
-
-  it('every open question holds a run that resumes, also one stored as waiting for a ticket', async () => {
-    await start(false);
-    const asked = await plain('Should the share link expire?');
-    // Stored while several questions were on: it waits for a later ticket.
-    h.server.runtime.db.sqlite
-      .prepare('UPDATE questions SET waits_for = ? WHERE id = ?')
-      .run(LATER_TICKET, asked);
-    expectOk(await h.call('park_run', { run_id, reason: 'Waiting for the owner' }));
-    expectOk(await h.call('heartbeat', { run_id, note: 'Back' }));
-    expect(runState()).toBe('needs_input');
-    expectToolError(await act(), 'forbidden');
   });
 });

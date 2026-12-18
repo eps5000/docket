@@ -69,14 +69,13 @@ export function startDomain(
               runtime.services.items.create(w, withFixtureEstimate(input)),
           },
         }),
-    // DKT-662: with several questions on, a question names its reach (FR-002);
-    // a test that names none asks about the item it is on. Off, it stays out.
+    // DKT-662: a test that names no reach asks about its own item (FR-002).
     messages: {
       ...runtime.services.messages,
       askOwner: (w: WriteContext, input: Parameters<Services['messages']['askOwner']>[1]) =>
         runtime.services.messages.askOwner(
           w,
-          'reach' in input || typeof input.id !== 'string' || !runtime.config.severalQuestions
+          'reach' in input || typeof input.id !== 'string'
             ? input
             : { ...input, reach: itemReach(sql, input.id) },
         ),

@@ -17,9 +17,9 @@ const OTHER_TICKET = 'RCP-17';
 const RULE = 'Anything a person deletes can be restored for 30 days.';
 
 let h: ContractHarness;
-const start = async (several = true) => {
+const start = async () => {
   h = await startHarness({
-    env: several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' },
+    env: {},
   });
 };
 afterEach(() => h.close());
@@ -537,22 +537,5 @@ describe('at confirmation, each reach is worked out again from what is stored no
         )
         .get(question_id),
     ).toEqual({ approved: 1 });
-  });
-});
-
-describe('with several questions off', () => {
-  it('keeps the old form as before', async () => {
-    await start(false);
-    const { form } = await accepted('Share a list.');
-    expect(form).toEqual({ kind: 'confirm_outcomes', outcomes: 'Share a list.' });
-  });
-
-  it('refuses a list as not available yet, and writes nothing', async () => {
-    await start(false);
-    const message = await refused(
-      [{ text: 'You can send a list to anyone.', reach: 'epic' }],
-      'form.outcomes',
-    );
-    expect(message).toContain('one text');
   });
 });

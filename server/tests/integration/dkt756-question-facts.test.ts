@@ -1,11 +1,11 @@
 /**
- * DKT-756 regression: with several questions on, one Needs you read works out
+ * DKT-756 regression: one Needs you read works out
  * each waiting question's facts once. Before the fix every workflow read that
  * asked which questions hold an epic (its facts, its planning steps, its owner
  * waits and its next action) and the question entries worked them out again:
- * five times per question, which made Needs you about a third slower than with
- * the switch off. A question's facts read whether each blocker of the ticket it
- * waits for is cleared, so that count is the number of times its facts were
+ * five times per question, which made Needs you about a third slower. A
+ * question's facts read whether each blocker of the ticket it waits for is
+ * cleared, so that count is the number of times its facts were
  * worked out. It is deterministic, so it fails before the fix on any machine.
  * The facts are kept for one read only: the next read and a read after a write
  * work them out afresh. All content is synthetic.
@@ -13,7 +13,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { NeedsYouResponse } from '@docket/shared';
 import { BlockIndex } from '../../src/domain/model.js';
-import { addQuestionEntries, readNeedsYou, setSeveral } from '../perf/dkt659-fixture.js';
+import { addQuestionEntries, readNeedsYou } from '../perf/dkt659-fixture.js';
 import { forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain | undefined;
@@ -46,9 +46,8 @@ async function workedOut(dom: Domain): Promise<{
 }
 
 it('works out each waiting question’s facts once per Needs you read, and afresh in the next read', async () => {
-  d = startDomain({ seed: false, env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+  d = startDomain({ seed: false, env: {} });
   addQuestionEntries(d, ENTRIES);
-  setSeveral(d, true);
 
   const first = await workedOut(d);
   expect(first.counts).toEqual(Array(ENTRIES).fill(1));

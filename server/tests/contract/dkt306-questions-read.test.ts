@@ -53,13 +53,8 @@ function givenAgain(seen: Seen & { text: string }, words: string): boolean {
 
 let h: ContractHarness;
 afterEach(() => h.close());
-const start = async (several = true, env: Record<string, string> = {}) => {
-  h = await startHarness({
-    env: {
-      ...(several ? { DOCKET_SEVERAL_QUESTIONS: 'on' } : { DOCKET_SEVERAL_QUESTIONS: 'off' }),
-      ...env,
-    },
-  });
+const start = async (env: Record<string, string> = {}) => {
+  h = await startHarness({ env });
 };
 const sql = () => h.server.runtime.db.sqlite;
 const minutes = (n: number) => h.server.clock.advance(n * MIN);
@@ -209,7 +204,7 @@ describe('one read returns everything', () => {
   });
 
   it('an agent that gets no structured results reads every answer in the text', async () => {
-    await start(true, PRODUCT_RESULT_MODES);
+    await start(PRODUCT_RESULT_MODES);
     const layout = /\bq_\w+/.exec(
       textOf(
         await h.call('ask_owner', {
@@ -253,43 +248,22 @@ describe('one read returns everything', () => {
 });
 
 describe('an agent that knows only `open_question`', () => {
-  it('one question: the reply is the same as with several questions off, and at most 5% longer', async () => {
-    const replies: Record<string, { text: string; structured: Json }[]> = {};
-    for (const several of [false, true]) {
-      await start(several);
-      const id = await ask(PLANNED, 'Which unit should a recipe show?');
-      // DKT-571: the reply that gives the answer lists the decision it wrote, and its
-      // token's print hashes decision ids: they differ from one start to the next.
-      const mask = (s: string) =>
-        s
-          .replaceAll(id, 'q_1')
-          .replace(/dec_[0-9A-Z]{26}/g, 'dec_1')
-          .replace(/(ws1\.\d+\.[\w-]+\.\d+)\.d[0-9a-f]{8}/g, '$1.d');
-      const read = async (tool: string, args: Json = {}) => {
-        const { text, structured } = expectOk(await h.call(tool, { id: PLANNED, ...args }));
-        return { text: mask(text), structured: JSON.parse(mask(JSON.stringify(structured))) };
-      };
-      const out = [await read('get_item'), await read('get_context', { budget: 'small' })];
-      await answer(PLANNED, id, { option: 'Per serving' });
-      out.push(await read('get_item'));
-      replies[String(several)] = out;
-      if (!several) await h.close();
+  it('one current-path question keeps a compact legacy projection', async () => {
+    await start();
+    const id = await ask(PLANNED, 'Which unit should a recipe show?');
+    for (const [name, read] of READS) {
+      const seen = await read(PLANNED, name === 'get_context' ? { budget: 'small' } : {});
+      expect(seen.open_question).toMatchObject({ id, answer: null, reach: 'epic' });
+      expect(seen).not.toHaveProperty('questions');
+      expect(tokens(seen.text)).toBeLessThanOrEqual(1_000);
     }
-    const [off, on] = [replies.false!, replies.true!];
-    for (const [i, before] of off.entries()) {
-      const after = on[i]!;
-      const growth = (a: string, b: string) => tokens(b) / tokens(a) - 1;
-      const [a, b] = [JSON.stringify(before.structured), JSON.stringify(after.structured)];
-      console.log(
-        `DKT-649 ${['get_item open', 'get_context small, open', 'get_item answered'][i]}: text ${tokens(before.text)} -> ${tokens(after.text)}, structured ${tokens(a)} -> ${tokens(b)}`,
-      );
-      expect(growth(before.text, after.text)).toBeLessThanOrEqual(0.05);
-      expect(growth(a, b)).toBeLessThanOrEqual(0.05);
-      expect(b).not.toContain('"questions"');
-      // Only the reach is new.
-      expect(b.replaceAll(',"reach":"epic"', '')).toBe(a);
-      expect(after.text.replaceAll(' · reach epic', '')).toBe(before.text);
-    }
+    await answer(PLANNED, id, { option: 'Per serving' });
+    const seen = await getItem(PLANNED);
+    expect(seen.open_question).toMatchObject({
+      id,
+      answer: 'Chose: Per serving (the recommended option)',
+    });
+    expect(seen).not.toHaveProperty('questions');
   });
 
   it('asks for it by name: it gets every answer, and nothing it did not get is marked', async () => {
@@ -300,41 +274,6 @@ describe('an agent that knows only `open_question`', () => {
     expect(seen.questions).toHaveLength(5);
     expect([q.unit, q.layout].map(given)).toEqual([true, true]);
   });
-
-  it('with several questions off, gets one ready answer after the other, as today', async () => {
-    await start(false);
-    const run_id = await claim(TICKET);
-    const first = await ask(TICKET, 'Which unit should a recipe show?', { run_id });
-    await answer(TICKET, first, { text: 'Grams.' });
-    const second = await ask(TICKET, 'Which order should a list use?', { run_id });
-    const seen = await getContext(TICKET, { run_id });
-    expect(seen.open_question).toMatchObject({ id: first, answer: 'Grams.' });
-    expect(seen).not.toHaveProperty('questions');
-    expect((await getContext(TICKET, { run_id })).open_question).toMatchObject({
-      id: second,
-      answer: null,
-    });
-    const third = await ask(TICKET, 'Which layout should a card use?', { run_id }).catch(
-      () => null,
-    );
-    expect(third).toBeNull();
-  });
-
-  it('with several questions off, says that another answer is ready', async () => {
-    await start(false);
-    const run_id = await claim(TICKET);
-    const first = await ask(TICKET, 'Which unit should a recipe show?', { run_id });
-    await answer(TICKET, first, { text: 'Grams.' });
-    const second = await ask(TICKET, 'Which order should a list use?', { run_id });
-    await answer(TICKET, second, { text: 'Newest first.' });
-    const seen = await getItem(TICKET, { run_id });
-    expect(seen.open_question).toMatchObject({ id: first, answer: 'Grams.' });
-    expect(seen.unread_answers).toBe(1);
-    expect([first, second].map(given)).toEqual([true, false]);
-    const next = await getContext(TICKET, { run_id });
-    expect(next.open_question).toMatchObject({ id: second, answer: 'Newest first.' });
-    expect([first, second].map(given)).toEqual([true, true]);
-  });
 });
 
 describe('each answer is given once', () => {
@@ -343,7 +282,7 @@ describe('each answer is given once', () => {
   );
 
   it.each(PAIRS)('%s, then %s: the second has no answer', async (_a, _b, first, second) => {
-    await start(false);
+    await start();
     const id = await ask(PLANNED, 'Which unit should a recipe show?');
     await answer(PLANNED, id, { text: 'Grams.' });
     expect((await first(PLANNED)).open_question).toMatchObject({ id, answer: 'Grams.' });
@@ -543,7 +482,7 @@ describe('who may read an answer', () => {
   });
 
   it('with one answered question, the text says so to an agent that may not read it', async () => {
-    await start(false);
+    await start();
     const id = await ask(PLANNED, 'Which unit should a recipe show?');
     await answer(PLANNED, id, { text: 'Grams.' });
     const seen = await getItem(PLANNED, {}, h.b);

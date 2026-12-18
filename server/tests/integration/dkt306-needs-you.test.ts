@@ -3,8 +3,8 @@
  * of an epic (DKT-659, epic DKT-306; FR-015, FR-031, FR-032). The number counts
  * each question needed now; what can wait and what is in discussion, questions
  * and reviews, are listed apart with the ticket each waits for, and not counted.
- * Nothing starts a discussion yet, so these tests store one directly. With
- * several questions off, everything is as before. All content is synthetic.
+ * Nothing starts a discussion yet, so these tests store one directly. All
+ * content is synthetic.
  */
 import { needsYouResponse, ownerNeedsYouCount, type NeedsYouResponse } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -18,8 +18,8 @@ let d: Domain;
 let epic: Actor;
 let lead: Actor;
 
-const start = (several: 'on' | 'off' = 'on') => {
-  d = startDomain({ env: { DOCKET_SEVERAL_QUESTIONS: several } });
+const start = () => {
+  d = startDomain({ env: {} });
   const claim = (client: string, id: string) => {
     const actor = d.agent(client);
     const { run_id } = d.write(actor, (w, s) => s.runs.claim(w, { id } as In<'claim_lead'>));
@@ -225,31 +225,5 @@ describe('the epic header', () => {
         action: { label: 'Continue', href: '/items/RCP-1' },
       }),
     );
-  });
-});
-
-describe('switched off', () => {
-  it('shows what it shows today: one owner entry per item, no groups, no count', () => {
-    start('off');
-    const a = ask(epic, 'RCP-1', 'Who may change a shared plan?');
-    const b = ask(lead, 'RCP-17', 'Where does the week go after a reload?');
-    const view = needsYou();
-    expect(view.question_groups).toBeUndefined();
-    const actions = questionActions(view, [a, b]);
-    expect(actions.map((x) => x.id).sort()).toEqual(['ticket:RCP-1', 'ticket:RCP-17']);
-    expect(actions.every((x) => x.count === undefined)).toBe(true);
-    const r = d.read(OWNER_ACTOR);
-    // The function itself says the same: every open question needed, one entry per item.
-    expect(
-      questionEntries(r, deps(), 'RCP')
-        .filter((g) => g.item_id === 'RCP-1' || g.item_id === 'RCP-17')
-        .map((g) => [g.item_id, g.needed.map((q) => q.id), g.waiting, g.discussion, g.unsent]),
-    ).toEqual([
-      ['RCP-1', [a], [], [], 0],
-      ['RCP-17', [b], [], [], 0],
-    ]);
-    const detail = d.services.views.itemDetail(r, { id: 'RCP-17' } as never);
-    // No group without the switch; the item's answers come with or without it (DKT-668).
-    expect(detail.questions?.group).toBeNull();
   });
 });
