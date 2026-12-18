@@ -2644,6 +2644,176 @@ export const usage_turns = sqliteTable(
   ],
 );
 
+/**
+ * DKT-539 notices storage (DKT-586). These tables are additive and unused until
+ * the reader and rule tickets land. All quarter hours are named by UTC start.
+ * The project delete service removes project-linked rows before tombstoning the
+ * project; unplaced totals have no project key and survive that operation.
+ */
+export const usage_slots = sqliteTable(
+  'usage_slots',
+  {
+    id: id(),
+    project_key: text('project_key')
+      .notNull()
+      .references(() => projects.key, { onDelete: 'cascade' }),
+    item_id: text('item_id').references((): AnySQLiteColumn => items.id, { onDelete: 'set null' }),
+    session_id: text('session_id').notNull(),
+    quarter_start: text('quarter_start').notNull(),
+    provider: text('provider').notNull(),
+    link: text('link', { enum: USAGE_LINKS }).notNull().default('unlinked'),
+    role: text('role'),
+    responses: integer('responses').notNull().default(0),
+    fresh_input: integer('fresh_input').notNull().default(0),
+    cached_input: integer('cached_input').notNull().default(0),
+    cache_write: integer('cache_write').notNull().default(0),
+    output: integer('output').notNull().default(0),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('usage_slots_session_quarter').on(t.session_id, t.quarter_start),
+    index('usage_slots_project_quarter').on(t.project_key, t.quarter_start),
+    index('usage_slots_item_quarter').on(t.item_id, t.quarter_start),
+    check('usage_slots_link', oneOf('link', USAGE_LINKS)),
+    check(
+      'usage_slots_counts',
+      sql`responses >= 0 AND fresh_input >= 0 AND cached_input >= 0 AND cache_write >= 0 AND output >= 0`,
+    ),
+  ],
+);
+
+/** No path, folder or raw session identifier can enter this table (FR-006). */
+export const usage_outside = sqliteTable(
+  'usage_outside',
+  {
+    id: id(),
+    /** Lowercase SHA-256 of the session's random ID; the writer owns hashing. */
+    session_code: text('session_code').notNull(),
+    quarter_start: text('quarter_start').notNull(),
+    provider: text('provider').notNull(),
+    responses: integer('responses').notNull().default(0),
+    fresh_input: integer('fresh_input').notNull().default(0),
+    cached_input: integer('cached_input').notNull().default(0),
+    cache_write: integer('cache_write').notNull().default(0),
+    output: integer('output').notNull().default(0),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('usage_outside_session_quarter').on(t.session_code, t.quarter_start),
+    index('usage_outside_quarter').on(t.quarter_start),
+    check(
+      'usage_outside_code',
+      sql`length(session_code) = 64 AND session_code NOT GLOB '*[^0-9a-f]*'`,
+    ),
+    check(
+      'usage_outside_counts',
+      sql`responses >= 0 AND fresh_input >= 0 AND cached_input >= 0 AND cache_write >= 0 AND output >= 0`,
+    ),
+  ],
+);
+
+export const usage_limit_readings = sqliteTable(
+  'usage_limit_readings',
+  {
+    id: id(),
+    provider: text('provider').notNull(),
+    /** Local ordinal, never a provider email or account name. */
+    account_number: integer('account_number').notNull(),
+    window_minutes: integer('window_minutes').notNull(),
+    reset_at: text('reset_at').notNull(),
+    percentage_used: real('percentage_used').notNull(),
+    source: text('source').notNull(),
+    read_at: text('read_at').notNull(),
+    quarter_start: text('quarter_start').notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('usage_limit_readings_window_quarter').on(
+      t.provider,
+      t.account_number,
+      t.window_minutes,
+      t.quarter_start,
+    ),
+    index('usage_limit_readings_latest').on(t.provider, t.account_number, t.read_at),
+    check(
+      'usage_limit_readings_range',
+      sql`account_number > 0 AND window_minutes > 0 AND percentage_used BETWEEN 0 AND 100`,
+    ),
+  ],
+);
+
+export const notices = sqliteTable(
+  'notices',
+  {
+    id: id(),
+    /** Null for a notice spanning projects; never a Needs you record. */
+    project_key: text('project_key').references(() => projects.key, { onDelete: 'set null' }),
+    check_name: text('check_name').notNull(),
+    kind: text('kind', { enum: ['expected', 'unexpected'] }).notNull(),
+    subject: text('subject').notNull(),
+    started_at: text('started_at').notNull(),
+    last_seen_at: text('last_seen_at').notNull(),
+    ended_at: text('ended_at'),
+    last_told_level: integer('last_told_level').notNull().default(0),
+    numbers_json: text('numbers_json').notNull().default('{}'),
+    findings_json: text('findings_json').notNull().default('[]'),
+    reason_code: text('reason_code'),
+    bug_item_id: text('bug_item_id').references((): AnySQLiteColumn => items.id, {
+      onDelete: 'set null',
+    }),
+    investigation_state: text('investigation_state').notNull().default('not_needed'),
+    acknowledged_by: text('acknowledged_by'),
+    acknowledged_at: text('acknowledged_at'),
+    useful: integer('useful', { mode: 'boolean' }),
+    asks_json: text('asks_json').notNull().default('[]'),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('notices_one_open_check')
+      .on(t.check_name)
+      .where(sql`ended_at IS NULL`),
+    index('notices_project_started').on(t.project_key, t.started_at),
+    check('notices_kind', oneOf('kind', ['expected', 'unexpected'])),
+    check(
+      'notices_investigation',
+      oneOf('investigation_state', ['not_needed', 'pending', 'running', 'done', 'failed']),
+    ),
+    check('notices_useful', sql`useful IS NULL OR useful IN (0, 1)`),
+    check(
+      'notices_json',
+      sql`json_valid(numbers_json) AND json_valid(findings_json) AND json_valid(asks_json)`,
+    ),
+  ],
+);
+
+export const notice_sessions = sqliteTable(
+  'notice_sessions',
+  {
+    id: id(),
+    notice_id: text('notice_id')
+      .notNull()
+      .references(() => notices.id, { onDelete: 'cascade' }),
+    /** Null for an unplaced session; no raw session ID or path is stored. */
+    project_key: text('project_key').references(() => projects.key, { onDelete: 'set null' }),
+    session_code: text('session_code').notNull(),
+    asked_at: text('asked_at').notNull(),
+    done_at: text('done_at'),
+    counts_json: text('counts_json').notNull().default('{}'),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('notice_sessions_notice_code').on(t.notice_id, t.session_code),
+    index('notice_sessions_project').on(t.project_key),
+    check(
+      'notice_sessions_code',
+      sql`length(session_code) = 64 AND session_code NOT GLOB '*[^0-9a-f]*'`,
+    ),
+    check('notice_sessions_counts_json', sql`json_valid(counts_json)`),
+  ],
+);
+
 /** One bounded decision slot per task run; released rows retain a reason. */
 export const usage_budget_pending = sqliteTable(
   'usage_budget_pending',
