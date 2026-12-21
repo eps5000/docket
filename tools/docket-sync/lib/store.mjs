@@ -155,9 +155,8 @@ function serialize(state) {
 }
 
 /** Writes beside the target and renames, so a crash leaves the old file or the new one. */
-function writeAtomic(path, state, original) {
+function writeAtomic(path, state, immediate = false) {
   const text = serialize(state);
-  if (text === original) return;
   const temp = `${path}.${randomBytes(12).toString('hex')}.tmp`;
   const fd = openSync(temp, 'wx', 0o600);
   try {
@@ -172,7 +171,7 @@ function writeAtomic(path, state, original) {
       return;
     } catch (err) {
       // Windows: a virus scanner or reader can hold the target for a moment.
-      if (attempt >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) {
+      if (immediate || attempt >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) {
         rmSync(temp, { force: true });
         throw err;
       }
@@ -263,7 +262,7 @@ export function openStore(home, now = Date.now) {
       state.sources[name] ??= emptySource();
       return state.sources[name];
     },
-    save: () => writeAtomic(path, state),
+    save: (options) => writeAtomic(path, state, options?.immediate === true),
   };
 }
 

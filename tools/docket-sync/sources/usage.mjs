@@ -386,15 +386,6 @@ function handleLine(bytes, file, entry, known, records, lineOffset, planLimits) 
       entry.placed = entry.placed.length < MAX_ANCESTORS ? [...entry.placed, hash] : null;
     }
   }
-  if (file.client === 'codex' && line.type === 'session_meta') {
-    const id = line.payload?.session_id ?? line.payload?.id;
-    if (typeof id === 'string' && SESSION_ID.test(id)) {
-      // Remember only where to recover the random ID on a placed append.
-      const index = bytes.indexOf('"' + id + '"');
-      if (index >= 0) entry.identity = [lineOffset + index + 1, id.length];
-      else delete entry.identity;
-    }
-  }
   if (file.client === 'codex') planLimits?.observe(line);
   if (file.client === 'codex') return codexLine(line, entry, known, records, lineOffset) === true;
   return claudeLine(line, entry, known, records) === true;
@@ -404,14 +395,31 @@ function handleLine(bytes, file, entry, known, records, lineOffset, planLimits) 
 async function readNew(file, entry, known, records, budget, io) {
   const handle = await io.open(file.path, 'r');
   try {
-    if (file.client === 'codex' && entry.code && entry.identity && !entry.sid) {
-      const [offset, length] = entry.identity;
-      if (length > 128 || length > budget.byteEnd - budget.bytes) return entry.o;
-      const id = Buffer.alloc(length);
-      const { bytesRead } = await handle.read(id, 0, length, offset);
-      budget.bytes += bytesRead;
-      if (bytesRead !== length || sessionCode(id) !== entry.code) throw Error();
-      entry.sid = id.toString();
+    // Placement is a fact of bytes read from this handle. A persisted
+    // workspace digest, requested ID or model cannot authorize an append.
+    if (file.client === 'codex') {
+      delete entry.sid;
+      delete entry.code;
+      delete entry.ws;
+      delete entry.model;
+      if (entry.o) {
+        const receipt = entry.receipt ?? { offset: entry.o, inode: entry.i };
+        const context = {};
+        const valid = await checkRange(handle, receipt, budget, budget.expired, (bytes) => {
+          if (!bytes.includes(CODEX_MARKS[1]) && !bytes.includes(CODEX_MARKS[2])) return;
+          let line;
+          try {
+            line = JSON.parse(bytes.toString('utf8'));
+          } catch {
+            return;
+          }
+          if (line?.type === 'session_meta' || line?.type === 'turn_context')
+            codexLine(line, context, known);
+        });
+        budget.checked.set(file, valid);
+        if (!valid) throw Error('unverified_context');
+        Object.assign(entry, context);
+      }
     }
     const chunk = Buffer.allocUnsafe(budget.limits.chunkBytes);
     let position = entry.o;
@@ -496,6 +504,8 @@ async function readNew(file, entry, known, records, budget, io) {
       delete entry.x;
     }
     if (entry.replayUntil !== undefined && entry.o >= entry.replayUntil) delete entry.replayUntil;
+    if (file.client === 'codex' && sessionRevision(await handle.stat()) !== file.revision)
+      throw Error('changed_context');
     return observedEnd;
   } finally {
     await handle.close();
@@ -505,45 +515,56 @@ async function readNew(file, entry, known, records, budget, io) {
 // Spend only spare bytes after normal work. An incomplete check never
 // certifies the prefix, and a mismatch retires its contribution references.
 async function verifyPrefix(file, receipt, budget, io, expired) {
-  const { offset, anchor } = receipt;
-  if (!anchor || offset > budget.limits.maxBytes - budget.bytes || expired()) return null;
   const handle = await io.open(file.path, 'r');
   try {
-    const chunk = Buffer.allocUnsafe(Math.min(offset, budget.limits.chunkBytes));
-    let position = 0,
-      hash = '',
-      held = 0,
-      parts = [];
-    while (position < offset) {
-      if (expired()) return null;
-      const { bytesRead } = await handle.read(
-        chunk,
-        0,
-        Math.min(offset - position, chunk.length),
-        position,
-      );
-      if (!bytesRead) return false;
-      budget.bytes += bytesRead;
-      position += bytesRead;
-      let from = 0;
-      while (from < bytesRead) {
-        const lf = chunk.subarray(0, bytesRead).indexOf(10, from);
-        const end = lf < 0 ? bytesRead : lf;
-        held += end - from;
-        if (held > budget.limits.maxLineBytes) return false;
-        parts.push(Buffer.from(chunk.subarray(from, end)));
-        if (lf < 0) break;
-        hash = extendAnchor(hash, Buffer.concat(parts, held));
-        held = 0;
-        parts = [];
-        from = lf + 1;
-      }
-    }
-    const after = await handle.stat();
-    return String(after.ino) === receipt.inode && after.size >= offset && !held && hash === anchor;
+    return await checkRange(handle, receipt, budget, expired);
   } finally {
     await handle.close();
   }
+}
+
+async function checkRange(handle, receipt, budget, expired, observe) {
+  const { offset, anchor } = receipt;
+  if ((!anchor && !observe) || offset > budget.byteEnd - budget.bytes || expired()) return null;
+  const chunk = Buffer.allocUnsafe(Math.min(offset, budget.limits.chunkBytes));
+  let position = 0,
+    hash = '',
+    held = 0,
+    parts = [];
+  while (position < offset) {
+    if (expired()) return null;
+    const { bytesRead } = await handle.read(
+      chunk,
+      0,
+      Math.min(offset - position, chunk.length),
+      position,
+    );
+    if (!bytesRead) return false;
+    budget.bytes += bytesRead;
+    position += bytesRead;
+    let from = 0;
+    while (from < bytesRead) {
+      const lf = chunk.subarray(0, bytesRead).indexOf(10, from);
+      const end = lf < 0 ? bytesRead : lf;
+      held += end - from;
+      if (held > budget.limits.maxLineBytes) return false;
+      parts.push(Buffer.from(chunk.subarray(from, end)));
+      if (lf < 0) break;
+      const bytes = Buffer.concat(parts, held);
+      observe?.(bytes);
+      hash = extendAnchor(hash, bytes);
+      held = 0;
+      parts = [];
+      from = lf + 1;
+    }
+  }
+  const after = await handle.stat();
+  return (
+    String(after.ino) === receipt.inode &&
+    after.size >= offset &&
+    !held &&
+    (anchor === undefined || hash === anchor)
+  );
 }
 
 /** The `.jsonl` files under `root`, without following links. */
@@ -625,7 +646,11 @@ export async function collect(ctx, options = {}) {
   const roots = options.roots ?? defaultRoots();
   const now = options.now ?? Date.now();
   const started = Date.now();
-  const records = new Map();
+  // Pending facts are local to one open handle. Only a completed read
+  // admits them to the transient ledger used for the wire projection.
+  const ledger = new Map();
+  const records = new Set();
+  const verifiedFiles = {};
   // Session checks need a transient match to the requested ID, including
   // the earlier complete prefix. Keep the stored proof and pin untouched.
   const indexed = { ...previous.files };
@@ -642,6 +667,8 @@ export async function collect(ctx, options = {}) {
   }
   const files = { ...indexed };
   const budget = {
+    checked: new Map(),
+    expired: () => signal?.aborted || Date.now() - started >= limits.maxMs,
     planLimits: Object.hasOwn(settings, 'session_check') ? collectLimits(now) : null,
     limits,
     bytes: 0,
@@ -658,7 +685,7 @@ export async function collect(ctx, options = {}) {
     spent(held, processingChunk = false) {
       return (
         (!processingChunk && this.bytes >= this.byteEnd) ||
-        held.size + (outside?.size() ?? 0) >= this.recordEnd ||
+        (held === records ? 0 : held.size) + this.used() >= this.recordEnd ||
         outside?.full() ||
         Date.now() - started >= limits.maxMs ||
         signal?.aborted === true
@@ -712,12 +739,7 @@ export async function collect(ctx, options = {}) {
         entry = { o: 0, i: inode };
       } else if (
         becameKnown(entry, known) ||
-        (outside && entry.o > 0 && !outside.bound(entry, id)) ||
-        (file.client === 'codex' &&
-          entry.code &&
-          !entry.identity &&
-          !entry.sid &&
-          info.size > entry.o)
+        (outside && entry.o > 0 && !outside.bound(entry, id))
       ) {
         entry = {
           o: 0,
@@ -848,7 +870,11 @@ export async function collect(ctx, options = {}) {
     try {
       const before = budget.bytes;
       outside?.begin(entry);
-      const observedEnd = await readNew(file, entry, known, records, budget, io);
+      const turns = new Map();
+      const observedEnd = await readNew(file, entry, known, turns, budget, io);
+      ledger.set(id, turns);
+      for (const key of turns.keys()) records.add(key);
+      if (!files[id].o) verifiedFiles[id] = entry;
       // The offset may remain at an incomplete line. Keep a separate byte
       // high-water mark so rereading the same tail is not new log growth.
       if (budget.bytes > before) {
@@ -889,7 +915,6 @@ export async function collect(ctx, options = {}) {
     for (const id of Object.keys(files)) if (!seen.has(id)) delete files[id];
   }
 
-  const out = [...records.values()];
   const session = (options.collectSession ?? collectSession)(
     acceptsExtras ? settings.session_check : null,
     { previous: previous.session, indexed, candidates, files, known, now },
@@ -897,11 +922,15 @@ export async function collect(ctx, options = {}) {
   // The independently checked, pinned session answer describes the earlier
   // prefix. Deliver it before retiring any invalid current cursor.
   let verified = true;
-  const expired = () => signal?.aborted || Date.now() - started >= limits.maxMs;
+  budget.byteEnd = limits.maxBytes;
   for (const { file, id, receipt } of prefixes) {
     const misses = receipt.misses ?? 0;
-    const valid =
-      misses >= 2 ? null : await verifyPrefix(file, receipt, budget, io, expired).catch(() => null);
+    const valid = budget.checked.has(file)
+      ? budget.checked.get(file)
+      : misses >= 2 && files[id].o === receipt.offset
+        ? null
+        : await verifyPrefix(file, receipt, budget, io, budget.expired).catch(() => null);
+    if (valid) verifiedFiles[id] = files[id];
     if (valid === false) {
       files[id] = { o: 0, i: receipt.inode, replayUntil: files[id].o };
     } else {
@@ -913,6 +942,12 @@ export async function collect(ctx, options = {}) {
     if (!valid) verified = false;
   }
 
+  // Claude lines contain their own identity and placement. Codex facts
+  // require verified context from this same read before admission above.
+  const projection = new Map();
+  for (const turns of ledger.values())
+    for (const turn of turns.values()) addRecord(projection, turn);
+  const out = [...projection.values()];
   const complete =
     ctx.attemptFailed !== true &&
     listed &&
@@ -937,7 +972,7 @@ export async function collect(ctx, options = {}) {
     ...(acceptsExtras
       ? {
           plan_limits: budget.planLimits.readings(),
-          outside_totals: outside.readings(files),
+          outside_totals: outside.readings(verifiedFiles),
           session_check: session.check ?? null,
         }
       : {}),

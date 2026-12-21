@@ -202,7 +202,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
         try {
           inventory = source.attempt(entry.state, settings, now());
           entry.state = { ...entry.state, inventory };
-          store.save();
+          store.save({ immediate: true });
         } catch {
           attemptFailed = true;
           log('usage_attempt_unavailable', {});

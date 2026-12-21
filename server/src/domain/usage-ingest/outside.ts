@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { ulid } from 'ulid';
 import type { UsageSyncBody } from '@docket/shared';
 import type { Db } from '../../db/client.js';
 
@@ -82,40 +81,46 @@ export function admitInventory(db: Db, body: UsageSyncBody, now: string) {
   };
   db.sqlite
     .prepare(putSql)
-    .run('usage_radar_scope:inventory', JSON.stringify({ ...fact, ingest: ulid() }), now, now);
+    .run(
+      'usage_radar_scope:inventory',
+      JSON.stringify({ ...fact, ingest: hash(JSON.stringify(fact)) }),
+      now,
+      now,
+    );
   return resolvedScope([fact], fact.scope, fact.generation);
 }
 
-// A fold of anonymous facts is a conservative summary fact, never pairing
-// credit. Per-field maxima are the minimum historical usage compatible with
-// every snapshot. A second witness retains the part that even all placed
-// keys in the same packet could not have supplied. The entire observation
-// remains uncertain: excess multiplicity cannot be bounded by a row hash.
-type Summary = {
-  key: string;
-  generation: null;
-  source: 'outside';
-  floor: Counts;
-  unmatched: Counts;
-  multiplicity: 'unavailable';
-};
-function admit(prior: Summary | undefined, key: string, snapshot: Total, packet: Counts) {
+// Immutable numeric observations, with the keys and counts actually sent
+// alongside each snapshot. A later correction to usage_turns must never
+// rewrite the inputs to a prior packet. Neither row equality nor a packet
+// boundary proves that a placed response belonged to an anonymous total.
+type Witness = { id: string; counts: Counts };
+type Observation = { snapshot: Counts; packet: Witness[] };
+const countsOf = (row: Counts): Counts =>
+  Object.fromEntries(fields.map((k) => [k, row[k]])) as Counts;
+function ordered<T>(values: T[]) {
+  const unique = new Map(values.map((v) => [JSON.stringify(v), v]));
+  return [...unique.keys()].sort().map((k) => unique.get(k)!);
+}
+
+function project(key: string, ledger: Observation[], current: Counts) {
   const floor = empty(),
     unmatched = empty();
-  for (const k of fields) {
-    floor[k] = Math.max(prior?.floor[k] ?? 0, snapshot[k]);
-    unmatched[k] = Math.max(prior?.unmatched[k] ?? 0, snapshot[k] - packet[k]);
+  for (const { snapshot, packet } of ledger) {
+    const turns = new Map<string, Counts>();
+    for (const witness of packet) {
+      const turn = turns.get(witness.id) ?? empty();
+      for (const k of fields) turn[k] = Math.max(turn[k], witness.counts[k]);
+      turns.set(witness.id, turn);
+    }
+    const together = empty();
+    for (const turn of turns.values()) for (const k of fields) together[k] += turn[k];
+    for (const k of fields) {
+      floor[k] = Math.max(floor[k], snapshot[k]);
+      unmatched[k] = Math.max(unmatched[k], snapshot[k] - together[k]);
+    }
   }
-  return {
-    key,
-    generation: null,
-    source: 'outside',
-    floor,
-    unmatched,
-    multiplicity: 'unavailable',
-  } satisfies Summary;
-}
-function project(fact: Summary, current: Counts) {
+  const fact = { key, floor, unmatched, multiplicity: 'unavailable' };
   const residual = empty(),
     pending = empty();
   for (const k of fields) {
@@ -134,7 +139,7 @@ function project(fact: Summary, current: Counts) {
       observation: fact.floor,
       multiplicity: fact.multiplicity,
       comparison: comparison.kind,
-      basis: hash(JSON.stringify([fact, current])),
+      basis: hash(JSON.stringify([key, ledger, current])),
     },
   };
 }
@@ -144,8 +149,8 @@ type Group = {
   digest: string;
   start: string;
   key: string;
-  fact?: Summary;
-  packet: Counts;
+  ledger: Observation[];
+  packet: Witness[];
   placed: Counts;
   session?: string;
 };
@@ -171,9 +176,9 @@ export function ingestOutside(db: Db, body: UsageSyncBody, now: string) {
       client,
       digest,
       start,
-      packet: empty(),
+      packet: [],
       placed: empty(),
-      fact: stored ? JSON.parse(stored) : undefined,
+      ledger: stored ? JSON.parse(stored).observations : [],
     };
     groups.set(key, group);
     return group;
@@ -183,16 +188,17 @@ export function ingestOutside(db: Db, body: UsageSyncBody, now: string) {
   // A duplicate upload key cannot contribute twice to a packet.
   const columns = 'client,session_id,at,1 AS responses,fresh_input,cached_input,cache_write,output';
   const lookup = sql.prepare('SELECT ' + columns + ' FROM usage_turns WHERE key=?');
-  for (const key of new Set(body.records.map((r) => r.key))) {
+  for (const record of body.records) {
+    const key = record.key;
     const turn = lookup.get(key) as Turn | undefined;
     if (!turn) continue;
     const group = source(turn.client, hash(turn.session_id), quarter(turn.at));
     group.session = turn.session_id;
-    for (const k of fields) group.packet[k] += turn[k];
+    group.packet.push({ id: hash(key), counts: countsOf({ responses: 1, ...record }) });
   }
   for (const row of body.outside_totals ?? []) {
     const group = source(row.client, row.session_code, quarter(row.quarter_start));
-    group.fact = admit(group.fact, group.key, row, group.packet);
+    group.ledger.push({ snapshot: countsOf(row), packet: ordered(group.packet) });
   }
 
   // At most one indexed interval stream per anonymous quarter. When a
@@ -204,7 +210,7 @@ export function ingestOutside(db: Db, body: UsageSyncBody, now: string) {
   const byTime = sql.prepare('SELECT ' + columns + ' FROM usage_turns WHERE at>=? AND at<?');
   const end = (start: string) => new Date(Date.parse(start) + quarterMs).toISOString();
   for (const g of groups.values()) {
-    if (!g.fact) continue;
+    if (!g.ledger.length) continue;
     if (g.session) {
       for (const row of bySession.iterate(
         g.session,
@@ -237,12 +243,18 @@ export function ingestOutside(db: Db, body: UsageSyncBody, now: string) {
     output=excluded.output,updated_at=@now WHERE provider=excluded.provider AND
     (responses<>excluded.responses OR fresh_input<>excluded.fresh_input OR cached_input<>excluded.cached_input
     OR cache_write<>excluded.cache_write OR output<>excluded.output)`);
-  for (const { key, fact, client, digest, start, placed } of groups.values()) {
-    if (!fact) continue;
-    const { residual, envelope } = project(fact, placed);
-    put.run('usage_evidence:' + key, JSON.stringify(fact), now, now);
+  for (const { key, ledger, client, digest, start, placed } of groups.values()) {
+    if (!ledger.length) continue;
+    const observations = ordered(ledger);
+    const { residual, envelope } = project(key, observations, placed);
+    put.run(
+      'usage_evidence:' + key,
+      JSON.stringify({ key, generation: null, source: 'outside', observations }),
+      now,
+      now,
+    );
     put.run('usage_ambiguous:' + key, JSON.stringify(envelope), now, now);
-    if (nonzero(residual)) save.run({ ...residual, client, digest, start, now, id: ulid() });
+    if (nonzero(residual)) save.run({ ...residual, client, digest, start, now, id: hash(key) });
     else remove.run(digest, start, client);
   }
 }

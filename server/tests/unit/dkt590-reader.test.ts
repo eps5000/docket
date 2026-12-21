@@ -985,3 +985,17 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
   ])
     expect(() => check(fixture)).toThrow();
 });
+
+it('v3.1 a deferred anonymous union is projected when its prefix becomes verified', async () => {
+  const path = write(roots.claude, [line(1)]);
+  const first = await pass();
+  const append = JSON.stringify(line(2)) + '\n';
+  appendFileSync(path, append);
+  const partial = await pass(first.state, [known], { maxBytes: Buffer.byteLength(append) });
+  expect(partial.coverage_complete).toBe(false);
+  expect(partial.outside_totals).toEqual([]);
+  const verified = await pass(partial.state);
+  expect(verified.coverage_complete).toBe(true);
+  expect(verified.outside_totals).toMatchObject([{ responses: 2, output: 10 }]);
+  expect((await pass(verified.state)).outside_totals).toEqual([]);
+});
