@@ -155,3 +155,26 @@ for (const order of ['outside first', 'placed first']) {
     },
   );
 }
+
+it.for(['anonymous first', 'placed first'])(
+  'B2 larger unpaired snapshot cannot prove membership, %s',
+  (order, { onTestFinished }) => {
+    const { d, combined } = setup(onTestFinished);
+    const send = (records: UsageRecord[], outside_totals: UsageSyncBody['outside_totals']) =>
+      d.services.usage.ingest(d.read(), {
+        records,
+        outside_totals,
+        run: { ok: true, interval_ms: 300000, coverage_complete: true },
+      });
+    const anonymous = () => send([], [total(first, 2)]);
+    const placement = () => send([placed(1)], []);
+    for (const post of order === 'placed first' ? [placement, anonymous] : [anonymous, placement])
+      post();
+    expect(combined()).toMatchObject([{ responses: 2, output: 10 }]);
+    expect(
+      d.rows(
+        "SELECT json_extract(value,'$.output') AS n FROM settings WHERE key GLOB 'usage_ambiguous:*'",
+      ),
+    ).toEqual([{ n: 5 }]);
+  },
+);

@@ -97,40 +97,27 @@ function readWithRetry(path) {
   }
 }
 
-// Legacy readers stored session IDs in plain text. Scrub before every
-// atomic write, including saves by other sources before usage gets a turn.
-function scrubUsage(state) {
-  const files = state.sources?.usage?.state?.files;
-  if (!isMap(files)) return false;
-  let changed = false;
-  for (const entry of Object.values(files)) {
-    if (!isMap(entry) || !Object.hasOwn(entry, 'sid')) continue;
-    if (typeof entry.sid === 'string')
-      entry.code = createHash('sha256').update(entry.sid).digest('hex');
-    delete entry.sid;
-    changed = true;
-  }
-  return changed;
+// All reader state, including recovery copies and the temporary file used by
+// writeAtomic, goes through the same serializer. Never copy damaged bytes.
+function writeState(path, state, original) {
+  const safe = JSON.stringify(state, (key, value) => {
+    if (key === 'sid') return undefined;
+    if (isMap(value) && typeof value.sid === 'string')
+      return { ...value, code: createHash('sha256').update(value.sid).digest('hex') };
+    return value;
+  });
+  if (safe !== original) writeAtomic(path, safe);
 }
 
-// Never try to recover individual fields from malformed JSON. Retain a
-// numeric diagnostic instead of copying potentially sensitive fragments.
-function safeRecovery(text) {
-  const parsed = parseState(text);
-  if (!parsed) return JSON.stringify({ damaged_bytes: Buffer.byteLength(text) });
-  scrubUsage(parsed);
-  return JSON.stringify(parsed);
-}
-
-function scrubArtifacts(home) {
+function scrubArtifacts(home, primary) {
   for (const file of readdirSync(home, { withFileTypes: true })) {
-    if (!file.isFile() || !/^state[.]json[.](?:corrupt-|bak|backup|.*[.]tmp$)/.test(file.name))
-      continue;
     const path = join(home, file.name);
+    if (!file.isFile() || path === primary) continue;
     const text = readWithRetry(path);
-    if (/^\{"damaged_bytes":\d+\}$/.test(text)) continue;
-    const safe = safeRecovery(text);
-    if (safe !== text) writeAtomic(path, safe);
+    if (!text.includes('"sources"') || !text.includes('"usage"')) continue;
+    const state = parseState(text);
+    if (state) writeState(path, state, text);
+    else if (text.includes('"sid"')) writeState(path, { damaged_bytes: Buffer.byteLength(text) });
   }
 }
 
@@ -142,8 +129,8 @@ function scrubArtifacts(home) {
  */
 export function openStore(home, now = Date.now) {
   mkdirSync(home, { recursive: true });
-  scrubArtifacts(home);
   const path = join(home, 'state.json');
+  scrubArtifacts(home, path);
   let state = emptyState();
   let text = null;
   try {
@@ -158,10 +145,13 @@ export function openStore(home, now = Date.now) {
     const parsed = parseState(text);
     if (parsed) {
       state = parsed;
-      if (scrubUsage(state)) writeAtomic(path, JSON.stringify(state));
+      if (text.includes('"sid"')) {
+        writeState(path, state);
+        state = parseState(readWithRetry(path));
+      }
     } else {
-      writeAtomic(`${path}.corrupt-${now()}`, safeRecovery(text));
-      writeAtomic(path, JSON.stringify(state));
+      writeState(`${path}.corrupt-${now()}`, { damaged_bytes: Buffer.byteLength(text) });
+      writeState(path, state);
       recovered = true;
     }
   }
@@ -173,10 +163,7 @@ export function openStore(home, now = Date.now) {
       state.sources[name] ??= emptySource();
       return state.sources[name];
     },
-    save: () => {
-      scrubUsage(state);
-      writeAtomic(path, JSON.stringify(state));
-    },
+    save: () => writeState(path, state),
   };
 }
 

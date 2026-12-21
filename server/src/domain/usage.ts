@@ -1058,7 +1058,13 @@ export function createUsageService(deps: ServiceDeps): UsageService {
           const previousPass = readSettingValue(db, PASS_KEY) as {
             coverage_start_at?: string | null;
           } | null;
-          const complete = run.ok && !run.partial && run.coverage_complete === true;
+          const complete =
+            run.ok &&
+            !run.partial &&
+            run.coverage_complete === true &&
+            !db.sqlite
+              .prepare("SELECT 1 FROM settings WHERE key GLOB 'usage_ambiguous:*' LIMIT 1")
+              .get();
           writeSettingValue(
             db,
             PASS_KEY,

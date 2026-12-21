@@ -15,67 +15,94 @@ const quarterMs = 15 * 60_000;
 export function collectOutside(previous = {}) {
   const state = { ...previous };
   const changed = new Map();
-  const touched = new Set();
-  const copied = new Set();
+  const mixed = new Map();
   const observed = new Set();
+  let members;
+
+  // A cursor is usable only with the response contributions for its prefix.
+  // Old cursors without a receipt replay even if there was no cwd to hash.
+  function bound(entry) {
+    const receipt = entry.receipt;
+    return (
+      receipt?.offset === entry.o &&
+      receipt.inode === entry.i &&
+      receipt.members.every((id) => previous[id.slice(0, 64)]?.responses?.[id.slice(64)])
+    );
+  }
 
   function observe(client, code, key, at, counts, placed = false) {
-    const bucket = Math.floor(Date.parse(at) / quarterMs);
     const fingerprint = sessionCode(key).slice(0, 32);
+    members.add(code + fingerprint);
     if (!placed) observed.add(code + fingerprint);
-    // Copy on write: a failed pass must leave the prior cursor usable.
-    if (!copied.has(code)) {
-      const old = state[code];
-      state[code] = {
-        mixed: { ...old?.mixed },
-        responses: { ...old?.responses },
-        totals: { ...old?.totals },
-      };
-      copied.add(code);
+    if (!mixed.has(code)) {
+      state[code] = { responses: { ...state[code]?.responses } };
+      mixed.set(
+        code,
+        new Set(
+          Object.values(state[code].responses)
+            .filter((r) => r[5])
+            .map((r) => r[0]),
+        ),
+      );
     }
-    const { responses, totals } = state[code];
+    const { responses } = state[code];
     const prior = responses[fingerprint];
-    const slot = prior?.[0] ?? bucket;
-    const id = code + ':' + slot;
-    if (!touched.has(id)) {
-      const row = totals[slot]
-        ? { ...totals[slot] }
-        : {
-            client,
-            session_code: code,
-            quarter_start: new Date(slot * quarterMs).toISOString(),
-            responses: 0,
-            fresh_input: 0,
-            cached_input: 0,
-            cache_write: 0,
-            output: 0,
-          };
-      totals[slot] = row;
-      touched.add(id);
-    }
-    const row = totals[slot];
-    // A session can span several folders. For a quarter with any
-    // unplaced work send the union, so subtracting placed turns leaves
-    // precisely the outside share, in either order across passes.
-    if (!placed) state[code].mixed[slot] = true;
-    if (state[code].mixed[slot]) changed.set(id, row);
-    if (!prior) row.responses++;
-    const next = [slot];
-    for (const field of fields) {
-      const old = prior?.[next.length] ?? 0;
-      const value = Math.max(old, counts[field]);
-      next.push(value);
-      row[field] += value - old;
-    }
+    const slot = prior?.[0] ?? Math.floor(Date.parse(at) / quarterMs);
+    const next = [
+      slot,
+      ...fields.map((field, i) => Math.max(prior?.[i + 1] ?? 0, counts[field])),
+      !placed || prior?.[5] === true,
+    ];
     responses[fingerprint] = next;
+    const id = code + ':' + slot;
+    if (next[5]) mixed.get(code).add(slot);
+    if (mixed.get(code).has(slot)) changed.set(id, { client, code, slot });
+  }
+
+  // Derive union counts directly from distinct fingerprints, including placed
+  // responses. Never store a second, independently mutable set of totals.
+  function readings() {
+    const rows = new Map();
+    const codes = new Set();
+    for (const [id, { client, code, slot }] of changed) {
+      codes.add(code);
+      rows.set(id, {
+        client,
+        session_code: code,
+        quarter_start: new Date(slot * quarterMs).toISOString(),
+        responses: 0,
+        fresh_input: 0,
+        cached_input: 0,
+        cache_write: 0,
+        output: 0,
+      });
+    }
+    for (const code of codes) {
+      for (const response of Object.values(state[code].responses)) {
+        const row = rows.get(code + ':' + response[0]);
+        if (!row) continue;
+        row.responses++;
+        fields.forEach((field, i) => {
+          row[field] += response[i + 1];
+        });
+      }
+    }
+    return [...rows.values()];
   }
 
   return {
     observe,
+    bound,
+    begin(entry) {
+      members = new Set(entry.receipt?.members);
+    },
+    receipt(entry) {
+      return { offset: entry.o, inode: entry.i, members: [...members] };
+    },
     state,
     size: () => observed.size,
     full: () => changed.size >= 500,
-    readings: () => [...changed.values()],
+    readings,
   };
 }
 

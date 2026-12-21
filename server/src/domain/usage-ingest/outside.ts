@@ -25,67 +25,102 @@ function turns(db: Db, records: UsageSyncBody['records']) {
 
 /** Capture only this upload's keys, inside the transaction before the first upsert. */
 export function beforePlacement(db: Db, records: UsageSyncBody['records']) {
-  if (!records.length || !db.sqlite.prepare('SELECT 1 FROM usage_outside LIMIT 1').get()) return;
+  if (
+    !records.length ||
+    !db.sqlite.prepare("SELECT 1 FROM settings WHERE key GLOB 'usage_union:*' LIMIT 1").get()
+  )
+    return;
   return turns(db, records);
 }
 
-function subtract(row: Counts, placed: Counts, prior?: Counts) {
-  for (const field of fields) {
-    row[field] = Math.max(0, row[field] - (placed[field] - (prior?.[field] ?? 0)));
-  }
-}
+const empty = (): Counts => ({
+  responses: 0,
+  fresh_input: 0,
+  cached_input: 0,
+  cache_write: 0,
+  output: 0,
+});
+type Ledger = { union: Counts; placed: Counts; covered: Counts };
+const nonzero = (counts: Counts) => fields.some((field) => counts[field] > 0);
 
-/** A retry, ignored record or duplicate key transfers no additional usage. */
-function reconcile(
-  db: Db,
-  records: UsageSyncBody['records'],
-  before: Map<string, Turn>,
-  now: string,
-) {
-  const get = db.sqlite
-    .prepare(`SELECT id, responses, fresh_input, cached_input, cache_write, output
-    FROM usage_outside WHERE session_code = ? AND quarter_start = ? AND provider = ?`);
-  const remove = db.sqlite.prepare('DELETE FROM usage_outside WHERE id = ?');
-  const update = db.sqlite.prepare(`UPDATE usage_outside SET responses=@responses,
-    fresh_input=@fresh_input, cached_input=@cached_input, cache_write=@cache_write,
-    output=@output, updated_at=@now WHERE id=@id`);
-  for (const [key, turn] of turns(db, records)) {
-    const prior = before.get(key);
-    if (prior && fields.every((field) => turn[field] === prior[field])) continue;
-    const row = get.get(code(turn.session_id), quarter(turn.at), turn.client) as
-      (Counts & { id: string }) | undefined;
-    if (!row) continue;
-    subtract(row, turn, prior);
-    if (fields.every((field) => !row[field])) remove.run(row.id);
-    else update.run({ ...row, now });
-  }
-}
-
+/** Each committed batch independently conserves the anonymous source.
+ * Only the placed side has identity. An overlap without union evidence
+ * stays separately addressable, including across a failed final POST. */
 export function ingestOutside(
   db: Db,
   body: UsageSyncBody,
   now: string,
   before?: Map<string, Turn>,
 ): void {
-  if (before) reconcile(db, body.records, before, now);
-  if (!body.outside_totals?.length) return;
-
-  // A lost reader cursor can replay an old prefix even after placement. Match
-  // only the indexed UTC intervals in this batch, once per distinct quarter.
-  const placed = db.sqlite.prepare(`SELECT client, session_id, 1 AS responses,
-    fresh_input, cached_input, cache_write, output
-    FROM usage_turns WHERE at >= ? AND at < ?`);
+  if (!before && !body.outside_totals?.length) return;
+  const get = db.sqlite.prepare('SELECT value FROM settings WHERE key = ?');
+  const put = db.sqlite.prepare(`INSERT INTO settings (key,value,created_at,updated_at)
+    VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at
+    WHERE value<>excluded.value`);
+  const clear = db.sqlite.prepare('DELETE FROM settings WHERE key=?');
+  const remove = db.sqlite.prepare(
+    'DELETE FROM usage_outside WHERE session_code=? AND quarter_start=? AND provider=?',
+  );
   const save = db.sqlite.prepare(`INSERT INTO usage_outside
     (id, provider, session_code, quarter_start, responses, fresh_input, cached_input,
      cache_write, output, created_at, updated_at)
     VALUES (@id,@client,@session_code,@quarter_start,@responses,@fresh_input,@cached_input,
      @cache_write,@output,@now,@now)
     ON CONFLICT(session_code, quarter_start) DO UPDATE SET
-      responses=max(responses,excluded.responses), fresh_input=max(fresh_input,excluded.fresh_input),
-      cached_input=max(cached_input,excluded.cached_input), cache_write=max(cache_write,excluded.cache_write),
-      output=max(output,excluded.output), updated_at=@now
-    WHERE provider=excluded.provider AND (excluded.responses>responses OR excluded.fresh_input>fresh_input
-      OR excluded.cached_input>cached_input OR excluded.cache_write>cache_write OR excluded.output>output)`);
+      responses=excluded.responses, fresh_input=excluded.fresh_input,
+      cached_input=excluded.cached_input, cache_write=excluded.cache_write,
+      output=excluded.output, updated_at=@now
+    WHERE provider=excluded.provider AND (excluded.responses<>responses OR excluded.fresh_input<>fresh_input
+      OR excluded.cached_input<>cached_input OR excluded.cache_write<>cache_write OR excluded.output<>output)`);
+  const keyOf = (client: string, digest: string, start: string) =>
+    client + ':' + digest + ':' + start;
+  function read(key: string) {
+    const row = get.get('usage_union:' + key) as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as Ledger) : undefined;
+  }
+  function persist(client: string, digest: string, start: string, ledger: Ledger) {
+    const key = keyOf(client, digest, start);
+    const confident = empty(),
+      ambiguous = empty();
+    for (const field of fields) {
+      const overlap = Math.min(ledger.union[field], ledger.placed[field]);
+      confident[field] = ledger.union[field] - overlap;
+      ambiguous[field] = Math.max(0, overlap - ledger.covered[field]);
+    }
+    put.run('usage_union:' + key, JSON.stringify(ledger), now, now);
+    if (nonzero(ambiguous)) put.run('usage_ambiguous:' + key, JSON.stringify(ambiguous), now, now);
+    else clear.run('usage_ambiguous:' + key);
+    if (nonzero(confident))
+      save.run({
+        ...confident,
+        id: ulid(),
+        client,
+        session_code: digest,
+        quarter_start: start,
+        now,
+      });
+    else remove.run(digest, start, client);
+  }
+
+  const paired = new Set<string>();
+  for (const [key, turn] of turns(db, body.records)) {
+    const digest = code(turn.session_id),
+      start = quarter(turn.at);
+    const source = keyOf(turn.client, digest, start);
+    paired.add(source);
+    if (!before) continue;
+    const ledger = read(source);
+    if (!ledger) continue;
+    const old = before.get(key);
+    for (const field of fields) ledger.placed[field] += turn[field] - (old?.[field] ?? 0);
+    persist(turn.client, digest, start, ledger);
+  }
+  if (!body.outside_totals?.length) return;
+  // An anonymous upload cannot supply raw session IDs. Stream the indexed
+  // intervals once each, retaining only aggregates for submitted source keys.
+  const placed = db.sqlite.prepare(`SELECT client, session_id, 1 AS responses,
+    fresh_input, cached_input, cache_write, output
+    FROM usage_turns WHERE at >= ? AND at < ?`);
   const grouped = new Map<string, Total[]>();
   for (const row of body.outside_totals) {
     const start = quarter(row.quarter_start);
@@ -103,14 +138,32 @@ export function ingestOutside(
       const key = turn.client + code(turn.session_id);
       if (!wanted.has(key)) continue;
       const sum = known.get(key);
-      if (!sum) known.set(key, turn);
+      if (!sum)
+        known.set(key, Object.fromEntries(fields.map((field) => [field, turn[field]])) as Counts);
       else for (const field of fields) sum[field] += turn[field];
     }
     for (const snapshot of rows) {
-      const row = { ...snapshot, quarter_start: start };
-      const counted = known.get(row.client + row.session_code);
-      if (counted) subtract(row, counted);
-      if (fields.some((field) => row[field])) save.run({ ...row, id: ulid(), now });
+      const { client, session_code: digest } = snapshot;
+      const source = keyOf(client, digest, start);
+      const ledger = read(source) ?? { union: empty(), placed: empty(), covered: empty() };
+      ledger.placed = known.get(client + digest) ?? empty();
+      // The last batch can contain only the union, with the placed keys
+      // already committed. A larger complete union supplies the missing
+      // distinct contribution. An equal unpaired prefix proves nothing.
+      const proved =
+        paired.has(source) ||
+        (body.run.coverage_complete === true &&
+          snapshot.responses > ledger.placed.responses &&
+          snapshot.responses > ledger.union.responses);
+      for (const field of fields) {
+        ledger.union[field] = Math.max(ledger.union[field], snapshot[field]);
+        if (proved)
+          ledger.covered[field] = Math.max(
+            ledger.covered[field],
+            Math.min(snapshot[field], ledger.placed[field]),
+          );
+      }
+      persist(client, digest, start, ledger);
     }
   }
 }

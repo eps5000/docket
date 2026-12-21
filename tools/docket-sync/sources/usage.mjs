@@ -660,7 +660,7 @@ export async function collect(ctx, options = {}) {
         entry = { o: 0, i: inode };
       } else if (
         becameKnown(entry, known) ||
-        (acceptsExtras && entry.u?.length && !entry.outsideRead) ||
+        (outside && entry.o > 0 && !outside.bound(entry)) ||
         (file.client === 'codex' &&
           entry.code &&
           !entry.identity &&
@@ -794,6 +794,7 @@ export async function collect(ctx, options = {}) {
     }
     try {
       const before = budget.bytes;
+      outside?.begin(entry);
       const observedEnd = await readNew(file, entry, known, records, budget, io);
       // The offset may remain at an incomplete line. Keep a separate byte
       // high-water mark so rereading the same tail is not new log growth.
@@ -815,8 +816,8 @@ export async function collect(ctx, options = {}) {
           : null;
       if (outside && entry.o === files[id].o && entry.o < size) entry.needsBytes = true;
       else delete entry.needsBytes;
-      if (outside) entry.outsideRead = true;
-      else delete entry.outsideRead;
+      if (outside) entry.receipt = outside.receipt(entry);
+      else delete entry.receipt;
       delete entry.placed;
       delete entry.anchor;
       files[id] = entry;
