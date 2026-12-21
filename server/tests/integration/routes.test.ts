@@ -288,6 +288,11 @@ const B2_ROUTES: readonly RouteId[] = [
   'items.github',
   // Decision 48 (B63): token use (content in b63-usage.test.ts).
   'usage.get',
+  'notices.list',
+  'notices.read',
+  'notices.acknowledge',
+  'notices.undo',
+  'notices.useful',
   'usage.item',
   'usageSettings.get',
   'usageSettings.set',
@@ -884,6 +889,11 @@ const VALID: Record<RouteId, Req> = {
     body: { decision: 'acknowledge' },
   },
   'usage.get': { query: { scope: 'RCP', window: '7d' } },
+  'notices.list': { query: { scope: 'RCP' } },
+  'notices.read': { params: { id: 'ntc_missing' } },
+  'notices.acknowledge': { params: { id: 'ntc_missing' }, body: { expected_version: 0 } },
+  'notices.undo': { params: { id: 'ntc_missing' }, body: { expected_version: 0 } },
+  'notices.useful': { params: { id: 'ntc_missing' }, body: { expected_version: 0, useful: true } },
   'usage.item': { params: { id: 'RCP-1' } },
   'usageSettings.get': {},
   'usageSettings.set': { body: { enabled: false } },
@@ -1201,6 +1211,27 @@ describe.each(routeIds)('%s', (id) => {
     expect(err).toEqual({ code: 'unavailable', message: `Not implemented yet: ${label}` });
     record(id, 'exists', 'yes');
     record(id, 'valid', '501 unavailable');
+  });
+});
+
+describe('DKT-599 empty notice storage contract', () => {
+  it('lists no notices and refuses reads or actions without creating one', async () => {
+    const auth = { session: await unlock() };
+    const list = await send('notices.list', VALID['notices.list'], auth);
+    expect(list.status).toBe(200);
+    expect(await list.json()).toEqual({ notices: [], next_cursor: null });
+    for (const id of [
+      'notices.read',
+      'notices.acknowledge',
+      'notices.undo',
+      'notices.useful',
+    ] as const) {
+      const response = await send(id, VALID[id], auth);
+      expect(response.status, id).toBe(404);
+      expect((await errorOf(response)).code).toBe('not_found');
+    }
+    const again = await send('notices.list', VALID['notices.list'], auth);
+    expect(await again.json()).toEqual({ notices: [], next_cursor: null });
   });
 });
 

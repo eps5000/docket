@@ -31,6 +31,7 @@ export * from './problems.js';
 export * from './shared-changes.js';
 export * from './sync.js';
 export * from './usage.js';
+export * from './notices.js';
 export * from './delivery-metrics.js';
 export * from './estimates.js';
 export * from './estimate-trends.js';

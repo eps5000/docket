@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-599 adds owner-only notice list, read and action routes, notice vocabulary and three live-update event types. Existing routes, request fields and tool definitions keep their shapes; older clients ignore the new routes and events, while the list is empty until notice storage and rule tickets land.",
+  "sources": [
+    "api/notices.ts",
+    "api/index.ts",
+    "api/routes.ts",
+    "api/route.ts",
+    "enums.ts",
+    "notices/index.ts",
+    "notices/wording.ts"
+  ]
+}
