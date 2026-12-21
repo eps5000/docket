@@ -665,9 +665,9 @@ function relink(
   }
 }
 
-// One priced turn switches the entire agent session, including earlier and
-// later MCP aliases, to chat accounting. Snapshot once per upload or page.
-export function pricedChatSessions(db: Db): Set<string> {
+// A priced session takes over its aliases, except when a finished turn
+// has no complete ACP counts to replace that quarter's log.
+export function pricedChatSessions(db: Db) {
   const ids = db.sqlite
     .prepare(
       `WITH priced AS (
@@ -679,7 +679,34 @@ export function pricedChatSessions(db: Db): Set<string> {
     )
     .pluck()
     .all() as string[];
-  return new Set(ids);
+  const priced = new Set(ids);
+  const gaps = new Map<string, Set<number>>();
+  const missing = db.sqlite
+    .prepare(
+      `SELECT agent_session_id,mcp_session_id,ended_at FROM chat_turns
+    WHERE ended_at IS NOT NULL AND CASE WHEN json_valid(usage_json) THEN
+    json_type(usage_json,'$.input_tokens') IS NOT 'integer' OR
+    json_type(usage_json,'$.output_tokens') IS NOT 'integer' ELSE 1 END`,
+    )
+    .all() as {
+    agent_session_id: string | null;
+    mcp_session_id: string | null;
+    ended_at: string;
+  }[];
+  for (const turn of missing) {
+    for (const id of [turn.agent_session_id, turn.mcp_session_id]) {
+      if (!id) continue;
+      const quarters = gaps.get(id) ?? new Set<number>();
+      quarters.add(Math.floor(Date.parse(turn.ended_at) / 900000));
+      gaps.set(id, quarters);
+    }
+  }
+  return {
+    gaps,
+    covers(session: string, at: string) {
+      return priced.has(session) && !gaps.get(session)?.has(Math.floor(Date.parse(at) / 900000));
+    },
+  };
 }
 
 export function createUsageService(deps: ServiceDeps): UsageService {
@@ -1017,7 +1044,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
       db.sqlite
         .transaction(() => {
           for (const record of records) {
-            if (pricedChatSession.has(record.session_id)) {
+            if (pricedChatSession.covers(record.session_id, record.at)) {
               out.ignored += 1;
               continue;
             }

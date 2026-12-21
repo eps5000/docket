@@ -26,9 +26,8 @@ function knownRole(value: string | null): NoticeRole | undefined {
 }
 
 /** Prepare once per upload or history step. Never copy labels or workspaces into a slot. */
-export function slotWriter(db: Db, now: string, history = false) {
+export function slotWriter(db: Db, now: string, history = false, priced = pricedChatSessions(db)) {
   const sql = db.sqlite;
-  const priced = pricedChatSessions(db);
   const worker =
     sql.prepare(`SELECT d.role FROM worker_sessions s JOIN dispatches d ON d.id=s.dispatch_id
  WHERE s.acp_session_id=@session OR s.mcp_session_id=@session ORDER BY s.started_at DESC LIMIT 1`);
@@ -106,7 +105,7 @@ export function slotWriter(db: Db, now: string, history = false) {
     chatRole?: string,
     alias?: string | null,
   ) => {
-    if (workspace !== null && priced.has(total.session_id)) return;
+    if (workspace !== null && priced.covers(total.session_id, total.quarter_start)) return;
     save.run({
       ...total,
       role: roleOf(total, at, workspace, chatRole, alias),
@@ -200,6 +199,40 @@ export function historyPage(db: Db, now: string, cursor: HistoryCursor): History
   return null;
 }
 
+/** The existing finish handler clears both current CLI IDs session-wide.
+ * Within that same transaction retain only responses for earlier gaps, so a
+ * restart can rebuild them from source even if no collector uploads again. */
+export function retainUncoveredLogs(db: Db, id: string, now: string, usage: unknown) {
+  const sql = db.sqlite;
+  const turn = sql
+    .prepare('SELECT agent_session_id,mcp_session_id FROM chat_turns WHERE id=?')
+    .get(id) as { agent_session_id: string | null; mcp_session_id: string | null } | undefined;
+  if (!turn) return;
+  const { gaps } = pricedChatSessions(db);
+  const counts = usage as { input_tokens?: number; output_tokens?: number } | null;
+  const complete =
+    Number.isSafeInteger(counts?.input_tokens) && Number.isSafeInteger(counts?.output_tokens);
+  const read = sql.prepare('SELECT * FROM usage_turns WHERE session_id=? AND at>=? AND at<?').raw();
+  const rows: unknown[][] = [];
+  for (const session of new Set([turn.agent_session_id, turn.mcp_session_id])) {
+    if (!session) continue;
+    const quarters = gaps.get(session) ?? new Set<number>();
+    if (!complete) quarters.add(Math.floor(Date.parse(now) / QUARTER_MS));
+    for (const quarter of quarters) {
+      const start = new Date(quarter * QUARTER_MS).toISOString();
+      const end = new Date((quarter + 1) * QUARTER_MS).toISOString();
+      for (const row of read.iterate(session, start, end)) rows.push(row as unknown[]);
+    }
+  }
+  if (!rows.length) return;
+  return () => {
+    const restore = sql.prepare(
+      'INSERT INTO usage_turns VALUES (' + rows[0]!.map(() => '?').join(',') + ')',
+    );
+    for (const row of rows) restore.run(...row);
+  };
+}
+
 /** Price selects the source for the whole session, not which turns count.
  * On takeover reconcile earlier unpriced quarters too. The history job visits
  * every finished turn, so it only needs the quarter containing its cursor. */
@@ -214,12 +247,17 @@ export function rebuildChatSession(db: Db, now: string, id: string, history = fa
     .get(id) as { session_id: string; ended_at: string } | undefined;
   if (!source) return;
   const { session_id, ended_at } = source;
-  sql
+  const coverage = pricedChatSessions(db);
+  const logs = sql
     .prepare(
-      `DELETE FROM usage_slots WHERE id GLOB 'usl_*' AND (session_id=? OR session_id IN (
- SELECT mcp_session_id FROM chat_turns WHERE agent_session_id=?))`,
+      `SELECT id,session_id,quarter_start FROM usage_slots
+    WHERE id GLOB 'usl_*' AND (session_id=? OR session_id IN (
+      SELECT mcp_session_id FROM chat_turns WHERE agent_session_id=?))`,
     )
-    .run(session_id, session_id);
+    .all(session_id, session_id) as Pick<Slot, 'id' | 'session_id' | 'quarter_start'>[];
+  const remove = sql.prepare('DELETE FROM usage_slots WHERE id=?');
+  for (const log of logs)
+    if (coverage.covers(log.session_id, log.quarter_start)) remove.run(log.id);
   const start = quarterStart(ended_at);
   const rows = sql
     .prepare(
@@ -245,7 +283,7 @@ export function rebuildChatSession(db: Db, now: string, id: string, history = fa
     input: number | null;
     output: number | null;
   }[];
-  const write = slotWriter(db, now);
+  const write = slotWriter(db, now, false, coverage);
   let total: Total | undefined;
   let last: (typeof rows)[number] | undefined;
   function flush() {

@@ -522,3 +522,14 @@ it.each(['s0011', 's0001'])(
     expect(slots()).toMatchObject([{ ...first, output: 9 }, second]);
   },
 );
+
+it('keeps the current log source on a priced finish without ACP counts', () => {
+  settings(['ws01']);
+  upload(record);
+  finishProducerTurn('s0011', 0.01, null);
+  d.sql.exec('DELETE FROM usage_slots');
+  while (backfillUsageStep(d.read().db, to)) {
+    /* reconstruct */
+  }
+  expect(slots()).toMatchObject([{ fresh_input: 7, output: 2, responses: 1 }]);
+});
