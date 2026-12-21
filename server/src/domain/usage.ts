@@ -59,7 +59,7 @@ import { ms, requireItem, type RunRow } from './model.js';
 import { OVERVIEW_WINDOW_MS } from './overview.js';
 import { endedAt, parseJson } from './recovery-model.js';
 import { latestUsageLimits } from './usage-limits.js';
-import { ingestUsageExtras } from './usage-ingest/index.js';
+import { beforePlacement, ingestUsageExtras } from './usage-ingest/index.js';
 
 const SETTING_KEY = 'usage_source';
 const SEEN_KEY = 'usage_helper_seen_at';
@@ -1009,6 +1009,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
       `);
       db.sqlite
         .transaction(() => {
+          const before = beforePlacement(db, records);
           for (const record of records) {
             if (pricedChatSession.get(record.session_id, record.session_id)) {
               out.ignored += 1;
@@ -1049,7 +1050,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
             quarters.add(row.client, row.session_id, row.at, after);
             touch(after, row.workspace, row.at);
           });
-          ingestUsageExtras(db, body, r.now);
+          ingestUsageExtras(db, body, r.now, before);
           quarters.emit(onTouchedQuarters);
           // "Last read" is the last pass that finished, so a failing helper can't look healthy.
           if (run.ok && !run.partial) writeSettingValue(db, SEEN_KEY, r.now, r.now);
