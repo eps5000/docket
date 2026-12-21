@@ -606,10 +606,19 @@ it('B1 serializes inside the only atomic writer, with no state copy bypass', () 
   // a filesystem capability cannot bypass this guard.
   const fsImports = src.match(/import[^;]+from ['"](?:node:)?fs[^'"]*['"]/g) ?? [];
   expect(fsImports).toHaveLength(1);
+  // Cover assignments to a second local binding as well as import aliases.
+  expect(src.match(/\b(?:appendFileSync|writeSync)\b/g)).toEqual([
+    'appendFileSync',
+    'writeSync',
+    'writeSync',
+    'appendFileSync',
+  ]);
   expect(fsImports[0]).not.toMatch(/\bas\b|\*/);
   expect(src).not.toMatch(/(?:require|import)\(['"](?:node:)?fs/);
   expect(
-    src.match(/\b(?:writeSync|appendFileSync|copyFileSync|writeFileSync|createWriteStream)\(/g),
+    src
+      .replace(/(?:process\.stdout|socket)\.write\(/g, '')
+      .match(/\b(?:write(?:File|v)?|copyFile|cp|createWriteStream|appendFile)(?:Sync)?\s*\(/g),
   ).toEqual(['writeSync(', 'appendFileSync(']);
   expect(src).toContain('appendFileSync(path, line, { mode: 0o600 })');
   expect(src.slice(src.indexOf('function writeAtomic'), src.indexOf('writeSync('))).toContain(
