@@ -55,6 +55,21 @@ afterEach(async () => {
   await domain?.cleanup();
   domain = undefined;
 });
+function prefixHash(path: string) {
+  let hash = '';
+  const bytes = readFileSync(path);
+  let from = 0;
+  for (let i = 0; i < bytes.length; i++)
+    if (bytes[i] === 10) {
+      hash = createHash('sha256')
+        .update(hash)
+        .update(bytes.subarray(from, i + 1))
+        .digest('hex');
+      from = i + 1;
+    }
+  return hash;
+}
+
 function fixture(client = 'codex', cwd = work) {
   temp = mkdtempSync(join(tmpdir(), 'dkt585-'));
   const roots = { codex: join(temp, 'codex'), claude: join(temp, 'claude') };
@@ -132,6 +147,7 @@ function fixture(client = 'codex', cwd = work) {
       inode: String(info.ino),
       size: info.size,
       revision: session.sessionRevision(info),
+      anchor: prefixHash(path),
       request: { ...request, client },
       now,
     },
@@ -282,6 +298,7 @@ it.each(['missing', 'packed', 'oversize', 'changed', 'unknown format'])(
       writeFileSync(path, '{"type":"other"}\n');
       job.size = statSync(path).size;
       job.revision = session.sessionRevision(statSync(path));
+      job.anchor = prefixHash(path);
     }
     expect(await session.readSession(job)).toEqual(unavailable);
   },
@@ -318,6 +335,7 @@ it('rejects mixed-format logs instead of counting only the lines it still unders
   );
   job.size = statSync(path).size;
   job.revision = session.sessionRevision(statSync(path));
+  job.anchor = prefixHash(path);
   expect(await session.readSession(job)).toEqual(unavailable);
 });
 
@@ -382,6 +400,7 @@ it('refuses partial Claude counts when a distinct assistant ID lacks usage', asy
   );
   job.size = statSync(path).size;
   job.revision = session.sessionRevision(statSync(path));
+  job.anchor = prefixHash(path);
   expect(await session.readSession(job)).toEqual({
     ...job.request,
     checked_at: at,
@@ -512,3 +531,86 @@ it.each(['selection', 'open', 'delivery'])(
     expect(result.session_check).toMatchObject({ ...job.request, unavailable: true });
   },
 );
+
+it.each([
+  'rewrite and append',
+  'benign append',
+  'truncate',
+  'same length',
+  'post-read rewrite and append',
+])('verifies the classified prefix for %s', async (kind) => {
+  const { roots, path, job } = fixture('claude-code');
+  const original = readFileSync(path, 'utf8');
+  const changed = original
+    .replaceAll('exec_command', 'PrivateToolX')
+    .replaceAll(work, 'C:/fixture/away');
+  const suffix =
+    JSON.stringify({
+      type: 'assistant',
+      timestamp: at,
+      cwd: work,
+      sessionId: job.request.session_id,
+      message: {
+        id: 'msg-new',
+        usage: { input_tokens: 123 },
+        content: [{ type: 'tool_use', id: 'new', name: 'SuffixTool', input: {} }],
+      },
+    }) + '\n';
+  const start = vi.fn(async (task: unknown) => session.readSession(task));
+  const collectSession = session.createSessionCollector(start);
+  const settings = { enabled: true, workspaces: [work], session_check: job.request };
+  const pass = async (state: unknown, delta: number, check = true) => {
+    const result = await source.collect(
+      { settings: { ...settings, session_check: check ? job.request : null }, state },
+      { roots, now: now + delta, collectSession },
+    );
+    result.afterUsageSave?.();
+    await collectSession.idle();
+    return result;
+  };
+  const index = await pass(undefined, 0, false);
+  if (kind === 'benign append') writeFileSync(path, suffix, { flag: 'a' });
+  if (kind === 'rewrite and append') writeFileSync(path, changed + suffix);
+  if (kind === 'truncate') writeFileSync(path, original.split('\n')[0] + '\n');
+  if (kind === 'same length') writeFileSync(path, changed);
+  const first = await pass(index.state, 1);
+  if (kind === 'post-read rewrite and append') writeFileSync(path, changed + suffix);
+  const second = await pass(first.state, 2);
+  if (kind === 'benign append' || kind === 'post-read rewrite and append') {
+    expect(second.session_check).toEqual({
+      ...job.request,
+      ...expected,
+      checked_at: new Date(now + 1).toISOString(),
+    });
+  } else {
+    expect(second.session_check).toMatchObject({ ...job.request, unavailable: true });
+  }
+  expect(JSON.stringify(second.session_check)).not.toContain('PrivateToolX');
+  if (kind === 'post-read rewrite and append' || kind === 'rewrite and append') {
+    const next = await pass(second.state, 3600002);
+    const delivery = await pass(next.state, 3600003);
+    expect(delivery.session_check).toMatchObject({ unavailable: true });
+    const attempts = start.mock.calls.length;
+    writeFileSync(path, suffix, { flag: 'a' });
+    const blocked = await pass(delivery.state, 7200004);
+    expect(blocked.session_check).toMatchObject({ unavailable: true });
+    expect(start).toHaveBeenCalledTimes(attempts);
+    writeFileSync(path, original);
+    const recovered = await pass(undefined, 10800005);
+    expect((await pass(recovered.state, 10800006)).session_check).toMatchObject(expected);
+  }
+});
+
+it('rejects a same-length rewrite even if all supplied stat metadata matches', async () => {
+  const { job, path } = fixture('claude-code');
+  const original = readFileSync(path, 'utf8');
+  writeFileSync(path, original.replaceAll('exec_command', 'PrivateToolX'));
+  const info = statSync(path);
+  expect([String(info.ino), info.size]).toEqual([job.inode, job.size]);
+  job.revision = session.sessionRevision(info);
+  expect(await session.readSession(job)).toEqual({
+    ...job.request,
+    checked_at: at,
+    unavailable: true,
+  });
+});
