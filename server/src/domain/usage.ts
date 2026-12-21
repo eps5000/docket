@@ -993,7 +993,8 @@ export function createUsageService(deps: ServiceDeps): UsageService {
            received_at = excluded.received_at
          WHERE excluded.fresh_input > fresh_input OR excluded.cached_input > cached_input
            OR excluded.cache_write > cache_write OR excluded.cache_write_1h > cache_write_1h
-           OR excluded.output > output OR (model IS NULL AND excluded.model IS NOT NULL)`,
+           OR excluded.output > output OR (model IS NULL AND excluded.model IS NOT NULL)
+         RETURNING client, session_id, at, workspace, project_key, item_id, link`,
       );
       // ACP chat usage is already priced on the durable chat turn. A CLI log
       // for that session would otherwise be counted a second time.
@@ -1015,18 +1016,27 @@ export function createUsageService(deps: ServiceDeps): UsageService {
               out.ignored += 1;
               continue;
             }
-            const { changes } = upsert.run({
+            const persisted = upsert.get({
               ...record,
               ...link,
               at,
               workspace,
               received_at: r.now,
-            });
+            }) as
+              | (TurnLink & {
+                  client: UsageClient;
+                  session_id: string;
+                  at: string;
+                  workspace: string;
+                })
+              | undefined;
             out.accepted += 1;
-            if (changes > 0) {
+            if (persisted) {
               out.changed += 1;
-              quarters.add(record.client, record.session_id, at, link);
-              touch(link, workspace, at);
+              // Conflict updates retain the original turn's time and attribution.
+              const { client, session_id, at, workspace, ...scope } = persisted;
+              quarters.add(client, session_id, at, scope);
+              touch(scope, workspace, at);
             }
           }
           relink(db, attribution, "link = 'unlinked'", [], (before, after, row) => {

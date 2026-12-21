@@ -396,7 +396,16 @@ async function readNew(file, entry, known, records, budget, io) {
           break;
         }
         if (!skipping && held > 0) {
-          if (handleLine(Buffer.concat(parts, held), file, entry, known, records, lineStart)) {
+          const readable = handleLine(
+            Buffer.concat(parts, held),
+            file,
+            entry,
+            known,
+            records,
+            lineStart,
+          );
+          // Re-attribute old lines, but only count lines completed in new bytes.
+          if (readable && position + newline >= (entry.s ?? 0)) {
             budget.providerScan[file.client].usage_lines += 1;
           }
         }
@@ -563,7 +572,7 @@ export async function collect(ctx, options = {}) {
       if (!entry || entry.i !== inode || info.size < Math.max(entry.o, entry.s ?? 0)) {
         entry = { o: 0, i: inode };
       } else if (becameKnown(entry, known)) {
-        entry = { o: 0, i: inode };
+        entry = { o: 0, i: inode, s: entry.s ?? entry.o };
       }
       files[id] = entry;
       if (info.size > entry.o) work.push({ file, id, mtime: info.mtimeMs, size: info.size });

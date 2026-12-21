@@ -84,6 +84,31 @@ it('reports logs that grew and readable usage lines per provider from the same p
   ]);
 });
 
+it('backfills a newly known workspace without counting old bytes or usage lines again', async () => {
+  const options = { roots: fixture(), now: Date.parse('2026-12-18T12:01:00.000Z') };
+  const collect = (workspaces: string[], state?: unknown) =>
+    source.collect(
+      { settings: { enabled: true, workspaces }, state, signal: new AbortController().signal },
+      options,
+    );
+  const first = await collect(['C:/other']);
+  expect(first.records).toHaveLength(0);
+  expect(first.provider_scan).toContainEqual({
+    client: 'claude-code',
+    logs_grew: 1,
+    usage_lines: 1,
+  });
+  const quiet = await collect(['C:/other'], first.state);
+  const unchanged = [
+    { client: 'claude-code', logs_grew: 0, usage_lines: 0 },
+    { client: 'codex', logs_grew: 0, usage_lines: 0 },
+  ];
+  expect(quiet.provider_scan).toEqual(unchanged);
+  const backfill = await collect(['C:/other', work], quiet.state);
+  expect(backfill.records).toHaveLength(2);
+  expect(backfill.provider_scan).toEqual(unchanged);
+});
+
 it('does not even list logs when usage is off', async () => {
   const calls: string[] = [];
   const result = await source.collect(
@@ -394,6 +419,12 @@ it('emits changed quarter keys for upserts and both attribution sides of a re-li
     ).changed,
   ).toBe(1);
   expect(events).toHaveLength(1);
+  const originalTouches = events.splice(0);
+
+  // A larger replay predating the claim would be unlinked in an earlier quarter.
+  const replay = { ...record, at: new Date(Date.parse(at) - 900_000).toISOString(), output: 4 };
+  expect(usage.ingest(domain.read(), { records: [replay], run }, notify).changed).toBe(1);
+  expect(events).toEqual(originalTouches);
   events.length = 0;
 
   domain.sql
