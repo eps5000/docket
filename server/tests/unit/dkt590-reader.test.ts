@@ -385,7 +385,12 @@ it('B5 advances both backlogs when fresh unknown files keep arriving', async () 
     Array.from({ length: 12 }, (_, i) => line(i + 20)),
     'older.jsonl',
   );
-  let state;
+  // Force the old outside log to be classified before the arrival stream.
+  const oldPath = join(roots.claude, 'older.jsonl');
+  utimesSync(oldPath, new Date('2030-01-01'), new Date('2030-01-01'));
+  let state = (await pass(undefined, [known], { maxRecords: 1 })).state;
+  const oldKey = sha(oldPath).slice(0, 16);
+  const original = state.files[oldKey].o;
   const keys = new Set();
   for (let i = 0; i < 10; i++) {
     write(roots.claude, [line(i + 100)], 'arrival-' + i + '.jsonl');
@@ -395,5 +400,5 @@ it('B5 advances both backlogs when fresh unknown files keep arriving', async () 
   }
   expect(keys.size).toBeGreaterThan(1);
   const cursor = state.files[sha(join(roots.claude, 'older.jsonl')).slice(0, 16)];
-  expect(cursor.o).toBeGreaterThan(0);
+  expect(cursor.o).toBeGreaterThan(original);
 });
