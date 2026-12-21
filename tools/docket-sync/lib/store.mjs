@@ -114,10 +114,19 @@ function scrubArtifacts(home, primary) {
     const path = join(home, file.name);
     if (!file.isFile() || path === primary) continue;
     const text = readWithRetry(path);
-    if (!text.includes('"sources"') || !text.includes('"usage"')) continue;
     const state = parseState(text);
-    if (state) writeState(path, state, text);
-    else if (text.includes('"sid"')) writeState(path, { damaged_bytes: Buffer.byteLength(text) });
+    if (state?.sources.usage?.state?.files) writeState(path, state, text);
+    else if (
+      !state &&
+      /"sources"\s*:\s*\{[\s\S]*"usage"\s*:[\s\S]*"files"\s*:[\s\S]*"sid"\s*:/.test(text)
+    ) {
+      // Preserve non-state JSON even if it happens to use the same words.
+      try {
+        JSON.parse(text);
+      } catch {
+        writeState(path, { damaged_bytes: Buffer.byteLength(text) });
+      }
+    }
   }
 }
 
@@ -145,7 +154,11 @@ export function openStore(home, now = Date.now) {
     const parsed = parseState(text);
     if (parsed) {
       state = parsed;
-      if (text.includes('"sid"')) {
+      if (
+        Object.values(state.sources.usage?.state?.files ?? {}).some(
+          (entry) => entry?.sid !== undefined,
+        )
+      ) {
         writeState(path, state);
         state = parseState(readWithRetry(path));
       }

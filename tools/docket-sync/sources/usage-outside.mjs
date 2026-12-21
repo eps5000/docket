@@ -26,6 +26,7 @@ export function collectOutside(previous = {}) {
     return (
       receipt?.offset === entry.o &&
       receipt.inode === entry.i &&
+      Array.isArray(receipt.members) &&
       receipt.members.every((id) => previous[id.slice(0, 64)]?.responses?.[id.slice(64)])
     );
   }

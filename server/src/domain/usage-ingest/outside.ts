@@ -40,7 +40,13 @@ const empty = (): Counts => ({
   cache_write: 0,
   output: 0,
 });
-type Ledger = { union: Counts; placed: Counts; covered: Counts };
+type Ledger = {
+  union: Counts;
+  placed: Counts;
+  covered: Counts;
+  smallest: Counts;
+  complete: Counts;
+};
 const nonzero = (counts: Counts) => fields.some((field) => counts[field] > 0);
 
 /** Each committed batch independently conserves the anonymous source.
@@ -82,10 +88,16 @@ export function ingestOutside(
     const key = keyOf(client, digest, start);
     const confident = empty(),
       ambiguous = empty();
+    // A completed union can separate an earlier anonymous contribution
+    // from the placed share only if both fit in every dimension. A single
+    // large unpaired snapshot is not evidence of distinct membership.
+    const separate = fields.every(
+      (field) => ledger.complete[field] >= ledger.smallest[field] + ledger.placed[field],
+    );
     for (const field of fields) {
       const overlap = Math.min(ledger.union[field], ledger.placed[field]);
       confident[field] = ledger.union[field] - overlap;
-      ambiguous[field] = Math.max(0, overlap - ledger.covered[field]);
+      ambiguous[field] = separate ? 0 : Math.max(0, overlap - ledger.covered[field]);
     }
     put.run('usage_union:' + key, JSON.stringify(ledger), now, now);
     if (nonzero(ambiguous)) put.run('usage_ambiguous:' + key, JSON.stringify(ambiguous), now, now);
@@ -137,27 +149,27 @@ export function ingestOutside(
     for (const turn of placed.iterate(start, end) as Iterable<Turn>) {
       const key = turn.client + code(turn.session_id);
       if (!wanted.has(key)) continue;
-      const sum = known.get(key);
-      if (!sum)
-        known.set(key, Object.fromEntries(fields.map((field) => [field, turn[field]])) as Counts);
-      else for (const field of fields) sum[field] += turn[field];
+      const sum = known.get(key) ?? empty();
+      for (const field of fields) sum[field] += turn[field];
+      known.set(key, sum);
     }
     for (const snapshot of rows) {
       const { client, session_code: digest } = snapshot;
       const source = keyOf(client, digest, start);
-      const ledger = read(source) ?? { union: empty(), placed: empty(), covered: empty() };
+      const ledger = read(source) ?? {
+        union: empty(),
+        placed: empty(),
+        covered: empty(),
+        complete: empty(),
+        smallest: Object.fromEntries(fields.map((field) => [field, snapshot[field]])) as Counts,
+      };
       ledger.placed = known.get(client + digest) ?? empty();
-      // The last batch can contain only the union, with the placed keys
-      // already committed. A larger complete union supplies the missing
-      // distinct contribution. An equal unpaired prefix proves nothing.
-      const proved =
-        paired.has(source) ||
-        (body.run.coverage_complete === true &&
-          snapshot.responses > ledger.placed.responses &&
-          snapshot.responses > ledger.union.responses);
       for (const field of fields) {
         ledger.union[field] = Math.max(ledger.union[field], snapshot[field]);
-        if (proved)
+        ledger.smallest[field] = Math.min(ledger.smallest[field], snapshot[field]);
+        if (body.run.ok && !body.run.partial && body.run.coverage_complete)
+          ledger.complete[field] = Math.max(ledger.complete[field], snapshot[field]);
+        if (paired.has(source))
           ledger.covered[field] = Math.max(
             ledger.covered[field],
             Math.min(snapshot[field], ledger.placed[field]),
