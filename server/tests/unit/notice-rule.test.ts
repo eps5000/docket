@@ -169,3 +169,62 @@ describe('coverage and cadence boundaries', () => {
     expect(state.latest?.sessions).toEqual(['old', 'new']);
   });
 });
+
+describe('round one replay invariants', () => {
+  const t = 1797098400000;
+  const step = (i: number, tokens: number, sessions: string[] = []) => ({
+    at: t + i * q,
+    sample: { ...sample(tokens, sessions), typical: 90, p99: 20 },
+  });
+  it('retains the first high quarter when a quiet quarter arrives first', () => {
+    const high = step(0, 151);
+    const quiet = step(1, 10);
+    const forward = advance({}, [high, quiet], t + q);
+    expect(forward.latest?.asks).toEqual([t]);
+    expect(advance({}, [quiet, high], t + q)).toEqual(forward);
+  });
+  it('produces the same state for every permutation, including stale and future input', () => {
+    const initial = advance({}, [step(-1, 10)], t - q);
+    const steps = [step(-1, 10), step(0, 151), step(1, 40, ['one']), step(2, 10), step(3, 200)];
+    const expected = advance(initial, steps, t + 2 * q);
+    function visit(prefix: typeof steps, left: typeof steps) {
+      if (!left.length)
+        expect(advance(initial, Object.freeze(prefix), t + 2 * q)).toEqual(expected);
+      left.forEach((s, i) =>
+        visit(
+          [...prefix, s],
+          left.filter((_, j) => j !== i),
+        ),
+      );
+    }
+    visit([], steps);
+  });
+  it('does not open or ask again for more tickets at flat usage', () => {
+    const moreTickets = (i: number, n: number) => ({
+      ...step(i, n),
+      sample: { ...step(i, n).sample, tickets: 1 + i * 10 },
+    });
+    for (const n of [40, 151]) {
+      const result = advance({}, [moreTickets(0, n), moreTickets(1, n)], t + q);
+      expect(result.latest?.asks ?? []).toEqual(n === 40 ? [] : [t]);
+    }
+  });
+  it('asks once for the same quiet-window standout as it grows from 40 to 60', () => {
+    const result = advance({}, [step(0, 40, ['one']), step(1, 60, ['one'])], t + q);
+    expect(result.latest?.asks).toEqual([t]);
+  });
+  it('asks on a distinct quiet-window standout even without aggregate growth', () => {
+    for (const n of [40, 60]) {
+      const result = advance({}, [step(0, 40, ['one']), step(1, n, ['two'])], t + q);
+      expect(result.latest?.asks).toEqual([t, t + q]);
+    }
+  });
+  it('keeps the actual last ask for independent high-window growth', () => {
+    const result = advance(
+      {},
+      [step(0, 40, ['one']), step(1, 60, ['one']), step(2, 151, ['one'])],
+      t + 2 * q,
+    );
+    expect(result.latest?.asks).toEqual([t, t + 2 * q]);
+  });
+});
