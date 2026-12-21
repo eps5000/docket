@@ -237,7 +237,7 @@ it('does not let a future reading hide a current reading', async ({ onTestFinish
     run: { ok: true, interval_ms: 300000 },
     plan_limits: [
       weekly,
-      { ...weekly, read_at: '2026-11-06T11:01:00.000Z', percent_used: 100 },
+      { ...weekly, read_at: '2026-11-06T11:04:00.000Z', percent_used: 100 },
       { ...weekly, read_at: '2099-01-01T00:00:00.000Z', resets_at: '2099-01-02T00:00:00.000Z' },
     ],
   });
@@ -245,4 +245,61 @@ it('does not let a future reading hide a current reading', async ({ onTestFinish
   expect(await result.json()).toMatchObject({
     limits: [weekly, { client: 'claude-code', percent_used: null }],
   });
+});
+
+const serverTime = '2026-11-06T11:00:00.000Z';
+function clockFixture() {
+  const d = startDomain({ now: new Date(serverTime) });
+  d.write(OWNER_ACTOR, (w, s) => s.usage.setSettings(w, { enabled: true }));
+  const upload = (read_at: string, percent_used: number) =>
+    d.services.usage.ingest(d.read(), {
+      records: [],
+      run: { ok: true, interval_ms: 300000 },
+      plan_limits: [{ ...weekly, read_at, percent_used }],
+    });
+  const history = () =>
+    d.rows('SELECT read_at, percentage_used, reset_at FROM usage_limit_readings ORDER BY read_at');
+  const current = async () => (await d.server.request('/api/usage/limits')).json();
+  return { upload, history, current, cleanup: () => d.cleanup() };
+}
+
+it('keeps the original 30% in storage and on the owner route after a same-quarter 11:01 upload at 11:00', async ({
+  onTestFinished,
+}) => {
+  const f = clockFixture();
+  onTestFinished(f.cleanup);
+  f.upload(serverTime, 30);
+  f.upload('2026-11-06T11:01:00.000Z', 100);
+  expect(f.history()).toEqual([{ read_at: serverTime, percentage_used: 30, reset_at: reset }]);
+  expect(await f.current()).toMatchObject({
+    limits: [
+      { ...weekly, read_at: serverTime, percent_used: 30 },
+      { client: 'claude-code', percent_used: null },
+    ],
+  });
+});
+it('accepts exactly three minutes of skew, persists server time and preserves the future reset', async ({
+  onTestFinished,
+}) => {
+  const f = clockFixture();
+  onTestFinished(f.cleanup);
+  f.upload('2026-11-06T11:03:00.000Z', 41);
+  expect(f.history()).toEqual([{ read_at: serverTime, percentage_used: 41, reset_at: reset }]);
+  expect(await f.current()).toMatchObject({
+    limits: [
+      { ...weekly, read_at: serverTime, percent_used: 41 },
+      { client: 'claude-code', percent_used: null },
+    ],
+  });
+});
+it('drops three minutes plus one millisecond before storage and continues the pass', ({
+  onTestFinished,
+}) => {
+  const f = clockFixture();
+  onTestFinished(f.cleanup);
+  f.upload('2026-11-06T11:03:00.001Z', 100);
+  expect(f.history()).toEqual([]);
+  f.upload(serverTime, 19);
+  f.upload('2026-11-06T11:03:00.001Z', 100);
+  expect(f.history()).toEqual([{ read_at: serverTime, percentage_used: 19, reset_at: reset }]);
 });
