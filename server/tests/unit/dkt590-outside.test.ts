@@ -57,7 +57,7 @@ function setup(cleanup: (fn: () => Promise<void>) => void) {
     d.rows(`SELECT sum(responses) AS responses, sum(fresh_input) AS fresh, sum(cached_input) AS cached, sum(cache_write) AS writes, sum(output) AS output FROM (
     SELECT responses, fresh_input,cached_input,cache_write,output FROM usage_outside UNION ALL
     SELECT 1, fresh_input,cached_input,cache_write,output FROM usage_turns)`);
-  return { upload, outside, combined };
+  return { d, upload, outside, combined };
 }
 
 it('stores only anonymous counts and keeps the largest snapshot across retries and lost state', ({
@@ -99,3 +99,59 @@ it('transfers only persisted increments, including a retry within a quarter and 
   }
   expect(outside()).toEqual([]);
 });
+
+// The first two uploads have identical observable facts in the two histories.
+// The final union is the first evidence that distinguishes them.
+for (const order of ['outside first', 'placed first']) {
+  it.for([1, 2])(
+    'B2 ' + order + ', interrupted batches with %i distinct response(s)',
+    (n, { onTestFinished }) => {
+      const { d, combined } = setup(onTestFinished);
+      const send = (records: UsageRecord[], snapshots?: UsageSyncBody['outside_totals']) =>
+        d.services.usage.ingest(d.read(), {
+          records,
+          outside_totals: snapshots,
+          run: snapshots
+            ? { ok: true, interval_ms: 300000, coverage_complete: true }
+            : { ok: false, partial: true, interval_ms: 300000 },
+        });
+      const anonymous = () => send([], [total(first, 1)]);
+      const placement = () => send([placed(1)]);
+      const pending = () =>
+        d.rows(`SELECT key,json_extract(value,'$.output') AS output
+        FROM settings WHERE key GLOB 'usage_ambiguous:*'`);
+      const coverage = () =>
+        d.row<{ state: string }>(`SELECT json_extract(value,'$.state') AS state
+        FROM settings WHERE key='usage_helper_pass'`).state;
+      const prefix = order === 'outside first' ? [anonymous, placement] : [placement, anonymous];
+      for (const [index, post] of prefix.entries()) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          post();
+          expect(combined()).toMatchObject([{ responses: 1, output: 5 }]);
+          if (index === 0) expect(pending()).toEqual([]);
+          else {
+            expect(pending()).toEqual([
+              { key: 'usage_ambiguous:claude-code:' + code + ':' + first, output: 5 },
+            ]);
+            expect(coverage()).toBe('partial');
+          }
+        }
+      }
+      // A separate successful run cannot certify a still-unresolved slot.
+      send([], []);
+      expect(coverage()).toBe('partial');
+      for (let attempt = 0; attempt < 2; attempt++) {
+        send([placed(1)], [total(first, n)]);
+        expect(combined()).toMatchObject([{ responses: n, output: 5 * n }]);
+        expect(pending()).toEqual([]);
+        expect(coverage()).toBe('complete');
+      }
+      // Persisted proof must also survive stale deliveries in either order.
+      for (const post of prefix.reverse()) {
+        post();
+        expect(combined()).toMatchObject([{ responses: n, output: 5 * n }]);
+        expect(pending()).toEqual([]);
+      }
+    },
+  );
+}

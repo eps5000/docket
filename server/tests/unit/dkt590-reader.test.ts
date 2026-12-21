@@ -525,8 +525,14 @@ it.for(['placed first', 'outside first'] as const)(
     for (let i = 0; i < 6; i++) {
       const r = await pass(state, [known], { maxRecords: 1 });
       upload(r);
-      expect(d.rows('SELECT output FROM usage_outside')).toEqual([{ output: 5 }]);
+      // The anonymous contribution may move to ambiguity, but never disappear.
+      expect(
+        d.rows(`SELECT output FROM usage_outside UNION ALL
+        SELECT json_extract(value, '$.output') AS output FROM settings
+        WHERE key GLOB 'usage_ambiguous:*'`),
+      ).toEqual([{ output: 5 }]);
       if (r.coverage_complete) {
+        expect(d.rows('SELECT output FROM usage_outside')).toEqual([{ output: 5 }]);
         expect(d.rows('SELECT output FROM usage_turns')).toEqual([{ output: 5 }]);
         return;
       }
