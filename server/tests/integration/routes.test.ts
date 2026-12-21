@@ -288,6 +288,7 @@ const B2_ROUTES: readonly RouteId[] = [
   'items.github',
   // Decision 48 (B63): token use (content in b63-usage.test.ts).
   'usage.get',
+  'usage.limits',
   'notices.list',
   'notices.read',
   'notices.acknowledge',
@@ -889,6 +890,7 @@ const VALID: Record<RouteId, Req> = {
     body: { decision: 'acknowledge' },
   },
   'usage.get': { query: { scope: 'RCP', window: '7d' } },
+  'usage.limits': {},
   'notices.list': { query: { scope: 'RCP' } },
   'notices.read': { params: { id: 'ntc_missing' } },
   'notices.acknowledge': { params: { id: 'ntc_missing' }, body: { expected_version: 0 } },
