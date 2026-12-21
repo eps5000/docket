@@ -87,7 +87,7 @@ export function createServices(
       ...chatTurnsService,
       finish(w, id, input, token) {
         const result = chatTurnsService.finish(w, id, input, token);
-        if (input.cost_usd != null) rebuildChatSession(w.db, w.now, id);
+        rebuildChatSession(w.db, w.now, id);
         return result;
       },
     },

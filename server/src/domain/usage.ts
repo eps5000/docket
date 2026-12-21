@@ -665,6 +665,23 @@ function relink(
   }
 }
 
+// One priced turn switches the entire agent session, including earlier and
+// later MCP aliases, to chat accounting. Snapshot once per upload or page.
+export function pricedChatSessions(db: Db): Set<string> {
+  const ids = db.sqlite
+    .prepare(
+      `WITH priced AS (
+  SELECT agent_session_id FROM chat_turns WHERE cost_usd IS NOT NULL AND agent_session_id IS NOT NULL
+ )
+ SELECT agent_session_id FROM priced UNION ALL
+ SELECT mcp_session_id FROM chat_turns WHERE mcp_session_id IS NOT NULL
+ AND (cost_usd IS NOT NULL OR agent_session_id IN (SELECT agent_session_id FROM priced))`,
+    )
+    .pluck()
+    .all() as string[];
+  return new Set(ids);
+}
+
 export function createUsageService(deps: ServiceDeps): UsageService {
   return {
     summary(r, input) {
@@ -996,16 +1013,11 @@ export function createUsageService(deps: ServiceDeps): UsageService {
            OR excluded.output > output OR (model IS NULL AND excluded.model IS NOT NULL)
          RETURNING client, session_id, at, workspace, project_key, item_id, link`,
       );
-      // ACP chat usage is already priced on the durable chat turn. A CLI log
-      // for that session would otherwise be counted a second time.
-      const pricedChatSession = db.sqlite.prepare(`
-        SELECT 1 FROM chat_turns WHERE cost_usd IS NOT NULL
-          AND (mcp_session_id = ? OR agent_session_id = ?) LIMIT 1
-      `);
+      const pricedChatSession = pricedChatSessions(db);
       db.sqlite
         .transaction(() => {
           for (const record of records) {
-            if (pricedChatSession.get(record.session_id, record.session_id)) {
+            if (pricedChatSession.has(record.session_id)) {
               out.ignored += 1;
               continue;
             }

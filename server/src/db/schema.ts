@@ -2635,6 +2635,7 @@ export const usage_turns = sqliteTable(
   },
   (t) => [
     index('usage_turns_at').on(t.at),
+    index('usage_turns_slot_source').on(t.session_id, t.project_key, t.at, t.key),
     index('usage_turns_project_at').on(t.project_key, t.at),
     index('usage_turns_item').on(t.item_id),
     index('usage_turns_link_at').on(t.link, t.at),
@@ -2671,7 +2672,11 @@ export const usage_slots = sqliteTable(
     ...timestamps,
   },
   (t) => [
-    uniqueIndex('usage_slots_session_quarter').on(t.session_id, t.quarter_start),
+    uniqueIndex('usage_slots_session_quarter_project').on(
+      t.session_id,
+      t.quarter_start,
+      t.project_key,
+    ),
     index('usage_slots_project_quarter').on(t.project_key, t.quarter_start),
     index('usage_slots_item_quarter').on(t.item_id, t.quarter_start),
     check('usage_slots_link', oneOf('link', USAGE_LINKS)),

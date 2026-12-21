@@ -345,7 +345,14 @@ it('does not carry a partial session cursor into a later quarter after a deletio
     .prepare(
       "INSERT INTO settings(key,value,created_at,updated_at) VALUES ('usage_slots_backfill_v1',?,?,?)",
     )
-    .run(JSON.stringify({ from, after: 's0999' }), from, from);
+    .run(
+      JSON.stringify({
+        after: ['s0001', 'OV', from, 'earlier'],
+        pending: { responses: 3, fresh_input: 10, cached_input: 0, cache_write: 0, output: 1 },
+      }),
+      from,
+      from,
+    );
   d.sql
     .prepare(
       `INSERT INTO usage_turns(key,project_key,link,client,session_id,at,workspace,received_at)
@@ -353,7 +360,7 @@ it('does not carry a partial session cursor into a later quarter after a deletio
     )
     .run('2026-12-01T00:15:00.000Z', from);
   backfillUsageStep(d.read().db, to);
-  expect(slots()).toHaveLength(1);
+  expect(slots()).toMatchObject([{ responses: 1, fresh_input: 0 }]);
 });
 
 it('keeps complete unpriced producer turns before and after a priced quarter', () => {
@@ -377,7 +384,7 @@ it('keeps complete unpriced producer turns before and after a priced quarter', (
     d.clock.advance(900000);
   };
   finish('s0011', null, 23);
-  upload(record);
+  upload({ ...record, session_id: 's0011' });
   expect(slots()).toHaveLength(1);
   finish('s0012', 0.01, 42);
   finish('s0013', null, 37);
@@ -389,6 +396,14 @@ it('keeps complete unpriced producer turns before and after a priced quarter', (
   }));
   expect(slots()).toMatchObject(expected);
   expect(upload(record, { ...record, key: 'alias', session_id: 's0011' }).ignored).toBe(2);
+  addProject(d, 'OW');
+  d.write(OWNER_ACTOR, (w, s) =>
+    s.usage.setSettings(w, {
+      enabled: true,
+      coordinator_folders: [{ project: 'OW', path: 'ws01' }],
+    }),
+  );
+  expect(slots()).toMatchObject(expected);
   d.sql.exec('DELETE FROM usage_slots');
   while (backfillUsageStep(d.read().db, to)) {
     /* reconstruct */

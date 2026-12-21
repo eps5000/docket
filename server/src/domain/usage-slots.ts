@@ -2,7 +2,7 @@ import { NOTICE_ROLES, normalizeWorkspace, type NoticeRole } from '@docket/share
 import { ulid } from 'ulid';
 import type { Db } from '../db/client.js';
 import type { usage_slots } from '../db/schema.js';
-import { usageSetting } from './usage.js';
+import { pricedChatSessions, usageSetting } from './usage.js';
 
 type Slot = typeof usage_slots.$inferSelect;
 type Total = Omit<Slot, 'created_at' | 'updated_at' | 'id' | 'role'>;
@@ -16,7 +16,7 @@ export function readUsageSlots(db: Db, from: string, to: string): Slot[] {
   if (!usageSetting(db).enabled) return [];
   return db.sqlite
     .prepare(
-      'SELECT * FROM usage_slots WHERE quarter_start>=? AND quarter_start<? ORDER BY quarter_start,session_id',
+      'SELECT * FROM usage_slots WHERE quarter_start>=? AND quarter_start<? ORDER BY quarter_start,session_id,project_key',
     )
     .all(from, to) as Slot[];
 }
@@ -26,8 +26,9 @@ function knownRole(value: string | null): NoticeRole | undefined {
 }
 
 /** Prepare once per upload or history step. Never copy labels or workspaces into a slot. */
-export function slotWriter(db: Db, now: string) {
+export function slotWriter(db: Db, now: string, history = false) {
   const sql = db.sqlite;
+  const priced = pricedChatSessions(db);
   const worker =
     sql.prepare(`SELECT d.role FROM worker_sessions s JOIN dispatches d ON d.id=s.dispatch_id
  WHERE s.acp_session_id=@session OR s.mcp_session_id=@session ORDER BY s.started_at DESC LIMIT 1`);
@@ -45,10 +46,14 @@ export function slotWriter(db: Db, now: string) {
   const save =
     sql.prepare(`INSERT INTO usage_slots(id,project_key,item_id,session_id,quarter_start,provider,link,role,responses,fresh_input,cached_input,cache_write,output,created_at,updated_at)
  VALUES(@id,@project_key,@item_id,@session_id,@quarter_start,@provider,@link,@role,@responses,@fresh_input,@cached_input,@cache_write,@output,@now,@now)
- ON CONFLICT(session_id,quarter_start) DO UPDATE SET project_key=excluded.project_key,item_id=excluded.item_id,
+ ON CONFLICT(session_id,quarter_start,project_key) DO ${
+   history
+     ? 'NOTHING'
+     : `UPDATE SET item_id=excluded.item_id,
  provider=excluded.provider,link=excluded.link,role=excluded.role,responses=excluded.responses,
  fresh_input=excluded.fresh_input,cached_input=excluded.cached_input,cache_write=excluded.cache_write,
- output=excluded.output,updated_at=excluded.updated_at`);
+ output=excluded.output,updated_at=excluded.updated_at`
+ }`);
   function roleOf(
     total: Total,
     at: string,
@@ -101,6 +106,7 @@ export function slotWriter(db: Db, now: string) {
     chatRole?: string,
     alias?: string | null,
   ) => {
+    if (workspace !== null && priced.has(total.session_id)) return;
     save.run({
       ...total,
       role: roleOf(total, at, workspace, chatRole, alias),
@@ -110,71 +116,126 @@ export function slotWriter(db: Db, now: string) {
   };
 }
 
-/** SQLite's single max selects the latest response's attribution, with key as tie-breaker.
- * The storage key permits just one attribution per session-quarter. Sum every response. */
+/** Re-linking can remove a whole project group. Replace every log group
+ * of each touched session before writing its authoritative project totals. */
 export function rebuildQuarter(
   db: Db,
   start: string,
   write: ReturnType<typeof slotWriter>,
-  scope: Set<string> | { after?: string },
+  sessions: Set<string>,
 ) {
   const end = new Date(Date.parse(start) + QUARTER_MS).toISOString();
-  const live = scope instanceof Set;
-  const limit = 8;
+  const ids = JSON.stringify([...sessions]);
+  db.sqlite
+    .prepare(
+      "DELETE FROM usage_slots WHERE quarter_start=? AND session_id IN (SELECT value FROM json_each(?)) AND id GLOB 'usl_*'",
+    )
+    .run(start, ids);
+  // SQLite's single max selects the latest attribution within each project.
   const rows = db.sqlite
     .prepare(
       `SELECT project_key,item_id,session_id,client provider,link,workspace,at,
  max(at||key) latest,count(*) responses,sum(fresh_input) fresh_input,sum(cached_input) cached_input,
  sum(cache_write) cache_write,sum(output) output FROM usage_turns
- WHERE at>=? AND at<? AND session_id>? GROUP BY session_id ORDER BY session_id LIMIT ?`,
+ WHERE at>=? AND at<? AND session_id IN (SELECT value FROM json_each(?)) GROUP BY session_id,project_key`,
     )
-    .all(start, end, live ? '' : (scope.after ?? ''), live ? -1 : limit + 1) as (Omit<
-    Total,
-    'quarter_start'
-  > & {
-    workspace: string;
-    at: string;
-    latest: string;
-  })[];
-  const more = !live && rows.length > limit;
-  if (more) rows.pop();
-  for (const { workspace, at, ...row } of rows) {
-    if (!live || scope.has(row.session_id)) write({ ...row, quarter_start: start }, at, workspace);
-  }
-  return more ? rows.at(-1)!.session_id : null;
+    .all(start, end, ids) as (Omit<Total, 'quarter_start'> & { workspace: string; at: string })[];
+  for (const row of rows) write({ ...row, quarter_start: start }, row.at, row.workspace);
 }
 
-/** Mirror the existing chat finish and upload exclusion. A priced chat takes
- * over both CLI aliases, including any log slots built before it was priced.
- * ACP already folds cache reads and writes into input_tokens. */
-export function rebuildChatSession(db: Db, now: string, id: string) {
+type Counts = Pick<Total, 'responses' | 'fresh_input' | 'cached_input' | 'cache_write' | 'output'>;
+type Source = Omit<Total, 'quarter_start' | 'responses'> & {
+  at: string;
+  workspace: string;
+  key: string;
+};
+export type HistoryCursor = { after: [string, string, string, string]; pending?: Counts };
+
+/** Keyset seek in source order. One lookahead row distinguishes a complete group
+ * from one that needs another page. Only the latter carries counts forward.
+ * A live upload/relink always replaces a whole group and wins over this snapshot. */
+export function historyPage(db: Db, now: string, cursor: HistoryCursor): HistoryCursor | null {
+  const rows = db.sqlite
+    .prepare(
+      `SELECT key,session_id,project_key,item_id,link,client provider,workspace,at,
+ fresh_input,cached_input,cache_write,output FROM usage_turns
+ WHERE (session_id,project_key,at,key)>(?,?,?,?)
+ ORDER BY session_id,project_key,at,key LIMIT 257`,
+    )
+    .all(...cursor.after) as Source[];
+  const write = slotWriter(db, now, true);
+  let previous = cursor.after;
+  let counts = cursor.pending;
+  let groups = 0,
+    n = 0;
+  for (const row of rows) {
+    const start = quarterStart(row.at);
+    if (
+      !counts ||
+      previous[0] !== row.session_id ||
+      previous[1] !== row.project_key ||
+      quarterStart(previous[2]) !== start
+    ) {
+      counts = { responses: 0, fresh_input: 0, cached_input: 0, cache_write: 0, output: 0 };
+    }
+    counts.responses++;
+    counts.fresh_input += row.fresh_input;
+    counts.cached_input += row.cached_input;
+    counts.cache_write += row.cache_write;
+    counts.output += row.output;
+    previous = [row.session_id, row.project_key, row.at, row.key];
+    const current = rows[n + 1];
+    if (
+      !current ||
+      current.session_id !== row.session_id ||
+      current.project_key !== row.project_key ||
+      quarterStart(current.at) !== start
+    ) {
+      write({ ...row, ...counts, quarter_start: start }, row.at, row.workspace);
+      counts = undefined;
+      groups++;
+    }
+    if (++n >= 256 || groups >= 8) return { after: previous, ...(counts && { pending: counts }) };
+  }
+  return null;
+}
+
+/** Price selects the source for the whole session, not which turns count.
+ * On takeover reconcile earlier unpriced quarters too. The history job visits
+ * every finished turn, so it only needs the quarter containing its cursor. */
+export function rebuildChatSession(db: Db, now: string, id: string, history = false) {
   const sql = db.sqlite;
   const source = sql
     .prepare(
-      `SELECT coalesce(agent_session_id,mcp_session_id,id) session_id,mcp_session_id,ended_at
- FROM chat_turns WHERE id=? AND cost_usd IS NOT NULL`,
+      `SELECT coalesce(t.agent_session_id,t.mcp_session_id,t.id) session_id,t.ended_at
+ FROM chat_turns t WHERE t.id=? AND t.ended_at IS NOT NULL AND (t.cost_usd IS NOT NULL OR EXISTS (
+ SELECT 1 FROM chat_turns p WHERE p.agent_session_id=t.agent_session_id AND p.cost_usd IS NOT NULL))`,
     )
-    .get(id) as
-    { session_id: string; mcp_session_id: string | null; ended_at: string | null } | undefined;
+    .get(id) as { session_id: string; ended_at: string } | undefined;
   if (!source) return;
-  const { session_id, mcp_session_id, ended_at } = source;
+  const { session_id, ended_at } = source;
   sql
-    .prepare("DELETE FROM usage_slots WHERE session_id IN (?,?) AND id GLOB 'usl_*'")
-    .run(session_id, mcp_session_id);
-  if (!ended_at) return;
+    .prepare(
+      `DELETE FROM usage_slots WHERE id GLOB 'usl_*' AND (session_id=? OR session_id IN (
+ SELECT mcp_session_id FROM chat_turns WHERE agent_session_id=?))`,
+    )
+    .run(session_id, session_id);
   const start = quarterStart(ended_at);
-  const end = new Date(Date.parse(start) + QUARTER_MS).toISOString();
   const rows = sql
     .prepare(
       `SELECT c.project_key,c.item_id,t.ended_at,t.mcp_session_id,
  coalesce(t.reply_agent,t.agent,c.agent) provider,coalesce(json_extract(t.trigger_json,'$[0].chat_role'),c.role) role,
  json_extract(t.usage_json,'$.input_tokens') input,json_extract(t.usage_json,'$.output_tokens') output
  FROM chat_turns t JOIN chats c ON c.id=t.chat_id JOIN projects p ON p.key=c.project_key
- WHERE p.deleted_at IS NULL AND t.cost_usd IS NOT NULL AND t.ended_at>=? AND t.ended_at<?
+ WHERE p.deleted_at IS NULL AND t.ended_at>=? AND t.ended_at<?
  AND coalesce(t.agent_session_id,t.mcp_session_id,t.id)=? AND json_valid(t.usage_json)
- ORDER BY t.ended_at,t.id`,
+ ORDER BY c.project_key,t.ended_at,t.id`,
     )
-    .all(start, end, session_id) as {
+    .all(
+      history ? start : '',
+      history ? new Date(Date.parse(start) + QUARTER_MS).toISOString() : '9999',
+      session_id,
+    ) as {
     project_key: string;
     item_id: string | null;
     ended_at: string;
@@ -184,28 +245,35 @@ export function rebuildChatSession(db: Db, now: string, id: string) {
     input: number | null;
     output: number | null;
   }[];
-  const complete = rows.filter(
-    (r) => Number.isSafeInteger(r.input) && Number.isSafeInteger(r.output),
-  );
-  const last = complete.at(-1);
-  if (!last) return;
-  slotWriter(db, now)(
-    {
-      session_id,
-      quarter_start: start,
-      project_key: last.project_key,
-      item_id: last.item_id,
-      link: last.item_id ? 'ticket' : 'overhead',
-      provider: last.provider === 'claude' ? 'claude-code' : (last.provider ?? 'unknown'),
-      responses: complete.length,
-      fresh_input: complete.reduce((n, r) => n + r.input!, 0),
-      cached_input: 0,
-      cache_write: 0,
-      output: complete.reduce((n, r) => n + r.output!, 0),
-    },
-    last.ended_at,
-    null,
-    last.role,
-    last.mcp_session_id,
-  );
+  const write = slotWriter(db, now);
+  let total: Total | undefined;
+  let last: (typeof rows)[number] | undefined;
+  function flush() {
+    if (total && last) write(total, last.ended_at, null, last.role, last.mcp_session_id);
+  }
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row.input) || !Number.isSafeInteger(row.output)) continue;
+    const quarter_start = quarterStart(row.ended_at);
+    if (!total || total.quarter_start !== quarter_start || total.project_key !== row.project_key) {
+      flush();
+      total = {
+        session_id,
+        quarter_start,
+        project_key: row.project_key,
+        item_id: row.item_id,
+        link: row.item_id ? 'ticket' : 'overhead',
+        provider: row.provider === 'claude' ? 'claude-code' : (row.provider ?? 'unknown'),
+        responses: 0,
+        fresh_input: 0,
+        cached_input: 0,
+        cache_write: 0,
+        output: 0,
+      };
+    }
+    total.responses++;
+    total.fresh_input += row.input!;
+    total.output += row.output!;
+    last = row;
+  }
+  flush();
 }
