@@ -430,7 +430,8 @@ async function readNew(file, entry, known, records, budget, io) {
       observedEnd = Math.max(observedEnd, position + bytesRead);
       budget.bytes += bytesRead;
       let from = 0;
-      while (from < bytesRead && !budget.spent(records)) {
+      // The chunk is already charged. Its final line still belongs to this pass.
+      while (from < bytesRead && !budget.spent(records, true)) {
         // The buffer is reused, so a newline past `bytesRead` is left over from an earlier read.
         const newline = chunk.indexOf(0x0a, from);
         const complete = newline !== -1 && newline < bytesRead;
@@ -597,9 +598,9 @@ export async function collect(ctx, options = {}) {
       'claude-code': { client: 'claude-code', logs_grew: 0, usage_lines: 0 },
       codex: { client: 'codex', logs_grew: 0, usage_lines: 0 },
     },
-    spent(held) {
+    spent(held, processingChunk = false) {
       return (
-        this.bytes >= limits.maxBytes ||
+        (!processingChunk && this.bytes >= limits.maxBytes) ||
         held.size + (outside?.size() ?? 0) >= limits.maxRecords ||
         outside?.full() ||
         Date.now() - started >= limits.maxMs ||
@@ -730,11 +731,18 @@ export async function collect(ctx, options = {}) {
   // One file can spend the pass's byte, record or time budget. Alternating the
   // starting end gives recent sessions bounded latency without starving the
   // historical backfill when fresh files keep arriving.
+  // An unclassified file can consume all records even when it fits in the
+  // byte budget. Give known appends and small new logs first access.
+  const priority = ({ id, size }) => {
+    const entry = files[id];
+    if (entry.u?.length) return 3;
+    if (entry.ws && known.set.has(entry.ws)) return 0;
+    return size - entry.o > Math.min(limits.chunkBytes, limits.maxBytes) ? 2 : 1;
+  };
   const oldestFirst = previous.next === 'old';
   work.sort(
     (a, b) =>
-      (outside && Number(!!files[a.id].u) - Number(!!files[b.id].u)) ||
-      (outside && Number(a.size > limits.maxBytes) - Number(b.size > limits.maxBytes)) ||
+      (outside && priority(a) - priority(b)) ||
       (oldestFirst ? a.mtime - b.mtime : b.mtime - a.mtime) ||
       a.id.localeCompare(b.id),
   );
