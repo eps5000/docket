@@ -16,6 +16,17 @@
  */
 export const WAIT_EXIT = { changed: 0, error: 1, timeout: 2 } as const;
 
+// Both shells reserve exit 75 for transient failures. Only a bound session
+// reaches stdout, never a credential or a server error body.
+const rebindScript = [
+  'const [file,run,url]=process.argv.slice(-3);',
+  'const c=require(file)({url});',
+  'c.rebind(run).then(()=>{',
+  'const s=JSON.parse(require("fs").readFileSync(c.credentialPath(run),"utf8")).session_id;',
+  'if(!s)process.exitCode=1; else process.stdout.write(s);',
+  '}).catch(e=>{process.exitCode=["transport","session_lost","rebind_retry"].includes(e.code)?75:1});',
+].join('');
+
 export function waitSh(): string {
   return `#!/usr/bin/env bash
 # Docket docket-wait. Blocks until a matching change, costing no model tokens, then
@@ -69,8 +80,15 @@ if [ -n "$run" ]; then
   command -v node > /dev/null 2>&1 || fail 'node is required for run recovery'
   [ -f "$here/docket-mcp.cjs" ] || fail 'docket-mcp.cjs is missing from this install'
 fi
+run_session=''
 rebind() {
-  [ -z "$run" ] || node "$here/docket-mcp.cjs" --rebind-run "$run" --url "$url" > /dev/null || fail 'run recovery failed'
+  [ -z "$run" ] && return
+  # The bridge rebinds the private run credential; only its session ID leaves Node.
+  run_session=$(node -e '${rebindScript}' "$here/docket-mcp.cjs" "$run" "$url") || {
+    [ "$?" -eq 75 ] && return 75
+    fail 'run recovery failed'
+  }
+  [ -n "$run_session" ] || fail 'run recovery failed'
 }
 q=(--data-urlencode format=text)
 [ -n "$project" ] && q+=(--data-urlencode "project=$project")
@@ -78,14 +96,16 @@ q=(--data-urlencode format=text)
 [ -n "$types" ] && q+=(--data-urlencode "types=$types")
 [ -n "$production" ] && q+=(--data-urlencode "until_production=$production")
 [ -n "$decision" ] && q+=(--data-urlencode "until_decision=$decision")
-hdr=(); [ -n "\${DOCKET_TOKEN:-}" ] && hdr=(-H @-)
+hdr=(); [ -n "\${DOCKET_TOKEN:-}$run" ] && hdr=(-H @-)
 nl=$'\\n'
 ask() { # seconds to hold; sets code and body
   local c=() o
+  rebind || { code=000; body=; return; }
   [ -n "$cursor" ] && c=(--data-urlencode "cursor=$cursor")
   [ -n "$seen" ] && c+=(--data-urlencode "since_commit=$seen")
   [ -n "$ref" ] && c+=(--data-urlencode "decision_ref=$ref")
-  o=$(printf 'Authorization: Bearer %s\\n' "\${DOCKET_TOKEN:-}" | curl -sS --noproxy '*' --connect-timeout 5 --max-time $(($1 + 15)) -G -w "$nl%{http_code}" "\${hdr[@]}" "\${q[@]}" "\${c[@]}" --data-urlencode "timeout_s=$1" "$url/agent/changes/wait" 2> /dev/null) || o="$nl"000
+  [ -z "$decision" ] || [ -z "$run" ] || c+=(--data-urlencode "run=$run")
+  o=$({ [ -z "\${DOCKET_TOKEN:-}" ] || printf 'Authorization: Bearer %s\\n' "$DOCKET_TOKEN"; [ -z "$run_session" ] || printf 'Mcp-Session-Id: %s\\n' "$run_session"; } | curl -sS --noproxy '*' --connect-timeout 5 --max-time $(($1 + 15)) -G -w "$nl%{http_code}" "\${hdr[@]}" "\${q[@]}" "\${c[@]}" --data-urlencode "timeout_s=$1" "$url/agent/changes/wait" 2> /dev/null) || o="$nl"000
   code=\${o##*"$nl"}; body=\${o%"$nl"*}
 }
 deadline=$(($(date +%s) + timeout)); delay=1
@@ -98,7 +118,6 @@ while :; do
   case $code in
     200)
       delay=1
-      rebind
       first=\${body%%"$nl"*}
       if [ -n "$production" ]; then
         case $first in *server_commit=*) seen=\${first##*server_commit=}; seen=\${seen%% *} ;; *) fail 'missing running commit' ;; esac
@@ -134,8 +153,12 @@ while :; do
     400|401|403|404|421) fail "Docket refused the wait ($code): $body" ;;
     *)
       # Docket is down or restarting: keep trying until the deadline.
+      remaining=$((deadline - $(date +%s)))
+      [ "$remaining" -gt 0 ] || fail "Docket at $url did not answer before the timeout"
+      [ "$delay" -le "$remaining" ] || delay=$remaining
+      sleep "$delay"
       [ "$(date +%s)" -lt "$deadline" ] || fail "Docket at $url did not answer before the timeout"
-      sleep "$delay"; delay=$((delay * 2)); [ "$delay" -gt 5 ] && delay=5
+      delay=$((delay * 2)); [ "$delay" -gt 5 ] && delay=5
       ;;
   esac
 done
@@ -199,16 +222,22 @@ if ($run) {
   if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Stop-Wait 'node is required for run recovery' }
   if (-not (Test-Path -LiteralPath (Join-Path $here 'docket-mcp.cjs') -PathType Leaf)) { Stop-Wait 'docket-mcp.cjs is missing from this install' }
 }
+$script:runSession = ''
 function Rebind-Run {
-  if (-not $run) { return }
-  & node (Join-Path $here 'docket-mcp.cjs') --rebind-run $run --url $url | Out-Null
-  if ($LASTEXITCODE -ne 0) { Stop-Wait 'run recovery failed' }
+  if (-not $run) { return $true }
+  # The bridge rebinds the private run credential; only its session ID leaves Node.
+  $bridgeJs = '${rebindScript}'
+  $script:runSession = $bridgeJs | & node - (Join-Path $here 'docket-mcp.cjs') $run $url
+  if ($LASTEXITCODE -eq 75) { return $false }
+  if ($LASTEXITCODE -ne 0 -or -not $script:runSession) { Stop-Wait 'run recovery failed' }
+  return $true
 }
 function Read-Body($res) {
   $sr = New-Object IO.StreamReader($res.GetResponseStream(), [Text.Encoding]::UTF8)
   try { return $sr.ReadToEnd() } finally { $sr.Close() }
 }
 function Invoke-Wait([int]$hold) {
+  if (-not (Rebind-Run)) { return @{ code = 0; body = '' } }
   $q = @('format=text', "timeout_s=$hold")
   if ($script:cursor) { $q += "cursor=$script:cursor" }
   if ($project) { $q += 'project=' + [uri]::EscapeDataString($project) }
@@ -216,6 +245,7 @@ function Invoke-Wait([int]$hold) {
   if ($types) { $q += 'types=' + [uri]::EscapeDataString($types) }
   if ($production) { $q += 'until_production=' + $production }
   if ($decision) { $q += 'until_decision=' + [uri]::EscapeDataString($decision) }
+  if ($decision -and $run) { $q += 'run=' + [uri]::EscapeDataString($run) }
   if ($script:seen) { $q += 'since_commit=' + $script:seen }
   if ($script:ref) { $q += 'decision_ref=' + [uri]::EscapeDataString($script:ref) }
   $req = [Net.HttpWebRequest]::Create("$url/agent/changes/wait?" + ($q -join '&'))
@@ -223,6 +253,7 @@ function Invoke-Wait([int]$hold) {
   $req.Timeout = ($hold + 15) * 1000
   $req.ReadWriteTimeout = ($hold + 15) * 1000
   if ($env:DOCKET_TOKEN) { $req.Headers.Add('Authorization', "Bearer $env:DOCKET_TOKEN") }
+  if ($script:runSession) { $req.Headers.Add('Mcp-Session-Id', $script:runSession) }
   try {
     $res = $req.GetResponse()
     try { return @{ code = [int]$res.StatusCode; body = (Read-Body $res) } } finally { $res.Close() }
@@ -246,7 +277,6 @@ while ($true) {
   $r = Invoke-Wait $hold
   if ($r.code -eq 200) {
     $delay = 1
-    Rebind-Run
     $body = $r.body.TrimEnd()
     $first = ($body -split "\`n")[0]
     if ($production) {
@@ -286,8 +316,10 @@ while ($true) {
     Stop-Wait "Docket refused the wait ($($r.code)): $($r.body)"
   } else {
     # Docket is down or restarting: keep trying until the deadline.
+    $remaining = ($deadline - [DateTime]::UtcNow).TotalMilliseconds
+    if ($remaining -le 0) { Stop-Wait "Docket at $url did not answer before the timeout" }
+    Start-Sleep -Milliseconds ([Math]::Min($remaining, $delay * 1000))
     if ([DateTime]::UtcNow -ge $deadline) { Stop-Wait "Docket at $url did not answer before the timeout" }
-    Start-Sleep -Seconds $delay
     $delay = [Math]::Min($delay * 2, 5)
   }
 }

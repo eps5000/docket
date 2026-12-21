@@ -39,6 +39,10 @@ const query = z.strictObject({
     .optional(),
   until_decision: itemId.optional(),
   decision_ref: z.string().min(1).max(80).optional(),
+  run: z
+    .string()
+    .regex(/^run_[A-Za-z0-9_-]{1,96}$/)
+    .optional(),
   cursor: z
     .string()
     .regex(/^\d{1,15}$/, { error: 'Expected a change cursor.' })
@@ -76,7 +80,7 @@ export async function changesWait(runtime: Runtime, c: Context): Promise<Respons
     }
     return c.json(
       errorBody(err.code, err.message, err.details),
-      err.code === 'unavailable' ? 503 : 400,
+      err.code === 'unavailable' ? 503 : err.code === 'forbidden' ? 403 : 400,
     );
   };
   if (parsed.data.until_production || parsed.data.until_decision) {
@@ -89,7 +93,7 @@ export async function changesWait(runtime: Runtime, c: Context): Promise<Respons
     try {
       const result = await runtime.services.search.waitForCondition(
         runtime,
-        parsed.data,
+        { ...parsed.data, session_id: c.req.header('mcp-session-id') },
         timeout_s * 1000,
         c.req.raw.signal,
       );
@@ -111,7 +115,7 @@ export async function changesWait(runtime: Runtime, c: Context): Promise<Respons
       throw err;
     }
   }
-  if (parsed.data.since_commit || parsed.data.decision_ref)
+  if (parsed.data.since_commit || parsed.data.decision_ref || parsed.data.run)
     return c.json(errorBody('validation', 'A wait condition is required.'), 400);
   const read = () => readContext(runtime.db, SYSTEM, runtime.clock());
   const filter = { project, item_id, types };

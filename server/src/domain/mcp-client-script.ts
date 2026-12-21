@@ -98,10 +98,21 @@ function createClient(options = {}) {
     ...(session ? { 'mcp-session-id': session } : {}),
     ...extra,
   });
-  async function rpc(method, params) {
+  // A restarting server or proxy can send HTML instead of a JSON-RPC envelope.
+  // Keep 404 for the MCP session-loss check below.
+  async function request(options) {
     let response;
-    try { response = await fetch(url + '/mcp', { method: 'POST', headers: headers(), body: JSON.stringify({ jsonrpc: '2.0', id: ++sequence, method, params }) }); }
+    try { response = await fetch(url + '/mcp', options); }
     catch { throw error('MCP connection ended', session ? 'session_lost' : 'transport'); }
+    if (response.status >= 500 || response.status === 401 || response.status === 403) {
+      await response.body?.cancel();
+      if (response.status >= 500) throw error('MCP temporarily unavailable', 'transport');
+      throw error('MCP authorization denied', 'forbidden');
+    }
+    return response;
+  }
+  async function rpc(method, params) {
+    const response = await request({ method: 'POST', headers: headers(), body: JSON.stringify({ jsonrpc: '2.0', id: ++sequence, method, params }) });
     session = response.headers.get('mcp-session-id') || session;
     const body = await response.text();
     const data = /^data: (.*)$/m.exec(body);
@@ -116,11 +127,11 @@ function createClient(options = {}) {
     if (streamAbort) streamAbort.abort();
     const initialized = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: clientName, version: '1' } });
     if (!initialized || !session) throw error('MCP initialize did not issue a session', 'protocol');
-    await fetch(url + '/mcp', { method: 'POST', headers: headers(), body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
+    await request({ method: 'POST', headers: headers(), body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
   }
   async function openRecoveryStream() {
     streamAbort = new AbortController();
-    const stream = await fetch(url + '/mcp', { method: 'GET', headers: headers({ accept: 'text/event-stream' }), signal: streamAbort.signal });
+    const stream = await request({ method: 'GET', headers: headers({ accept: 'text/event-stream' }), signal: streamAbort.signal });
     if (!stream.ok || !stream.body) throw error('MCP stream did not open', 'protocol');
   }
   async function rebind(runId, force = false) {
@@ -134,6 +145,7 @@ function createClient(options = {}) {
     if (session) {
       try {
         const identity = await rpc('tools/call', { name: 'whoami', arguments: {} });
+        if (isForbidden(identity)) throw error('MCP authorization denied', 'forbidden');
         if (identity.isError) throw error('Cannot verify saved MCP session', 'rebind_retry');
       }
       catch (cause) {
