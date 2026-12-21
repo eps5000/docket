@@ -55,7 +55,11 @@ it('reads numeric windows even without a placed turn, without extra IO or privat
       bytes = 0;
     const result = await source.collect(
       {
-        settings: { enabled: true, workspaces: [], ...(extras ? { session_check: null } : {}) },
+        settings: {
+          enabled: true,
+          workspaces: ['C:/fixture/work'],
+          ...(extras ? { session_check: null } : {}),
+        },
         signal: new AbortController().signal,
         log: (...args: unknown[]) => logs.push(args),
       },
