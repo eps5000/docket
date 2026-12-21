@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { open, opendir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -107,6 +107,34 @@ it('backfills a newly known workspace without counting old bytes or usage lines 
   const backfill = await collect(['C:/other', work], quiet.state);
   expect(backfill.records).toHaveLength(2);
   expect(backfill.provider_scan).toEqual(unchanged);
+});
+
+it('counts a buffered line when the next pass reaches it after the record limit', async () => {
+  const roots = fixture();
+  rmSync(join(roots.codex, 'one.jsonl'));
+  const path = join(roots.claude, 'one.jsonl');
+  const line = readFileSync(path, 'utf8');
+  writeFileSync(path, line + line.replace('msg-1', 'msg-2'));
+  const options = { roots, limits: { maxRecords: 1 } };
+  const ctx = {
+    settings: { enabled: true, workspaces: [work] },
+    signal: new AbortController().signal,
+  };
+  const first = await source.collect(ctx, options);
+  const second = await source.collect({ ...ctx, state: first.state }, options);
+  expect(first.records).toHaveLength(1);
+  expect(second.records).toHaveLength(1);
+  expect(second.records[0].key).not.toBe(first.records[0].key);
+  expect(first.provider_scan).toContainEqual({
+    client: 'claude-code',
+    logs_grew: 1,
+    usage_lines: 1,
+  });
+  expect(second.provider_scan).toContainEqual({
+    client: 'claude-code',
+    logs_grew: 0,
+    usage_lines: 1,
+  });
 });
 
 it('does not even list logs when usage is off', async () => {
