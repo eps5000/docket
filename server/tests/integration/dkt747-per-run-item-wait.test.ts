@@ -2,6 +2,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { serve, type ServerType } from '@hono/node-server';
@@ -107,7 +108,9 @@ it('wakes only run A for its ready answer while run B still needs the owner', as
   const firstReadAt = h.server.runtime.db.sqlite
     .prepare('SELECT read_by_agent_at FROM questions WHERE id = ?')
     .get(questionA);
-  expectOk(await h.call('get_item', { id: 'RCP-17', run_id: runA }, h.a));
+  const nextA = expectOk(await h.call('get_item', { id: 'RCP-17', run_id: runA }, h.a)).structured
+    .item;
+  expect(JSON.stringify(nextA)).not.toContain('A answer');
   expect(
     h.server.runtime.db.sqlite
       .prepare('SELECT read_by_agent_at FROM questions WHERE id = ?')
@@ -136,6 +139,10 @@ it('wakes only run A for its ready answer while run B still needs the owner', as
     status: 200,
     text: `changed decision_ref=${ref}\n`,
   });
+  const receiveB = async () =>
+    expectOk(await h!.call('get_item', { id: 'RCP-17', run_id: runB }, h!.b)).structured.item;
+  expect(await receiveB()).toMatchObject({ open_question: { id: questionB, answer: 'B answer' } });
+  expect(JSON.stringify(await receiveB())).not.toContain('B answer');
 });
 
 it('Send these now and discussion wake the affected run without waking the other', async () => {
@@ -340,5 +347,118 @@ it.each(availableShells)(
     const legacy = await scriptWait(shell, dir, args, env);
     expect(legacy.code, legacy.err).toBe(WAIT_EXIT.timeout);
     expect(logs.join('\n')).not.toContain(fakePrivateToken);
+  },
+);
+
+// Exercise the installed bridge and both real helper processes across a restart.
+// The first wait pins its position; only the next MCP session check fails.
+for (const mode of ['decision', 'cursor', 'denied', 'expired'] as const) {
+  it.each(availableShells)(
+    '$name keeps the wait position across MCP recovery: ' + mode,
+    async (shell) => {
+      const port = await freePort();
+      const url = `http://127.0.0.1:${port}`;
+      const run = 'run_restart';
+      const ref = 'RCP-17_42';
+      const requests: URLSearchParams[] = [];
+      let probes = 0;
+      http = await new Promise<ServerType>((resolve) => {
+        const listening = serve(
+          {
+            hostname: '127.0.0.1',
+            port,
+            fetch(request) {
+              const target = new URL(request.url);
+              if (target.pathname === '/mcp') {
+                probes++;
+                if (mode === 'denied') return new Response('Forbidden', { status: 403 });
+                if (mode === 'expired' || probes === 2)
+                  return new Response('<html>Restarting</html>', { status: 503 });
+                return Response.json({ jsonrpc: '2.0', id: 1, result: { isError: false } });
+              }
+              if (
+                target.pathname !== '/agent/changes/wait' ||
+                request.headers.get('mcp-session-id') !== 'test-session'
+              )
+                return new Response('Forbidden', { status: 403 });
+              requests.push(target.searchParams);
+              const status = requests.length === 1 ? 'timeout' : 'changed';
+              const position = mode === 'cursor' ? 'cursor=42 events=0' : 'decision_ref=' + ref;
+              return new Response(`${status} ${position}\n`);
+            },
+          },
+          () => resolve(listening),
+        );
+      });
+      scratch = tempDir('dkt747-restart-');
+      const dir = scratch.dir;
+      writeFileSync(join(dir, shell.file), shell.name === 'bash' ? waitSh() : waitPs1());
+      writeFileSync(join(dir, 'docket-mcp.cjs'), mcpClientScript());
+      const store = join(dir, createHash('sha256').update(url).digest('hex').slice(0, 24));
+      mkdirSync(store);
+      const token = 'x'.repeat(43);
+      writeFileSync(
+        join(store, run + '.json'),
+        JSON.stringify({ url, run_id: run, token, session_id: 'test-session' }),
+      );
+      const args = mode === 'cursor' ? ['--item', 'RCP-17'] : ['--decision', 'RCP-17'];
+      const result = await scriptWait(
+        shell,
+        dir,
+        [...args, '--run', run, '--timeout', mode === 'expired' ? '0' : '10', '--url', url],
+        {
+          DOCKET_RESUME_DIR: dir,
+          DOCKET_TOKEN: '',
+          DOCKET_RUN_ID: '',
+        },
+      );
+      expect(result.out + result.err).not.toContain(token);
+      if (mode === 'denied' || mode === 'expired') {
+        expect(result.code).toBe(WAIT_EXIT.error);
+        expect(probes).toBe(1);
+        expect(requests).toHaveLength(0);
+        return;
+      }
+      expect(result.code, result.err).toBe(WAIT_EXIT.changed);
+      expect(probes).toBe(3);
+      expect(requests).toHaveLength(2);
+      const key = mode === 'cursor' ? 'cursor' : 'decision_ref';
+      expect(requests[0]!.has(key)).toBe(false);
+      expect(requests[1]!.get(key)).toBe(mode === 'cursor' ? '42' : ref);
+      expect(Number(requests[1]!.get('timeout_s'))).toBeLessThan(10);
+    },
+  );
+}
+
+it.each([503, 403])(
+  'installed bridge distinguishes HTTP %i before parsing the MCP body',
+  async (status) => {
+    const port = await freePort();
+    const url = 'http://127.0.0.1:' + port;
+    http = await new Promise<ServerType>((resolve) => {
+      const listening = serve(
+        {
+          hostname: '127.0.0.1',
+          port,
+          fetch: () => new Response('<html>Unavailable</html>', { status }),
+        },
+        () => resolve(listening),
+      );
+    });
+    scratch = tempDir('dkt747-bridge-');
+    const store = scratch.dir;
+    const file = join(store, 'docket-mcp.cjs');
+    writeFileSync(file, mcpClientScript());
+    const run = 'run_http';
+    const record = join(store, run + '.json');
+    writeFileSync(
+      record,
+      JSON.stringify({ url, run_id: run, token: 'x'.repeat(43), session_id: 'saved' }),
+    );
+    const client = createRequire(import.meta.url)(file)({ url, store });
+    await expect(client.rebind(run)).rejects.toMatchObject({
+      code: status === 503 ? 'transport' : 'forbidden',
+    });
+    expect(existsSync(record)).toBe(true);
   },
 );

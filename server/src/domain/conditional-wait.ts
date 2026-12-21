@@ -116,23 +116,29 @@ function itemDecision(
     (q) => !actor || mayReceive(runtime, actor, q, r.now),
   );
   const ready = actor ? unread.some((q) => isReady(r, deps, q)) : itemAnswers(r, deps, item).ready;
-  // A runless caller keeps the legacy event wake. A run sees only its own discussion;
+  // A runless caller keeps the legacy event wake. A run sees only its own discussion or deferral;
   // Send these now makes its unread answer ready, which the first predicate catches.
   const sent = actor
     ? (
         runtime.db.sqlite
           .prepare(
             `SELECT type, data FROM events WHERE item_id = ? AND seq > ?
-             AND type IN ('question.discussion_started', 'packet.discussion_started')`,
+             AND (type IN ('question.discussion_started', 'packet.discussion_started')
+               OR (type = 'question.wait_set' AND actor_kind = 'owner'))`,
           )
           .all(item, since) as { type: string; data: string }[]
       ).some((event) => {
         const data = JSON.parse(event.data) as { question_id?: string; packet_id?: string };
-        if (event.type === 'question.discussion_started') {
+        if (event.type !== 'packet.discussion_started') {
           const q = runtime.db.sqlite
             .prepare('SELECT * FROM questions WHERE id = ? AND item_id = ?')
             .get(data.question_id, item) as StoredQuestion | undefined;
-          return !!q && mayReceive(runtime, actor, q, r.now);
+          if (!q || !mayReceive(runtime, actor, q, r.now)) return false;
+          // Answer later releases this run only after its last needed question.
+          return (
+            event.type !== 'question.wait_set' ||
+            !neededNow(r, item).some((needed) => mayReceive(runtime, actor, needed, r.now))
+          );
         }
         return !!data.packet_id && reviewLead(runtime.db, item, r.now)?.id === actor.run_id;
       })

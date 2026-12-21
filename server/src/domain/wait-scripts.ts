@@ -16,6 +16,17 @@
  */
 export const WAIT_EXIT = { changed: 0, error: 1, timeout: 2 } as const;
 
+// Both shells reserve exit 75 for transient failures. Only a bound session
+// reaches stdout, never a credential or a server error body.
+const rebindScript = [
+  'const [file,run,url]=process.argv.slice(-3);',
+  'const c=require(file)({url});',
+  'c.rebind(run).then(()=>{',
+  'const s=JSON.parse(require("fs").readFileSync(c.credentialPath(run),"utf8")).session_id;',
+  'if(!s)process.exitCode=1; else process.stdout.write(s);',
+  '}).catch(e=>{process.exitCode=["transport","session_lost","rebind_retry"].includes(e.code)?75:1});',
+].join('');
+
 export function waitSh(): string {
   return `#!/usr/bin/env bash
 # Docket docket-wait. Blocks until a matching change, costing no model tokens, then
@@ -73,7 +84,10 @@ run_session=''
 rebind() {
   [ -z "$run" ] && return
   # The bridge rebinds the private run credential; only its session ID leaves Node.
-  run_session=$(node -e 'const fs=require("fs"); const c=require(process.argv[1])({url:process.argv[3]}); c.rebind(process.argv[2]).then(()=>{ const s=JSON.parse(fs.readFileSync(c.credentialPath(process.argv[2]),"utf8")).session_id; if(!s)process.exitCode=1; else process.stdout.write(s); }).catch(()=>{process.exitCode=1})' "$here/docket-mcp.cjs" "$run" "$url") || fail 'run recovery failed'
+  run_session=$(node -e '${rebindScript}' "$here/docket-mcp.cjs" "$run" "$url") || {
+    [ "$?" -eq 75 ] && return 75
+    fail 'run recovery failed'
+  }
   [ -n "$run_session" ] || fail 'run recovery failed'
 }
 q=(--data-urlencode format=text)
@@ -86,7 +100,7 @@ hdr=(); [ -n "\${DOCKET_TOKEN:-}$run" ] && hdr=(-H @-)
 nl=$'\\n'
 ask() { # seconds to hold; sets code and body
   local c=() o
-  rebind
+  rebind || { code=000; body=; return; }
   [ -n "$cursor" ] && c=(--data-urlencode "cursor=$cursor")
   [ -n "$seen" ] && c+=(--data-urlencode "since_commit=$seen")
   [ -n "$ref" ] && c+=(--data-urlencode "decision_ref=$ref")
@@ -139,8 +153,12 @@ while :; do
     400|401|403|404|421) fail "Docket refused the wait ($code): $body" ;;
     *)
       # Docket is down or restarting: keep trying until the deadline.
+      remaining=$((deadline - $(date +%s)))
+      [ "$remaining" -gt 0 ] || fail "Docket at $url did not answer before the timeout"
+      [ "$delay" -le "$remaining" ] || delay=$remaining
+      sleep "$delay"
       [ "$(date +%s)" -lt "$deadline" ] || fail "Docket at $url did not answer before the timeout"
-      sleep "$delay"; delay=$((delay * 2)); [ "$delay" -gt 5 ] && delay=5
+      delay=$((delay * 2)); [ "$delay" -gt 5 ] && delay=5
       ;;
   esac
 done
@@ -206,18 +224,20 @@ if ($run) {
 }
 $script:runSession = ''
 function Rebind-Run {
-  if (-not $run) { return }
+  if (-not $run) { return $true }
   # The bridge rebinds the private run credential; only its session ID leaves Node.
-  $bridgeJs = 'const fs=require("fs"); const c=require(process.argv[2])({url:process.argv[4]}); c.rebind(process.argv[3]).then(()=>{ const s=JSON.parse(fs.readFileSync(c.credentialPath(process.argv[3]),"utf8")).session_id; if(!s)process.exitCode=1; else process.stdout.write(s); }).catch(()=>{process.exitCode=1})'
+  $bridgeJs = '${rebindScript}'
   $script:runSession = $bridgeJs | & node - (Join-Path $here 'docket-mcp.cjs') $run $url
+  if ($LASTEXITCODE -eq 75) { return $false }
   if ($LASTEXITCODE -ne 0 -or -not $script:runSession) { Stop-Wait 'run recovery failed' }
+  return $true
 }
 function Read-Body($res) {
   $sr = New-Object IO.StreamReader($res.GetResponseStream(), [Text.Encoding]::UTF8)
   try { return $sr.ReadToEnd() } finally { $sr.Close() }
 }
 function Invoke-Wait([int]$hold) {
-  Rebind-Run
+  if (-not (Rebind-Run)) { return @{ code = 0; body = '' } }
   $q = @('format=text', "timeout_s=$hold")
   if ($script:cursor) { $q += "cursor=$script:cursor" }
   if ($project) { $q += 'project=' + [uri]::EscapeDataString($project) }
@@ -296,8 +316,10 @@ while ($true) {
     Stop-Wait "Docket refused the wait ($($r.code)): $($r.body)"
   } else {
     # Docket is down or restarting: keep trying until the deadline.
+    $remaining = ($deadline - [DateTime]::UtcNow).TotalMilliseconds
+    if ($remaining -le 0) { Stop-Wait "Docket at $url did not answer before the timeout" }
+    Start-Sleep -Milliseconds ([Math]::Min($remaining, $delay * 1000))
     if ([DateTime]::UtcNow -ge $deadline) { Stop-Wait "Docket at $url did not answer before the timeout" }
-    Start-Sleep -Seconds $delay
     $delay = [Math]::Min($delay * 2, 5)
   }
 }
