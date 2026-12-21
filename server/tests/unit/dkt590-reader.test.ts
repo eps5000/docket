@@ -826,17 +826,23 @@ it('B3 never inherits members from a cursor reset to zero', async () => {
   expect(next.outside_totals).toMatchObject([{ responses: 1 }]);
 });
 
-async function runnerPass(store: ReturnType<typeof openStore>, modern = true) {
+async function runnerPass(
+  store: ReturnType<typeof openStore>,
+  modern = true,
+  workspaces = [known],
+  orcaReply?: unknown,
+) {
   const posts: { records: { model: string }[] }[] = [];
   const runner = createRunner({
     store,
-    sources: [{ ...reader, collect: (ctx: unknown) => reader.collect(ctx, { roots }) }],
+    sources: [{ ...reader, collect: (ctx: unknown) => reader.collect(ctx, { roots, orcaReply }) }],
     docket: {
       readSource: async () => ({
         settings: {
           enabled: true,
           ...(modern ? { session_check: null } : {}),
-          workspaces: [known],
+          workspaces,
+          orca_worktrees: !!orcaReply,
         },
       }),
       syncCapabilities: async () => ({ usageRunMetadata: true }),
@@ -955,7 +961,43 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
       const child = new URL(specifier, file);
       check(readFileSync(child, 'utf8'), child);
     }
+    const identity = file?.href === new URL('lib/usage-paths.mjs', root).href;
     function visit(node: ts.Node) {
+      if (!identity) {
+        if (
+          ts.isIdentifier(node) &&
+          [
+            'resolve',
+            'normalize',
+            'relative',
+            'isAbsolute',
+            'startsWith',
+            'lastIndexOf',
+            'dirnameOfWorkspace',
+          ].includes(node.text)
+        )
+          throw Error('path operation');
+        if (
+          ts.isIdentifier(node) &&
+          node.text === 'endsWith' &&
+          ![
+            "f.endsWith('.mjs')",
+            "path.endsWith('.jsonl')",
+            "item.name.endsWith('.jsonl')",
+          ].includes(node.parent.parent.getText(tree))
+        )
+          throw Error('path suffix');
+        if (ts.isCallExpression(node) && node.expression.getText(tree) === 'normalizeWorkspace')
+          throw Error('path normalization');
+        if (
+          ts.isBinaryExpression(node) &&
+          /^(===?|!==?|[<>]=?)$/.test(node.operatorToken.getText(tree)) &&
+          /\\b(cwd|workspace|ws|folder|path)\\b/.test(node.getText(tree)) &&
+          !node.getText(tree).endsWith('=== undefined') &&
+          !node.getText(tree).endsWith('!== undefined')
+        )
+          throw Error('path comparison ' + node.getText(tree));
+      }
       if (ts.isElementAccessExpression(node)) {
         const target = node.expression.getText(tree);
         if (
@@ -1130,6 +1172,10 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
     'fetch(url)',
     'const alias=io; alias[method](file)',
     "process.getBuiltinModule('fs')",
+    'p.startsWith(root)',
+    'x===workspace',
+    'path.resolve(x)',
+    "import {normalize as safe} from 'node:path'",
     "import {writeFileSync as safe} from 'node:fs'",
     "import * as safe from 'fs'",
     "import {open} from 'fs/promises'; const alias=open;",
@@ -1399,4 +1445,69 @@ it('v3.2 a rejected final POST keeps the complete union due across restart', asy
     expect(await runner.once()).toEqual({ usage: fail ? 'failed' : 'ran' });
   }
   expect(posts).toEqual([[10], [10], []]);
+});
+
+it.for([
+  [known, known + '/../hide'],
+  [known, 'C:\\FIXTURE\\work/./..\\hide/'],
+  [known, known + '-copy/'],
+  [known, known + '/../../../../fixture/work'],
+  [known, known + '/.. /hide'],
+  [known, 'c:fixture/work'],
+  [known, '\\\\?\\c:\\fixture\\work'],
+  [known, known + '/bad\0part'],
+  ['/server/share', '/server/share/private'],
+  ['/server/share', '/server\\share/private'],
+  ['/work/app-feature', '/work/app-feature'],
+  ['/srv/app', '/srv/app/child'],
+])(
+  'v3.3 ambiguous or escaping registration %s never authorizes either provider',
+  async ([registration, cwd]) => {
+    const p = write(roots.codex, contextPrefix());
+    await runnerPass(openStore(home), true, [registration!]);
+    appendFileSync(
+      p,
+      JSON.stringify({ type: 'turn_context', payload: { cwd } }) +
+        '\n' +
+        JSON.stringify(count) +
+        '\n',
+    );
+    write(roots.claude, [line(1, cwd)]);
+    const posts = await runnerPass(openStore(home), true, [registration!]);
+    expect(posts).toMatchObject([{ records: [] }]);
+    expect(JSON.stringify([posts, logs, openStore(home).state])).not.toMatch(
+      /hidden-(codex|claude)|fixture\/work|server\/share/,
+    );
+    expect((await runnerPass(openStore(home), false, [registration!]))[0]!.records).toEqual([]);
+  },
+);
+
+it('v3.3 seed and embedded paths must agree before any dependent row can place a record', async () => {
+  const repo = '11111111-1111-1111-1111-111111111111';
+  const child = 'c:/other/dkt-7-review';
+  const reply = {
+    ok: true,
+    result: {
+      truncated: false,
+      worktrees: [
+        { id: repo + '::c:/other', path: known, branch: null },
+        { id: repo + '::' + child, path: child, branch: null },
+      ],
+    },
+  };
+  write(roots.claude, [line(1, child)]);
+  const posts = await runnerPass(openStore(home), true, [known], reply);
+  expect(posts).toMatchObject([{ records: [] }]);
+  expect(JSON.stringify(logs)).toContain('usage_registration_ambiguous');
+  expect(JSON.stringify([posts, logs])).not.toMatch(/hidden-claude|other|fixture\/work/);
+});
+
+it('v3.3 equivalent roots and registrations have one inventory generation and deepest placement', async () => {
+  const child = known + '/child';
+  write(roots.claude, [line(1, 'C:\\Fixture\\Work\\a/../CHILD/./')]);
+  const r = await pass(undefined, [known, child]);
+  expect(r.records).toMatchObject([{ workspace: child }]);
+  const next = await pass(r.state, ['C:\\fixture\\work\\.\\CHILD\\', known + '/./', known]);
+  expect(next.state.inventory.generation).toBe(r.state.inventory.generation);
+  expect(next.records).toEqual([]);
 });
