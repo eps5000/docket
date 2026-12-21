@@ -12,8 +12,8 @@
  *   log line. Parse errors are never logged, because they can quote the input.
  * - A response whose folder isn't known is not sent as a usage record. Only
  *   short hashes are kept, so it can be picked up if the folder becomes known.
- *   The separate outside-totals seam may later send anonymous counts, never
- *   that folder or its session ID.
+ *   The outside totals carry only a one-way session code, provider, UTC
+ *   quarter and counts. Raw session IDs never enter the saved cursor.
  *
  * Read-only and incremental by byte offset. A partial last line waits for the
  * next pass, a rotated file starts again (keys make a re-read harmless), and
@@ -36,7 +36,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { collectLimits } from './usage-limits.mjs';
-import { collectOutside } from './usage-outside.mjs';
+import { collectOutside, sanitizeFiles, sessionCode } from './usage-outside.mjs';
 import {
   collectSession,
   sessionRevision,
@@ -254,6 +254,7 @@ function claudeLine(line, entry, known, records) {
   const workspace = matchWorkspace(line.cwd, known);
   if (!workspace) {
     rememberUnknown(entry, line.cwd);
+    known.outside?.observe('claude-code', sessionCode(line.sessionId), message.id, at, counts);
     return true;
   }
   entry.sid = line.sessionId;
@@ -302,7 +303,10 @@ function codexLine(line, entry, known, records, lineOffset) {
   if (!payload || typeof payload !== 'object') return;
   if (line.type === 'session_meta') {
     const id = payload.session_id ?? payload.id;
-    if (typeof id === 'string' && SESSION_ID.test(id)) entry.sid = id;
+    if (typeof id === 'string' && SESSION_ID.test(id)) {
+      entry.sid = id;
+      entry.code = sessionCode(id);
+    }
     codexFolder(payload.cwd, entry, known);
     return;
   }
@@ -313,15 +317,23 @@ function codexLine(line, entry, known, records, lineOffset) {
   }
   if (line.type !== 'event_msg' || payload.type !== 'token_count') return;
   const last = payload.info?.last_token_usage;
-  if (!last || typeof last !== 'object' || !entry.sid) return;
+  if (!last || typeof last !== 'object' || (!entry.sid && !entry.code)) return;
   const counts = codexTokens(last);
   if (!hasTokens(counts)) return;
-  // `entry.ws` comes from an earlier pass, and that folder may no longer be known.
-  if (!entry.ws || !known.set.has(entry.ws)) return true;
   const at = timeOf(line.timestamp);
   if (!at) return;
   const cumulative = payload.info.total_token_usage;
   const total = cumulative && typeof cumulative === 'object' ? field(cumulative, 'total') : 0;
+  if (!entry.ws || !known.set.has(entry.ws) || !entry.sid) {
+    known.outside?.observe(
+      'codex',
+      entry.code ?? sessionCode(entry.sid),
+      String(total > 0 ? total : `o${lineOffset}`),
+      at,
+      counts,
+    );
+    return true;
+  }
   const record = {
     key: `codex:${entry.sid}:${total > 0 ? total : `o${lineOffset}`}`,
     client: 'codex',
@@ -373,6 +385,15 @@ function handleLine(bytes, file, entry, known, records, lineOffset, planLimits) 
       entry.placed = entry.placed.length < MAX_ANCESTORS ? [...entry.placed, hash] : null;
     }
   }
+  if (file.client === 'codex' && line.type === 'session_meta') {
+    const id = line.payload?.session_id ?? line.payload?.id;
+    if (typeof id === 'string' && SESSION_ID.test(id)) {
+      // Remember only where to recover the random ID on a placed append.
+      const index = bytes.indexOf('"' + id + '"');
+      if (index >= 0) entry.identity = [lineOffset + index + 1, id.length];
+      else delete entry.identity;
+    }
+  }
   if (file.client === 'codex') planLimits?.observe(line);
   if (file.client === 'codex') return codexLine(line, entry, known, records, lineOffset) === true;
   return claudeLine(line, entry, known, records) === true;
@@ -382,6 +403,15 @@ function handleLine(bytes, file, entry, known, records, lineOffset, planLimits) 
 async function readNew(file, entry, known, records, budget, io) {
   const handle = await io.open(file.path, 'r');
   try {
+    if (file.client === 'codex' && entry.code && entry.identity && !entry.sid) {
+      const [offset, length] = entry.identity;
+      if (length > 128 || length > budget.limits.maxBytes - budget.bytes) return entry.o;
+      const id = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(id, 0, length, offset);
+      budget.bytes += bytesRead;
+      if (bytesRead !== length || sessionCode(id) !== entry.code) throw Error();
+      entry.sid = id.toString();
+    }
     const chunk = Buffer.allocUnsafe(budget.limits.chunkBytes);
     let position = entry.o;
     let observedEnd = entry.o;
@@ -390,7 +420,12 @@ async function readNew(file, entry, known, records, budget, io) {
     let held = 0;
     let skipping = entry.x === 1;
     while (!budget.spent(records)) {
-      const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+      const { bytesRead } = await handle.read(
+        chunk,
+        0,
+        Math.min(chunk.length, budget.limits.maxBytes - budget.bytes),
+        position,
+      );
       if (bytesRead === 0) break;
       observedEnd = Math.max(observedEnd, position + bytesRead);
       budget.bytes += bytesRead;
@@ -526,11 +561,15 @@ export async function collect(ctx, options = {}) {
     settings.orca_worktrees === true && workspaces.length > 0
       ? registeredWorktrees(options.orcaReply ?? (await listOrcaWorktrees()), workspaces)
       : [];
+  const acceptsExtras = Object.hasOwn(settings, 'session_check');
+  const outside = acceptsExtras ? collectOutside(previous.outside) : null;
   const known = {
+    outside,
     set: new Set([...workspaces, ...orca]),
     hashes: new Set([...workspaces, ...orca].map(shortHash)),
   };
-  if (known.set.size === 0) return { records: [], state: previous };
+  if (!acceptsExtras && known.set.size === 0)
+    return { records: [], state: { ...previous, files: sanitizeFiles(previous.files, known.set) } };
 
   const io = options.io ?? { open, opendir, stat };
   const limits = { ...DEFAULT_LIMITS, ...options.limits };
@@ -538,7 +577,17 @@ export async function collect(ctx, options = {}) {
   const now = options.now ?? Date.now();
   const started = Date.now();
   const records = new Map();
-  const files = { ...previous.files };
+  // Session checks need a transient match to the requested ID, including
+  // the earlier complete prefix. Keep the stored proof and pin untouched.
+  const indexed = { ...previous.files };
+  const requested = settings.session_check?.session_id;
+  if (requested) {
+    const digest = sessionCode(requested);
+    for (const [id, entry] of Object.entries(indexed)) {
+      if (entry.code === digest) indexed[id] = { ...entry, sid: requested };
+    }
+  }
+  const files = { ...indexed };
   const budget = {
     planLimits: Object.hasOwn(settings, 'session_check') ? collectLimits(now) : null,
     limits,
@@ -551,7 +600,8 @@ export async function collect(ctx, options = {}) {
     spent(held) {
       return (
         this.bytes >= limits.maxBytes ||
-        held.size >= limits.maxRecords ||
+        held.size + (outside?.size() ?? 0) >= limits.maxRecords ||
+        outside?.full() ||
         Date.now() - started >= limits.maxMs ||
         signal?.aborted === true
       );
@@ -600,7 +650,15 @@ export async function collect(ctx, options = {}) {
       const inode = String(info.ino);
       if (!entry || entry.i !== inode || info.size < Math.max(entry.o, entry.s ?? 0)) {
         entry = { o: 0, i: inode };
-      } else if (becameKnown(entry, known)) {
+      } else if (
+        becameKnown(entry, known) ||
+        (acceptsExtras && entry.u?.length && !previous.outside) ||
+        (file.client === 'codex' &&
+          entry.code &&
+          !entry.identity &&
+          !entry.sid &&
+          info.size > entry.o)
+      ) {
         entry = {
           o: 0,
           i: inode,
@@ -674,7 +732,11 @@ export async function collect(ctx, options = {}) {
   // historical backfill when fresh files keep arriving.
   const oldestFirst = previous.next === 'old';
   work.sort(
-    (a, b) => (oldestFirst ? a.mtime - b.mtime : b.mtime - a.mtime) || a.id.localeCompare(b.id),
+    (a, b) =>
+      (outside && Number(!!files[a.id].u) - Number(!!files[b.id].u)) ||
+      (outside && Number(a.size > limits.maxBytes) - Number(b.size > limits.maxBytes)) ||
+      (oldestFirst ? a.mtime - b.mtime : b.mtime - a.mtime) ||
+      a.id.localeCompare(b.id),
   );
 
   let read = 0;
@@ -732,10 +794,9 @@ export async function collect(ctx, options = {}) {
   }
 
   const out = [...records.values()];
-  const acceptsExtras = Object.hasOwn(settings, 'session_check');
   const session = (options.collectSession ?? collectSession)(
     acceptsExtras ? settings.session_check : null,
-    { previous: previous.session, indexed: previous.files, candidates, files, known, now },
+    { previous: previous.session, indexed, candidates, files, known, now },
   );
   // Counts only: no path, session or line ever reaches the log.
   log?.('usage_read', {
@@ -751,7 +812,7 @@ export async function collect(ctx, options = {}) {
     ...(acceptsExtras
       ? {
           plan_limits: budget.planLimits.readings(),
-          outside_totals: collectOutside(),
+          outside_totals: outside.readings(),
           session_check: session.check ?? null,
         }
       : {}),
@@ -775,7 +836,12 @@ export async function collect(ctx, options = {}) {
       work.every(({ id, size }) => files[id]?.o >= size),
     state: {
       v: 1,
-      files,
+      files: sanitizeFiles(files, known.set),
+      ...(outside
+        ? { outside: outside.state }
+        : previous.outside
+          ? { outside: previous.outside }
+          : {}),
       ...(session.state ? { session: session.state } : {}),
       next: oldestFirst ? 'recent' : 'old',
       ...(scanned < regular.length && scanAfter ? { scan_after: scanAfter } : {}),
