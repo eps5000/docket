@@ -433,6 +433,7 @@ it('B1 sweeps every state artifact regardless of its name and keeps unrelated fi
   for (const name of ['state.json.tmp', 'state.json.456.tmp', 'state.json.bak', 'copied-cursor'])
     writeFileSync(join(home, name), raw);
   writeFileSync(store.path + '.corrupt-121', JSON.stringify({ ...JSON.parse(raw), version: 0 }));
+  writeFileSync(store.path + '.corrupt-120', JSON.stringify(legacy()));
   writeFileSync(join(home, 'unrelated'), 'keep me');
   writeFileSync(store.path + '.corrupt-122', raw.slice(0, -2));
   writeFileSync(store.path, raw.slice(0, -1));
@@ -584,7 +585,9 @@ it('B1 serializes inside the only atomic writer, with no state copy bypass', () 
     'utf8',
   );
   expect(
-    src.match(/\b(?:writeSync|writeFileSync|copyFileSync|createWriteStream|appendFileSync)\(/g),
+    src
+      .replace(/(?:process\.stdout|socket)\.write\(/g, '')
+      .match(/\b(?:write(?:File|v)?|copyFile|cp|createWriteStream|appendFile)(?:Sync)?\s*\(/g),
   ).toEqual(['writeSync(', 'appendFileSync(']);
   expect(src).toContain('appendFileSync(path, line, { mode: 0o600 })');
   expect(src.slice(src.indexOf('function writeAtomic'), src.indexOf('writeSync('))).toContain(
@@ -613,3 +616,17 @@ it.for([false, true])(
     expect(JSON.stringify(r.state.outside)).not.toContain(sha('hidden-msg-1').slice(0, 32));
   },
 );
+
+it('B3 a prefix that cannot be verified in the spare budget stays partial without blocking an append', async () => {
+  const path = write(roots.claude, [line(1), line(2), line(3)]);
+  const first = await pass();
+  const append = JSON.stringify(line(4, known)) + '\n';
+  appendFileSync(path, append);
+  const partial = await pass(first.state, [known], { maxBytes: Buffer.byteLength(append) });
+  expect(partial.records).toHaveLength(1);
+  expect(partial.coverage_complete).toBe(false);
+  expect((await pass(partial.state)).coverage_complete).toBe(true);
+  write(roots.claude, [line(5)]);
+  const shorter = await pass(partial.state);
+  expect(shorter.outside_totals).toMatchObject([{ responses: 1, output: 5 }]);
+});

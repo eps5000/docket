@@ -45,7 +45,16 @@ export const emptySource = () => ({
 });
 
 /** Writes beside the target and renames, so a crash leaves the old file or the new one. */
-function writeAtomic(path, text) {
+function writeAtomic(path, state, original) {
+  // No caller supplies serialized bytes, including for recovery or PID temps.
+  if (!isMap(state)) throw Error('state_unavailable');
+  const text = JSON.stringify(state, (key, value) => {
+    if (key === 'sid') return undefined;
+    if (isMap(value) && typeof value.sid === 'string')
+      return { ...value, code: createHash('sha256').update(value.sid).digest('hex') };
+    return value;
+  });
+  if (text === original) return;
   const temp = `${path}.${process.pid}.tmp`;
   const fd = openSync(temp, 'w', 0o600);
   try {
@@ -97,36 +106,28 @@ function readWithRetry(path) {
   }
 }
 
-// All reader state, including recovery copies and the temporary file used by
-// writeAtomic, goes through the same serializer. Never copy damaged bytes.
-function writeState(path, state, original) {
-  const safe = JSON.stringify(state, (key, value) => {
-    if (key === 'sid') return undefined;
-    if (isMap(value) && typeof value.sid === 'string')
-      return { ...value, code: createHash('sha256').update(value.sid).digest('hex') };
-    return value;
-  });
-  if (safe !== original) writeAtomic(path, safe);
-}
-
+// Recovery copies can be valid JSON without being valid current state.
+// Recognize the contents independently of both filename and schema version.
 function scrubArtifacts(home, primary) {
   for (const file of readdirSync(home, { withFileTypes: true })) {
     const path = join(home, file.name);
     if (!file.isFile() || path === primary) continue;
     const text = readWithRetry(path);
-    const state = parseState(text);
-    if (state?.sources.usage?.state?.files) writeState(path, state, text);
-    else if (
-      !state &&
-      /"sources"\s*:\s*\{[\s\S]*"usage"\s*:[\s\S]*"files"\s*:[\s\S]*"sid"\s*:/.test(text)
-    ) {
-      // Preserve non-state JSON even if it happens to use the same words.
-      try {
-        JSON.parse(text);
-      } catch {
-        writeState(path, { damaged_bytes: Buffer.byteLength(text) });
-      }
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      if (['"sources"', '"usage"', '"sid"'].every((key) => text.includes(key)))
+        writeAtomic(path, { damaged_bytes: Buffer.byteLength(text) });
+      continue;
     }
+    if (
+      (parsed?.sources !== undefined ||
+        parsed?.files !== undefined ||
+        parsed?.usage !== undefined) &&
+      JSON.stringify(parsed).includes('"sid":')
+    )
+      writeAtomic(path, parsed, text);
   }
 }
 
@@ -159,12 +160,12 @@ export function openStore(home, now = Date.now) {
           (entry) => entry?.sid !== undefined,
         )
       ) {
-        writeState(path, state);
+        writeAtomic(path, state);
         state = parseState(readWithRetry(path));
       }
     } else {
-      writeState(`${path}.corrupt-${now()}`, { damaged_bytes: Buffer.byteLength(text) });
-      writeState(path, state);
+      writeAtomic(`${path}.corrupt-${now()}`, { damaged_bytes: Buffer.byteLength(text) });
+      writeAtomic(path, state);
       recovered = true;
     }
   }
@@ -176,7 +177,7 @@ export function openStore(home, now = Date.now) {
       state.sources[name] ??= emptySource();
       return state.sources[name];
     },
-    save: () => writeState(path, state),
+    save: () => writeAtomic(path, state),
   };
 }
 
@@ -350,16 +351,13 @@ export async function acquireLock(home, { onStop } = {}) {
   const instancePath = join(home, INSTANCE_FILE);
   if (token) {
     mkdirSync(home, { recursive: true });
-    writeAtomic(
-      instancePath,
-      JSON.stringify({
-        pid: process.pid,
-        started_ms: Math.round(Date.now() - process.uptime() * 1000),
-        exe: process.execPath,
-        script: process.argv[1],
-        stop_token: token,
-      }),
-    );
+    writeAtomic(instancePath, {
+      pid: process.pid,
+      started_ms: Math.round(Date.now() - process.uptime() * 1000),
+      exe: process.execPath,
+      script: process.argv[1],
+      stop_token: token,
+    });
   }
   return () =>
     new Promise((resolve) => {

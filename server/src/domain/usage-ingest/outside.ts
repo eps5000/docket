@@ -91,9 +91,13 @@ export function ingestOutside(
     // A completed union can separate an earlier anonymous contribution
     // from the placed share only if both fit in every dimension. A single
     // large unpaired snapshot is not evidence of distinct membership.
-    const separate = fields.every(
-      (field) => ledger.complete[field] >= ledger.smallest[field] + ledger.placed[field],
-    );
+    // Once any key is paired, a smaller prefix may itself be that key.
+    // Only contribution evidence can then settle the remaining overlap.
+    const separate =
+      !nonzero(ledger.covered) &&
+      fields.every(
+        (field) => ledger.complete[field] >= ledger.smallest[field] + ledger.placed[field],
+      );
     for (const field of fields) {
       const overlap = Math.min(ledger.union[field], ledger.placed[field]);
       confident[field] = ledger.union[field] - overlap;
@@ -114,12 +118,16 @@ export function ingestOutside(
     else remove.run(digest, start, client);
   }
 
-  const paired = new Set<string>();
+  const paired = new Map<string, Map<string, Turn>>();
   for (const [key, turn] of turns(db, body.records)) {
     const digest = code(turn.session_id),
       start = quarter(turn.at);
     const source = keyOf(turn.client, digest, start);
-    paired.add(source);
+    if (body.outside_totals?.length) {
+      const batch = paired.get(source) ?? new Map<string, Turn>();
+      batch.set(key, turn);
+      paired.set(source, batch);
+    }
     if (!before) continue;
     const ledger = read(source);
     if (!ledger) continue;
@@ -169,11 +177,19 @@ export function ingestOutside(
         ledger.smallest[field] = Math.min(ledger.smallest[field], snapshot[field]);
         if (body.run.ok && !body.run.partial && body.run.coverage_complete)
           ledger.complete[field] = Math.max(ledger.complete[field], snapshot[field]);
-        if (paired.has(source))
-          ledger.covered[field] = Math.max(
-            ledger.covered[field],
-            Math.min(snapshot[field], ledger.placed[field]),
-          );
+      }
+      // An overlapping session is not a pairing. Credit just the persisted
+      // keys in this POST, once per contribution, even after a partial retry.
+      for (const [key, turn] of paired.get(source) ?? []) {
+        const evidence = 'usage_pair:' + source + ':' + code(key);
+        const row = get.get(evidence) as { value: string } | undefined;
+        const prior: Counts = row ? JSON.parse(row.value) : empty();
+        for (const field of fields) {
+          const delta = Math.max(0, Math.min(snapshot[field], turn[field]) - prior[field]);
+          ledger.covered[field] += delta;
+          prior[field] += delta;
+        }
+        put.run(evidence, JSON.stringify(prior), now, now);
       }
       persist(client, digest, start, ledger);
     }

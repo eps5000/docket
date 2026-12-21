@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { extendAnchor } from './usage-session.mjs';
 
 export const sessionCode = (id) => createHash('sha256').update(id).digest('hex');
 const fields = ['fresh_input', 'cached_input', 'cache_write', 'output'];
@@ -18,6 +19,7 @@ export function collectOutside(previous = {}) {
   const mixed = new Map();
   const observed = new Set();
   let members;
+  let anchor;
 
   // A cursor is usable only with the response contributions for its prefix.
   // Old cursors without a receipt replay even if there was no cwd to hash.
@@ -26,6 +28,7 @@ export function collectOutside(previous = {}) {
     return (
       receipt?.offset === entry.o &&
       receipt.inode === entry.i &&
+      Object.hasOwn(receipt, 'anchor') &&
       Array.isArray(receipt.members) &&
       receipt.members.every((id) => previous[id.slice(0, 64)]?.responses?.[id.slice(64)])
     );
@@ -88,7 +91,7 @@ export function collectOutside(previous = {}) {
         });
       }
     }
-    return [...rows.values()];
+    return [...rows.values()].filter((row) => row.responses);
   }
 
   return {
@@ -96,9 +99,25 @@ export function collectOutside(previous = {}) {
     bound,
     begin(entry) {
       members = new Set(entry.receipt?.members);
+      anchor = entry.o ? entry.receipt?.anchor : '';
+    },
+    line(bytes) {
+      if (typeof anchor === 'string') anchor = bytes ? extendAnchor(anchor, bytes) : null;
     },
     receipt(entry) {
-      return { offset: entry.o, inode: entry.i, members: [...members] };
+      return { offset: entry.o, inode: entry.i, members: [...members], anchor };
+    },
+    discard(revoked, files) {
+      if (!revoked.size) return;
+      for (const file of Object.values(files))
+        for (const id of file.receipt?.members ?? []) revoked.delete(id);
+      for (const id of revoked) {
+        const code = id.slice(0, 64);
+        if (!state[code]) continue;
+        if (state[code] === previous[code])
+          state[code] = { responses: { ...state[code].responses } };
+        delete state[code].responses[id.slice(64)];
+      }
     },
     state,
     size: () => observed.size,

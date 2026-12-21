@@ -444,6 +444,7 @@ async function readNew(file, entry, known, records, budget, io) {
             skipping = true;
             parts = [];
             held = 0;
+            known.outside?.line(null);
             budget.longLines += 1;
           } else if (end > from) {
             parts.push(Buffer.from(chunk.subarray(from, end)));
@@ -455,6 +456,7 @@ async function readNew(file, entry, known, records, budget, io) {
         }
         if (!skipping) {
           const bytes = Buffer.concat(parts, held);
+          known.outside?.line(bytes);
           if (entry.placed && typeof entry.anchor === 'string') {
             entry.anchor = extendAnchor(entry.anchor, bytes);
           }
@@ -495,6 +497,50 @@ async function readNew(file, entry, known, records, budget, io) {
     }
     if (entry.replayUntil !== undefined && entry.o >= entry.replayUntil) delete entry.replayUntil;
     return observedEnd;
+  } finally {
+    await handle.close();
+  }
+}
+
+// Spend only spare bytes after normal work. An incomplete check never
+// certifies the prefix, and a mismatch retires its contribution references.
+async function verifyPrefix(file, receipt, budget, io, expired) {
+  const { offset, anchor } = receipt;
+  if (!anchor || offset > budget.limits.maxBytes - budget.bytes || expired()) return null;
+  const handle = await io.open(file.path, 'r');
+  try {
+    const chunk = Buffer.allocUnsafe(Math.min(offset, budget.limits.chunkBytes));
+    let position = 0,
+      hash = '',
+      held = 0,
+      parts = [];
+    while (position < offset) {
+      if (expired()) return null;
+      const { bytesRead } = await handle.read(
+        chunk,
+        0,
+        Math.min(offset - position, chunk.length),
+        position,
+      );
+      if (!bytesRead) return false;
+      budget.bytes += bytesRead;
+      position += bytesRead;
+      let from = 0;
+      while (from < bytesRead) {
+        const lf = chunk.subarray(0, bytesRead).indexOf(10, from);
+        const end = lf < 0 ? bytesRead : lf;
+        held += end - from;
+        if (held > budget.limits.maxLineBytes) return false;
+        parts.push(Buffer.from(chunk.subarray(from, end)));
+        if (lf < 0) break;
+        hash = extendAnchor(hash, Buffer.concat(parts, held));
+        held = 0;
+        parts = [];
+        from = lf + 1;
+      }
+    }
+    const after = await handle.stat();
+    return String(after.ino) === receipt.inode && after.size >= offset && !held && hash === anchor;
   } finally {
     await handle.close();
   }
@@ -626,6 +672,11 @@ export async function collect(ctx, options = {}) {
   const seen = new Set(candidates.map(({ id }) => id));
   const work = [];
   const waitingDone = new Set();
+  const prefixes = [];
+  const revoked = new Set();
+  const revoke = (entry) => {
+    for (const member of entry?.receipt?.members ?? []) revoked.add(member);
+  };
   const listed = completeCodex && completeClaude;
   // Listing is much cheaper than metadata lookup. Remember only path hashes so
   // a newly listed log is reachable even when old metadata spans many passes.
@@ -657,6 +708,7 @@ export async function collect(ctx, options = {}) {
       }
       const inode = String(info.ino);
       if (!entry || entry.i !== inode || info.size < Math.max(entry.o, entry.s ?? 0)) {
+        revoke(entry);
         entry = { o: 0, i: inode };
       } else if (
         becameKnown(entry, known) ||
@@ -681,6 +733,7 @@ export async function collect(ctx, options = {}) {
           info.size < entry.pin.observedSize ? null : { ...entry.pin, observedSize: info.size };
         entry = { ...entry, pin };
       }
+      if (outside && entry.o) prefixes.push({ file, id, receipt: entry.receipt });
       file.size = info.size;
       file.revision = sessionRevision(info);
       // Never bless an in-place rewrite with the placement of its predecessor,
@@ -841,6 +894,21 @@ export async function collect(ctx, options = {}) {
     acceptsExtras ? settings.session_check : null,
     { previous: previous.session, indexed, candidates, files, known, now },
   );
+  // The independently checked, pinned session answer describes the earlier
+  // prefix. Deliver it before retiring any invalid current cursor.
+  let verified = true;
+  const expired = () => signal?.aborted || Date.now() - started >= limits.maxMs;
+  for (const { file, id, receipt } of prefixes) {
+    const valid = await verifyPrefix(file, receipt, budget, io, expired).catch(() => null);
+    if (valid) continue;
+    verified = false;
+    if (valid === false) {
+      revoke(files[id]);
+      files[id] = { o: 0, i: receipt.inode, replayUntil: files[id].o };
+    }
+  }
+  outside?.discard(revoked, files);
+
   // Counts only: no path, session or line ever reaches the log.
   log?.('usage_read', {
     files: read,
@@ -872,6 +940,8 @@ export async function collect(ctx, options = {}) {
       work.filter(({ id, size }) => (files[id]?.o ?? 0) < size).length,
     coverage_complete:
       listed &&
+      verified &&
+      (!outside || work.every(({ id }) => !files[id]?.o || files[id].receipt?.anchor)) &&
       statComplete &&
       !signal?.aborted &&
       scanned >= regular.length &&
