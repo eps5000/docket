@@ -191,3 +191,43 @@ it('restarts a historical replay and matches every December session-quarter', ()
   expect(actual.reduce((n, row) => n + Number(row[2]), 0)).toBe(167909);
   expect(step()).toBe(false);
 }, 60000);
+
+it('prefers worker over chat and chat over folder for unpriced log sessions', () => {
+  settings(['ws01']);
+  const ticket = d.write(OWNER_ACTOR, (w, s) =>
+    s.items.create(w, {
+      project: 'OV',
+      type: 'Task',
+      title: 'Example',
+      priority: 2,
+      status: 'planning',
+    }),
+  ).id;
+  d.sql
+    .prepare(
+      "INSERT INTO chats(id,project_key,scope,role,created_at,updated_at) VALUES ('chat','OV','advisor','advisor',?,?)",
+    )
+    .run(from, from);
+  d.sql
+    .prepare(
+      `INSERT INTO chat_turns(id,chat_id,state,agent_session_id,trigger_json,ended_at)
+ VALUES ('turn','chat','done','s0001','[{"chat_role":"producer"}]',?)`,
+    )
+    .run(from);
+  upload(record);
+  expect(slots()).toMatchObject([{ role: 'producer' }]);
+  d.sql
+    .prepare(
+      `INSERT INTO dispatches(id,project_key,item_id,role,state,reason,requested_by,created_at,updated_at)
+ VALUES ('dispatch','OV',?,'verifier','working','test','owner',?,?)`,
+    )
+    .run(ticket, from, from);
+  d.sql
+    .prepare(
+      `INSERT INTO worker_sessions(id,dispatch_id,agent,acp_session_id,started_at,created_at,updated_at)
+ VALUES ('worker','dispatch','codex','s0001',?,?,?)`,
+    )
+    .run(from, from, from);
+  upload({ ...record, output: 8 });
+  expect(slots()).toMatchObject([{ role: 'verifier', responses: 1 }]);
+});

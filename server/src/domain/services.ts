@@ -49,6 +49,7 @@ import { createSyncService } from './sync.js';
 import { createUpdaterService } from './updater.js';
 import { createEpicPlanningService } from './epic-planning.js';
 import { createUsageService } from './usage.js';
+import { withUsageSlots } from './usage-ingest/slots.js';
 import { createDeliveryService } from './delivery-metrics.js';
 import { createEstimateTrendsService } from './estimate-trends.js';
 import { createUndoService } from './undo.js';
@@ -172,7 +173,7 @@ export function createServices(
     sync: createSyncService(full),
     updater: createUpdaterService(full),
     epicPlanning: createEpicPlanningService(full),
-    usage: createUsageService(full),
+    usage: withUsageSlots(createUsageService(full)),
     delivery: createDeliveryService(full),
     estimateTrends: createEstimateTrendsService(),
     roadmap: createRoadmapService(full),
