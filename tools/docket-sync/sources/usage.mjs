@@ -37,7 +37,7 @@ import { join } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { collectLimits } from './usage-limits.mjs';
 import { collectOutside } from './usage-outside.mjs';
-import { collectSession } from './usage-session.mjs';
+import { collectSession, sessionRevision } from './usage-session.mjs';
 
 export const name = 'usage';
 export const intervalMs = 5 * 60_000;
@@ -596,6 +596,12 @@ export async function collect(ctx, options = {}) {
         };
       }
       file.size = info.size;
+      file.revision = sessionRevision(info);
+      // Never bless an in-place rewrite with the placement of its predecessor,
+      // even if a later append advances the normal cursor.
+      if (entry.s === file.size && entry.revision !== file.revision && entry.placed) {
+        entry = { ...entry, placed: null };
+      }
       files[id] = entry;
       if (info.size > entry.o) work.push({ file, id, mtime: info.mtimeMs, size: info.size });
       else pending.delete(id);
@@ -664,6 +670,7 @@ export async function collect(ctx, options = {}) {
       if (budget.bytes > before) {
         if (observedEnd > (entry.s ?? 0)) budget.providerScan[file.client].logs_grew += 1;
         entry.s = Math.max(entry.s ?? 0, observedEnd);
+        entry.revision = file.revision;
       }
       files[id] = entry;
       if (entry.o >= size) pending.delete(id);

@@ -127,7 +127,14 @@ function fixture(client = 'codex', cwd = work) {
   return {
     roots,
     path,
-    job: { path, inode: String(info.ino), size: info.size, request: { ...request, client }, now },
+    job: {
+      path,
+      inode: String(info.ino),
+      size: info.size,
+      revision: session.sessionRevision(info),
+      request: { ...request, client },
+      now,
+    },
   };
 }
 function pending(client = 'codex') {
@@ -274,6 +281,7 @@ it.each(['missing', 'packed', 'oversize', 'changed', 'unknown format'])(
     if (kind === 'unknown format') {
       writeFileSync(path, '{"type":"other"}\n');
       job.size = statSync(path).size;
+      job.revision = session.sessionRevision(statSync(path));
     }
     expect(await session.readSession(job)).toEqual(unavailable);
   },
@@ -309,6 +317,7 @@ it('rejects mixed-format logs instead of counting only the lines it still unders
     { flag: 'a' },
   );
   job.size = statSync(path).size;
+  job.revision = session.sessionRevision(statSync(path));
   expect(await session.readSession(job)).toEqual(unavailable);
 });
 
@@ -372,6 +381,7 @@ it('refuses partial Claude counts when a distinct assistant ID lacks usage', asy
     { flag: 'a' },
   );
   job.size = statSync(path).size;
+  job.revision = session.sessionRevision(statSync(path));
   expect(await session.readSession(job)).toEqual({
     ...job.request,
     checked_at: at,

@@ -6,6 +6,14 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { setPriority, constants as os } from 'node:os';
 
+/** Bind placement to the metadata observed by the incremental pass. An
+ * in-place rewrite can preserve both the inode and the byte length. */
+export function sessionRevision(info) {
+  return Number.isFinite(info.mtimeMs) && Number.isFinite(info.ctimeMs)
+    ? `${info.mtimeMs}:${info.ctimeMs}`
+    : null;
+}
+
 const hour = 3_600_000;
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const missing = ({ request, now }) => ({
@@ -142,7 +150,13 @@ export async function readSession(job) {
     );
     try {
       const before = await file.stat();
-      if (!before.isFile() || String(before.ino) !== inode || before.size !== size)
+      if (
+        !before.isFile() ||
+        String(before.ino) !== inode ||
+        before.size !== size ||
+        !job.revision ||
+        sessionRevision(before) !== job.revision
+      )
         return unavailable;
       const counts = counter(request);
       let tail = '';
@@ -157,12 +171,7 @@ export async function readSession(job) {
         for (const line of lines) if (line.trim()) counts.add(JSON.parse(line));
       }
       const after = await file.stat();
-      if (
-        tail.trim() ||
-        after.size !== size ||
-        after.mtimeMs !== before.mtimeMs ||
-        after.ctimeMs !== before.ctimeMs
-      )
+      if (tail.trim() || after.size !== size || sessionRevision(after) !== job.revision)
         return unavailable;
       const { client, session_id, checked_at } = unavailable;
       return { client, session_id, checked_at, ...counts.finish() };
@@ -223,6 +232,8 @@ export function createSessionCollector(start = background) {
       return (
         file.client === request.client &&
         entry?.sid === request.session_id &&
+        file.revision &&
+        entry.revision === file.revision &&
         entry.o === file.size &&
         entry.s === file.size &&
         !entry.x &&
@@ -239,7 +250,8 @@ export function createSessionCollector(start = background) {
         !match ||
         answer?.key !== key ||
         answer.id !== match.id ||
-        answer.inode !== files[match.id].i
+        answer.inode !== files[match.id].i ||
+        answer.revision !== match.file.revision
       ) {
         answer = undefined;
         return { state: previous, check: missing(job) };
@@ -251,14 +263,20 @@ export function createSessionCollector(start = background) {
     if (matches.length !== 1) return { state: last, check: missing(job) };
     const { file, id } = matches[0];
     const entry = files[id];
-    const task = { ...job, path: file.path, inode: entry.i, size: entry.s };
+    const task = {
+      ...job,
+      path: file.path,
+      inode: entry.i,
+      size: entry.s,
+      revision: entry.revision,
+    };
     // Only the runner can confirm that the reservation survived the upload
     // and atomic state save. A failed pass leaves no child to race a restart.
     const afterUsageSave = () => {
       running = launch(task)
         .catch(() => missing(job))
         .then((value) => {
-          answer = { key, id, inode: task.inode, value };
+          answer = { key, id, inode: task.inode, revision: task.revision, value };
           running = undefined;
         });
     };
