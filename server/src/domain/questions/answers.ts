@@ -21,7 +21,7 @@ import { choiceField, formatNone, parseQuestionForm, type NoneAnswer } from '../
 import { onPlanningAnswer } from '../workflow/planning-approval.js';
 import { onScopeAnswer, openPendingScopeQuestion } from '../workflow/scope.js';
 import type { InverseOp, Row, WriteContext } from '../write.js';
-import { answerIn, changeUndone, changedFrom, sendsAtOnce } from './delivery.js';
+import { alreadySent, answerIn, changeUndone, changedFrom, sendsAtOnce } from './delivery.js';
 import { end } from './discuss.js';
 import * as records from './records.js';
 import { isRetired } from './retire.js';
@@ -357,7 +357,7 @@ function change(
   const given = q.read_by_agent_at !== null;
   // What the agent has: the answer it read, or what an earlier change still owes it.
   const from = given ? q.answer : changedFrom(w, q);
-  const sent = !given && q.answer_ready_at !== null;
+  const sent = !given && alreadySent(w, q);
   const held = !sent && !sendsAtOnce(w, deps, q);
   const inverse = saved(w, q, {
     answer,
@@ -387,7 +387,8 @@ function change(
     objects: [{ kind: 'question', id: q.id }],
     inverse: undoable,
   });
-  const kept = answerIn(w, deps, w.require('questions', q.id) as StoredQuestion);
+  // An unread answer that already went keeps its notice and relay, even before 0079.
+  const kept = sent ? [] : answerIn(w, deps, w.require('questions', q.id) as StoredQuestion);
   return {
     kind: 'changed',
     question: w.require('questions', q.id) as StoredQuestion,
