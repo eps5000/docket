@@ -172,3 +172,77 @@ it('reports both missing providers explicitly without a reading', async ({ onTes
     ],
   });
 });
+
+it('keeps a delayed pre-reset tail when a new cycle arrived first in the same quarter', async ({
+  onTestFinished,
+}) => {
+  const d = startDomain();
+  onTestFinished(() => d.cleanup());
+  d.write(OWNER_ACTOR, (w, s) => s.usage.setSettings(w, { enabled: true }));
+  const send = (time: string, percent_used: number, resets_at = '2026-11-06T10:05:00.000Z') =>
+    d.services.usage.ingest(d.read(), {
+      records: [],
+      run: { ok: true, interval_ms: 300000 },
+      plan_limits: [
+        { ...weekly, read_at: '2026-11-06T' + time + ':00.000Z', percent_used, resets_at },
+      ],
+    });
+  send('09:55', 90);
+  send('10:06', 1, '2026-11-13T10:05:00.000Z');
+  send('10:04', 99);
+  send('10:04', 99);
+  expect(d.rows('SELECT percentage_used FROM usage_limit_readings ORDER BY read_at')).toEqual([
+    { percentage_used: 90 },
+    { percentage_used: 99 },
+    { percentage_used: 1 },
+  ]);
+  const result = await d.server.request('/api/usage/limits');
+  expect(await result.json()).toMatchObject({
+    limits: [{ percent_used: 1 }, { client: 'claude-code', percent_used: null }],
+  });
+});
+
+it('rejects malformed dates and future readings at the reader', async () => {
+  const { collectLimits } = await import(
+    /* @vite-ignore */ new URL(
+      '../../../tools/docket-sync/sources/usage-limits.mjs',
+      import.meta.url,
+    ).href
+  );
+  const collector = collectLimits(Date.parse(at));
+  for (const timestamp of ['0', '2026-02-30T10:00:00.000Z', '2099-01-01T00:00:00.000Z']) {
+    collector.observe({
+      timestamp,
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        rate_limits: {
+          primary: {
+            window_minutes: 10080,
+            used_percent: 50,
+            resets_at: Date.parse('2099-01-02T00:00:00.000Z') / 1000,
+          },
+        },
+      },
+    });
+  }
+  expect(collector.readings()).toEqual([]);
+});
+it('does not let a future reading hide a current reading', async ({ onTestFinished }) => {
+  const d = startDomain();
+  onTestFinished(() => d.cleanup());
+  d.write(OWNER_ACTOR, (w, s) => s.usage.setSettings(w, { enabled: true }));
+  d.services.usage.ingest(d.read(), {
+    records: [],
+    run: { ok: true, interval_ms: 300000 },
+    plan_limits: [
+      weekly,
+      { ...weekly, read_at: '2026-11-06T11:01:00.000Z', percent_used: 100 },
+      { ...weekly, read_at: '2099-01-01T00:00:00.000Z', resets_at: '2099-01-02T00:00:00.000Z' },
+    ],
+  });
+  const result = await d.server.request('/api/usage/limits');
+  expect(await result.json()).toMatchObject({
+    limits: [weekly, { client: 'claude-code', percent_used: null }],
+  });
+});

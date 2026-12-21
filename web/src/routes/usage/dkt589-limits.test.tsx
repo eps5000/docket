@@ -30,8 +30,8 @@ it('shows percentage, reset and reading time even without linked turns', async (
       account: 'account 1',
       window_minutes: 10080,
       percent_used: 92,
-      read_at: '2026-12-15T15:50:00.000Z',
-      resets_at: '2026-12-18T22:00:00.000Z',
+      read_at: new Date().toISOString(),
+      resets_at: new Date(Date.now() + 86400000).toISOString(),
       source: 'session_log',
     },
   ]);
@@ -45,4 +45,23 @@ it('shows the unavailable provider and explanation without inventing zero', asyn
   expect(screen.getByText('Not available')).toBeTruthy();
   expect(screen.getByText('Claude doesn’t report it here')).toBeTruthy();
   expect(screen.queryByText('0% used')).toBeNull();
+});
+it('expires cached usage at reset without a successful refetch', async () => {
+  card([
+    {
+      client: 'codex',
+      account: 'account 1',
+      window_minutes: 10080,
+      percent_used: 73,
+      read_at: new Date().toISOString(),
+      resets_at: new Date(Date.now() + 600).toISOString(),
+      source: 'session_log',
+    },
+  ]);
+  expect(await screen.findByText('73% used')).toBeTruthy();
+  vi.stubGlobal('fetch', async () => {
+    throw new Error('offline');
+  });
+  expect(await screen.findByText('Not available', {}, { timeout: 2000 })).toBeTruthy();
+  expect(screen.queryByText('73% used')).toBeNull();
 });
