@@ -131,20 +131,27 @@ function registry(rows, { reply, log, provenance }) {
   for (const token of extra) registered.set(vectors.get(token).text, token);
   if (ambiguous) log?.('usage_registration_ambiguous', {});
   const codes = new Map([...registered].map(([text, token]) => [digest(text), token]));
+  // Restoring an opaque code may locate a previously checked session.
+  // Only a successful containment check mints a renderable proof.
+  const authorized = new WeakMap();
   const proofs = new Set(codes.values());
-  const code = (t) => (proofs.has(t) ? digest(vectors.get(t).text) : null);
+  const registeredToken = (t) => authorized.get(t) ?? t;
+  const code = (t) =>
+    proofs.has(registeredToken(t)) ? digest(vectors.get(registeredToken(t)).text) : null;
   const generation = digest([[...basis].sort(), [...codes.keys()].sort(), ambiguous]);
   return {
     generation,
+    inventory: (reader, orca) => digest([reader, generation, orca === true]),
     ambiguous,
     worktrees: extra.map((t) => vectors.get(t).text),
-    set: { has: (t) => proofs.has(t), size: proofs.size },
+    set: { has: (t) => proofs.has(registeredToken(t)), size: proofs.size },
     hashes: new Set([...codes.keys()].map((c) => c.slice(0, 16))),
     restore: (c) => codes.get(c),
     code,
     render(t) {
-      if (!proofs.has(t)) throw Error('missing_placement');
-      return vectors.get(t).text;
+      const root = authorized.get(t);
+      if (!root) throw Error('missing_placement');
+      return vectors.get(root).text;
     },
     admit(first, second) {
       const token = parse(first === undefined ? second : first);
@@ -154,8 +161,12 @@ function registry(rows, { reply, log, provenance }) {
       const ancestors = [];
       for (let n = parts.length; n >= 0; n--) {
         const parent = key(root, parts.slice(0, n));
-        const proof = registered.get(parent);
-        if (proof && isWithin(token, proof)) return { proof };
+        const registration = registered.get(parent);
+        if (registration && isWithin(token, registration)) {
+          const proof = Object.freeze({});
+          authorized.set(proof, registration);
+          return { proof };
+        }
         if (ancestors.length < 24) ancestors.push(digest(parent).slice(0, 16));
       }
       return { ancestors };

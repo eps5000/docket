@@ -9,11 +9,7 @@ const quarter = 900_000;
 export function attempt(state, settings, time) {
   const prior = state?.inventory;
   const reader = prior?.reader ?? hash(randomUUID());
-  const generation = hash([
-    reader,
-    canonicalize(settings.workspaces).generation,
-    settings.orca_worktrees === true,
-  ]);
+  const generation = canonicalize(settings.workspaces).inventory(reader, settings.orca_worktrees);
   return {
     scope: 'inventory',
     reader,

@@ -710,7 +710,7 @@ export async function collect(ctx, options = {}) {
           ? {
               inventory: {
                 ...inventory,
-                generation: known.generation,
+                generation: known.inventory(inventory.reader, settings.orca_worktrees),
                 outcome: complete ? 'resolved' : 'unresolved',
               },
             }
