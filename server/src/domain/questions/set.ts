@@ -21,7 +21,7 @@ import { planningDocumentLinks } from '../planning-document-links.js';
 import { formatNone, isNoneAnswer, parseQuestionChoice } from '../question-form.js';
 import { affectedEpics, replacedBy } from './affected.js';
 import { answerRefusal } from './answers.js';
-import { nextReadyAt, unsent } from './delivery.js';
+import { alreadySent, nextReadyAt, unsent } from './delivery.js';
 import { discussRefusal } from './discuss.js';
 import { laterOf, laterTickets } from './later.js';
 import { recommendRefusals } from './recommend.js';
@@ -184,7 +184,7 @@ export function questionSet(
   const item = requireItem(r.db, itemId);
   const top = item.type !== 'Epic' && item.epic_id ? requireItem(r.db, item.epic_id) : item;
   // A held answer is one `delivery.unsent` would send; Needs you counts the same ones.
-  const rows = sql
+  const candidates = sql
     .prepare(
       `SELECT q.*, i.title AS item_title FROM questions q JOIN items i ON i.id = q.item_id
        WHERE (i.id = @top OR i.epic_id = @top)
@@ -196,6 +196,9 @@ export function questionSet(
     .all({ top: top.id, openOn: openOn ?? null }) as (StoredQuestion & {
     item_title: string;
   })[];
+  const rows = candidates.filter(
+    (q) => q.id === openOn || q.answered_at === null || !alreadySent(r, q),
+  );
   const documents = planningDocumentLinks(
     r.db,
     rows.map((q) => ({ itemId: q.item_id, questionId: q.id })),
