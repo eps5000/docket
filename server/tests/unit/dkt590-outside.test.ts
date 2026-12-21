@@ -178,3 +178,43 @@ it.for(['anonymous first', 'placed first'])(
     ).toEqual([{ n: 5 }]);
   },
 );
+
+it.for([false, true])('B2 only B pairs in B+C, A first = %s', (aFirst, { onTestFinished }) => {
+  const { d, combined } = setup(onTestFinished);
+  const send = (records: UsageRecord[], outside_totals: UsageSyncBody['outside_totals']) =>
+    d.services.usage.ingest(d.read(), {
+      records,
+      outside_totals,
+      run: { ok: true, interval_ms: 300000, coverage_complete: true },
+    });
+  const a = () => send([placed(1)], []);
+  const b = () => send([placed(2), placed(2)], [total(first, 2)]);
+  const check = () => {
+    expect(combined()).toEqual([{ responses: 2, fresh: 6, cached: 14, writes: 4, output: 10 }]);
+    const row = d.row<{ value: string }>(
+      "SELECT value FROM settings WHERE key GLOB 'usage_ambiguous:*'",
+    );
+    expect(row).toBeDefined();
+    expect(JSON.parse(row.value)).toEqual({
+      responses: 1,
+      fresh_input: 3,
+      cached_input: 7,
+      cache_write: 2,
+      output: 5,
+    });
+    expect(
+      d.row<{ state: string }>(
+        "SELECT json_extract(value,'$.state') AS state FROM settings WHERE key='usage_helper_pass'",
+      ).state,
+    ).toBe('partial');
+  };
+  const [one, two] = aFirst ? [a, b] : [b, a];
+  for (const post of [one, one, two, two, b, a].entries()) {
+    post[1]();
+    if (post[0] >= 2) check();
+    else expect(combined()).toMatchObject([{ output: aFirst ? 5 : 10 }]);
+  }
+  send([placed(1), placed(2)], [total(first, 3)]);
+  expect(combined()).toMatchObject([{ responses: 3, output: 15 }]);
+  expect(d.rows("SELECT key FROM settings WHERE key GLOB 'usage_ambiguous:*'")).toEqual([]);
+});

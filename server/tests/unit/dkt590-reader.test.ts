@@ -432,6 +432,7 @@ it('B1 sweeps every state artifact regardless of its name and keeps unrelated fi
   expect(readFileSync(store.path, 'utf8')).not.toContain('hidden-');
   for (const name of ['state.json.tmp', 'state.json.456.tmp', 'state.json.bak', 'copied-cursor'])
     writeFileSync(join(home, name), raw);
+  writeFileSync(store.path + '.corrupt-121', JSON.stringify({ ...JSON.parse(raw), version: 0 }));
   writeFileSync(join(home, 'unrelated'), 'keep me');
   writeFileSync(store.path + '.corrupt-122', raw.slice(0, -2));
   writeFileSync(store.path, raw.slice(0, -1));
@@ -574,5 +575,41 @@ it.each([false, true])(
     const restored = await pass(state);
     expect(restored.outside_totals).toEqual(fresh.outside_totals);
     expect(restored.coverage_complete).toBe(true);
+  },
+);
+
+it('B1 serializes inside the only atomic writer, with no state copy bypass', () => {
+  const src = readFileSync(
+    new URL('../../../tools/docket-sync/lib/store.mjs', import.meta.url),
+    'utf8',
+  );
+  expect(
+    src.match(/\b(?:writeSync|writeFileSync|copyFileSync|createWriteStream|appendFileSync)\(/g),
+  ).toEqual(['writeSync(', 'appendFileSync(']);
+  expect(src).toContain('appendFileSync(path, line, { mode: 0o600 })');
+  expect(src.slice(src.indexOf('function writeAtomic'), src.indexOf('writeSync('))).toContain(
+    "key === 'sid'",
+  );
+});
+
+it.for([false, true])(
+  'B3 binds a no-cwd prefix to content even with matching metadata = %s',
+  async (same) => {
+    const event = (n: number) => ({ ...line(n), cwd: undefined });
+    const path = write(roots.claude, [event(1)]);
+    const first = await pass();
+    const info = statSync(path);
+    write(roots.claude, [event(2)]);
+    utimesSync(path, new Date(at), new Date(at));
+    const collect = (state: unknown) =>
+      reader.collect(
+        { settings: { enabled: true, session_check: null, workspaces: [known] }, state },
+        { roots, io: { opendir, open, stat: async () => (same ? info : statSync(path)) } },
+      );
+    let r = await collect(first.state);
+    if (!r.coverage_complete) r = await collect(r.state);
+    expect(r.coverage_complete).toBe(true);
+    expect(r.outside_totals).toMatchObject([{ responses: 1, output: 5 }]);
+    expect(JSON.stringify(r.state.outside)).not.toContain(sha('hidden-msg-1').slice(0, 32));
   },
 );
