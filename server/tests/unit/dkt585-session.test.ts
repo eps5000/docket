@@ -660,3 +660,51 @@ it.each(['workspace replaced', 'workspace retained'])(
     });
   },
 );
+
+it.each(['selection', 'child open', 'delivery'])(
+  'rejects a substituted known workspace in the sealed proof at %s',
+  async (boundary) => {
+    const { roots, job } = fixture('claude-code');
+    const other = 'C:/fixture/away';
+    const settings = { enabled: true, workspaces: [work, other], session_check: job.request };
+    const substitute = (record: Record<string, unknown>) => {
+      const proof = (record.proof ?? record) as Record<string, unknown>;
+      proof.placed = [createHash('sha256').update(other.toLowerCase()).digest('hex').slice(0, 16)];
+    };
+    const start = vi.fn(async (task: Record<string, unknown>) => {
+      const copy = structuredClone(task);
+      if (boundary === 'child open') substitute(copy);
+      return session.readSession(copy);
+    });
+    const collectSession = session.createSessionCollector(start);
+    const index = await source.collect(
+      { settings: { ...settings, session_check: null } },
+      { roots, now, collectSession },
+    );
+    const state = structuredClone(index.state);
+    if (boundary === 'selection')
+      substitute(Object.values(state.files)[0] as Record<string, unknown>);
+    const first = await source.collect(
+      { state, settings },
+      { roots, now: now + 1, collectSession },
+    );
+    first.afterUsageSave?.();
+    await collectSession.idle();
+    if (boundary === 'selection') {
+      expect(start).not.toHaveBeenCalled();
+      expect(first.session_check).toMatchObject({ unavailable: true });
+      return;
+    }
+    expect(start).toHaveBeenCalledTimes(1);
+    const saved = structuredClone(first.state);
+    if (boundary === 'delivery') {
+      expect(await start.mock.results[0]!.value).toMatchObject(expected);
+      substitute((Object.values(saved.files)[0] as { pin: Record<string, unknown> }).pin);
+    }
+    const next = await source.collect(
+      { state: saved, settings },
+      { roots, now: now + 2, collectSession },
+    );
+    expect(next.session_check).toMatchObject({ unavailable: true });
+  },
+);
