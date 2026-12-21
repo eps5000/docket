@@ -29,6 +29,7 @@
  *   is the key, in any file, so subagent logs and resumed sessions count once.
  *   The largest value of each field wins, here and on the server.
  */
+import { canonicalize } from '../lib/usage-paths.mjs';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { open, opendir, stat } from 'node:fs/promises';
@@ -40,7 +41,6 @@ import {
   attempt,
   collectOutside,
   sanitizeFiles,
-  normalizeWorkspace,
   sessionIndex,
   wasPlaced,
   createLedger,
@@ -83,61 +83,10 @@ const MAX_DEPTH = 8;
 // The cursor still advances when a larger or slower scan needs several passes.
 const STAT_BATCH = 2_048;
 
-const ITEM_FOLDER = /^([a-z][a-z0-9]*-\d+)(?:-|$)/i;
-const REPO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 const shortHash = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
-/** Only dedicated worktrees of a repository already known to Docket. */
-export function registeredWorktrees(reply, workspaces) {
-  const rows = reply?.result?.worktrees;
-  if (
-    reply?.ok !== true ||
-    reply.result?.truncated !== false ||
-    !Array.isArray(rows) ||
-    rows.length > 5000 ||
-    reply.result?.hostScope?.omittedHostIds?.length
-  )
-    return [];
-  const known = new Set(workspaces.map(normalizeWorkspace));
-  const repoIds = new Set(
-    rows.flatMap((row) => {
-      const parts = typeof row?.id === 'string' ? row.id.split('::') : [];
-      return parts.length === 2 &&
-        REPO_ID.test(parts[0]) &&
-        typeof row.path === 'string' &&
-        known.has(normalizeWorkspace(row.path))
-        ? [parts[0]]
-        : [];
-    }),
-  );
-  return rows.flatMap((row) => {
-    const parts = typeof row?.id === 'string' ? row.id.split('::') : [];
-    if (
-      parts.length !== 2 ||
-      !repoIds.has(parts[0]) ||
-      typeof row.path !== 'string' ||
-      row.path.length > 500 ||
-      !/^[A-Za-z]:[\\/](?![\\/])/.test(row.path)
-    )
-      return [];
-    const path = normalizeWorkspace(row.path);
-    if (path !== normalizeWorkspace(parts[1])) return [];
-    const folder = path.slice(path.lastIndexOf('/') + 1);
-    const item = ITEM_FOLDER.exec(folder)?.[1]?.toUpperCase();
-    if (!item) return [];
-    const branch = row.branch;
-    if (branch !== null && typeof branch !== 'string') return [];
-    if (branch) {
-      const name = branch.replace(/^refs\/heads\//, '');
-      const afterOwner = name.slice(name.indexOf('/') + 1);
-      // The key is the first branch token. A slug such as producer-2 is not
-      // another ticket key merely because it also ends in a number.
-      if (ITEM_FOLDER.exec(afterOwner)?.[1]?.toUpperCase() !== item) return [];
-    }
-    return [path];
-  });
-}
+const normalizeWorkspace = (value) => canonicalize(value, { display: true });
+export const registeredWorktrees = (reply, rows) => canonicalize(rows, { reply }).worktrees;
 
 async function listOrcaWorktrees() {
   const exe = orcaExecutable();
@@ -404,21 +353,17 @@ export async function collect(ctx, options = {}) {
   // Checked before anything touches the disk. Off, no log file is opened or even listed.
   if (!enabled(settings)) return emptyRead(previous);
 
-  const workspaces = settings.workspaces.map(normalizeWorkspace);
-  const orca =
-    settings.orca_worktrees === true && workspaces.length > 0
-      ? registeredWorktrees(options.orcaReply ?? (await listOrcaWorktrees()), workspaces)
-      : [];
+  const reply =
+    settings.orca_worktrees === true && settings.workspaces.length
+      ? (options.orcaReply ?? (await listOrcaWorktrees()))
+      : null;
+  const known = canonicalize(settings.workspaces, { reply, log });
   const acceptsExtras = Object.hasOwn(settings, 'session_check');
-  const outside = acceptsExtras ? collectOutside(new Set([...workspaces, ...orca])) : null;
+  const outside = acceptsExtras ? collectOutside(known.generation) : null;
+  known.outside = outside;
   const inventory = ctx.inventory ?? attempt(previous, settings, options.now ?? Date.now());
-  const known = {
-    outside,
-    set: new Set([...workspaces, ...orca]),
-    hashes: new Set([...workspaces, ...orca].map(shortHash)),
-  };
   if (!acceptsExtras && known.set.size === 0)
-    return emptyRead({ ...previous, files: sanitizeFiles(previous.files, known.set) });
+    return emptyRead({ ...previous, files: sanitizeFiles(previous.files, known) });
 
   const io = options.io ?? { open, opendir, stat };
   const limits = { ...DEFAULT_LIMITS, ...options.limits };
@@ -427,7 +372,7 @@ export async function collect(ctx, options = {}) {
   const started = Date.now();
   // Pending facts are local to one open handle. Only a completed read
   // admits them to the transient ledger used for the wire projection.
-  const ledger = createLedger();
+  const ledger = createLedger(known);
   const records = ledger.keys;
   const verifiedFiles = {};
   const indexed = sessionIndex(previous, known, settings);
@@ -505,6 +450,7 @@ export async function collect(ctx, options = {}) {
       if (!entry || entry.i !== inode || info.size < Math.max(entry.o, entry.s ?? 0)) {
         entry = { o: 0, i: inode };
       } else if (
+        entry.pathVersion !== 3 ||
         becameKnown(entry, known) ||
         (outside && entry.o > 0 && !outside.bound(entry, id))
       ) {
@@ -666,6 +612,7 @@ export async function collect(ctx, options = {}) {
       else delete entry.receipt;
       delete entry.placed;
       delete entry.anchor;
+      entry.pathVersion = 3;
       files[id] = entry;
       if (entry.o >= size) {
         pending.delete(id);
@@ -724,6 +671,7 @@ export async function collect(ctx, options = {}) {
     files[id] = { ...files[id], receipt: { ...files[id].receipt, due } };
   }
   const complete =
+    !known.ambiguous &&
     anonymous?.complete !== false &&
     !Object.values(files).some((entry) => entry.ambiguous) &&
     ctx.attemptFailed !== true &&
@@ -754,12 +702,18 @@ export async function collect(ctx, options = {}) {
       coverage_complete: complete,
       state: {
         v: 1,
-        files: sanitizeFiles(files, known.set),
+        files: sanitizeFiles(files, known),
         ...(outside && deferred.size
           ? { waiting: [...deferred].filter((id) => files[id] && (!listed || seen.has(id))) }
           : {}),
         ...(outside
-          ? { inventory: { ...inventory, outcome: complete ? 'resolved' : 'unresolved' } }
+          ? {
+              inventory: {
+                ...inventory,
+                generation: known.generation,
+                outcome: complete ? 'resolved' : 'unresolved',
+              },
+            }
           : {}),
         ...(session.state ? { session: session.state } : {}),
         next: oldestFirst ? 'recent' : 'old',

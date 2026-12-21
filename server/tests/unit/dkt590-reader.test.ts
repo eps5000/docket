@@ -966,8 +966,30 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
       if (!identity) {
         if (
           ts.isIdentifier(node) &&
+          node.text === 'resolve' &&
+          (ts.isPropertyAccessExpression(node.parent) ||
+            ts.isImportSpecifier(node.parent) ||
+            ts.isBindingElement(node.parent))
+        )
+          throw Error('path resolution');
+        if (
+          ts.isImportDeclaration(node) &&
+          ts.isStringLiteral(node.moduleSpecifier) &&
+          /^(node:)?path/.test(node.moduleSpecifier.text)
+        ) {
+          const names = node.importClause?.namedBindings;
+          if (
+            !names ||
+            !ts.isNamedImports(names) ||
+            node.importClause?.name ||
+            names.elements.some((e) => e.propertyName || !['join', 'dirname'].includes(e.name.text))
+          )
+            throw Error('path import');
+        }
+        if (
+          ts.isIdentifier(node) &&
           [
-            'resolve',
+            'resolvePath',
             'normalize',
             'relative',
             'isAbsolute',
@@ -992,7 +1014,11 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
         if (
           ts.isBinaryExpression(node) &&
           /^(===?|!==?|[<>]=?)$/.test(node.operatorToken.getText(tree)) &&
-          /\\b(cwd|workspace|ws|folder|path)\\b/.test(node.getText(tree)) &&
+          /\b(cwd|workspace|ws|folder|path)\b/.test(node.getText(tree)) &&
+          !(
+            file?.href === new URL('sources/orca-presence.mjs', root).href &&
+            node.getText(tree) === 'path.length > 1024'
+          ) &&
           !node.getText(tree).endsWith('=== undefined') &&
           !node.getText(tree).endsWith('!== undefined')
         )
@@ -1006,8 +1032,7 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
           ![
             'out',
             'parts',
-            'ITEM_FOLDER.exec(folder)',
-            'ITEM_FOLDER.exec(afterOwner)',
+            'a.parts',
             'budget.providerScan',
             'files',
             'urgent',
@@ -1510,4 +1535,54 @@ it('v3.3 equivalent roots and registrations have one inventory generation and de
   const next = await pass(r.state, ['C:\\fixture\\work\\.\\CHILD\\', known + '/./', known]);
   expect(next.state.inventory.generation).toBe(r.state.inventory.generation);
   expect(next.records).toEqual([]);
+});
+
+it('v3.3 inventory is scoped to the reader, with equal reserved and committed generations', async () => {
+  const one = await pass();
+  const two = await pass();
+  expect(one.state.inventory.generation).not.toBe(two.state.inventory.generation);
+  const next = reader.attempt(one.state, { workspaces: [known] }, Date.parse(at));
+  expect(next.generation).toBe(one.state.inventory.generation);
+});
+
+it('v3.3 a previous cursor cannot restore pre-canonical placement authority', async () => {
+  const path = write(roots.codex, [...contextPrefix(), count]);
+  const r = await pass();
+  const key = sha(path).slice(0, 16);
+  const file = r.state.files[key];
+  delete file.pathVersion;
+  file.workspaceCode = sha(known);
+  file.pin = { at: 1, observedSize: file.o, proof: file.proof };
+  write(roots.codex, [
+    ...contextPrefix(),
+    { type: 'turn_context', payload: { cwd: known + '/../hide' } },
+    count,
+  ]);
+  const replay = await pass(r.state);
+  expect(replay.records).toEqual([]);
+  expect(replay.state.files[key].pin).toBeUndefined();
+  expect(replay.state.files[key].proof).toBeFalsy();
+  expect(JSON.stringify(replay)).not.toContain('hidden-codex');
+});
+
+it('v3.3 only a live registry proof can render a canonical workspace', async () => {
+  const { canonicalize, compare, isWithin } = await helper('lib/usage-paths.mjs');
+  const a = canonicalize([known]);
+  const b = canonicalize([known]);
+  const { proof } = a.admit(known + '/child');
+  expect(a.render(proof)).toBe(known);
+  for (const invalid of [
+    known,
+    {},
+    structuredClone(proof),
+    b.admit(known).proof,
+    canonicalize(known),
+  ])
+    expect(() => a.render(invalid)).toThrow();
+  expect(compare(canonicalize('C:/Fixture/Work/.'), canonicalize(known))).toBe(true);
+  expect(isWithin(canonicalize('/A/child'), canonicalize('/a'))).toBe(false);
+  const tagged = canonicalize(['/server/share'], {
+    provenance: (original: string) => ({ original, platform: 'posix' }),
+  });
+  expect(tagged.render(tagged.admit('/server/share/private').proof)).toBe('/server/share');
 });

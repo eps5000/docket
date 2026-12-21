@@ -1,3 +1,4 @@
+import { canonicalize } from '../lib/usage-paths.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { extendAnchor } from './usage-session.mjs';
 
@@ -10,7 +11,7 @@ export function attempt(state, settings, time) {
   const reader = prior?.reader ?? hash(randomUUID());
   const generation = hash([
     reader,
-    settings.workspaces.slice().sort(),
+    canonicalize(settings.workspaces).generation,
     settings.orca_worktrees === true,
   ]);
   return {
@@ -28,8 +29,7 @@ export function attempt(state, settings, time) {
 const seal = ({ source, inode, offset, anchor, interpretation, members }) =>
   hash([source, inode, offset, anchor, interpretation, members]);
 
-export function collectOutside(workspaces) {
-  const interpretation = hash([...workspaces].sort());
+export function collectOutside(interpretation) {
   const observed = new Set(),
     changed = new Set();
   let members, anchor, due;
@@ -162,8 +162,8 @@ export function sanitizeFiles(files, known) {
     const entry = { ...file };
     if (entry.sid) entry.code = sessionCode(entry.sid);
     delete entry.sid;
-    if (entry.ws) entry.workspaceCode = sessionCode(entry.ws);
-    if (!known.has(entry.ws)) {
+    if (entry.ws) entry.workspaceCode = known.code(entry.ws);
+    if (!known.code(entry.ws)) {
       if (entry.workspaceCode)
         entry.u = [...new Set([...(entry.u ?? []), entry.workspaceCode.slice(0, 16)])];
     }
@@ -178,49 +178,24 @@ const MAX_ANCESTORS = 24;
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MESSAGE_ID = /^[A-Za-z0-9_-]{1,120}$/;
 const MODEL = /^[A-Za-z0-9._:/[\]-]{1,100}$/;
-const shortHash = (text) => sessionCode(text).slice(0, 16);
-/** Identical to `normalizeWorkspace` in shared/src/api/usage.ts (a test holds them together). */
-export function normalizeWorkspace(path) {
-  let out = path
-    .trim()
-    .replace(/\\/g, '/')
-    .replace(/\/{2,}/g, '/');
-  if (out.length > 1) out = out.replace(/\/+$/, '');
-  if (/^[A-Za-z]:(\/|$)/.test(out)) out = out.toLowerCase();
-  return out;
-}
-
-/** The folder and each parent, nearest first. */
-function ancestors(folder) {
-  const out = [];
-  let at = folder;
-  while (at && out.length < MAX_ANCESTORS) {
-    out.push(at);
-    const cut = at.lastIndexOf('/');
-    if (cut <= 0) break;
-    at = at.slice(0, cut);
+// Only the identity module can issue a proof for this inventory. Raw fields
+// stop here. A missing field differs from a present but invalid one.
+function placement(line, entry, known, codex) {
+  const first = line.cwd,
+    second = codex ? line.payload?.cwd : undefined;
+  if (first === undefined && second === undefined) return;
+  const { proof, ancestors, invalid } = known.admit(first, second);
+  if (invalid) known.ambiguous = true;
+  if (!proof) {
+    entry.placed = null;
+    if (ancestors)
+      entry.u = [...new Set([...(entry.u ?? []), ...ancestors])].slice(0, MAX_ANCESTORS);
+  } else if (entry.placed) {
+    const code = known.code(proof).slice(0, 16);
+    if (!entry.placed.includes(code))
+      entry.placed = entry.placed.length < MAX_ANCESTORS ? [...entry.placed, code] : null;
   }
-  return out;
-}
-
-/** The longest known workspace holding `cwd`, or null. */
-function matchWorkspace(cwd, known) {
-  if (typeof cwd !== 'string' || cwd.length === 0 || cwd.length > 4096) return null;
-  for (const folder of ancestors(normalizeWorkspace(cwd))) {
-    if (known.set.has(folder)) return folder;
-  }
-  return null;
-}
-
-/** Remember an unknown folder as hashes only, so it can be recognised if it becomes known. */
-function rememberUnknown(entry, cwd) {
-  if (typeof cwd !== 'string' || cwd.length === 0 || cwd.length > 4096) return;
-  const seen = new Set(entry.u ?? []);
-  for (const folder of ancestors(normalizeWorkspace(cwd))) {
-    if (seen.size >= MAX_ANCESTORS) break;
-    seen.add(shortHash(folder));
-  }
-  entry.u = [...seen];
+  return proof ?? null;
 }
 
 const whole = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
@@ -248,7 +223,7 @@ const hasTokens = (r) => r.fresh_input + r.cached_input + r.cache_write + r.outp
 
 // ---- Claude Code ----
 
-function claudeLine(line, entry, known, records) {
+function claudeLine(line, entry, known, records, workspace) {
   const message = line.message;
   if (!message || typeof message !== 'object') return;
   const usage = message.usage;
@@ -267,9 +242,7 @@ function claudeLine(line, entry, known, records) {
     output: whole(usage.output_tokens),
   };
   if (!hasTokens(counts)) return;
-  const workspace = matchWorkspace(line.cwd, known);
   if (!workspace) {
-    rememberUnknown(entry, line.cwd);
     known.outside?.observe('claude-code', sessionCode(line.sessionId), message.id, at, counts);
     return true;
   }
@@ -331,10 +304,8 @@ function contextLine(line, entry, known) {
       entry.code = sessionCode(id);
     } else entry.model = modelOf(payload.model);
   }
-  if (line.cwd !== undefined && payload?.cwd !== undefined && line.cwd !== payload.cwd)
-    return invalidate(entry);
-  if (line.cwd !== undefined || payload?.cwd !== undefined)
-    codexFolder(line.cwd !== undefined ? line.cwd : payload.cwd, entry, known);
+  const proof = placement(line, entry, known, true);
+  if (proof !== undefined) entry.ws = proof;
 }
 
 function codexLine(line, entry, known, records, lineOffset) {
@@ -350,7 +321,7 @@ function codexLine(line, entry, known, records, lineOffset) {
   if (!at) return;
   const cumulative = payload.info.total_token_usage;
   const total = cumulative && typeof cumulative === 'object' ? field(cumulative, 'total') : 0;
-  const placed = !!entry.sid && known.set.has(entry.ws);
+  const placed = !!entry.sid && !!known.code(entry.ws);
   known.outside?.observe(
     'codex',
     entry.code ?? sessionCode(entry.sid),
@@ -373,12 +344,6 @@ function codexLine(line, entry, known, records, lineOffset) {
   return true;
 }
 
-function codexFolder(cwd, entry, known) {
-  const workspace = matchWorkspace(cwd, known);
-  entry.ws = workspace;
-  if (!workspace) rememberUnknown(entry, cwd);
-}
-
 // ---- Reading ----
 
 const CLAUDE_MARKS = [Buffer.from('"usage"'), Buffer.from('"cwd"')];
@@ -398,29 +363,19 @@ function handleLine(bytes, file, entry, known, records, lineOffset, planLimits) 
     if (file.client === 'codex') invalidate(entry);
     return;
   }
-  // Track the whole file, including earlier workspaces and fragments that
-  // have no usage. Old offsets without this history cannot certify a log.
-  const cwd = file.client === 'codex' && line.cwd === undefined ? line.payload?.cwd : line.cwd;
-  if (entry.placed && cwd !== undefined) {
-    const ws = matchWorkspace(cwd, known);
-    const hash = ws && shortHash(ws);
-    if (!hash) entry.placed = null;
-    else if (!entry.placed.includes(hash)) {
-      entry.placed = entry.placed.length < MAX_ANCESTORS ? [...entry.placed, hash] : null;
-    }
-  }
   if (file.client === 'codex') planLimits?.observe(line);
   if (file.client === 'codex') return codexLine(line, entry, known, records, lineOffset) === true;
-  return claudeLine(line, entry, known, records) === true;
+  return claudeLine(line, entry, known, records, placement(line, entry, known, false)) === true;
 }
 
 export function sessionIndex(previous, known, settings) {
   // Session checks need a transient match to the requested ID, including
   // the earlier complete prefix. Keep the stored proof and pin untouched.
   const indexed = { ...previous.files };
-  const byCode = new Map([...known.set].map((ws) => [sessionCode(ws), ws]));
   for (const [id, entry] of Object.entries(indexed)) {
-    if (entry.workspaceCode) indexed[id] = { ...entry, ws: byCode.get(entry.workspaceCode) };
+    if (entry.pathVersion !== 3) {
+      indexed[id] = { ...entry, ws: null, proof: null, pin: null, workspaceCode: undefined };
+    } else indexed[id] = { ...entry, ws: known.restore(entry.workspaceCode) };
   }
   const requested = settings.session_check?.session_id;
   if (requested) {
@@ -432,7 +387,7 @@ export function sessionIndex(previous, known, settings) {
 
   return indexed;
 }
-export const wasPlaced = (entry, known) => entry.ws && known.set.has(entry.ws);
+export const wasPlaced = (entry, known) => !!known.code(entry.ws);
 
 // A Codex context is valid only across continuously classified bytes.
 // Unknown gaps retire that authority, even inside a single read buffer.
@@ -476,7 +431,7 @@ function publish(result, facts) {
   return result;
 }
 export const emptyRead = (state) => publish({ state }, { records: [] });
-export function createLedger() {
+export function createLedger(known) {
   let session, anonymous;
   const pending = new WeakMap(),
     admitted = new Map(),
@@ -532,7 +487,10 @@ export function createLedger() {
       return anonymous && { remaining: anonymous.remaining, complete: anonymous.complete };
     },
     publish({ budget, now, acceptsExtras }, result) {
-      const records = [...admitted.values()];
+      const records = [...admitted.values()].map((row) => ({
+        ...row,
+        workspace: known.render(row.workspace),
+      }));
       result.max_collection_lag_ms = records.length
         ? records.reduce((lag, r) => Math.max(lag, now - Date.parse(r.at)), 0)
         : null;

@@ -72,8 +72,10 @@ function cursor(entry) {
   if (entry.needsBytes === true) out.needsBytes = true;
   if (typeof entry.sid === 'string') out.code = digest(entry.sid);
   else if (opaque(entry.code)) out.code = entry.code;
-  if (typeof entry.ws === 'string') out.workspaceCode = digest(entry.ws);
-  else if (opaque(entry.workspaceCode)) out.workspaceCode = entry.workspaceCode;
+  if (entry.pathVersion === 3) {
+    out.pathVersion = 3;
+    if (opaque(entry.workspaceCode)) out.workspaceCode = entry.workspaceCode;
+  }
   out.u = hashes(entry.u);
   if (typeof entry.revision === 'string' && /^[0-9.]+:[0-9.]+$/.test(entry.revision))
     out.revision = entry.revision;
