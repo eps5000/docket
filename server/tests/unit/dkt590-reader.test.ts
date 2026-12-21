@@ -977,7 +977,12 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
           throw Error('wire identity ' + node.text);
         if (
           ts.isPropertyAssignment(node) &&
-          ['outside_totals', 'records', 'plan_limits', 'run'].includes(node.name.getText(tree))
+          ['outside_totals', 'records', 'plan_limits', 'run'].includes(node.name.getText(tree)) &&
+          // A sent-count diagnostic and a local presence result are not bodies.
+          ![
+            'records: sent',
+            'records: projectWorkingAgents(reply, new Date().toISOString())',
+          ].includes(node.getText(tree))
         )
           throw Error('wire body');
       }
@@ -1226,4 +1231,60 @@ it.for([
     expect(sent).toBe(0);
     expect(cursor.ambiguous).toBe(true);
   }
+});
+
+it('v3.2 a missed content check also retains the joint delivery obligation', async () => {
+  write(roots.claude, [line(1)], '1.jsonl');
+  const first = await pass();
+  write(roots.claude, [line(2)], '2.jsonl');
+  const partial = await reader.collect(
+    { settings: { enabled: true, workspaces: [known], session_check: null }, state: first.state },
+    {
+      roots,
+      io: {
+        opendir,
+        stat,
+        open: async (p: string) => {
+          if (p.endsWith('1.jsonl')) throw Error();
+          return open(p, 'r');
+        },
+      },
+    },
+  );
+  expect(partial.coverage_complete).toBe(false);
+  const next = await pass(partial.state);
+  expect(next.outside_totals).toMatchObject([{ output: 10 }]);
+  expect(next.coverage_complete).toBe(true);
+});
+
+it('v3.2 an untrusted diagnostic view cannot supply wire content or coverage', async () => {
+  write(roots.codex, [...contextPrefix(), count]);
+  const posts: unknown[] = [];
+  const runner = createRunner({
+    store: openStore(home),
+    log: () => {},
+    sources: [
+      {
+        ...reader,
+        collect: async (ctx: unknown) => {
+          const view = await reader.collect(ctx, { roots });
+          view.records[0].session_id = 'forged';
+          view.coverage_complete = false;
+          return view;
+        },
+      },
+    ],
+    docket: {
+      readSource: async () => ({
+        settings: { enabled: true, workspaces: [known], session_check: null },
+      }),
+      syncCapabilities: async () => ({ usageRunMetadata: true }),
+      reader: () => ({}),
+      post: async (_: string, body: unknown) => posts.push(body),
+    },
+  });
+  expect(await runner.once()).toEqual({ usage: 'ran' });
+  expect(posts).toMatchObject([
+    { records: [{ session_id: 'hidden-codex' }], run: { coverage_complete: true } },
+  ]);
 });

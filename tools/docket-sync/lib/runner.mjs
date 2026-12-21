@@ -48,6 +48,8 @@ export async function loadSources(log, dir = SOURCES_DIR) {
   return sources;
 }
 
+import { deliver } from '../sources/usage-outside.mjs';
+
 /** A source may send smaller batches (B76: its records can be larger), never larger ones. */
 const batchOf = (source) =>
   Number.isInteger(source.batchSize) && source.batchSize > 0
@@ -144,11 +146,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
     // Tell Settings why, unless the failure is that Docket can't be told.
     if (DOCKET_CODES.has(code) || source.local === true) return;
     try {
-      await docket.post(
-        source.name,
-        { records: [], run: { ok: false, error: code, interval_ms: source.intervalMs } },
-        { signal },
-      );
+      await deliver({ docket, source, signal, error: code });
     } catch (postErr) {
       if (signal?.aborted) return;
       log('report_failed', { source: source.name, error: codeOf(postErr) });
@@ -216,48 +214,16 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
         settings,
         docket: docket.reader(),
       });
-      const records = Array.isArray(result?.records)
-        ? result.records
-            .map((record) => forServer(record, source.name, capabilities))
-            .filter(Boolean)
-        : [];
-      const size = batchOf(source);
-      const total = source.local === true ? 0 : Math.max(1, Math.ceil(records.length / size));
-      for (let i = 0; i < total; i += 1) {
-        const batch = records.slice(i * size, (i + 1) * size);
-        const last = i === total - 1;
-        // The settings reply is the additive capability signal. Old servers
-        // omit session_check and must never receive any of these new fields.
-        const usageExtras =
-          source.name === 'usage' && last && Object.hasOwn(settings, 'session_check');
-        await docket.post(
-          source.name,
-          {
-            records: batch,
-            ...(usageExtras
-              ? {
-                  plan_limits: result.plan_limits ?? [],
-                  outside_totals: result.outside_totals ?? [],
-                  ...(result.session_check ? { session_check: result.session_check } : {}),
-                }
-              : {}),
-            // The last batch closes the run, so a run cut short never looks finished.
-            run: {
-              ok: last,
-              partial: !last,
-              interval_ms: source.intervalMs,
-              ...(usageExtras ? { provider_scan: result.provider_scan ?? [] } : {}),
-              ...(source.name === 'usage' && capabilities.usageRunMetadata && i === total - 1
-                ? {
-                    coverage_complete: result.coverage_complete === true,
-                    backlog_files: result.backlog_files ?? 0,
-                  }
-                : {}),
-            },
-          },
-          { signal },
-        );
-      }
+      const sent = await deliver({
+        docket,
+        source,
+        signal,
+        key: result,
+        settings,
+        capabilities,
+        size: batchOf(source),
+        forServer,
+      });
       // All usage batches have gone through. A session child still requires
       // an uninterrupted durable reservation (DKT-585). Retry that reservation
       // on the next pass without launching it or advancing its cursor.
@@ -267,11 +233,11 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       entry.failures = 0;
       entry.last_error = null;
       entry.last_success_at = new Date(now()).toISOString();
-      entry.records_sent += records.length;
+      entry.records_sent += sent;
       entry.next_at = now() + source.intervalMs;
       store.save();
       if (source.name === 'usage') result?.afterUsageSave?.();
-      log('source_ok', { source: source.name, records: records.length });
+      log('source_ok', { source: source.name, records: sent });
       return 'ran';
     } catch (err) {
       if (signal?.aborted) return 'skipped';

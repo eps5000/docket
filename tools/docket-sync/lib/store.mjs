@@ -67,6 +67,8 @@ function cursor(entry) {
   const out = { o: entry.o, i: String(entry.i) };
   for (const field of ['s', 'x', 'replayUntil'])
     if (number(entry[field])) out[field] = entry[field];
+  if (entry.attempts === 1) out.attempts = 1;
+  if (entry.ambiguous === true) out.ambiguous = true;
   if (entry.needsBytes === true) out.needsBytes = true;
   if (typeof entry.sid === 'string') out.code = digest(entry.sid);
   else if (opaque(entry.code)) out.code = entry.code;
