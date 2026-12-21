@@ -70,6 +70,11 @@ function prefixHash(path: string) {
   return hash;
 }
 
+function readFixture(job: ReturnType<typeof fixture>['job']) {
+  const placed = [createHash('sha256').update(work.toLowerCase()).digest('hex').slice(0, 16)];
+  return session.readSession({ ...job, proof: session.sealPlacement({ ...job, placed }) });
+}
+
 function fixture(client = 'codex', cwd = work) {
   temp = mkdtempSync(join(tmpdir(), 'dkt585-'));
   const roots = { codex: join(temp, 'codex'), claude: join(temp, 'claude') };
@@ -300,7 +305,7 @@ it.each(['missing', 'packed', 'oversize', 'changed', 'unknown format'])(
       job.revision = session.sessionRevision(statSync(path));
       job.anchor = prefixHash(path);
     }
-    expect(await session.readSession(job)).toEqual(unavailable);
+    expect(await readFixture(job)).toEqual(unavailable);
   },
 );
 
@@ -336,7 +341,7 @@ it('rejects mixed-format logs instead of counting only the lines it still unders
   job.size = statSync(path).size;
   job.revision = session.sessionRevision(statSync(path));
   job.anchor = prefixHash(path);
-  expect(await session.readSession(job)).toEqual(unavailable);
+  expect(await readFixture(job)).toEqual(unavailable);
 });
 
 it('requires every workspace at delivery, including the first Claude workspace', async () => {
@@ -401,7 +406,7 @@ it('refuses partial Claude counts when a distinct assistant ID lacks usage', asy
   job.size = statSync(path).size;
   job.revision = session.sessionRevision(statSync(path));
   job.anchor = prefixHash(path);
-  expect(await session.readSession(job)).toEqual({
+  expect(await readFixture(job)).toEqual({
     ...job.request,
     checked_at: at,
     unavailable: true,
@@ -608,7 +613,7 @@ it('rejects a same-length rewrite even if all supplied stat metadata matches', a
   const info = statSync(path);
   expect([String(info.ino), info.size]).toEqual([job.inode, job.size]);
   job.revision = session.sessionRevision(info);
-  expect(await session.readSession(job)).toEqual({
+  expect(await readFixture(job)).toEqual({
     ...job.request,
     checked_at: at,
     unavailable: true,

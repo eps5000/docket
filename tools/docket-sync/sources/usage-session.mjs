@@ -21,6 +21,36 @@ export function sessionRevision(info) {
 
 const hour = 3_600_000;
 const digest = (value) => createHash('sha256').update(value).digest('hex');
+// One local consistency seal survives JSON state and child IPC. It binds
+// placement to content and length, without claiming to authenticate the host.
+const seal = ({ inode, size, anchor, placed }) =>
+  digest(JSON.stringify([inode, size, anchor, placed]));
+export function sealPlacement({ inode, size, anchor, placed }) {
+  const proof = { inode, size, anchor, placed: Object.freeze([...placed]) };
+  return Object.freeze({ ...proof, seal: seal(proof) });
+}
+
+// All consumers use the same gate. Only the parent has the live workspace set.
+export function validPlacement(proof, inode, length, known) {
+  return (
+    proof?.inode === inode &&
+    typeof inode === 'string' &&
+    Number.isSafeInteger(proof.size) &&
+    proof.size > 0 &&
+    proof.size <= length &&
+    typeof proof.anchor === 'string' &&
+    /^[a-f0-9]{64}$/.test(proof.anchor) &&
+    Array.isArray(proof.placed) &&
+    proof.placed.length > 0 &&
+    proof.placed.length <= 24 &&
+    proof.placed.every(
+      (hash) =>
+        typeof hash === 'string' && /^[a-f0-9]{16}$/.test(hash) && (!known || known.has(hash)),
+    ) &&
+    proof.seal === seal(proof)
+  );
+}
+
 const missing = ({ request, now }) => ({
   client: request.client,
   session_id: request.session_id,
@@ -145,18 +175,20 @@ function counter(request) {
 }
 
 export async function readSession(job, invalidate = () => {}) {
-  const { path, request, inode, size } = job;
+  const { path, request, proof } = job;
   const unavailable = missing(job);
   let verified = false;
   try {
-    if (!path.endsWith('.jsonl') || size <= 0 || size > 64 * 1024 * 1024) return unavailable;
+    if (!path.endsWith('.jsonl') || !validPlacement(proof, proof?.inode, 64 * 1024 * 1024))
+      return unavailable;
+    const { size } = proof;
     const file = await open(
       path,
       constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
     );
     try {
       const before = await file.stat();
-      if (!before.isFile() || String(before.ino) !== inode || before.size < size || !job.anchor)
+      if (!before.isFile() || !validPlacement(proof, String(before.ino), before.size))
         return unavailable;
       // Count provisionally from the very same buffers that establish proof.
       // Neither an append nor the line reader's chunk boundaries change [0,size).
@@ -185,7 +217,7 @@ export async function readSession(job, invalidate = () => {}) {
         }
       }
       const after = await file.stat();
-      if (held || length !== size || after.size < size || hash !== job.anchor) return unavailable;
+      if (held || length !== size || after.size < size || hash !== proof.anchor) return unavailable;
       verified = true;
       const { client, session_id, checked_at } = unavailable;
       return { client, session_id, checked_at, ...counts.finish() };
@@ -247,8 +279,8 @@ export function createSessionCollector(start = background) {
     // suffixes cannot repair it. Only classification from zero starts a chain.
     if (answer?.invalid) {
       const entry = files[answer.id];
-      if (entry?.pin?.anchor === answer.anchor && entry.pin.at === answer.at)
-        files[answer.id] = { ...entry, placed: null, anchor: null, pin: null };
+      if (entry?.pin?.proof?.seal === answer.proof.seal && entry.pin.at === answer.at)
+        files[answer.id] = { ...entry, proof: null, pin: null };
     }
     if (!request) {
       answer = undefined;
@@ -259,10 +291,9 @@ export function createSessionCollector(start = background) {
     if (running) return { state: previous };
     const eligible = (entry) =>
       entry?.sid === request.session_id &&
-      entry.anchor &&
+      validPlacement(entry.proof, entry.i, entry.o, known.hashes) &&
+      entry.proof.size === entry.o &&
       !entry.x &&
-      entry.placed?.length &&
-      entry.placed.every((hash) => known.hashes.has(hash)) &&
       known.set.has(entry.ws) &&
       !entry.u?.length;
     const matches = candidates.filter(
@@ -278,13 +309,11 @@ export function createSessionCollector(start = background) {
       if (
         !pin ||
         pin.at !== previous.at ||
-        !pin.placed.every((hash) => known.hashes.has(hash)) ||
+        !validPlacement(pin.proof, files[match.id].i, match.file.size, known.hashes) ||
         answer?.key !== key ||
         answer.id !== match.id ||
-        answer.inode !== files[match.id].i ||
         answer.at !== pin.at ||
-        answer.anchor !== pin.anchor ||
-        answer.size !== pin.size ||
+        answer.proof.seal !== pin.proof.seal ||
         match.file.size < pin.observedSize
       ) {
         answer = undefined;
@@ -307,16 +336,11 @@ export function createSessionCollector(start = background) {
       (!indexed[id] && entry.o !== file.size)
     )
       return { state: last, check: missing(job) };
-    const task = { ...job, path: file.path, inode: entry.i, size: entry.o, anchor: entry.anchor };
+    const proof = sealPlacement(entry.proof);
+    const task = { ...job, path: file.path, proof };
     // Keep the original workspace set, even if this pass consumed a suffix.
     // The pin lives on the file entry so any reset from zero discards it.
-    const pin = {
-      at: now,
-      anchor: task.anchor,
-      size: task.size,
-      observedSize: file.size,
-      placed: [...entry.placed],
-    };
+    const pin = { at: now, proof, observedSize: file.size };
     files[id] = { ...files[id], pin };
     // Only the runner can confirm that the reservation survived the upload
     // and atomic state save. A failed pass leaves no child to race a restart.
@@ -327,16 +351,7 @@ export function createSessionCollector(start = background) {
       })
         .catch(() => missing(job))
         .then((value) => {
-          answer = {
-            key,
-            id,
-            inode: task.inode,
-            at: now,
-            anchor: task.anchor,
-            size: task.size,
-            invalid,
-            value,
-          };
+          answer = { key, id, at: now, proof, invalid, value };
           running = undefined;
         });
     };

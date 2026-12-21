@@ -37,7 +37,13 @@ import { join } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { collectLimits } from './usage-limits.mjs';
 import { collectOutside } from './usage-outside.mjs';
-import { collectSession, sessionRevision, extendAnchor } from './usage-session.mjs';
+import {
+  collectSession,
+  sessionRevision,
+  extendAnchor,
+  sealPlacement,
+  validPlacement,
+} from './usage-session.mjs';
 
 export const name = 'usage';
 export const intervalMs = 5 * 60_000;
@@ -603,8 +609,8 @@ export async function collect(ctx, options = {}) {
       file.revision = sessionRevision(info);
       // Never bless an in-place rewrite with the placement of its predecessor,
       // even if a later append advances the normal cursor.
-      if (entry.s === file.size && entry.revision !== file.revision && entry.placed) {
-        entry = { ...entry, placed: null };
+      if (entry.s === file.size && entry.revision !== file.revision && entry.proof) {
+        entry = { ...entry, proof: null, pin: null };
       }
       files[id] = entry;
       if (info.size > entry.o) work.push({ file, id, mtime: info.mtimeMs, size: info.size });
@@ -669,6 +675,15 @@ export async function collect(ctx, options = {}) {
       delete entry.pin;
       entry.placed = [];
       entry.anchor = '';
+    } else if (
+      validPlacement(entry.proof, entry.i, entry.o, known.hashes) &&
+      entry.proof.size === entry.o
+    ) {
+      entry.placed = entry.proof.placed;
+      entry.anchor = entry.proof.anchor;
+    } else {
+      entry.placed = null;
+      entry.anchor = null;
     }
     try {
       const before = budget.bytes;
@@ -680,7 +695,19 @@ export async function collect(ctx, options = {}) {
         entry.s = Math.max(entry.s ?? 0, observedEnd);
         entry.revision = file.revision;
       }
-      if (!entry.placed || entry.u?.length) delete entry.anchor;
+      // Only the transient line reader builds individual fields. Persist and
+      // hand off one proof, never independent pieces from different passes.
+      entry.proof =
+        entry.placed?.length && entry.anchor && !entry.u?.length
+          ? sealPlacement({
+              inode: entry.i,
+              size: entry.o,
+              anchor: entry.anchor,
+              placed: entry.placed,
+            })
+          : null;
+      delete entry.placed;
+      delete entry.anchor;
       files[id] = entry;
       if (entry.o >= size) pending.delete(id);
       read += 1;
