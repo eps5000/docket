@@ -6,7 +6,8 @@ const QUARTER = 15 * 60_000;
 const RESET_DRIFT = 90 * 60_000;
 
 /** The log names no account. Match overlapping cycles by reset, then reuse an
- * expired ordinal only in a later quarter so a reset never overwrites its tail. */
+ * number only once its reset quarter has closed. A delayed upload can still
+ * fill the previous cycle's last quarter even after the next cycle has begun. */
 export function ingestLimits(db: Db, rows: NonNullable<UsageSyncBody['plan_limits']>): void {
   if (!rows.length) return;
   const match = db.sqlite.prepare(`
@@ -15,7 +16,7 @@ export function ingestLimits(db: Db, rows: NonNullable<UsageSyncBody['plan_limit
       AND reset_at BETWEEN @low AND @high AND reset_at > @read_at AND read_at < @reset_at
     ORDER BY abs(julianday(reset_at) - julianday(@reset_at)), read_at DESC LIMIT 1`);
   const accounts = db.sqlite.prepare(`
-    SELECT account_number, max(reset_at) AS last_reset, max(quarter_start) AS last_quarter
+    SELECT account_number, max(reset_at) AS last_reset
     FROM usage_limit_readings WHERE provider = ? AND window_minutes = ?
     GROUP BY account_number ORDER BY account_number`);
   const save = db.sqlite.prepare(`
@@ -49,11 +50,10 @@ export function ingestLimits(db: Db, rows: NonNullable<UsageSyncBody['plan_limit
       const used = accounts.all(row.client, row.window_minutes) as {
         account_number: number;
         last_reset: string;
-        last_quarter: string;
       }[];
       number =
-        used.find((a) => a.last_reset <= reading.read_at && a.last_quarter < quarter)
-          ?.account_number ?? (used.at(-1)?.account_number ?? 0) + 1;
+        used.find((a) => a.last_reset <= quarter)?.account_number ??
+        (used.at(-1)?.account_number ?? 0) + 1;
     }
     save.run({ ...reading, quarter, number, id: 'ulr_' + ulid(at) });
   }

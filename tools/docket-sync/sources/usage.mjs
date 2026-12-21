@@ -516,7 +516,7 @@ export async function collect(ctx, options = {}) {
   const records = new Map();
   const files = { ...previous.files };
   const budget = {
-    planLimits: Object.hasOwn(settings, 'session_check') ? collectLimits() : null,
+    planLimits: Object.hasOwn(settings, 'session_check') ? collectLimits(now) : null,
     limits,
     bytes: 0,
     longLines: 0,

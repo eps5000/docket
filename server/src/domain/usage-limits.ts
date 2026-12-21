@@ -14,12 +14,12 @@ export function latestUsageLimits(read: ReadContext): UsageLimitsResponse {
    FROM (
      SELECT *, row_number() OVER (
        PARTITION BY provider, account_number, window_minutes ORDER BY read_at DESC
-     ) AS position FROM usage_limit_readings
+     ) AS position FROM usage_limit_readings WHERE read_at <= ?
    ) WHERE position=1 AND reset_at > ?
    ORDER BY provider DESC, account_number, window_minutes
  `,
         )
-        .all(read.now) as UsageLimitsResponse['limits'])
+        .all(read.now, read.now) as UsageLimitsResponse['limits'])
     : [];
   for (const client of ['codex', 'claude-code'] as const) {
     if (!limits.some((l) => l.client === client)) limits.push({ client, percent_used: null });

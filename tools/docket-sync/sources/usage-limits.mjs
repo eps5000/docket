@@ -1,12 +1,19 @@
 /** One bounded buffer per pass. Only numeric observations escape the parsed line. */
-export function collectLimits() {
+export function collectLimits(now = Date.now()) {
   const rows = new Map();
   function observe(line) {
     if (line?.type !== 'event_msg' || line.payload?.type !== 'token_count') return;
     const limits = line.payload.rate_limits;
     if (!limits || typeof line.timestamp !== 'string') return;
+    // Date.parse alone accepts bare numbers and normalizes impossible days.
+    const iso =
+      /^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/;
+    const date = iso.exec(line.timestamp)?.[1];
+    if (!date) return;
+    const day = Date.parse(date);
+    if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== date) return;
     const at = Date.parse(line.timestamp);
-    if (!Number.isFinite(at) || at < 0 || at >= 253402300800000) return;
+    if (!Number.isFinite(at) || at < 0 || at > now) return;
     for (const window of [limits.primary, limits.secondary]) {
       if (!window) continue;
       const { window_minutes, used_percent, resets_at } = window;
