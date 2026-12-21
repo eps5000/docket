@@ -218,3 +218,28 @@ it.for([false, true])('B2 only B pairs in B+C, A first = %s', (aFirst, { onTestF
   expect(combined()).toMatchObject([{ responses: 3, output: 15 }]);
   expect(d.rows("SELECT key FROM settings WHERE key GLOB 'usage_ambiguous:*'")).toEqual([]);
 });
+
+it('B2 a smaller prefix cannot credit unpaired A when only B accompanies a larger union', ({
+  onTestFinished,
+}) => {
+  const { d } = setup(onTestFinished);
+  const send = (records: UsageRecord[], n: number) =>
+    d.services.usage.ingest(d.read(), {
+      records,
+      outside_totals: [total(first, n)],
+      run: { ok: true, interval_ms: 300000, coverage_complete: true },
+    });
+  send([], 1);
+  send([placed(2)], 1);
+  // Use an independent unpaired key after evidence for the second.
+  d.services.usage.ingest(d.read(), {
+    records: [placed(1)],
+    run: { ok: false, partial: true, interval_ms: 300000 },
+  });
+  send([placed(2)], 3);
+  expect(
+    d.rows(
+      "SELECT json_extract(value,'$.output') AS n FROM settings WHERE key GLOB 'usage_ambiguous:*'",
+    ),
+  ).toEqual([{ n: 5 }]);
+});
