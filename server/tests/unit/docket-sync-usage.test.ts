@@ -23,7 +23,7 @@ const { createRunner, loadSources } = await load('lib/runner.mjs');
 const { createDocket } = await load('lib/docket.mjs');
 const { openStore } = await load('lib/store.mjs');
 
-const WORK = '/work/app-feature';
+const WORK = 'c:/work/app-feature'; // DKT-590 note 260375: unknown provenance requires an unambiguous drive root.
 const AT = '2026-11-20T10:00:00.000Z';
 const SECRET = 'PLANTED-FIXTURE-TEXT-7f3a';
 
