@@ -258,6 +258,11 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
           { signal },
         );
       }
+      // All usage batches have gone through. A session child still requires
+      // an uninterrupted durable reservation (DKT-585). Retry that reservation
+      // on the next pass without launching it or advancing its cursor.
+      if (attemptFailed && result?.afterUsageSave)
+        throw Object.assign(new Error('state_unavailable'), { code: 'state_unavailable' });
       entry.state = result?.state ?? entry.state;
       entry.failures = 0;
       entry.last_error = null;

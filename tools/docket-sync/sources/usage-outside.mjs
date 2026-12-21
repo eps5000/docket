@@ -7,14 +7,15 @@ const fields = ['fresh_input', 'cached_input', 'cache_write', 'output'];
 const quarter = 900_000;
 export function attempt(state, settings, time) {
   const prior = state?.inventory;
+  const reader = prior?.reader ?? hash(randomUUID());
   const generation = hash([
-    prior?.reader ?? randomUUID(),
+    reader,
     settings.workspaces.slice().sort(),
     settings.orca_worktrees === true,
   ]);
   return {
     scope: 'inventory',
-    reader: prior?.reader ?? generation,
+    reader,
     generation,
     attempt: (prior?.attempt ?? 0) + 1,
     time,

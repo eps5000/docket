@@ -313,9 +313,15 @@ it('V3 #6–7 old anonymous 10 cannot raise current placed 5, and a smaller obse
 });
 
 it('v3 scope supersession depends only on reader authority, never arrival order', () => {
-  const resolved = Reflect.get(evidence, 'resolvedScope');
-  const s = { scope: 'inventory', generation: 'g', attempt: 1, outcome: 'resolved', time: 1 };
-  const f = { ...s, attempt: 2, outcome: 'unresolved', time: 2 };
+  const resolved = evidence.resolvedScope;
+  const s = {
+    scope: 'inventory',
+    generation: 'g',
+    attempt: 1,
+    outcome: 'resolved' as const,
+    time: 1,
+  };
+  const f = { ...s, attempt: 2, outcome: 'unresolved' as const, time: 2 };
   const fresh = { ...s, attempt: 3, time: 3 };
   for (const other of [
     s,
@@ -335,7 +341,7 @@ it('v3 scope supersession depends only on reader authority, never arrival order'
 });
 
 it('classifies all 142 sanitized conflicting source groups identically under retries and permutation', () => {
-  const classify = Reflect.get(evidence, 'classifySources');
+  const classify = evidence.classifySources;
   const lines = readFileSync(
     new URL('../fixtures/dkt590-source-differences.csv', import.meta.url),
     'utf8',
@@ -350,15 +356,17 @@ it('classifies all 142 sanitized conflicting source groups identically under ret
     expect(columns).toHaveLength(14);
     const key = columns.slice(0, 4).join(':');
     keys.add(key);
-    const [a, b] = [4, 9].map((i) => ({
+    const row = (i: number) => ({
       key,
       source: i === 4 ? 'db' : 'provider',
       counts: columns.slice(i, i + 5).map(Number),
-    }));
+    });
+    const a = row(4),
+      b = row(9);
     const result = classify([a, b]);
     expect(result).toEqual({ kind: 'ambiguous', sources: [a, b] });
     expect(classify([b, a, b])).toEqual(result);
-    expect(classify([a, { ...b, counts: a!.counts }]).kind).toBe('covered');
+    expect(classify([a, { ...b, counts: a.counts }]).kind).toBe('covered');
   }
   expect(keys.size).toBe(142);
 });
