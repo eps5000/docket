@@ -1049,7 +1049,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
             quarters.add(row.client, row.session_id, row.at, after);
             touch(after, row.workspace, row.at);
           });
-          ingestUsageExtras(db, body);
+          ingestUsageExtras(db, body, r.now);
           quarters.emit(onTouchedQuarters);
           // "Last read" is the last pass that finished, so a failing helper can't look healthy.
           if (run.ok && !run.partial) writeSettingValue(db, SEEN_KEY, r.now, r.now);

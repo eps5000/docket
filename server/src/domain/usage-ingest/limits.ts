@@ -3,13 +3,19 @@ import type { UsageSyncBody } from '@docket/shared';
 import type { Db } from '../../db/client.js';
 
 const QUARTER = 15 * 60_000;
+const MAX_CLOCK_SKEW_MS = 3 * 60_000;
 const RESET_DRIFT = 90 * 60_000;
 
-/** The log names no account. Match overlapping cycles by reset, then reuse an
+/** The log names no account. Match overlapping cycles by reset, then reuse a
  * number only once its reset quarter has closed. A delayed upload can still
  * fill the previous cycle's last quarter even after the next cycle has begun. */
-export function ingestLimits(db: Db, rows: NonNullable<UsageSyncBody['plan_limits']>): void {
+export function ingestLimits(
+  db: Db,
+  rows: NonNullable<UsageSyncBody['plan_limits']>,
+  now: string,
+): void {
   if (!rows.length) return;
+  const serverTime = Date.parse(now);
   const match = db.sqlite.prepare(`
     SELECT account_number FROM usage_limit_readings
     WHERE provider = @client AND window_minutes = @window_minutes
@@ -31,9 +37,11 @@ export function ingestLimits(db: Db, rows: NonNullable<UsageSyncBody['plan_limit
     WHERE excluded.read_at > usage_limit_readings.read_at`);
   for (const row of [...rows].sort((a, b) => Date.parse(a.read_at) - Date.parse(b.read_at))) {
     if (!row.resets_at) continue;
-    const at = Date.parse(row.read_at);
+    const observed = Date.parse(row.read_at);
     const reset = Date.parse(row.resets_at);
-    if (!(reset > at)) continue;
+    if (!(reset > observed) || observed > serverTime + MAX_CLOCK_SKEW_MS) continue;
+    // A fast client cannot displace a reading already stored at server time.
+    const at = Math.min(observed, serverTime);
     const quarter = new Date(Math.floor(at / QUARTER) * QUARTER).toISOString();
     const reading = {
       ...row,
