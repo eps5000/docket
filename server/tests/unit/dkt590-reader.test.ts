@@ -402,3 +402,20 @@ it('B5 advances both backlogs when fresh unknown files keep arriving', async () 
   const cursor = state.files[sha(join(roots.claude, 'older.jsonl')).slice(0, 16)];
   expect(cursor.o).toBeGreaterThan(original);
 });
+
+it('B5 gives a complete line larger than a byte share a full turn', async () => {
+  write(
+    roots.claude,
+    Array.from({ length: 30 }, (_, i) => line(i)),
+    'small-lines.jsonl',
+  );
+  const big = { ...line(100, known), padding: 'x'.repeat(600) };
+  const path = write(roots.claude, [big], 'big-line.jsonl');
+  const limits = { maxBytes: statSync(path).size };
+  // Classify the shorter lines first, then keep both logs eligible.
+  const smaller = join(roots.claude, 'small-lines.jsonl');
+  const state = { v: 1, files: {}, waiting: [sha(smaller).slice(0, 16), sha(path).slice(0, 16)] };
+  const first = await pass(state, [known], limits);
+  const second = await pass(first.state, [known], limits);
+  expect([...first.records, ...second.records]).toHaveLength(1);
+});
