@@ -723,3 +723,32 @@ it('B3 persists an unresolved reader attempt before scanning and retains it if t
   expect(seen).toMatchObject([{ scope: 'inventory', outcome: 'unresolved' }]);
   expect(openStore(home).source('usage').state.inventory).toEqual(seen[0]);
 });
+
+it('attempt save failure diagnoses without exposing the error or blocking a modern collect', async () => {
+  const store = openStore(home);
+  const save = store.save;
+  let saves = 0;
+  store.save = () => {
+    if (!saves++) throw Error('hidden-error');
+    save();
+  };
+  const posts: { run: { coverage_complete: boolean } }[] = [];
+  const runner = createRunner({
+    store,
+    sources: [{ ...reader, collect: (ctx: unknown) => reader.collect(ctx, { roots }) }],
+    docket: {
+      readSource: async () => ({
+        settings: { enabled: true, session_check: null, workspaces: [known] },
+      }),
+      syncCapabilities: async () => ({ usageRunMetadata: true }),
+      post: async (_name: string, body: (typeof posts)[number]) => posts.push(body),
+      reader: () => ({}),
+    },
+    log: (...args: unknown[]) => logs.push(args),
+  });
+  expect(await runner.once()).toEqual({ usage: 'ran' });
+  expect(posts).toHaveLength(1);
+  expect(posts[0]!.run.coverage_complete).toBe(false);
+  expect(JSON.stringify(logs)).toContain('usage_attempt_unavailable');
+  expect(JSON.stringify(logs)).not.toContain('hidden-error');
+});

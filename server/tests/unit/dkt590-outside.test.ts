@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import * as evidence from '../../src/domain/usage-ingest/outside.js';
 import { createHash } from 'node:crypto';
 import type { UsageRecord, UsageSyncBody } from '@docket/shared';
 import { expect, it } from 'vitest';
@@ -308,4 +310,55 @@ it('V3 #6–7 old anonymous 10 cannot raise current placed 5, and a smaller obse
     multiplicity: 'unavailable',
     output: 5,
   });
+});
+
+it('v3 scope supersession depends only on reader authority, never arrival order', () => {
+  const resolved = Reflect.get(evidence, 'resolvedScope');
+  const s = { scope: 'inventory', generation: 'g', attempt: 1, outcome: 'resolved', time: 1 };
+  const f = { ...s, attempt: 2, outcome: 'unresolved', time: 2 };
+  const fresh = { ...s, attempt: 3, time: 3 };
+  for (const other of [
+    s,
+    { ...fresh, generation: 'old' },
+    { ...fresh, scope: 'other' },
+    { ...fresh, attempt: null },
+  ]) {
+    for (const facts of [
+      [s, f, other],
+      [other, f, s],
+      [f, s, other, s],
+    ]) {
+      expect(resolved(facts, 'inventory', 'g')).toBe(false);
+      expect(resolved([fresh, ...facts], 'inventory', 'g')).toBe(true);
+    }
+  }
+});
+
+it('classifies all 142 sanitized conflicting source groups identically under retries and permutation', () => {
+  const classify = Reflect.get(evidence, 'classifySources');
+  const lines = readFileSync(
+    new URL('../fixtures/dkt590-source-differences.csv', import.meta.url),
+    'utf8',
+  )
+    .trim()
+    .split(/\r?\n/)
+    .slice(1);
+  expect(lines).toHaveLength(142);
+  const keys = new Set();
+  for (const line of lines) {
+    const columns = line.split(',');
+    expect(columns).toHaveLength(14);
+    const key = columns.slice(0, 4).join(':');
+    keys.add(key);
+    const [a, b] = [4, 9].map((i) => ({
+      key,
+      source: i === 4 ? 'db' : 'provider',
+      counts: columns.slice(i, i + 5).map(Number),
+    }));
+    const result = classify([a, b]);
+    expect(result).toEqual({ kind: 'ambiguous', sources: [a, b] });
+    expect(classify([b, a, b])).toEqual(result);
+    expect(classify([a, { ...b, counts: a!.counts }]).kind).toBe('covered');
+  }
+  expect(keys.size).toBe(142);
 });
