@@ -50,6 +50,7 @@
  * the stored signals, so there is nothing to re-derive here beyond keeping
  * those signals and leases current.
  */
+import { answerSchedule } from '../domain/questions/delivery.js';
 import { readContext } from '../domain/contracts.js';
 import { agingFrom, decisionHold, heldByOwner } from '../domain/decision-hold.js';
 import { clearIdleConflicts, idleTickets } from '../domain/idle.js';
@@ -140,12 +141,16 @@ function dueIds(
  * because the installed relay counts only the owner's `question.relayed`. What
  * is due is worked out from what is stored, so a restart loses nothing.
  */
-export function answersOnce(runtime: Runtime): number {
-  const questions = runtime.services.questions;
+export function answersOnce(
+  runtime: Runtime,
+  schedule?: (deadline: number | null) => void,
+): number {
   const read = readContext(runtime.db, SYSTEM_ACTOR, runtime.clock());
-  if (!questions.anythingDue(read)) return 0;
+  const { due, nextDeadline } = answerSchedule(read);
+  schedule?.(nextDeadline);
+  if (!due) return 0;
   return runtime.write.run({ actor: OWNER_ACTOR, operation: 'questions.send-due', args: {} }, (w) =>
-    questions.sendDue(w),
+    runtime.services.questions.sendDue(w),
   ).result;
 }
 
@@ -568,6 +573,43 @@ export function startSweeper(
   const seen = new Set<string>();
   let stopped = false;
   let sweeping: Promise<void> | null = null;
+  // Wake independently at the stored deadline, with the regular sweep as
+  // recovery. Re-read on every wake: another answer may have
+  // moved it, or Send these now or a competing sweep may have sent it.
+  let answerTimer: NodeJS.Timeout | undefined;
+  const checkAnswers = () => {
+    if (stopped) return;
+    try {
+      const told = answersOnce(runtime, (deadline) => {
+        clearTimeout(answerTimer);
+        if (deadline === null) return;
+        answerTimer = setTimeout(checkAnswers, Math.max(0, deadline - runtime.clock().getTime()));
+        answerTimer.unref();
+      });
+      if (told > 0) runtime.log(`sweeper: owner answers went to ${told} items`);
+    } catch (err) {
+      report('owner answers', err);
+    }
+  };
+  // Undo emits the original question.answered type and can restore a
+  // deadline earlier than the next sweep, even just after a restart.
+  // Defer the read/write until the committing call has returned.
+  const onAnswerChange = (seqs: number[]) => {
+    if (stopped) return;
+    try {
+      const changed = runtime.db.sqlite
+        .prepare(
+          `SELECT 1 FROM events WHERE seq IN (SELECT value FROM json_each(?))
+           AND type = 'question.answered' LIMIT 1`,
+        )
+        .get(JSON.stringify(seqs));
+      if (changed) queueMicrotask(checkAnswers);
+    } catch (err) {
+      report('answer change', err);
+    }
+  };
+  runtime.bus.on('change', onAnswerChange);
+  checkAnswers(); // Recover overdue and near-deadline batches at startup.
   const yieldToRequests = () => new Promise<void>((resolve) => setImmediate(resolve));
   const tick = () => {
     if (stopped || sweeping) return;
@@ -591,12 +633,7 @@ export function startSweeper(
       }
       await yieldToRequests();
       if (stopped) return;
-      try {
-        const told = answersOnce(runtime);
-        if (told > 0) runtime.log(`sweeper: owner answers went to ${told} items`);
-      } catch (err) {
-        report('owner answers', err);
-      }
+      checkAnswers();
       await yieldToRequests();
       if (stopped) return;
       try {
@@ -643,6 +680,8 @@ export function startSweeper(
   return {
     stop() {
       stopped = true;
+      runtime.bus.off('change', onAnswerChange);
+      clearTimeout(answerTimer);
       clearInterval(sweep);
       clearInterval(ping);
       return sweeping ?? undefined;
