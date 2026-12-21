@@ -1,9 +1,12 @@
+import { QUARTER_MS } from '../usage-slots.js';
+
 export type Quarter = {
   slots: readonly {
     session_id: string;
     responses: number;
     confident_tokens: number;
     ambiguous_tokens: number;
+    ambiguous_responses?: number;
   }[];
   limits: ReadonlyMap<string, { percent: number; reset: number }>;
 };
@@ -27,7 +30,6 @@ export type Sample =
       limits: Map<string, { rise: number; busy: number } | null>;
       unexpected?: boolean;
     };
-import { QUARTER_MS } from '../usage-slots.js';
 
 // Spec v2 line 134 and DKT-584 decision note 259507. DST follows the owner.
 export const OWNER_ZONE = 'America/Chicago';
@@ -63,6 +65,7 @@ export function measure(data: ReadonlyMap<number, Quarter>, at: number): Window 
     for (const slot of quarter.slots) {
       if (
         slot.ambiguous_tokens !== 0 ||
+        (slot.ambiguous_responses ?? 0) !== 0 ||
         !Number.isSafeInteger(slot.confident_tokens) ||
         slot.confident_tokens < 0 ||
         !Number.isSafeInteger(slot.responses) ||

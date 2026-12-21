@@ -72,9 +72,11 @@ export function advance(state: State, steps: readonly Step[], asOf: number): Sta
       }
       continue;
     }
+    // Settle the ended spell while its close time is still known, even
+    // when the same notice will be re-used for the next spell.
+    if (current && current.closed !== null) settle(current);
     if (!current || (current.closed !== null && at - current.last > rule.join)) {
       if (current) {
-        settle(current);
         history.push(current);
       }
       current = {
