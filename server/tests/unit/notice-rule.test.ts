@@ -125,3 +125,47 @@ describe('one usage notice', () => {
     expect(state.latest).toMatchObject({ foundLater: true, asks: [], closed: now + 12 * q });
   });
 });
+
+describe('coverage and cadence boundaries', () => {
+  it('cannot judge ambiguous responses even when their token sum is zero', () => {
+    const history = new Map(data);
+    const unresolved = { ...slot, ambiguous_responses: 1 };
+    history.set(now - q, { slots: [unresolved], limits: new Map() });
+    expect(compare((at) => measure(history, at), now)).toEqual({ status: 'unavailable' });
+  });
+  it('keeps a fast limit open through unreadable intervals', () => {
+    const spike = { ...sample(100), limits: new Map([['weekly', { rise: 13, busy: 8 }]]) };
+    const state = advance(
+      {},
+      [
+        { at: now, sample: spike },
+        ...Array.from({ length: 12 }, (_, i) => ({ at: now + (i + 1) * q, sample: sample(80) })),
+      ],
+      now + 12 * q,
+    );
+    expect(state.latest?.closed).toBeNull();
+  });
+  it('uses Chicago midnight in daylight time', () => {
+    const start = Date.parse('2026-07-02T04:15Z');
+    const state = advance(
+      {},
+      [200, 300, 450, 675].map((tokens, i) => ({ at: start + i * q, sample: sample(tokens) })),
+      start + 3 * q,
+    );
+    expect(state.latest?.asks).toEqual([start, start + q, start + 3 * q]);
+  });
+  it('never lets an old closed episode spend asks when catch-up joins a fresh spike', () => {
+    const end = now + 40 * q;
+    const state = advance(
+      {},
+      [
+        { at: now, sample: sample(151, ['old']) },
+        ...Array.from({ length: 12 }, (_, i) => ({ at: now + (i + 1) * q, sample: sample(80) })),
+        { at: end, sample: sample(300, ['new']) },
+      ],
+      end,
+    );
+    expect(state.latest?.asks).toEqual([end]);
+    expect(state.latest?.sessions).toEqual(['old', 'new']);
+  });
+});

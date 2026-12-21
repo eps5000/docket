@@ -1,3 +1,4 @@
+import { checks } from '../../src/domain/notices/index.js';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, it } from 'vitest';
@@ -95,12 +96,6 @@ it('replays DB population independently of the provider subject in America/Chica
     Date.parse('2026-12-13T07:00Z'),
   ]);
   expect(provider.notices[1]?.sessions).toContain('s0806');
-  const at = Date.parse('2026-12-13T02:00Z');
-  const before = performance.now();
-  const result = compare((t) => measure(db.data, t), at);
-  const elapsed = performance.now() - before;
-  expect(result).toMatchObject({ status: 'ready', busy: 501146086, tokens: 728867825 });
-  expect(elapsed).toBeLessThan(250);
   const union = series('union');
   const resultUnion = replay(union, Date.parse('2026-11-29T06:00Z'), union);
   expect(resultUnion.notices.at(-1)?.asks).toEqual([
@@ -110,4 +105,13 @@ it('replays DB population independently of the provider subject in America/Chica
   expect(resultUnion.notices.at(-1)?.sessions).toContain('s0806');
   expect(resultUnion.notices.length).toBeLessThanOrEqual(5);
   expect(resultUnion.asks.length).toBeLessThanOrEqual(7);
+});
+it('evaluates a cold production-size history in under 250 ms', () => {
+  const db = series('turns');
+  const at = Date.parse('2026-12-13T02:00Z');
+  const before = performance.now();
+  const result = checks.usage.evaluate(db.data, at);
+  const elapsed = performance.now() - before;
+  expect(result).toMatchObject({ status: 'ready', busy: 501146086, tokens: 728867825 });
+  expect(elapsed).toBeLessThan(250);
 });
