@@ -262,20 +262,29 @@ export const usageOutsideTotalSchema = z.strictObject({
   output: count,
 });
 
-export const usageSessionCheckSchema = z.strictObject({
-  client: z.enum(USAGE_CLIENTS),
-  session_id: safeSessionId,
-  checked_at: isoTime,
-  steps: count,
-  largest_context_tokens: count,
-  tools: z
-    .array(z.strictObject({ name: z.string().regex(/^[A-Za-z][A-Za-z0-9._-]{0,59}$/), count }))
-    .max(40),
-  most_repeated_call_count: count,
-  largest_output_bytes: count,
-  errors: count,
-  helpers_started: count,
-});
+export const usageSessionCheckSchema = z
+  .strictObject({
+    client: z.enum(USAGE_CLIENTS),
+    session_id: safeSessionId,
+    checked_at: isoTime,
+    steps: count,
+    largest_context_tokens: count,
+    tools: z
+      .array(z.strictObject({ name: z.string().regex(/^[A-Za-z][A-Za-z0-9._-]{0,59}$/), count }))
+      .max(40),
+    most_repeated_call_count: count,
+    largest_output_bytes: count,
+    errors: count,
+    helpers_started: count,
+  })
+  .or(
+    z.strictObject({
+      client: z.enum(USAGE_CLIENTS),
+      session_id: safeSessionId,
+      checked_at: isoTime,
+      unavailable: z.literal(true),
+    }),
+  );
 
 export const usageProviderScanSchema = z.strictObject({
   client: z.enum(USAGE_CLIENTS),

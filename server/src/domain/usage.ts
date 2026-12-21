@@ -59,6 +59,7 @@ import { ms, requireItem, type RunRow } from './model.js';
 import { OVERVIEW_WINDOW_MS } from './overview.js';
 import { endedAt, parseJson } from './recovery-model.js';
 import { ingestUsageExtras } from './usage-ingest/index.js';
+import { sessionRequest } from './usage-ingest/session.js';
 
 const SETTING_KEY = 'usage_source';
 const SEEN_KEY = 'usage_helper_seen_at';
@@ -918,7 +919,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
               enabled: true,
               workspaces: knownWorkspaces(attributionOf(r.db)),
               orca_worktrees: true,
-              session_check: null,
+              session_check: sessionRequest(r.db),
             }
           : { enabled: false, workspaces: [], orca_worktrees: false },
         status: {
