@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-585 accepts an explicit unavailable answer to an optional session check. Older readers can still omit the answer. The reader only answers a concrete request, which older servers never issue.",
+  "sources": ["api/usage.ts"]
+}
