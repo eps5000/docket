@@ -48,7 +48,7 @@ export async function loadSources(log, dir = SOURCES_DIR) {
   return sources;
 }
 
-import { deliver } from '../sources/usage-outside.mjs';
+import { deliver, deliveryKey } from '../sources/usage-outside.mjs';
 
 /** A source may send smaller batches (B76: its records can be larger), never larger ones. */
 const batchOf = (source) =>
@@ -218,7 +218,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
         docket,
         source,
         signal,
-        key: result,
+        key: deliveryKey(source, result),
         settings,
         capabilities,
         size: batchOf(source),

@@ -59,7 +59,7 @@ export function collectOutside(workspaces) {
     due.add(id);
     changed.add(provider + code + slot);
   }
-  function readings(files) {
+  function readings(files, inventory) {
     // Only verified file generations supply contributions or outstanding
     // work. The scheduling set used during scanning has no projection role.
     const eligible = Object.entries(files)
@@ -72,7 +72,19 @@ export function collectOutside(workspaces) {
     };
     for (const [, { receipt }] of eligible)
       for (const key of receipt.due ?? []) requested.add(groupOf(key, receipt));
-    const selected = new Set([...requested].sort().slice(0, 500));
+    // An unseen generation has no numeric authority. Its keys can only
+    // keep the corresponding verified union pending across this POST.
+    const blocked = new Set();
+    for (const [id, entry] of Object.entries(inventory)) {
+      if (files[id] || !entry.receipt) continue;
+      for (const key of Object.keys(entry.receipt.members))
+        blocked.add(groupOf(key, entry.receipt));
+    }
+    const selected = new Set(
+      [...requested]
+        .sort((a, b) => Number(blocked.has(a)) - Number(blocked.has(b)) || a.localeCompare(b))
+        .slice(0, 500),
+    );
     const groups = new Map();
     for (const [, entry] of eligible) {
       for (const [key, values] of Object.entries(entry.receipt.members)) {
@@ -114,7 +126,9 @@ export function collectOutside(workspaces) {
       if (receipt.due?.length)
         remaining.set(
           source,
-          receipt.due.filter((key) => !selected.has(groupOf(key, receipt))),
+          receipt.due.filter(
+            (key) => !selected.has(groupOf(key, receipt)) || blocked.has(groupOf(key, receipt)),
+          ),
         );
     }
     return { rows, remaining, complete: requested.size === selected.size };
@@ -303,15 +317,16 @@ function codexTokens(usage) {
 
 function codexLine(line, entry, known, records, lineOffset) {
   const payload = line.payload;
-  if (!payload || typeof payload !== 'object') return;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    if (line.type === 'session_meta' || line.type === 'turn_context') invalidate(entry);
+    return;
+  }
   if (line.type === 'session_meta') {
     reset(entry);
     const id = payload.session_id ?? payload.id;
     if (typeof id !== 'string' || !SESSION_ID.test(id)) return invalidate(entry);
-    {
-      entry.sid = id;
-      entry.code = sessionCode(id);
-    }
+    entry.sid = id;
+    entry.code = sessionCode(id);
     codexFolder(payload.cwd, entry, known);
     return;
   }
@@ -361,17 +376,10 @@ function codexFolder(cwd, entry, known) {
 // ---- Reading ----
 
 const CLAUDE_MARKS = [Buffer.from('"usage"'), Buffer.from('"cwd"')];
-const CODEX_MARKS = [
-  Buffer.from('"token_count"'),
-  Buffer.from('"session_meta"'),
-  Buffer.from('"turn_context"'),
-];
-
 /** Parse a line that may hold what we need. The parsed value never leaves this pass. */
 function handleLine(bytes, file, entry, known, records, lineOffset, planLimits) {
-  const marks = file.client === 'codex' ? CODEX_MARKS : CLAUDE_MARKS;
   if (file.client === 'codex' && entry.ambiguous) return;
-  if (file.client !== 'codex' && !marks.some((mark) => bytes.includes(mark))) return;
+  if (file.client !== 'codex' && !CLAUDE_MARKS.some((mark) => bytes.includes(mark))) return;
   let line;
   try {
     line = JSON.parse(bytes.toString('utf8'));
@@ -436,9 +444,21 @@ function invalidate(entry) {
 
 // Opaque identities are the only handoff from collect to the network.
 // The diagnostic view is a copy. Editing it cannot change a delivery.
-const projections = new WeakMap();
+const projections = new WeakMap(),
+  tickets = new WeakMap();
+export const deliveryKey = (source, result) =>
+  source.name === 'usage' ? tickets.get(result) : result;
 function publish(result, facts) {
-  projections.set(result, structuredClone(facts));
+  const key = {};
+  tickets.set(result, key);
+  projections.set(
+    key,
+    structuredClone({
+      ...facts,
+      coverage_complete: result.coverage_complete,
+      backlog_files: result.backlog_files,
+    }),
+  );
   for (const field of Object.keys(facts))
     Object.defineProperty(result, field, {
       enumerable: true,
@@ -448,6 +468,7 @@ function publish(result, facts) {
 }
 export const emptyRead = (state) => publish({ state }, { records: [] });
 export function createLedger() {
+  let session, anonymous;
   const pending = new WeakMap(),
     admitted = new Map(),
     keys = new Set();
@@ -494,7 +515,15 @@ export function createLedger() {
       }
       pending.delete(key);
     },
-    publish({ session, anonymous, budget, now, acceptsExtras }, result) {
+    check(collector, request, index) {
+      session = collector(request, index);
+      return { state: session.state, afterUsageSave: session.afterUsageSave };
+    },
+    project(outside, verified, inventory) {
+      anonymous = outside?.readings(verified, inventory);
+      return anonymous && { remaining: anonymous.remaining, complete: anonymous.complete };
+    },
+    publish({ budget, now, acceptsExtras }, result) {
       const records = [...admitted.values()];
       result.max_collection_lag_ms = records.length
         ? records.reduce((lag, r) => Math.max(lag, now - Date.parse(r.at)), 0)
@@ -533,9 +562,11 @@ export async function deliver({
   const usage = source.name === 'usage';
   const result = usage ? projections.get(key) : key;
   if (usage && !result) throw Error('missing_projection');
-  const records = Array.isArray(result?.records)
-    ? result.records.map((record) => forServer(record, source.name, capabilities)).filter(Boolean)
-    : [];
+  const records = usage
+    ? result.records
+    : Array.isArray(result?.records)
+      ? result.records.map((record) => forServer(record, source.name, capabilities)).filter(Boolean)
+      : [];
 
   const total = source.local === true ? 0 : Math.max(1, Math.ceil(records.length / size));
   for (let i = 0; i < total; i += 1) {
@@ -561,8 +592,8 @@ export async function deliver({
         ...(usageExtras ? { provider_scan: result.provider_scan ?? [] } : {}),
         ...(source.name === 'usage' && capabilities.usageRunMetadata && i === total - 1
           ? {
-              coverage_complete: key.coverage_complete === true,
-              backlog_files: key.backlog_files ?? 0,
+              coverage_complete: result.coverage_complete === true,
+              backlog_files: result.backlog_files ?? 0,
             }
           : {}),
       },

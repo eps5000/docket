@@ -631,9 +631,9 @@ export async function collect(ctx, options = {}) {
       outside?.begin(entry);
       const turns = ledger.begin();
       const observedEnd = await readNew(file, entry, known, turns, budget, io);
-      ledger.admit(turns);
+      if (!entry.ambiguous) ledger.admit(turns);
       delete entry.attempts;
-      if (!files[id].o) verifiedFiles[id] = entry;
+      if (!files[id].o && !entry.ambiguous) verifiedFiles[id] = entry;
       // The offset may remain at an incomplete line. Keep a separate byte
       // high-water mark so rereading the same tail is not new log growth.
       if (budget.bytes > before) {
@@ -677,7 +677,8 @@ export async function collect(ctx, options = {}) {
     for (const id of Object.keys(files)) if (!seen.has(id)) delete files[id];
   }
 
-  const session = (options.collectSession ?? collectSession)(
+  const session = ledger.check(
+    options.collectSession ?? collectSession,
     acceptsExtras ? settings.session_check : null,
     { previous: previous.session, indexed, candidates, files, known, now },
   );
@@ -706,7 +707,7 @@ export async function collect(ctx, options = {}) {
     if (!valid) verified = false;
   }
 
-  const anonymous = outside?.readings(verifiedFiles);
+  const anonymous = ledger.project(outside, verifiedFiles, files);
   // Only the post-success cursor acknowledges these groups. A bounded
   // verification miss leaves the keys due on the next verified projection.
   const inventoryKnown = listed && statComplete && scanned >= regular.length;
@@ -734,7 +735,7 @@ export async function collect(ctx, options = {}) {
     long_lines: budget.longLines,
   });
   return ledger.publish(
-    { session, anonymous, budget, now, acceptsExtras },
+    { budget, now, acceptsExtras },
     {
       ...(session.afterUsageSave ? { afterUsageSave: session.afterUsageSave } : {}),
       sampled_at: new Date(now).toISOString(),

@@ -1288,3 +1288,27 @@ it('v3.2 an untrusted diagnostic view cannot supply wire content or coverage', a
     { records: [{ session_id: 'hidden-codex' }], run: { coverage_complete: true } },
   ]);
 });
+
+it('v3.2 a chunk smaller than the appended line cannot trap the cursor behind its prefix', async () => {
+  const path = write(roots.codex, contextPrefix(512));
+  const n = statSync(path).size;
+  let r = await pass();
+  appendFileSync(path, JSON.stringify(count) + '\n');
+  for (let i = 0; i < 4; i++) {
+    r = await pass(r.state, [known], { maxBytes: n + 40, chunkBytes: 32 });
+    expect(r.records).toEqual([]);
+  }
+  expect(r.state.files[Object.keys(r.state.files)[0]!]).toMatchObject({
+    o: statSync(path).size,
+    ambiguous: true,
+  });
+});
+
+it('v3.2 an explicit unregistered cwd on the event cannot inherit old placement', async () => {
+  write(roots.codex, [
+    ...contextPrefix(),
+    { ...count, payload: { ...count.payload, cwd: 'c:/fixture/hide' } },
+  ]);
+  const posts = await runnerPass(openStore(home));
+  expect(JSON.stringify(posts)).not.toMatch(/hidden-codex|fixture\/work/);
+});
