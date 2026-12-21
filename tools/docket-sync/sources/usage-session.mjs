@@ -19,6 +19,7 @@ function counter(request) {
   const calls = new Map(),
     tools = new Map(),
     messages = new Set(),
+    assistantIds = new Set(),
     blocks = new Set();
   let steps = 0,
     peak = 0,
@@ -88,8 +89,12 @@ function counter(request) {
     if (line.sessionId !== undefined && line.sessionId !== request.session_id) throw Error();
     if (line.type !== 'assistant' && line.type !== 'user') return;
     const m = line.message;
+    if (line.type === 'assistant') {
+      if (typeof m.id !== 'string' || !m.id || line.sessionId !== request.session_id) throw Error();
+      // Streamed fragments can share one usage record, but distinct responses cannot.
+      assistantIds.add(m.id);
+    }
     if (line.type === 'assistant' && m.usage) {
-      if (!m.id || line.sessionId !== request.session_id) throw Error();
       identified = true;
       if (!messages.has(m.id)) {
         messages.add(m.id);
@@ -112,7 +117,7 @@ function counter(request) {
   return {
     add: request.client === 'codex' ? codex : claude,
     finish() {
-      if (!identified || !steps) throw Error();
+      if (!identified || !steps || assistantIds.size !== messages.size) throw Error();
       return {
         steps,
         largest_context_tokens: peak,
@@ -200,7 +205,11 @@ function background(job) {
  * Return on this pass and deliver the answer on the next. Keep the hour across
  * restarts; losing an in-flight child is an unavailable check, not zero counts. */
 export function createSessionCollector(start = background) {
-  let running, answer, last;
+  let running, answer;
+  // Convert even a synchronous launch error into a rejected promise.
+  async function launch(task) {
+    return start(task);
+  }
   function collect(request, { previous, candidates, files, known, now }) {
     if (!request) {
       answer = undefined;
@@ -208,19 +217,23 @@ export function createSessionCollector(start = background) {
     }
     const key = digest(request.client + ':' + request.session_id);
     const job = { request, now };
-    const recent = last && (!previous || last.at > previous.at) ? last : previous;
-    if (running) return { state: recent };
+    if (running) return { state: previous };
     const matches = candidates.filter(({ file, id }) => {
       const entry = files[id];
       return (
         file.client === request.client &&
         entry?.sid === request.session_id &&
+        entry.o === file.size &&
+        entry.s === file.size &&
+        !entry.x &&
+        entry.placed?.length &&
+        entry.placed.every((hash) => known.hashes.has(hash)) &&
         known.set.has(entry.ws) &&
         !entry.u?.length
       );
     });
-    if (recent && now - recent.at < hour) {
-      if (recent.key !== key) return { state: recent };
+    if (previous && now - previous.at < hour) {
+      if (previous.key !== key) return { state: previous };
       const match = matches.length === 1 ? matches[0] : null;
       if (
         !match ||
@@ -229,24 +242,27 @@ export function createSessionCollector(start = background) {
         answer.inode !== files[match.id].i
       ) {
         answer = undefined;
-        return { state: recent, check: missing(job) };
+        return { state: previous, check: missing(job) };
       }
-      return { state: recent, check: answer.value };
+      return { state: previous, check: answer.value };
     }
-    last = { key, at: now };
+    const last = { key, at: now };
     answer = undefined;
     if (matches.length !== 1) return { state: last, check: missing(job) };
     const { file, id } = matches[0];
     const entry = files[id];
     const task = { ...job, path: file.path, inode: entry.i, size: entry.s };
-    running = Promise.resolve()
-      .then(() => start(task))
-      .catch(() => missing(job))
-      .then((value) => {
-        answer = { key, id, inode: task.inode, value };
-        running = undefined;
-      });
-    return { state: last };
+    // Only the runner can confirm that the reservation survived the upload
+    // and atomic state save. A failed pass leaves no child to race a restart.
+    const afterUsageSave = () => {
+      running = launch(task)
+        .catch(() => missing(job))
+        .then((value) => {
+          answer = { key, id, inode: task.inode, value };
+          running = undefined;
+        });
+    };
+    return { state: last, afterUsageSave };
   }
   collect.idle = () => running;
   return collect;

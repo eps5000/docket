@@ -337,7 +337,7 @@ function codexFolder(cwd, entry, known) {
 
 // ---- Reading ----
 
-const CLAUDE_MARKS = [Buffer.from('"usage"')];
+const CLAUDE_MARKS = [Buffer.from('"usage"'), Buffer.from('"cwd"')];
 const CODEX_MARKS = [
   Buffer.from('"token_count"'),
   Buffer.from('"session_meta"'),
@@ -356,6 +356,17 @@ function handleLine(bytes, file, entry, known, records, lineOffset) {
     return;
   }
   if (!line || typeof line !== 'object') return;
+  // Track the whole file, including earlier workspaces and fragments that
+  // have no usage. Old offsets without this history cannot certify a log.
+  const cwd = file.client === 'codex' ? line.payload?.cwd : line.cwd;
+  if (entry.placed && cwd !== undefined) {
+    const ws = matchWorkspace(cwd, known);
+    const hash = ws && shortHash(ws);
+    if (!hash) entry.placed = null;
+    else if (!entry.placed.includes(hash)) {
+      entry.placed = entry.placed.length < MAX_ANCESTORS ? [...entry.placed, hash] : null;
+    }
+  }
   if (file.client === 'codex') return codexLine(line, entry, known, records, lineOffset) === true;
   return claudeLine(line, entry, known, records) === true;
 }
@@ -385,6 +396,7 @@ async function readNew(file, entry, known, records, budget, io) {
         if (!skipping) {
           held += end - from;
           if (held > budget.limits.maxLineBytes) {
+            entry.placed = null;
             skipping = true;
             parts = [];
             held = 0;
@@ -583,6 +595,7 @@ export async function collect(ctx, options = {}) {
           replayUntil: Math.max(entry.o, entry.replayUntil ?? 0),
         };
       }
+      file.size = info.size;
       files[id] = entry;
       if (info.size > entry.o) work.push({ file, id, mtime: info.mtimeMs, size: info.size });
       else pending.delete(id);
@@ -642,6 +655,7 @@ export async function collect(ctx, options = {}) {
   for (const { file, id, size } of work) {
     if (budget.spent(records)) break;
     const entry = { ...files[id] };
+    if (entry.o === 0) entry.placed = [];
     try {
       const before = budget.bytes;
       const observedEnd = await readNew(file, entry, known, records, budget, io);
@@ -679,6 +693,7 @@ export async function collect(ctx, options = {}) {
   });
   return {
     records: out,
+    ...(session.afterUsageSave ? { afterUsageSave: session.afterUsageSave } : {}),
     provider_scan: Object.values(budget.providerScan),
     ...(acceptsExtras
       ? {
