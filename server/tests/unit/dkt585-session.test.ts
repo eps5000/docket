@@ -614,3 +614,49 @@ it('rejects a same-length rewrite even if all supplied stat metadata matches', a
     unavailable: true,
   });
 });
+
+it.each(['workspace replaced', 'workspace retained'])(
+  'rejects a reset back to the pinned length before delivery (%s)',
+  async (kind) => {
+    const { roots, path, job } = fixture('claude-code');
+    const original = readFileSync(path, 'utf8');
+    const other = 'C:/fixture/away';
+    const settings = { enabled: true, workspaces: [work, other], session_check: job.request };
+    const start = vi.fn(session.readSession);
+    const collectSession = session.createSessionCollector(start);
+    const index = await source.collect(
+      { settings: { ...settings, session_check: null } },
+      { roots, now, collectSession },
+    );
+    writeFileSync(path, '{"type":"progress"}\n', { flag: 'a' });
+    const first = await source.collect(
+      { settings, state: index.state },
+      { roots, now: now + 1, collectSession },
+    );
+    first.afterUsageSave();
+    await collectSession.idle();
+    expect(await start.mock.results[0]!.value).toMatchObject(expected);
+    expect(statSync(path).size).toBe(job.size + 20);
+    const replaced = kind === 'workspace replaced';
+    writeFileSync(
+      path,
+      replaced
+        ? original.replaceAll(work, other).replaceAll('exec_command', 'PrivateToolX')
+        : original,
+    );
+    const info = statSync(path);
+    expect([String(info.ino), info.size]).toEqual([job.inode, job.size]);
+    const result = await source.collect(
+      {
+        settings: { ...settings, workspaces: replaced ? [other] : [work, other] },
+        state: structuredClone(first.state),
+      },
+      { roots, now: now + 2, collectSession },
+    );
+    expect(result.session_check).toEqual({
+      ...job.request,
+      checked_at: new Date(now + 2).toISOString(),
+      unavailable: true,
+    });
+  },
+);
