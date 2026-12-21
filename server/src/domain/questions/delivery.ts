@@ -247,6 +247,7 @@ export function nextReadyAt(r: ReadContext, _deps: ServiceDeps, epicId: string):
 }
 
 interface Due {
+  nextDeadline: number | null;
   /** Ready answers of items with no needed question left, by item. */
   ready: Map<string, StoredQuestion[]>;
   /** Sent answers whose relay waited for another coordinator's attempt, by item. */
@@ -260,7 +261,8 @@ const byItem = (answers: StoredQuestion[]) => {
 };
 
 /** What `sendDue` would do now. */
-function due(r: Ctx, _deps: SwitchDeps): Due {
+function due(r: Ctx): Due {
+  let nextDeadline: number | null = null;
   const sql = r.db.sqlite;
   const ready = byItem(
     (
@@ -270,7 +272,16 @@ function due(r: Ctx, _deps: SwitchDeps): Due {
            AND read_by_agent_at IS NULL AND answer_ready_at IS NULL ORDER BY created_at, id`,
         )
         .all() as StoredQuestion[]
-    ).filter((q) => !alreadySent(r, q) && stateOf(q, factsOf(r as ReadContext, q), r.now).ready),
+    ).filter((q) => {
+      if (alreadySent(r, q)) return false;
+      const status = stateOf(q, factsOf(r as ReadContext, q), r.now);
+      if (status.ready) return true;
+      if (status.ready_at) {
+        const deadline = Date.parse(status.ready_at);
+        if (nextDeadline === null || deadline < nextDeadline) nextDeadline = deadline;
+      }
+      return false;
+    }),
   );
   for (const itemId of [...ready.keys()])
     if (neededNow(r as ReadContext, itemId).length > 0) ready.delete(itemId);
@@ -283,7 +294,7 @@ function due(r: Ctx, _deps: SwitchDeps): Due {
       )
       .all() as StoredQuestion[]
   ).filter((q) => coordinatorOf(r, q) && !openRelay(r, q.item_id));
-  return { ready, relays: byItem(owed) };
+  return { ready, relays: byItem(owed), nextDeadline };
 }
 
 /**
@@ -294,16 +305,22 @@ function due(r: Ctx, _deps: SwitchDeps): Due {
  * owner's `question.relayed`.
  */
 export function sendDue(w: WriteContext, deps: ServiceDeps): number {
-  const { ready, relays } = due(w, deps);
+  const { ready, relays } = due(w);
   for (const answers of ready.values()) send(w, deps, answers, { undoable: false });
   for (const [itemId, answers] of relays) relay(w, requireItem(w.db, itemId), answers, null);
   return ready.size + relays.size;
 }
 
 /** Whether `sendDue` has anything to do now; a read, so the sweeper writes only when it has. */
-export function anythingDue(r: ReadContext, deps: SwitchDeps): boolean {
-  const { ready, relays } = due(r, deps);
-  return ready.size + relays.size > 0;
+export function anythingDue(r: ReadContext, _deps: SwitchDeps): boolean {
+  return answerSchedule(r).due;
+}
+
+/** One scan for the current sweep and the next future deadline. Already-ready
+ * answers held by an open question must never cause a zero-delay retry loop. */
+export function answerSchedule(r: ReadContext) {
+  const { ready, relays, nextDeadline } = due(r);
+  return { due: ready.size + relays.size > 0, nextDeadline };
 }
 
 /**
