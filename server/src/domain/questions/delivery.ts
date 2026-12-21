@@ -62,7 +62,7 @@ export const reachOf = (q: StoredQuestion) => q.answer_reach ?? q.reach;
  */
 export function isReady(r: Ctx, _deps: SwitchDeps, q: StoredQuestion): boolean {
   if (q.answered_at === null || q.withdrawn_at !== null) return false;
-  if (q.answer_ready_at !== null) return true;
+  if (q.answer_ready_at !== null || announced(r, q)) return true;
   return stateOf(q, factsOf(r as ReadContext, q), r.now).ready;
 }
 
@@ -99,9 +99,22 @@ export function readyAnswers(
  */
 export function changedFrom(r: Pick<ReadContext, 'db'>, q: StoredQuestion): string | null {
   if (q.answered_at === null || q.read_by_agent_at !== null) return null;
-  const row = r.db.sqlite
+  return latestAnswer(r, q)?.changed_from ?? null;
+}
+
+// Before 0079 an unheld owner event was itself the notice. A null send time
+// alone cannot distinguish that answer from one still waiting for Send.
+// Missing history is not proof of a notice. Keep such answers eligible.
+function announced(r: Pick<ReadContext, 'db'>, q: StoredQuestion): boolean {
+  const event = latestAnswer(r, q);
+  return event?.actor_kind === 'owner' && !event.held;
+}
+
+function latestAnswer(r: Pick<ReadContext, 'db'>, q: StoredQuestion) {
+  return r.db.sqlite
     .prepare(
-      `SELECT json_extract(e.data, '$.changed_from') AS changed_from FROM events e
+      `SELECT e.actor_kind, json_extract(e.data, '$.held') AS held,
+              json_extract(e.data, '$.changed_from') AS changed_from FROM events e
        WHERE e.item_id = ? AND e.type = 'question.answered'
          AND json_extract(e.data, '$.question_id') = ?
          AND NOT EXISTS (SELECT 1 FROM events u WHERE u.item_id = e.item_id
@@ -109,8 +122,8 @@ export function changedFrom(r: Pick<ReadContext, 'db'>, q: StoredQuestion): stri
            AND json_extract(u.data, '$.undo_of') = e.mutation_id)
        ORDER BY e.seq DESC LIMIT 1`,
     )
-    .get(q.item_id, q.id) as { changed_from: string | null } | undefined;
-  return row?.changed_from ?? null;
+    .get(q.item_id, q.id) as
+    { actor_kind: string; held: number | null; changed_from: string | null } | undefined;
 }
 
 /**
@@ -162,8 +175,12 @@ function topOf(r: Pick<ReadContext, 'db'>, itemId: string): ItemRow {
  * Saved answers in the window of `topId` that the agent wasn't sent yet, oldest
  * question first. The last page lists them and *Send* sends them (DKT-652).
  */
-export function unsent(r: Pick<ReadContext, 'db'>, topId: string): StoredQuestion[] {
-  return r.db.sqlite
+export function unsent(
+  r: Pick<ReadContext, 'db'>,
+  topId: string,
+  saving?: string,
+): StoredQuestion[] {
+  const candidates = r.db.sqlite
     .prepare(
       `SELECT q.* FROM questions q JOIN items i ON i.id = q.item_id
        WHERE (i.id = ? OR i.epic_id = ?) AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL
@@ -171,6 +188,8 @@ export function unsent(r: Pick<ReadContext, 'db'>, topId: string): StoredQuestio
        ORDER BY q.created_at, q.id`,
     )
     .all(topId, topId) as StoredQuestion[];
+  // The current save has already written its event but still needs its relay.
+  return candidates.filter((q) => q.id === saving || !announced(r, q));
 }
 
 /**
@@ -183,12 +202,11 @@ function alone(r: Pick<ReadContext, 'db'>, q: StoredQuestion): boolean {
     .prepare(
       `SELECT 1 FROM questions x JOIN items i ON i.id = x.item_id
        WHERE (i.id = ? OR i.epic_id = ?) AND x.id <> ? AND x.withdrawn_at IS NULL
-         AND (x.answered_at IS NULL
-           OR (x.read_by_agent_at IS NULL AND x.answer_ready_at IS NULL))
+         AND x.answered_at IS NULL
        LIMIT 1`,
     )
     .get(top.id, top.id, q.id);
-  return others === undefined;
+  return others === undefined && !unsent(r, top.id).some((other) => other.id !== q.id);
 }
 
 /**
@@ -241,7 +259,7 @@ const byItem = (answers: StoredQuestion[]) => {
 };
 
 /** What `sendDue` would do now. */
-function due(r: Ctx, deps: SwitchDeps): Due {
+function due(r: Ctx, _deps: SwitchDeps): Due {
   const sql = r.db.sqlite;
   const ready = byItem(
     (
@@ -251,7 +269,7 @@ function due(r: Ctx, deps: SwitchDeps): Due {
            AND read_by_agent_at IS NULL AND answer_ready_at IS NULL ORDER BY created_at, id`,
         )
         .all() as StoredQuestion[]
-    ).filter((q) => isReady(r, deps, q)),
+    ).filter((q) => !announced(r, q) && stateOf(q, factsOf(r as ReadContext, q), r.now).ready),
   );
   for (const itemId of [...ready.keys()])
     if (neededNow(r as ReadContext, itemId).length > 0) ready.delete(itemId);
@@ -524,7 +542,7 @@ export function answerIn(w: WriteContext, deps: ServiceDeps, q: StoredQuestion):
   ownerDone(w, q);
   if (!sendsAtOnce(w, deps, q)) return [];
   // *Send answer* on the one question sends everything saved with it.
-  const answers = unsent(w, topOf(w, q.item_id).id);
+  const answers = unsent(w, topOf(w, q.item_id).id, q.id);
   send(w, deps, answers, { undoable: true, saved: q.id });
   return [];
 }
@@ -593,7 +611,10 @@ export function itemAnswers(
 /** When a saved answer to `q` is ready, or null without one. */
 export function readyAt(r: ReadContext, q: StoredQuestion): string | null {
   if (q.answered_at === null || q.withdrawn_at !== null) return null;
-  return q.answer_ready_at ?? stateOf(q, factsOf(r, q), r.now).ready_at;
+  return (
+    q.answer_ready_at ??
+    (announced(r, q) ? q.answered_at : stateOf(q, factsOf(r, q), r.now).ready_at)
+  );
 }
 
 // ---- The coordinator's side ----
