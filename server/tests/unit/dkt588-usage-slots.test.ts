@@ -367,14 +367,15 @@ const finishProducerTurn = (
   alias: string,
   cost_usd: number | null,
   input_tokens: number | null,
+  started: string | null = null,
 ) => {
   const turn = d.write(OWNER_ACTOR, (w) => queueTurn(w, 'ch_a_OV', { type: 'owner_message' }));
   d.sql
     .prepare(
       `UPDATE chat_turns SET state='running',agent='codex',agent_session_id='s0001',mcp_session_id=?,
- trigger_json='[{"chat_role":"producer"}]',lease_until=?,lease_token_hash=? WHERE id=?`,
+ trigger_json='[{"chat_role":"producer"}]',started_at=?,lease_until=?,lease_token_hash=? WHERE id=?`,
     )
-    .run(alias, to, createHash('sha256').update('lease').digest('hex'), turn.id);
+    .run(alias, started, to, createHash('sha256').update('lease').digest('hex'), turn.id);
   d.write(SYSTEM_ACTOR, (w, s) =>
     s.chatTurns.finish(
       w,
@@ -533,3 +534,90 @@ it('keeps the current log source on a priced finish without ACP counts', () => {
   }
   expect(slots()).toMatchObject([{ fresh_input: 7, output: 2, responses: 1 }]);
 });
+
+// The oracle below is deliberately independent of the production classifier.
+// Each case starts with the same distinct 7/2 log, corrected to 7/9. Only
+// ownership evidence changes. Finish order is fixed, upload order is not.
+const ledger = {
+  disjoint: [2, 49, 11, 0, 0, 0],
+  missing: [1, 42, 2, 1, 7, 9],
+  overlap: [1, 42, 2, 1, 7, 9],
+  duplicate: [1, 42, 2, 0, 0, 0],
+  unique: [2, 49, 11, 0, 0, 0],
+};
+function projection() {
+  return d
+    .rows(
+      `SELECT session_id,quarter_start,project_key,responses,fresh_input,output,
+ ambiguous_responses,ambiguous_fresh_input,ambiguous_output FROM usage_slots ORDER BY 1,2,3`,
+    )
+    .map((r) => Object.values(r));
+}
+function reconstruct() {
+  d.sql.exec("DELETE FROM usage_slots; DELETE FROM settings WHERE key='usage_slots_backfill_v1'");
+  const db = openDb(d.read().db.path);
+  try {
+    while (backfillUsageStep(db, to)) {
+      /* bounded durable replay */
+    }
+  } finally {
+    db.sqlite.close();
+  }
+}
+it.each(Object.keys(ledger) as (keyof typeof ledger)[])(
+  'converges on the %s ledger for every arrival and restart order',
+  (mode) => {
+    settings(['ws01']);
+    for (const order of ['LFCR', 'LCRF', 'FLRC', 'RFCL', 'CFRL', 'RCLF']) {
+      d.sql.exec(
+        "DELETE FROM usage_slots; DELETE FROM usage_turns; DELETE FROM chats; DELETE FROM settings WHERE key='usage_slots_backfill_v1'",
+      );
+      d.clock.current = new Date(from);
+      finishProducerTurn('s0011', null, null);
+      const session_id = mode === 'duplicate' ? 's0012' : mode === 'unique' ? 's0011' : 's0001';
+      const log = {
+        ...record,
+        key: 'log-' + order,
+        session_id,
+        cached_input: 0,
+        cache_write: 0,
+        cache_write_1h: 0,
+      };
+      for (const action of order) {
+        if (action === 'F') {
+          d.clock.current = new Date('2026-12-01T00:12:00.000Z');
+          const start =
+            mode === 'disjoint' ? '2026-12-01T00:10:00.000Z' : mode === 'overlap' ? from : null;
+          finishProducerTurn('s0012', 0.01, 42, start);
+        } else if (action === 'R') reconstruct();
+        else upload({ ...log, output: action === 'C' ? 9 : 2 });
+      }
+      const expected = [['s0001', from, 'OV', ...ledger[mode]]];
+      expect(projection(), order).toEqual(expected);
+      upload({ ...log, at: '2026-12-01T01:00:00.000Z', output: 9 }, log);
+      expect(projection()).toEqual(expected);
+      for (let i = 0; i < 2; i++) {
+        reconstruct();
+        expect(projection()).toEqual(expected);
+      }
+      const slot = slots()[0] as unknown as Record<string, unknown>;
+      expect(slot).toMatchObject({
+        confident_tokens: ledger[mode][1]! + ledger[mode][2]!,
+        ambiguous_tokens: ledger[mode][4]! + ledger[mode][5]!,
+      });
+      if (mode === 'missing') {
+        for (const [start, target] of [
+          ['2026-12-01T00:10:00.000Z', 'disjoint'],
+          [null, 'missing'],
+        ] as const) {
+          d.sql
+            .prepare("UPDATE chat_turns SET started_at=? WHERE mcp_session_id='s0012'")
+            .run(start);
+          reconstruct();
+          expect(projection()).toEqual([['s0001', from, 'OV', ...ledger[target]]]);
+        }
+      }
+    }
+  },
+  60000,
+);
