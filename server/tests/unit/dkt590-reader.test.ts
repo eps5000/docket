@@ -146,7 +146,7 @@ it('removes legacy raw session IDs from saved reader state even for unchanged lo
     };
   }
   store.source('usage').state = { v: 1, files };
-  store.save();
+  writeFileSync(store.path, JSON.stringify(store.state));
   expect(readFileSync(store.path, 'utf8')).toContain('hidden-legacy');
   const runner = createRunner({
     store,
@@ -262,8 +262,11 @@ it('gives a placed log a turn before a large new file can fill the response allo
 it('B1 keeps raw legacy IDs out of recovery files after a truncated store is reopened', async () => {
   const store = openStore(home);
   store.source('usage').state = { v: 1, files: { a: { sid: 'hidden-legacy', o: 42 } } };
-  store.save();
-  writeFileSync(store.path, readFileSync(store.path, 'utf8').slice(0, -1));
+  const raw = JSON.stringify(store.state);
+  writeFileSync(store.path, raw.slice(0, -1));
+  writeFileSync(store.path + '.corrupt-122', raw.slice(0, -2));
+  writeFileSync(store.path + '.456.tmp', raw);
+  writeFileSync(store.path + '.bak', raw);
   const restored = openStore(home, () => 123);
   expect(restored.recovered).toBe(true);
   restored.source('usage').state = (await pass(restored.source('usage').state)).state;
@@ -369,4 +372,28 @@ it('B5 makes progress on a large known log beside a newer large unplaced log at 
   const result = await pass();
   expect(result.records.length).toBeGreaterThan(0);
   expect(result.coverage_complete).toBe(false);
+});
+
+it('B5 advances both backlogs when fresh unknown files keep arriving', async () => {
+  write(
+    roots.claude,
+    Array.from({ length: 12 }, (_, i) => line(i, known)),
+    'placed.jsonl',
+  );
+  write(
+    roots.claude,
+    Array.from({ length: 12 }, (_, i) => line(i + 20)),
+    'older.jsonl',
+  );
+  let state;
+  const keys = new Set();
+  for (let i = 0; i < 10; i++) {
+    write(roots.claude, [line(i + 100)], 'arrival-' + i + '.jsonl');
+    const r = await pass(state, [known], { maxRecords: 2 });
+    for (const record of r.records) keys.add(record.key);
+    state = r.state;
+  }
+  expect(keys.size).toBeGreaterThan(1);
+  const cursor = state.files[sha(join(roots.claude, 'older.jsonl')).slice(0, 16)];
+  expect(cursor.o).toBeGreaterThan(0);
 });
