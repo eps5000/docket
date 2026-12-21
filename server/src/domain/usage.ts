@@ -58,6 +58,7 @@ import { localDay } from './forecast.js';
 import { ms, requireItem, type RunRow } from './model.js';
 import { OVERVIEW_WINDOW_MS } from './overview.js';
 import { endedAt, parseJson } from './recovery-model.js';
+import { latestUsageLimits } from './usage-limits.js';
 import { ingestUsageExtras } from './usage-ingest/index.js';
 
 const SETTING_KEY = 'usage_source';
@@ -574,6 +575,7 @@ function ticketRows(db: Db, byItem: Map<string, Tally>): UsageTicketRow[] {
 // ---- The service ----
 
 export interface UsageService {
+  limits(r: ReadContext): ReturnType<typeof latestUsageLimits>;
   /** Overview's card (a window) or the brief's section (a day). */
   summary(r: ReadContext, input: RouteQuery<'usage.get'>): UsageSummaryResponse;
   /** One ticket, or an epic with its tickets. */
@@ -667,6 +669,9 @@ function relink(
 
 export function createUsageService(deps: ServiceDeps): UsageService {
   return {
+    limits(r) {
+      return latestUsageLimits(r, usageSetting(r.db).enabled);
+    },
     summary(r, input) {
       const db = r.db;
       const { from, to } = spanOf(r.now, deps.config.tz, input);

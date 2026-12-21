@@ -1,10 +1,8 @@
 import type { UsageLimitsResponse } from '@docket/shared';
 import type { ReadContext } from './contracts.js';
-import { usageSetting } from './usage.js';
 
 /** Global plan usage is independent of the selected project and token window. */
-export function latestUsageLimits(read: ReadContext): UsageLimitsResponse {
-  const enabled = usageSetting(read.db).enabled;
+export function latestUsageLimits(read: ReadContext, enabled: boolean): UsageLimitsResponse {
   const limits: UsageLimitsResponse['limits'] = enabled
     ? (read.db.sqlite
         .prepare(
