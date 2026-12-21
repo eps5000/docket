@@ -592,6 +592,13 @@ export async function collect(ctx, options = {}) {
           replayUntil: Math.max(entry.o, entry.replayUntil ?? 0),
         };
       }
+      // A shrink can reset the checked snapshot even when the ordinary
+      // reader had not yet reached the previously observed end.
+      if (entry.pin && info.size !== entry.pin.observedSize) {
+        const pin =
+          info.size < entry.pin.observedSize ? null : { ...entry.pin, observedSize: info.size };
+        entry = { ...entry, pin };
+      }
       file.size = info.size;
       file.revision = sessionRevision(info);
       // Never bless an in-place rewrite with the placement of its predecessor,
@@ -659,6 +666,7 @@ export async function collect(ctx, options = {}) {
     if (budget.spent(records)) break;
     const entry = { ...files[id] };
     if (entry.o === 0) {
+      delete entry.pin;
       entry.placed = [];
       entry.anchor = '';
     }

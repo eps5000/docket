@@ -247,7 +247,8 @@ export function createSessionCollector(start = background) {
     // suffixes cannot repair it. Only classification from zero starts a chain.
     if (answer?.invalid) {
       const entry = files[answer.id];
-      if (entry?.i === answer.inode) files[answer.id] = { ...entry, placed: null, anchor: null };
+      if (entry?.pin?.anchor === answer.anchor && entry.pin.at === answer.at)
+        files[answer.id] = { ...entry, placed: null, anchor: null, pin: null };
     }
     if (!request) {
       answer = undefined;
@@ -271,16 +272,20 @@ export function createSessionCollector(start = background) {
     const match = matches.length === 1 ? matches[0] : null;
     if (previous && now - previous.at < hour) {
       if (previous.key !== key) return { state: previous };
-      // Later growth may extend the current chain. Identify the verified
-      // snapshot by the durable pre-suffix pin, never by the latest cursor.
+      // Only a continuous classification carries the pin forward. A fresh
+      // index at the same inode and length cannot vouch for an earlier result.
+      const pin = match && files[match.id].pin;
       if (
-        !match ||
+        !pin ||
+        pin.at !== previous.at ||
+        !pin.placed.every((hash) => known.hashes.has(hash)) ||
         answer?.key !== key ||
         answer.id !== match.id ||
         answer.inode !== files[match.id].i ||
-        answer.anchor !== previous.anchor ||
-        answer.size !== previous.size ||
-        match.file.size < previous.size
+        answer.at !== pin.at ||
+        answer.anchor !== pin.anchor ||
+        answer.size !== pin.size ||
+        match.file.size < pin.observedSize
       ) {
         answer = undefined;
         return { state: previous, check: missing(job) };
@@ -303,8 +308,16 @@ export function createSessionCollector(start = background) {
     )
       return { state: last, check: missing(job) };
     const task = { ...job, path: file.path, inode: entry.i, size: entry.o, anchor: entry.anchor };
-    last.anchor = task.anchor;
-    last.size = task.size;
+    // Keep the original workspace set, even if this pass consumed a suffix.
+    // The pin lives on the file entry so any reset from zero discards it.
+    const pin = {
+      at: now,
+      anchor: task.anchor,
+      size: task.size,
+      observedSize: file.size,
+      placed: [...entry.placed],
+    };
+    files[id] = { ...files[id], pin };
     // Only the runner can confirm that the reservation survived the upload
     // and atomic state save. A failed pass leaves no child to race a restart.
     const afterUsageSave = () => {
@@ -318,6 +331,7 @@ export function createSessionCollector(start = background) {
             key,
             id,
             inode: task.inode,
+            at: now,
             anchor: task.anchor,
             size: task.size,
             invalid,
