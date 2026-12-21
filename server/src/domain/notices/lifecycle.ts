@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { OWNER_ZONE, rule, type Sample } from './rule.js';
 
 export type Notice = {
@@ -16,6 +17,21 @@ export type State = { latest?: Notice; history?: Notice[]; through?: number };
 const localDay = new Intl.DateTimeFormat('en-US', { timeZone: OWNER_ZONE });
 type Step = { at: number; sample: Sample };
 
+// One finalized observation per UTC boundary. Repeated delivery is
+// idempotent. Conflicting observations have no authoritative ordering.
+function chronological(steps: readonly Step[], through: number, asOf: number): Step[] {
+  const eligible = new Map<number, Sample>();
+  for (const { at, sample } of steps) {
+    if (at > asOf || at % rule.quarter !== 0 || at <= through) continue;
+    const prior = eligible.get(at);
+    eligible.set(
+      at,
+      prior && !isDeepStrictEqual(prior, sample) ? { status: 'unavailable' } : sample,
+    );
+  }
+  return Array.from(eligible, ([at, sample]) => ({ at, sample })).sort((a, b) => a.at - b.at);
+}
+
 // Reduce a completed pass, keeping earlier closed notices for history. Only
 // the latest can re-open. Replayed and unfinished quarters cannot ask.
 export function advance(state: State, steps: readonly Step[], asOf: number): State {
@@ -23,15 +39,18 @@ export function advance(state: State, steps: readonly Step[], asOf: number): Sta
   const history = (next.history ??= []);
   let current = next.latest;
   // Hold asks until we know whether catch-up discovered a finished spell.
-  const pending: { at: number; tokens: number; changed: boolean }[] = [];
+  const pending: { at: number; tokens: number; high: boolean; changed: boolean }[] = [];
   function settle(notice: Notice) {
     if (!pending.length) return;
     if (notice.closed !== null && asOf - notice.closed > rule.span) {
       if (!notice.asks.length) notice.foundLater = true;
     } else {
-      for (const { at, tokens, changed } of pending) {
+      for (const { at, tokens, high, changed } of pending) {
         const grew =
-          notice.lastTold !== null && notice.lastTold > 0 && tokens >= rule.high * notice.lastTold;
+          high &&
+          notice.lastTold !== null &&
+          notice.lastTold > 0 &&
+          tokens >= rule.high * notice.lastTold;
         if (!changed && !grew) continue;
         const today = localDay.format(at);
         const count = [...history, notice]
@@ -45,8 +64,7 @@ export function advance(state: State, steps: readonly Step[], asOf: number): Sta
     }
     pending.length = 0;
   }
-  for (const { at, sample } of steps) {
-    if (at > asOf || at % rule.quarter !== 0 || at <= (next.through ?? -Infinity)) continue;
+  for (const { at, sample } of chronological(steps, state.through ?? -Infinity, asOf)) {
     if (current && at !== (next.through ?? at) + rule.quarter) current.normalSince = null;
     next.through = at;
     if (sample.status !== 'ready') {
@@ -57,7 +75,8 @@ export function advance(state: State, steps: readonly Step[], asOf: number): Sta
     const fast = Array.from(limits)
       .filter(([, v]) => v && v.rise > rule.high * v.busy)
       .map(([key]) => key);
-    const active = tokens > rule.high * busy || sessions.length > 0 || fast.length > 0;
+    const high = tokens > rule.high * busy;
+    const active = high || sessions.length > 0 || fast.length > 0;
     if (!active) {
       if (!current || current.closed !== null) continue;
       const elevated =
@@ -99,6 +118,7 @@ export function advance(state: State, steps: readonly Step[], asOf: number): Sta
     pending.push({
       at,
       tokens,
+      high,
       changed:
         notice.opened === at ||
         newSession ||
