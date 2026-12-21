@@ -1,3 +1,5 @@
+import { open, opendir } from 'node:fs/promises';
+import { appendFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
   mkdirSync,
@@ -255,4 +257,116 @@ it('gives a placed log a turn before a large new file can fill the response allo
   const result = await pass(undefined, [known], { maxRecords: 3 });
   expect(result.records).toHaveLength(1);
   expect(result.outside_totals).toMatchObject([{ responses: 2 }]);
+});
+
+it('B1 keeps raw legacy IDs out of recovery files after a truncated store is reopened', async () => {
+  const store = openStore(home);
+  store.source('usage').state = { v: 1, files: { a: { sid: 'hidden-legacy', o: 42 } } };
+  store.save();
+  writeFileSync(store.path, readFileSync(store.path, 'utf8').slice(0, -1));
+  const restored = openStore(home, () => 123);
+  expect(restored.recovered).toBe(true);
+  restored.source('usage').state = (await pass(restored.source('usage').state)).state;
+  restored.save();
+  for (const name of readdirSync(home).filter((name) => name.startsWith('state.json')))
+    expect(readFileSync(join(home, name), 'utf8')).not.toContain('hidden-legacy');
+});
+
+it('B2 keeps distinct known and unknown responses in the same session and quarter', async ({
+  onTestFinished,
+}) => {
+  const d = startDomain({ seed: false });
+  onTestFinished(() => d.cleanup());
+  addProject(d, 'OV');
+  d.write(OWNER_ACTOR, (w, s) =>
+    s.usage.setSettings(w, {
+      enabled: true,
+      coordinator_folders: [{ project: 'OV', path: known }],
+    }),
+  );
+  write(roots.claude, [line(1, known), line(2)]);
+  const sync = async (state?: unknown, workspaces = [known], maxRecords = 10) => {
+    const r = await pass(state, workspaces, { maxRecords });
+    d.services.usage.ingest(d.read(), {
+      records: r.records,
+      outside_totals: r.outside_totals,
+      run: { ok: true, interval_ms: 300000 },
+    });
+    expect(
+      d.rows(
+        'SELECT sum(output) AS n FROM (SELECT output FROM usage_turns UNION ALL SELECT output FROM usage_outside)',
+      ),
+    ).toEqual([{ n: 10 }]);
+    return r.state;
+  };
+  await sync();
+  const state = await sync(undefined, [known], 1);
+  await sync(state, [known], 1);
+  expect(d.rows('SELECT output FROM usage_outside')).toEqual([{ output: 5 }]);
+});
+
+it('B3 migrates a legacy unknown EOF cursor even after a failed stat on the first pass', async () => {
+  const path = write(roots.claude, [line(1)]);
+  const { size, ino } = statSync(path);
+  const state = {
+    v: 1,
+    files: {
+      [sha(path).slice(0, 16)]: { i: String(ino), o: size, s: size, u: [sha(folder).slice(0, 16)] },
+    },
+  };
+  const partial = await reader.collect(
+    { settings: { enabled: true, session_check: null, workspaces: [known] }, state },
+    {
+      roots,
+      io: {
+        opendir,
+        open,
+        stat: async () => {
+          throw Error();
+        },
+      },
+    },
+  );
+  expect(partial.coverage_complete).toBe(false);
+  const restored = await pass(partial.state);
+  expect(restored.outside_totals).toMatchObject([{ responses: 1, output: 5 }]);
+  expect(restored.coverage_complete).toBe(true);
+});
+
+it('B4 restores placement on an append after one unchanged pass without the workspace', async () => {
+  const path = write(roots.codex, [meta, count]);
+  const first = await pass(undefined, [folder]);
+  expect(first.records).toHaveLength(1);
+  const absent = await pass(first.state);
+  expect(JSON.stringify(absent.state)).not.toContain('hidden-');
+  appendFileSync(
+    path,
+    JSON.stringify({
+      ...count,
+      payload: {
+        ...count.payload,
+        info: { ...count.payload.info, total_token_usage: { total_tokens: 30 } },
+      },
+    }) + '\n',
+  );
+  const back = await pass(absent.state, [folder]);
+  expect(back.records.some((r: { key: string }) => r.key === 'codex:hidden-codex:30')).toBe(true);
+  expect(back.outside_totals).toEqual([]);
+});
+
+it('B5 makes progress on a large known log beside a newer large unplaced log at default limits', async () => {
+  const placed = write(
+    roots.claude,
+    Array.from({ length: 1400 }, (_, i) => line(i, known)),
+    'placed.jsonl',
+  );
+  const outside = write(
+    roots.claude,
+    Array.from({ length: 2800 }, (_, i) => line(i + 2000)),
+  );
+  utimesSync(placed, new Date(at), new Date(at));
+  utimesSync(outside, new Date(Date.parse(at) + 1000), new Date(Date.parse(at) + 1000));
+  const result = await pass();
+  expect(result.records.length).toBeGreaterThan(0);
+  expect(result.coverage_complete).toBe(false);
 });
