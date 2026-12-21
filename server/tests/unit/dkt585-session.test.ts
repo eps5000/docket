@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync, statSync } from 'node:fs';
+import {
+  readFileSync,
+  utimesSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+  statSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -440,3 +449,56 @@ it('does not launch a session check when atomic state save fails', async () => {
   await collectSession.idle();
   expect(start).not.toHaveBeenCalled();
 });
+
+it.each(['selection', 'open', 'delivery'])(
+  'rejects same-inode, same-size workspace rewrites at %s',
+  async (boundary) => {
+    const { roots, job, path } = fixture('claude-code');
+    const rewrite = () => {
+      const before = statSync(path);
+      const text = readFileSync(path, 'utf8')
+        .replaceAll(work, 'C:/fixture/away')
+        .replaceAll('exec_command', 'PrivateToolX');
+      writeFileSync(path, text);
+      utimesSync(path, before.atime, new Date(before.mtimeMs + 5000));
+      const after = statSync(path);
+      expect([after.ino, after.size]).toEqual([before.ino, before.size]);
+      expect(after.mtimeMs).toBeGreaterThan(before.mtimeMs);
+    };
+    const start = vi.fn(async (task: unknown) => session.readSession(task));
+    const collectSession = session.createSessionCollector(start);
+    const settings = { enabled: true, workspaces: [work], session_check: job.request };
+    const index = await source.collect(
+      { settings: { ...settings, session_check: null } },
+      { roots, now, collectSession },
+    );
+    if (boundary === 'selection') rewrite();
+    const first = await source.collect(
+      { settings, state: index.state },
+      { roots, now, collectSession },
+    );
+    if (boundary === 'selection') {
+      first.afterUsageSave?.();
+      await collectSession.idle();
+      expect(start).not.toHaveBeenCalled();
+      expect(first.session_check).toEqual({ ...job.request, checked_at: at, unavailable: true });
+      return;
+    }
+    if (boundary === 'open') rewrite();
+    first.afterUsageSave();
+    await collectSession.idle();
+    expect(start).toHaveBeenCalledTimes(1);
+    const read = await start.mock.results[0]!.value;
+    if (boundary === 'open')
+      expect(read).toEqual({ ...job.request, checked_at: at, unavailable: true });
+    else {
+      expect(read).toMatchObject(expected);
+      rewrite();
+    }
+    const result = await source.collect(
+      { settings, state: first.state },
+      { roots, now: now + 1, collectSession },
+    );
+    expect(result.session_check).toMatchObject({ ...job.request, unavailable: true });
+  },
+);
