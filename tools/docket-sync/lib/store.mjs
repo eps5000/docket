@@ -7,7 +7,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   appendFileSync,
   closeSync,
-  copyFileSync,
+  readdirSync,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -97,14 +97,52 @@ function readWithRetry(path) {
   }
 }
 
+// Legacy readers stored session IDs in plain text. Scrub before every
+// atomic write, including saves by other sources before usage gets a turn.
+function scrubUsage(state) {
+  const files = state.sources?.usage?.state?.files;
+  if (!isMap(files)) return false;
+  let changed = false;
+  for (const entry of Object.values(files)) {
+    if (!isMap(entry) || !Object.hasOwn(entry, 'sid')) continue;
+    if (typeof entry.sid === 'string')
+      entry.code = createHash('sha256').update(entry.sid).digest('hex');
+    delete entry.sid;
+    changed = true;
+  }
+  return changed;
+}
+
+// Never try to recover individual fields from malformed JSON. Retain a
+// numeric diagnostic instead of copying potentially sensitive fragments.
+function safeRecovery(text) {
+  const parsed = parseState(text);
+  if (!parsed) return JSON.stringify({ damaged_bytes: Buffer.byteLength(text) });
+  scrubUsage(parsed);
+  return JSON.stringify(parsed);
+}
+
+function scrubArtifacts(home) {
+  for (const file of readdirSync(home, { withFileTypes: true })) {
+    if (!file.isFile() || !/^state[.]json[.](?:corrupt-|bak|backup|.*[.]tmp$)/.test(file.name))
+      continue;
+    const path = join(home, file.name);
+    const text = readWithRetry(path);
+    if (/^\{"damaged_bytes":\d+\}$/.test(text)) continue;
+    const safe = safeRecovery(text);
+    if (safe !== text) writeAtomic(path, safe);
+  }
+}
+
 /**
  * Opens the state. A missing file is a first run. A file that can't be parsed
- * is kept as a copy and the sources start again: every record is idempotent,
+ * leaves a size-only diagnostic and the sources start again: every record is idempotent,
  * so that costs one full read and loses nothing. A file the OS won't let us
  * read is left alone: this throws `state_unavailable`.
  */
 export function openStore(home, now = Date.now) {
   mkdirSync(home, { recursive: true });
+  scrubArtifacts(home);
   const path = join(home, 'state.json');
   let state = emptyState();
   let text = null;
@@ -120,8 +158,9 @@ export function openStore(home, now = Date.now) {
     const parsed = parseState(text);
     if (parsed) {
       state = parsed;
+      if (scrubUsage(state)) writeAtomic(path, JSON.stringify(state));
     } else {
-      copyFileSync(path, `${path}.corrupt-${now()}`);
+      writeAtomic(`${path}.corrupt-${now()}`, safeRecovery(text));
       writeAtomic(path, JSON.stringify(state));
       recovered = true;
     }
@@ -134,7 +173,10 @@ export function openStore(home, now = Date.now) {
       state.sources[name] ??= emptySource();
       return state.sources[name];
     },
-    save: () => writeAtomic(path, JSON.stringify(state)),
+    save: () => {
+      scrubUsage(state);
+      writeAtomic(path, JSON.stringify(state));
+    },
   };
 }
 

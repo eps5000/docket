@@ -72,10 +72,9 @@ export function ingestOutside(
 
   // A lost reader cursor can replay an old prefix even after placement. Match
   // only the indexed UTC intervals in this batch, once per distinct quarter.
-  const placed = db.sqlite.prepare(`SELECT client, session_id, count(*) AS responses,
-    sum(fresh_input) AS fresh_input, sum(cached_input) AS cached_input,
-    sum(cache_write) AS cache_write, sum(output) AS output
-    FROM usage_turns WHERE at >= ? AND at < ? GROUP BY client, session_id`);
+  const placed = db.sqlite.prepare(`SELECT client, session_id, 1 AS responses,
+    fresh_input, cached_input, cache_write, output
+    FROM usage_turns WHERE at >= ? AND at < ?`);
   const save = db.sqlite.prepare(`INSERT INTO usage_outside
     (id, provider, session_code, quarter_start, responses, fresh_input, cached_input,
      cache_write, output, created_at, updated_at)
@@ -97,8 +96,16 @@ export function ingestOutside(
   for (const [start, rows] of grouped) {
     const end = new Date(Date.parse(start) + quarterMs).toISOString();
     const known = new Map<string, Counts>();
-    for (const turn of placed.all(start, end) as Turn[])
-      known.set(turn.client + code(turn.session_id), turn);
+    // Only mixed or unplaced quarters are sent. The snapshot covers the
+    // union of responses in that session, including its already placed keys.
+    const wanted = new Set(rows.map((row) => row.client + row.session_code));
+    for (const turn of placed.iterate(start, end) as Iterable<Turn>) {
+      const key = turn.client + code(turn.session_id);
+      if (!wanted.has(key)) continue;
+      const sum = known.get(key);
+      if (!sum) known.set(key, turn);
+      else for (const field of fields) sum[field] += turn[field];
+    }
     for (const snapshot of rows) {
       const row = { ...snapshot, quarter_start: start };
       const counted = known.get(row.client + row.session_code);

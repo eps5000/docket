@@ -257,6 +257,7 @@ function claudeLine(line, entry, known, records) {
     known.outside?.observe('claude-code', sessionCode(line.sessionId), message.id, at, counts);
     return true;
   }
+  known.outside?.observe('claude-code', sessionCode(line.sessionId), message.id, at, counts, true);
   entry.sid = line.sessionId;
   entry.ws = workspace;
   const record = {
@@ -324,16 +325,16 @@ function codexLine(line, entry, known, records, lineOffset) {
   if (!at) return;
   const cumulative = payload.info.total_token_usage;
   const total = cumulative && typeof cumulative === 'object' ? field(cumulative, 'total') : 0;
-  if (!entry.ws || !known.set.has(entry.ws) || !entry.sid) {
-    known.outside?.observe(
-      'codex',
-      entry.code ?? sessionCode(entry.sid),
-      String(total > 0 ? total : `o${lineOffset}`),
-      at,
-      counts,
-    );
-    return true;
-  }
+  const placed = !!entry.sid && known.set.has(entry.ws);
+  known.outside?.observe(
+    'codex',
+    entry.code ?? sessionCode(entry.sid),
+    String(total > 0 ? total : `o${lineOffset}`),
+    at,
+    counts,
+    placed,
+  );
+  if (!placed) return true;
   const record = {
     key: `codex:${entry.sid}:${total > 0 ? total : `o${lineOffset}`}`,
     client: 'codex',
@@ -405,7 +406,7 @@ async function readNew(file, entry, known, records, budget, io) {
   try {
     if (file.client === 'codex' && entry.code && entry.identity && !entry.sid) {
       const [offset, length] = entry.identity;
-      if (length > 128 || length > budget.limits.maxBytes - budget.bytes) return entry.o;
+      if (length > 128 || length > budget.byteEnd - budget.bytes) return entry.o;
       const id = Buffer.alloc(length);
       const { bytesRead } = await handle.read(id, 0, length, offset);
       budget.bytes += bytesRead;
@@ -423,7 +424,7 @@ async function readNew(file, entry, known, records, budget, io) {
       const { bytesRead } = await handle.read(
         chunk,
         0,
-        Math.min(chunk.length, budget.limits.maxBytes - budget.bytes),
+        Math.min(chunk.length, budget.byteEnd - budget.bytes),
         position,
       );
       if (bytesRead === 0) break;
@@ -598,10 +599,15 @@ export async function collect(ctx, options = {}) {
       'claude-code': { client: 'claude-code', logs_grew: 0, usage_lines: 0 },
       codex: { client: 'codex', logs_grew: 0, usage_lines: 0 },
     },
+    byteEnd: limits.maxBytes,
+    recordEnd: limits.maxRecords,
+    used() {
+      return records.size + (outside?.size() ?? 0);
+    },
     spent(held, processingChunk = false) {
       return (
-        (!processingChunk && this.bytes >= limits.maxBytes) ||
-        held.size + (outside?.size() ?? 0) >= limits.maxRecords ||
+        (!processingChunk && this.bytes >= this.byteEnd) ||
+        held.size + (outside?.size() ?? 0) >= this.recordEnd ||
         outside?.full() ||
         Date.now() - started >= limits.maxMs ||
         signal?.aborted === true
@@ -619,6 +625,7 @@ export async function collect(ctx, options = {}) {
   candidates.sort((a, b) => a.id.localeCompare(b.id));
   const seen = new Set(candidates.map(({ id }) => id));
   const work = [];
+  const waitingDone = new Set();
   const listed = completeCodex && completeClaude;
   // Listing is much cheaper than metadata lookup. Remember only path hashes so
   // a newly listed log is reachable even when old metadata spans many passes.
@@ -653,7 +660,7 @@ export async function collect(ctx, options = {}) {
         entry = { o: 0, i: inode };
       } else if (
         becameKnown(entry, known) ||
-        (acceptsExtras && entry.u?.length && !previous.outside) ||
+        (acceptsExtras && entry.u?.length && !entry.outsideRead) ||
         (file.client === 'codex' &&
           entry.code &&
           !entry.identity &&
@@ -683,7 +690,10 @@ export async function collect(ctx, options = {}) {
       }
       files[id] = entry;
       if (info.size > entry.o) work.push({ file, id, mtime: info.mtimeMs, size: info.size });
-      else pending.delete(id);
+      else {
+        pending.delete(id);
+        waitingDone.add(id);
+      }
     }
   };
   let statComplete = true;
@@ -728,11 +738,11 @@ export async function collect(ctx, options = {}) {
     if (urgentBatch.length) urgentAfter = urgentBatch.at(-1).id;
     urgentBatch = [];
   }
-  // One file can spend the pass's byte, record or time budget. Alternating the
-  // starting end gives recent sessions bounded latency without starving the
-  // historical backfill when fresh files keep arriving.
-  // An unclassified file can consume all records even when it fits in the
-  // byte budget. Give known appends and small new logs first access.
+  // Carry unfinished files ahead of new arrivals. Rotate only the first
+  // attempted file, even after a failed open. Rotating every attempted file
+  // can leave the same log last forever with too few bytes for its next line.
+  const waiting = new Map((previous.waiting ?? []).map((id, i) => [id, i]));
+  const rank = (id) => waiting.get(id) ?? waiting.size;
   const priority = ({ id, size }) => {
     const entry = files[id];
     if (entry.u?.length) return 3;
@@ -742,14 +752,31 @@ export async function collect(ctx, options = {}) {
   const oldestFirst = previous.next === 'old';
   work.sort(
     (a, b) =>
+      (outside && rank(a.id) - rank(b.id)) ||
       (outside && priority(a) - priority(b)) ||
       (oldestFirst ? a.mtime - b.mtime : b.mtime - a.mtime) ||
       a.id.localeCompare(b.id),
   );
 
   let read = 0;
-  for (const { file, id, size } of work) {
+  const deferred = new Set((previous.waiting ?? []).filter((id) => !waitingDone.has(id)));
+  for (const { id } of work) deferred.add(id);
+  for (const [index, { file, id, size }] of work.entries()) {
+    budget.byteEnd = limits.maxBytes;
+    budget.recordEnd = limits.maxRecords;
     if (budget.spent(records)) break;
+    if (outside) {
+      if (index === 0) {
+        deferred.delete(id);
+        deferred.add(id);
+      }
+      // Divide the remaining allowance among up to eight contenders. A
+      // stalled first line gets an entire byte budget on its next turn.
+      const shares = Math.min(8, work.length - index);
+      budget.recordEnd = budget.used() + Math.ceil((limits.maxRecords - budget.used()) / shares);
+      if (!files[id].needsBytes)
+        budget.byteEnd = budget.bytes + Math.ceil((limits.maxBytes - budget.bytes) / shares);
+    }
     const entry = { ...files[id] };
     if (entry.o === 0) {
       delete entry.pin;
@@ -786,10 +813,17 @@ export async function collect(ctx, options = {}) {
               placed: entry.placed,
             })
           : null;
+      if (outside && entry.o === files[id].o && entry.o < size) entry.needsBytes = true;
+      else delete entry.needsBytes;
+      if (outside) entry.outsideRead = true;
+      else delete entry.outsideRead;
       delete entry.placed;
       delete entry.anchor;
       files[id] = entry;
-      if (entry.o >= size) pending.delete(id);
+      if (entry.o >= size) {
+        pending.delete(id);
+        deferred.delete(id);
+      }
       read += 1;
     } catch {
       // A file that vanished or can't be read is tried again next pass.
@@ -845,6 +879,9 @@ export async function collect(ctx, options = {}) {
     state: {
       v: 1,
       files: sanitizeFiles(files, known.set),
+      ...(outside && deferred.size
+        ? { waiting: [...deferred].filter((id) => files[id] && (!listed || seen.has(id))) }
+        : {}),
       ...(outside
         ? { outside: outside.state }
         : previous.outside
