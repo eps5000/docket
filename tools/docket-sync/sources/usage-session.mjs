@@ -63,7 +63,10 @@ function counter(request) {
       identified = true;
     } else if (line.type === 'event_msg' && p.type === 'token_count') {
       const u = p.info?.last_token_usage;
-      if (!u) return; // standalone plan-limit event
+      if (!u) {
+        if (p.info == null && p.rate_limits) return; // standalone plan-limit event
+        throw Error();
+      }
       const cached = (u.cached_input_tokens ?? 0) + (u.cache_write_input_tokens ?? 0);
       const separate = u.total_tokens === u.input_tokens + cached + u.output_tokens;
       step(u.input_tokens, separate ? cached : 0);
@@ -207,10 +210,6 @@ export function createSessionCollector(start = background) {
     const job = { request, now };
     const recent = last && (!previous || last.at > previous.at) ? last : previous;
     if (running) return { state: recent };
-    if (recent && now - recent.at < hour) {
-      if (recent.key !== key) return { state: recent };
-      return { state: recent, check: answer?.key === key ? answer.value : missing(job) };
-    }
     const matches = candidates.filter(({ file, id }) => {
       const entry = files[id];
       return (
@@ -220,6 +219,20 @@ export function createSessionCollector(start = background) {
         !entry.u?.length
       );
     });
+    if (recent && now - recent.at < hour) {
+      if (recent.key !== key) return { state: recent };
+      const match = matches.length === 1 ? matches[0] : null;
+      if (
+        !match ||
+        answer?.key !== key ||
+        answer.id !== match.id ||
+        answer.inode !== files[match.id].i
+      ) {
+        answer = undefined;
+        return { state: recent, check: missing(job) };
+      }
+      return { state: recent, check: answer.value };
+    }
     last = { key, at: now };
     answer = undefined;
     if (matches.length !== 1) return { state: last, check: missing(job) };
@@ -230,7 +243,7 @@ export function createSessionCollector(start = background) {
       .then(() => start(task))
       .catch(() => missing(job))
       .then((value) => {
-        answer = { key, value };
+        answer = { key, id, inode: task.inode, value };
         running = undefined;
       });
     return { state: last };
