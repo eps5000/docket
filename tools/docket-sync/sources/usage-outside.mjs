@@ -315,26 +315,32 @@ function codexTokens(usage) {
   };
 }
 
-function codexLine(line, entry, known, records, lineOffset) {
+// Replay and forward reads interpret exactly the same placement evidence.
+// A new session cannot inherit its predecessor's identity. Conflicting or
+// structurally unreadable contexts cannot authorize any subsequent turn.
+function contextLine(line, entry, known) {
+  if (!line || typeof line !== 'object' || Array.isArray(line)) return invalidate(entry);
   const payload = line.payload;
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    if (line.type === 'session_meta' || line.type === 'turn_context') invalidate(entry);
-    return;
+  if (line.type === 'session_meta') reset(entry);
+  if (line.type === 'session_meta' || line.type === 'turn_context') {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return invalidate(entry);
+    if (line.type === 'session_meta') {
+      const id = payload.session_id ?? payload.id;
+      if (typeof id !== 'string' || !SESSION_ID.test(id)) return invalidate(entry);
+      entry.sid = id;
+      entry.code = sessionCode(id);
+    } else entry.model = modelOf(payload.model);
   }
-  if (line.type === 'session_meta') {
-    reset(entry);
-    const id = payload.session_id ?? payload.id;
-    if (typeof id !== 'string' || !SESSION_ID.test(id)) return invalidate(entry);
-    entry.sid = id;
-    entry.code = sessionCode(id);
-    codexFolder(payload.cwd, entry, known);
-    return;
-  }
-  if (line.type === 'turn_context') {
-    entry.model = modelOf(payload.model);
-    if (payload.cwd !== undefined) codexFolder(payload.cwd, entry, known);
-    return;
-  }
+  if (line.cwd !== undefined && payload?.cwd !== undefined && line.cwd !== payload.cwd)
+    return invalidate(entry);
+  if (line.cwd !== undefined || payload?.cwd !== undefined)
+    codexFolder(line.cwd !== undefined ? line.cwd : payload.cwd, entry, known);
+}
+
+function codexLine(line, entry, known, records, lineOffset) {
+  contextLine(line, entry, known);
+  const payload = line?.payload;
+  if (entry.ambiguous || !payload) return;
   if (line.type !== 'event_msg' || payload.type !== 'token_count') return;
   const last = payload.info?.last_token_usage;
   if (!last || typeof last !== 'object' || (!entry.sid && !entry.code)) return;
@@ -388,10 +394,13 @@ function handleLine(bytes, file, entry, known, records, lineOffset, planLimits) 
     // Not logged: the error message can quote the line.
     return;
   }
-  if (!line || typeof line !== 'object') return;
+  if (!line || typeof line !== 'object') {
+    if (file.client === 'codex') invalidate(entry);
+    return;
+  }
   // Track the whole file, including earlier workspaces and fragments that
   // have no usage. Old offsets without this history cannot certify a log.
-  const cwd = file.client === 'codex' ? line.payload?.cwd : line.cwd;
+  const cwd = file.client === 'codex' && line.cwd === undefined ? line.payload?.cwd : line.cwd;
   if (entry.placed && cwd !== undefined) {
     const ws = matchWorkspace(cwd, known);
     const hash = ws && shortHash(ws);
@@ -487,8 +496,7 @@ export function createLedger() {
           } catch {
             return invalidate(current);
           }
-          if (line?.type === 'session_meta' || line?.type === 'turn_context')
-            codexLine(line, current, known);
+          contextLine(line, current, known);
         },
         apply(entry) {
           Object.assign(entry, current);

@@ -91,7 +91,23 @@ it('stores only anonymous counts and keeps the largest snapshot across retries a
   onTestFinished,
 }) => {
   const { upload, outside } = setup(onTestFinished);
-  for (const n of [1, 3, 3, 1]) upload([], [total(first, n)]);
+  for (const [n, seen] of [
+    [1, 1],
+    [3, 3],
+    [3, 3],
+    [1, 3],
+  ] as const) {
+    upload([], [total(first, n)]);
+    expect(outside()).toMatchObject([
+      {
+        responses: seen,
+        fresh_input: 3 * seen,
+        cached_input: 7 * seen,
+        cache_write: 2 * seen,
+        output: 5 * seen,
+      },
+    ]);
+  }
   expect(outside()).toMatchObject([
     {
       provider: 'claude-code',
@@ -203,8 +219,15 @@ it.for(['anonymous first', 'placed first'])(
       });
     const anonymous = () => send([], [total(first, 2)]);
     const placement = () => send([placed(1)], []);
-    for (const post of order === 'placed first' ? [placement, anonymous] : [anonymous, placement])
+    const schedule = order === 'placed first' ? [placement, anonymous] : [anonymous, placement];
+    for (const [i, post] of schedule.entries()) {
       post();
+      const n = i === 0 && order === 'placed first' ? 1 : 2;
+      expect(combined()).toEqual([
+        { responses: n, fresh: 3 * n, cached: 7 * n, writes: 2 * n, output: 5 * n },
+      ]);
+    }
+    conservation(d, 2);
     expect(combined()).toMatchObject([{ responses: 2, output: 10 }]);
     expect(
       d.rows(
@@ -247,10 +270,12 @@ it.for([false, true])('B2 only B pairs in B+C, A first = %s', (aFirst, { onTestF
   const [one, two] = aFirst ? [a, b] : [b, a];
   for (const post of [one, one, two, two, b, a].entries()) {
     post[1]();
+    conservation(d, post[0] >= 2 ? 3 : aFirst ? 1 : 2);
     if (post[0] >= 2) check();
     else expect(combined()).toMatchObject([{ output: aFirst ? 5 : 10 }]);
   }
   send([placed(1), placed(2)], [total(first, 3)]);
+  conservation(d, 3);
   expect(combined()).toMatchObject([{ responses: 3, output: 15 }]);
   expect(d.rows("SELECT key FROM settings WHERE key GLOB 'usage_ambiguous:*'")).toHaveLength(1);
 });
@@ -266,13 +291,17 @@ it('B2 a smaller prefix cannot credit unpaired A when only B accompanies a large
       run: { ok: true, interval_ms: 300000, coverage_complete: true },
     });
   send([], 1);
+  conservation(d, 1);
   send([placed(2)], 1);
+  conservation(d, 2);
   // Use an independent unpaired key after evidence for the second.
   d.services.usage.ingest(d.read(), {
     records: [placed(1)],
     run: { ok: false, partial: true, interval_ms: 300000 },
   });
+  conservation(d, 3);
   send([placed(2)], 3);
+  conservation(d, 3);
   expect(
     d.rows(
       "SELECT json_extract(value,'$.output') AS n FROM settings WHERE key GLOB 'usage_ambiguous:*'",

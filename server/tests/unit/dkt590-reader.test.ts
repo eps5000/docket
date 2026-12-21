@@ -953,15 +953,42 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
     function follow(specifier: string) {
       if (!file || !specifier.startsWith('.')) return;
       const child = new URL(specifier, file);
-      if (child.href !== new URL('lib/store.mjs', root).href)
-        check(readFileSync(child, 'utf8'), child);
+      check(readFileSync(child, 'utf8'), child);
     }
     function visit(node: ts.Node) {
       if (ts.isElementAccessExpression(node)) {
         const target = node.expression.getText(tree);
         if (
-          /fs|file|handle|^io$|docket/i.test(target) &&
-          !['files', 'previous.files', 'r.state.files', 'verifiedFiles'].includes(target)
+          // Permit only the indexed data containers in this graph. An
+          // arbitrary alias of a module or file handle gets no capability.
+          ![
+            'out',
+            'parts',
+            'ITEM_FOLDER.exec(folder)',
+            'ITEM_FOLDER.exec(afterOwner)',
+            'budget.providerScan',
+            'files',
+            'urgent',
+            'regular',
+            'verifiedFiles',
+            'members',
+            'prior',
+            'counts',
+            'receipt.members',
+            'values',
+            'old',
+            'row',
+            'clean',
+            'had',
+            'record',
+            'usage',
+            'indexed',
+            'facts',
+            'process.argv',
+            'matches',
+            'iso.exec(line.timestamp)',
+            'keys',
+          ].includes(target)
         )
           throw Error('computed capability ' + target);
         if (
@@ -976,8 +1003,10 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
         if ((ts.isIdentifier(node) || ts.isStringLiteral(node)) && raw.has(node.text))
           throw Error('wire identity ' + node.text);
         if (
-          ts.isPropertyAssignment(node) &&
-          ['outside_totals', 'records', 'plan_limits', 'run'].includes(node.name.getText(tree)) &&
+          (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
+          ['outside_totals', 'records', 'plan_limits', 'run'].includes(
+            ts.isStringLiteral(node.name) ? node.name.text : node.name.getText(tree),
+          ) &&
           // A sent-count diagnostic and a local presence result are not bodies.
           ![
             'records: sent',
@@ -1047,6 +1076,8 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
           if (name === 'open' && el.propertyName) throw Error('aliased open');
         }
       }
+      if (ts.isIdentifier(node) && ['createRequire', 'getBuiltinModule'].includes(node.text))
+        throw Error('alternate loader');
       if (ts.isCallExpression(node)) {
         const fn = node.expression.getText(tree);
         if (['fetch', 'request', 'navigator.sendBeacon'].includes(fn)) throw Error('transport');
@@ -1093,8 +1124,12 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
     'io[key](file)',
     'docket.post(name, body)',
     'const b={records:[]}',
+    'const b={records,run}',
+    'const b={"records":[]}',
     "obj['cwd']",
     'fetch(url)',
+    'const alias=io; alias[method](file)',
+    "process.getBuiltinModule('fs')",
     "import {writeFileSync as safe} from 'node:fs'",
     "import * as safe from 'fs'",
     "import {open} from 'fs/promises'; const alias=open;",
@@ -1311,4 +1346,57 @@ it('v3.2 an explicit unregistered cwd on the event cannot inherit old placement'
   ]);
   const posts = await runnerPass(openStore(home));
   expect(JSON.stringify(posts)).not.toMatch(/hidden-codex|fixture\/work/);
+});
+
+it.for([true, false])(
+  'v3.2 a bounded Codex prefix and a growing Claude peer both advance, placed = %s',
+  async (placed) => {
+    const path = write(roots.codex, contextPrefix(512));
+    const n = statSync(path).size;
+    let r = await pass();
+    appendFileSync(path, JSON.stringify(count) + '\n');
+    const peer = write(roots.claude, []);
+    let progressed = false;
+    for (let i = 1; i <= 6; i++) {
+      appendFileSync(peer, JSON.stringify(line(i, placed ? known : folder)) + '\n');
+      const store = openStore(home);
+      store.source('usage').state = r.state;
+      store.save();
+      r = await pass(openStore(home).source('usage').state, [known], { maxBytes: n - 1 });
+      expect(JSON.stringify(r.records)).not.toContain('hidden-codex');
+      progressed ||= !!(placed ? r.records.length : r.outside_totals.length);
+    }
+    expect(progressed).toBe(true);
+    expect(r.state.files[sha(path).slice(0, 16)]).toMatchObject({
+      ambiguous: true,
+      o: statSync(path).size,
+    });
+  },
+);
+
+it('v3.2 a rejected final POST keeps the complete union due across restart', async () => {
+  write(roots.claude, [line(1)], '1.jsonl');
+  await runnerPass(openStore(home));
+  write(roots.claude, [line(2)], '2.jsonl');
+  const posts: number[][] = [];
+  for (const fail of [true, false, false]) {
+    const runner = createRunner({
+      store: openStore(home),
+      log: () => {},
+      sources: [{ ...reader, collect: (ctx: unknown) => reader.collect(ctx, { roots }) }],
+      docket: {
+        readSource: async () => ({
+          settings: { enabled: true, workspaces: [known], session_check: null },
+        }),
+        syncCapabilities: async () => ({ usageRunMetadata: true }),
+        reader: () => ({}),
+        post: async (_: string, body: { outside_totals?: { output: number }[] }) => {
+          if (body.outside_totals) posts.push(body.outside_totals.map((row) => row.output));
+          if (fail) throw Object.assign(Error(), { code: 'unreachable' });
+        },
+      },
+    });
+    expect(await runner.once()).toEqual({ usage: fail ? 'failed' : 'ran' });
+  }
+  expect(posts).toEqual([[10], [10], []]);
 });

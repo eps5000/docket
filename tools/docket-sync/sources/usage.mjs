@@ -180,7 +180,9 @@ async function readNew(file, entry, known, records, budget, io) {
         // Leave room for the append. A second missed opportunity ends
         // context authority. Subsequent bytes can advance only as unknown.
         const room = budget.byteEnd - budget.bytes;
-        const needed = Math.min(file.size - entry.o, budget.limits.chunkBytes);
+        // A chunk is not a line. Reserve enough for one complete allowed
+        // line, including its delimiter, or the whole remaining suffix.
+        const needed = Math.min(file.size - entry.o, budget.limits.maxLineBytes + 1);
         const valid =
           entry.o + needed > room
             ? null
@@ -265,7 +267,13 @@ async function readNew(file, entry, known, records, budget, io) {
       position += bytesRead;
       await new Promise((resolve) => setImmediate(resolve));
     }
-    if (skipping) {
+    if (entry.ambiguous) {
+      // No context may be inferred across this gap, even after restart.
+      // Consume only charged bytes so an unclassifiable line cannot stall
+      // unrelated readers or restart the same verification forever.
+      entry.o = observedEnd;
+      known.outside?.line(null);
+    } else if (skipping) {
       // Inside a line too long to keep: carry on from here, still skipping.
       entry.o = position;
       entry.x = 1;
