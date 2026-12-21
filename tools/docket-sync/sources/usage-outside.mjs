@@ -32,7 +32,7 @@ export function collectOutside(workspaces) {
   const interpretation = hash([...workspaces].sort());
   const observed = new Set(),
     changed = new Set();
-  let members, anchor;
+  let members, anchor, due;
   function bound(entry, source) {
     const r = entry.receipt;
     return (
@@ -56,17 +56,30 @@ export function collectOutside(workspaces) {
       !placed || prior?.[2] === 1 ? 1 : 0,
       ...fields.map((field, i) => Math.max(prior?.[i + 3] ?? 0, counts[field])),
     ];
+    due.add(id);
     changed.add(provider + code + slot);
   }
   function readings(files) {
+    // Only verified file generations supply contributions or outstanding
+    // work. The scheduling set used during scanning has no projection role.
+    const eligible = Object.entries(files)
+      .filter(([source, entry]) => bound(entry, source))
+      .sort(([a], [b]) => a.localeCompare(b));
+    const requested = new Set();
+    const groupOf = (key, receipt) => {
+      const [provider, slot] = receipt.members[key];
+      return provider + key.slice(0, 64) + slot;
+    };
+    for (const [, { receipt }] of eligible)
+      for (const key of receipt.due ?? []) requested.add(groupOf(key, receipt));
+    const selected = new Set([...requested].sort().slice(0, 500));
     const groups = new Map();
-    for (const [source, entry] of Object.entries(files)) {
-      if (!bound(entry, source)) continue;
+    for (const [, entry] of eligible) {
       for (const [key, values] of Object.entries(entry.receipt.members)) {
         const [provider, slot, unplaced] = values;
         const code = key.slice(0, 64);
         const id = provider + code + slot;
-        if (!changed.has(id)) continue;
+        if (!selected.has(id)) continue;
         const group = groups.get(id) ?? { provider, code, slot, unknown: false, turns: new Map() };
         const old = group.turns.get(key);
         group.unknown ||= !!unplaced;
@@ -96,7 +109,15 @@ export function collectOutside(workspaces) {
         });
       rows.push(row);
     }
-    return rows;
+    const remaining = new Map();
+    for (const [source, { receipt }] of eligible) {
+      if (receipt.due?.length)
+        remaining.set(
+          source,
+          receipt.due.filter((key) => !selected.has(groupOf(key, receipt))),
+        );
+    }
+    return { rows, remaining, complete: requested.size === selected.size };
   }
   return {
     observe,
@@ -104,6 +125,7 @@ export function collectOutside(workspaces) {
     readings,
     begin(entry) {
       members = entry.o ? { ...entry.receipt?.members } : {};
+      due = new Set(entry.o ? entry.receipt?.due : []);
       anchor = entry.o ? entry.receipt?.anchor : '';
     },
     line(bytes) {
@@ -111,15 +133,15 @@ export function collectOutside(workspaces) {
     },
     receipt(entry, source) {
       const r = { source, interpretation, inode: entry.i, offset: entry.o, anchor, members };
-      return { ...r, generation: seal(r) };
+      return { ...r, generation: seal(r), due: [...due].sort() };
     },
     size: () => observed.size,
     full: () => changed.size >= 500,
   };
 }
 
-// A session check can rehydrate a placed ID transiently. The cursor keeps
-// only a digest and a byte range for recovering it from its source.
+// A session check can rehydrate a placed ID transiently. The ordinary
+// reader reconstructs Codex context from the current source bytes.
 export function sanitizeFiles(files, known) {
   const clean = {};
   for (const [id, file] of Object.entries(files)) {
@@ -130,8 +152,8 @@ export function sanitizeFiles(files, known) {
     if (!known.has(entry.ws)) {
       if (entry.workspaceCode)
         entry.u = [...new Set([...(entry.u ?? []), entry.workspaceCode.slice(0, 16)])];
-      delete entry.model;
     }
+    delete entry.model;
     delete entry.ws;
     clean[id] = entry;
   }

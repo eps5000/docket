@@ -38,6 +38,31 @@ function placed(n: number, at = first): UsageRecord {
     output: 5,
   };
 }
+// Fixture identity is known only to this oracle. When both observations
+// describe the same response the anonymous amount overlaps its placed turn.
+function conservation(d: ReturnType<typeof startDomain>, seen: number, overlap = false) {
+  const placed = d.row<Record<string, number>>(`SELECT count(*) AS responses,
+    coalesce(sum(fresh_input),0) AS fresh_input,coalesce(sum(cached_input),0) AS cached_input,
+    coalesce(sum(cache_write),0) AS cache_write,coalesce(sum(output),0) AS output FROM usage_turns`);
+  const rows = d.rows("SELECT value FROM settings WHERE key GLOB 'usage_ambiguous:*'") as {
+    value: string;
+  }[];
+  const pending = rows[0] ? JSON.parse(rows[0].value) : undefined;
+  if (pending)
+    expect(pending).toMatchObject({
+      multiplicity: 'unavailable',
+      responses: 1,
+      fresh_input: 3,
+      cached_input: 7,
+      cache_write: 2,
+      output: 5,
+    });
+  const expected = total(first, seen);
+  for (const k of ['responses', 'fresh_input', 'cached_input', 'cache_write', 'output'] as const) {
+    const distinct = overlap && placed.responses ? 0 : (pending?.[k] ?? 0);
+    expect(placed[k]! + distinct).toBe(expected[k]);
+  }
+}
 function setup(cleanup: (fn: () => Promise<void>) => void) {
   const d = startDomain({ seed: false });
   cleanup(() => d.cleanup());
@@ -127,14 +152,7 @@ for (const order of ['outside first', 'placed first']) {
         d.row<{ state: string }>(`SELECT json_extract(value,'$.state') AS state
         FROM settings WHERE key='usage_helper_pass'`).state;
       function conserve(seen: number) {
-        const confident = d.row<{ n: number }>(
-          'SELECT coalesce(sum(output),0) AS n FROM usage_turns',
-        ).n;
-        const amount = pending()[0] as { output: number } | undefined;
-        // The fixture supplies identity only to this oracle. One response may
-        // overlap the placed turn, even though the wire cannot prove that.
-        const uncertain = seen === 1 && confident ? 0 : (amount?.output ?? 0);
-        expect(confident + uncertain).toBe(5 * seen);
+        conservation(d, seen, n === 1);
       }
       const prefix = order === 'outside first' ? [anonymous, placement] : [placement, anonymous];
       for (const [index, post] of prefix.entries()) {
@@ -281,10 +299,7 @@ for (const order of ['ABC', 'ACB', 'BAC', 'BCA', 'CAB', 'CBA']) {
           "SELECT value FROM settings WHERE key GLOB 'usage_ambiguous:*'",
         );
         expect(JSON.parse(evidence.value)).toMatchObject({ multiplicity: 'unavailable' });
-        const confident = d.row<{ n: number }>(
-          'SELECT coalesce(sum(output),0) AS n FROM usage_turns',
-        ).n;
-        expect(confident + JSON.parse(evidence.value).output).toBe(injected.size * 5);
+        conservation(d, injected.size);
       }
     }
     const row = d.row<{ value: string }>(

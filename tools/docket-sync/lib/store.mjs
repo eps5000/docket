@@ -72,8 +72,6 @@ function cursor(entry) {
   else if (opaque(entry.code)) out.code = entry.code;
   if (typeof entry.ws === 'string') out.workspaceCode = digest(entry.ws);
   else if (opaque(entry.workspaceCode)) out.workspaceCode = entry.workspaceCode;
-  if (Array.isArray(entry.identity) && entry.identity.length === 2 && entry.identity.every(number))
-    out.identity = entry.identity;
   out.u = hashes(entry.u);
   if (typeof entry.revision === 'string' && /^[0-9.]+:[0-9.]+$/.test(entry.revision))
     out.revision = entry.revision;
@@ -103,6 +101,9 @@ function cursor(entry) {
       offset: r.offset,
       anchor: r.anchor,
       members: r.members,
+      due: Array.isArray(r.due)
+        ? r.due.filter((key) => opaque(key, 96) && Object.hasOwn(r.members, key))
+        : [],
       generation: r.generation,
       misses: number(r.misses) ? Math.min(r.misses, 2) : 0,
     };

@@ -536,17 +536,32 @@ it.for(['placed first', 'outside first'] as const)(
         outside_totals: r.outside_totals,
         run: { ok: true, interval_ms: 300000, coverage_complete: r.coverage_complete },
       });
+    function conserve(seen: number) {
+      const turns = d.rows(
+        'SELECT 1 AS responses,fresh_input,cached_input,cache_write,output FROM usage_turns',
+      ) as Record<string, number>[];
+      const envelope = JSON.parse(
+        d.row<{ value: string }>("SELECT value FROM settings WHERE key GLOB 'usage_ambiguous:*'")
+          .value,
+      );
+      for (const [key, n] of Object.entries({
+        responses: 1,
+        fresh_input: 3,
+        cached_input: 7,
+        cache_write: 2,
+        output: 5,
+      })) {
+        expect(turns.reduce((sum, row) => sum + row[key]!, 0) + envelope[key]).toBe(seen * n);
+      }
+    }
     upload(await pass());
+    conserve(1);
     write(roots.claude, order === 'placed first' ? [placed, outside] : [outside, placed]);
     let state;
     for (let i = 0; i < 6; i++) {
       const r = await pass(state, [known], { maxRecords: 1 });
       upload(r);
-      const placedNow = d.row<{ n: number }>('SELECT count(*) AS n FROM usage_turns').n;
-      const pendingNow = d.row<{ n: number }>(
-        "SELECT json_extract(value,'$.output') AS n FROM settings WHERE key GLOB 'usage_ambiguous:*'",
-      ).n;
-      expect(placedNow * 5 + pendingNow).toBe(5 + 5 * Number(i > 0 || order === 'placed first'));
+      conserve(1 + Number(i > 0 || order === 'placed first'));
       // V3 #3: historical floor plus unresolved evidence. Even when a
       // larger placed floor hides the residual, the envelope must survive.
       expect(
@@ -915,7 +930,12 @@ it('v3.1 retries and synchronous backoff cannot delay collection after a failed 
 });
 
 it('keeps filesystem writer imports inside the reader state serializer', () => {
-  const check = (text: string) => {
+  const visited = new Set<string>();
+  const check = (text: string, file?: URL) => {
+    if (file) {
+      if (visited.has(file.href)) return;
+      visited.add(file.href);
+    }
     const tree = ts.createSourceFile(
       'reader.mjs',
       text,
@@ -924,6 +944,27 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
       ts.ScriptKind.JS,
     );
     function visit(node: ts.Node) {
+      if (
+        file &&
+        (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+        node.moduleSpecifier &&
+        ts.isStringLiteral(node.moduleSpecifier) &&
+        node.moduleSpecifier.text.startsWith('.')
+      ) {
+        const child = new URL(node.moduleSpecifier.text, file);
+        if (child.href !== new URL('lib/store.mjs', root).href)
+          check(readFileSync(child, 'utf8'), child);
+      }
+      if (
+        ts.isIdentifier(node) &&
+        node.text === 'open' &&
+        !ts.isImportSpecifier(node.parent) &&
+        !ts.isShorthandPropertyAssignment(node.parent)
+      ) {
+        const target = ts.isPropertyAccessExpression(node.parent) ? node.parent : node;
+        if (!ts.isCallExpression(target.parent) || target.parent.expression !== target)
+          throw Error('open binding');
+      }
       if (
         (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
         node.moduleSpecifier &&
@@ -941,9 +982,11 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
               'constants',
               'opendir',
               'stat',
+              'statSync',
               'readdirSync',
               'readFile',
               'existsSync',
+              'accessSync',
               'lstatSync',
             ].includes(name)
           )
@@ -976,11 +1019,12 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
       .filter((n) => /^usage.*\.mjs$/.test(n))
       .map((n) => 'sources/' + n),
   ]) {
-    check(readFileSync(new URL(file, root), 'utf8'));
+    check(readFileSync(new URL(file, root), 'utf8'), new URL(file, root));
   }
   for (const fixture of [
     "import {writeFileSync as safe} from 'node:fs'",
     "import * as safe from 'fs'",
+    "import {open} from 'fs/promises'; const alias=open;",
     "import {open} from 'fs/promises'; open('x','w')",
   ])
     expect(() => check(fixture)).toThrow();

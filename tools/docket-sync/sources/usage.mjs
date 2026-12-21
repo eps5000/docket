@@ -401,6 +401,7 @@ async function readNew(file, entry, known, records, budget, io) {
       delete entry.sid;
       delete entry.code;
       delete entry.ws;
+      delete entry.workspaceCode;
       delete entry.model;
       if (entry.o) {
         const receipt = entry.receipt ?? { offset: entry.o, inode: entry.i };
@@ -948,7 +949,14 @@ export async function collect(ctx, options = {}) {
   for (const turns of ledger.values())
     for (const turn of turns.values()) addRecord(projection, turn);
   const out = [...projection.values()];
+  const anonymous = outside?.readings(verifiedFiles);
+  // Only the post-success cursor acknowledges these groups. A bounded
+  // verification miss leaves the keys due on the next verified projection.
+  for (const [id, due] of anonymous?.remaining ?? []) {
+    files[id] = { ...files[id], receipt: { ...files[id].receipt, due } };
+  }
   const complete =
+    anonymous?.complete !== false &&
     ctx.attemptFailed !== true &&
     listed &&
     verified &&
@@ -972,7 +980,7 @@ export async function collect(ctx, options = {}) {
     ...(acceptsExtras
       ? {
           plan_limits: budget.planLimits.readings(),
-          outside_totals: outside.readings(verifiedFiles),
+          outside_totals: anonymous.rows,
           session_check: session.check ?? null,
         }
       : {}),
