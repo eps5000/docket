@@ -343,7 +343,7 @@ const CODEX_MARKS = [
 ];
 
 /** Parse a line that may hold what we need. The parsed value never leaves this pass. */
-function handleLine(bytes, file, entry, known, records, lineOffset) {
+function handleLine(bytes, file, entry, known, records, lineOffset, planLimits) {
   const marks = file.client === 'codex' ? CODEX_MARKS : CLAUDE_MARKS;
   if (!marks.some((mark) => bytes.includes(mark))) return;
   let line;
@@ -354,6 +354,7 @@ function handleLine(bytes, file, entry, known, records, lineOffset) {
     return;
   }
   if (!line || typeof line !== 'object') return;
+  if (file.client === 'codex') planLimits?.observe(line);
   if (file.client === 'codex') return codexLine(line, entry, known, records, lineOffset) === true;
   return claudeLine(line, entry, known, records) === true;
 }
@@ -403,6 +404,7 @@ async function readNew(file, entry, known, records, budget, io) {
             known,
             records,
             lineStart,
+            budget.planLimits,
           );
           // A chunk can contain lines deferred by the record limit. Only
           // suppress lines already processed before an attribution replay.
@@ -514,6 +516,7 @@ export async function collect(ctx, options = {}) {
   const records = new Map();
   const files = { ...previous.files };
   const budget = {
+    planLimits: Object.hasOwn(settings, 'session_check') ? collectLimits() : null,
     limits,
     bytes: 0,
     longLines: 0,
@@ -676,7 +679,7 @@ export async function collect(ctx, options = {}) {
     provider_scan: Object.values(budget.providerScan),
     ...(acceptsExtras
       ? {
-          plan_limits: collectLimits(),
+          plan_limits: budget.planLimits.readings(),
           outside_totals: collectOutside(),
           session_check: collectSession(settings.session_check),
         }
