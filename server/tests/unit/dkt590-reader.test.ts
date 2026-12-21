@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import ts from 'typescript';
-import { open, opendir } from 'node:fs/promises';
+import { open, opendir, stat } from 'node:fs/promises';
 import { appendFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
@@ -931,6 +931,10 @@ it('v3.1 retries and synchronous backoff cannot delay collection after a failed 
 
 it('keeps filesystem writer imports inside the reader state serializer', () => {
   const visited = new Set<string>();
+  const exits: string[] = [];
+  const root = new URL('../../../tools/docket-sync/', import.meta.url);
+  const projection = new URL('sources/usage-outside.mjs', root).href;
+  const raw = new Set(['session_id', 'sessionId', 'sid', 'workspace', 'ws', 'cwd']);
   const check = (text: string, file?: URL) => {
     if (file) {
       if (visited.has(file.href)) return;
@@ -943,7 +947,53 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
       true,
       ts.ScriptKind.JS,
     );
+    // DKT-590 ruling 260212. Only the locked DKT-585 protocol may
+    // handle identity independently. Its network exits are still counted.
+    const independent = file?.href === new URL('sources/usage-session.mjs', root).href;
+    function follow(specifier: string) {
+      if (!file || !specifier.startsWith('.')) return;
+      const child = new URL(specifier, file);
+      if (child.href !== new URL('lib/store.mjs', root).href)
+        check(readFileSync(child, 'utf8'), child);
+    }
     function visit(node: ts.Node) {
+      if (ts.isElementAccessExpression(node)) {
+        const target = node.expression.getText(tree);
+        if (
+          /fs|file|handle|^io$|docket/i.test(target) &&
+          !['files', 'previous.files', 'r.state.files', 'verifiedFiles'].includes(target)
+        )
+          throw Error('computed capability ' + target);
+        if (
+          !independent &&
+          file?.href !== projection &&
+          ts.isStringLiteral(node.argumentExpression) &&
+          raw.has(node.argumentExpression.text)
+        )
+          throw Error('computed wire field');
+      }
+      if (!independent && file?.href !== projection) {
+        if ((ts.isIdentifier(node) || ts.isStringLiteral(node)) && raw.has(node.text))
+          throw Error('wire identity ' + node.text);
+        if (
+          ts.isPropertyAssignment(node) &&
+          ['outside_totals', 'records', 'plan_limits', 'run'].includes(node.name.getText(tree))
+        )
+          throw Error('wire body');
+      }
+      if (ts.isPropertyAccessExpression(node) && node.name.text === 'post') {
+        if (file?.href !== projection || node.getText(tree) !== 'docket.post')
+          throw Error('wire bypass');
+        exits.push(node.getText(tree));
+      }
+      if (
+        ts.isStringLiteral(node) &&
+        ['node:http', 'http', 'https', 'node:https', 'net', 'node:net', 'undici'].includes(
+          node.text,
+        )
+      )
+        throw Error('transport');
+
       if (
         file &&
         (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
@@ -951,9 +1001,7 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
         ts.isStringLiteral(node.moduleSpecifier) &&
         node.moduleSpecifier.text.startsWith('.')
       ) {
-        const child = new URL(node.moduleSpecifier.text, file);
-        if (child.href !== new URL('lib/store.mjs', root).href)
-          check(readFileSync(child, 'utf8'), child);
+        follow(node.moduleSpecifier.text);
       }
       if (
         ts.isIdentifier(node) &&
@@ -996,8 +1044,21 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
       }
       if (ts.isCallExpression(node)) {
         const fn = node.expression.getText(tree);
-        if (['require', 'import'].includes(fn) && /fs/.test(node.getText(tree)))
-          throw Error('fs loader');
+        if (['fetch', 'request', 'navigator.sendBeacon'].includes(fn)) throw Error('transport');
+        if (['require', 'import'].includes(fn)) {
+          const arg = node.arguments[0];
+          // Ruling 260212 permits exactly the shared source-discovery
+          // expression at runner.mjs:40. It never writes to the network.
+          const discovery =
+            file?.href === new URL('lib/runner.mjs', root).href &&
+            tree.getLineAndCharacterOfPosition(node.getStart(tree)).line === 39 &&
+            node.getText(tree) === 'import(pathToFileURL(join(dir, file)).href)';
+          if (!discovery) {
+            if (!arg || !ts.isStringLiteral(arg) || !arg.text.startsWith('.'))
+              throw Error('unbounded loader');
+            follow(arg.text);
+          }
+        }
         if (fn === 'open' || fn === 'io.open') {
           const flags = node.arguments[1]?.getText(tree);
           if (
@@ -1012,7 +1073,6 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
     }
     visit(tree);
   };
-  const root = new URL('../../../tools/docket-sync/', import.meta.url);
   for (const file of [
     'lib/runner.mjs',
     ...readdirSync(new URL('sources/', root))
@@ -1021,7 +1081,15 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
   ]) {
     check(readFileSync(new URL(file, root), 'utf8'), new URL(file, root));
   }
+  expect(exits).toEqual(['docket.post']);
   for (const fixture of [
+    'import(resolve(name))',
+    'require(moduleName)',
+    'io[key](file)',
+    'docket.post(name, body)',
+    'const b={records:[]}',
+    "obj['cwd']",
+    'fetch(url)',
     "import {writeFileSync as safe} from 'node:fs'",
     "import * as safe from 'fs'",
     "import {open} from 'fs/promises'; const alias=open;",
@@ -1042,4 +1110,120 @@ it('v3.1 a deferred anonymous union is projected when its prefix becomes verifie
   expect(verified.coverage_complete).toBe(true);
   expect(verified.outside_totals).toMatchObject([{ responses: 2, output: 10 }]);
   expect((await pass(verified.state)).outside_totals).toEqual([]);
+});
+
+const contextPrefix = (padding = 0) => [
+  { ...meta, payload: { ...meta.payload, cwd: known } },
+  {
+    type: 'turn_context',
+    payload: { model: 'gpt-5', ...(padding ? { padding: 'x'.repeat(padding) } : {}) },
+  },
+];
+
+it('v3.2 skipping an oversized context ends Codex placement before the next token count', async () => {
+  const path = write(roots.codex, contextPrefix());
+  await runnerPass(openStore(home));
+  const reopened = openStore(home);
+  const skipped = {
+    type: 'turn_context',
+    payload: { cwd: 'c:/fixture/hide', padding: 'x'.repeat(4194304) },
+  };
+  appendFileSync(path, [skipped, count].map((x) => JSON.stringify(x) + '\n').join(''));
+  const posts = await runnerPass(reopened);
+  expect(JSON.stringify(posts)).not.toMatch(/hidden-codex|fixture\/work/);
+  expect(posts).toMatchObject([{ records: [], run: { coverage_complete: false } }]);
+});
+
+it.for([[2], [2, 3], [2, 4], []])(
+  'v3.2 delivers the verified union after every interrupted cut %j',
+  async (misses, { onTestFinished }) => {
+    const d = startDomain({ seed: false });
+    onTestFinished(() => d.cleanup());
+    addProject(d, 'OV');
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.usage.setSettings(w, {
+        enabled: true,
+        coordinator_folders: [{ project: 'OV', path: known }],
+      }),
+    );
+    const event = (n: number) => ({
+      ...line(n),
+      cwd: undefined,
+      message: { id: 'hidden-msg-' + n, usage: { input_tokens: 3, output_tokens: 5 } },
+    });
+    let state: unknown,
+      delivered = 0;
+    for (let i = 1; i <= Math.max(4, ...misses.map((n) => n + 2)); i++) {
+      if (i <= 2) write(roots.claude, [event(i)], i + '.jsonl');
+      const read = () =>
+        reader.collect(
+          { settings: { enabled: true, workspaces: [known], session_check: null }, state },
+          {
+            roots,
+            now: Date.parse(at),
+            io: {
+              open,
+              opendir,
+              stat: async (p: string) => {
+                if (misses.includes(i) && p.endsWith('/1.jsonl')) throw Error();
+                return stat(p);
+              },
+            },
+          },
+        );
+      const probe = await read();
+      // Simulate interruption between projection and saving the posted cursor.
+      const r = await read();
+      expect(r.outside_totals).toEqual(probe.outside_totals);
+      const outputs = r.outside_totals.map((row: { output: number }) => row.output);
+      if (outputs.includes(10)) delivered++;
+      const upload = () =>
+        d.services.usage.ingest(d.read(), {
+          records: r.records,
+          outside_totals: r.outside_totals,
+          run: { ok: true, interval_ms: 300000, coverage_complete: r.coverage_complete },
+        });
+      for (let retry = 0; retry < 2; retry++) {
+        upload();
+        const historical = d.row<{ output: number }>('SELECT output FROM usage_outside').output;
+        expect(historical).toBe(delivered ? 10 : 5);
+        if (i > 1 && r.coverage_complete) expect(historical).toBe(10);
+        if (i > 1 && !delivered)
+          expect(
+            Object.values(r.state.files).some(
+              (f: unknown) => (f as { receipt?: { due?: string[] } }).receipt?.due?.length,
+            ),
+          ).toBe(true);
+      }
+      state = r.state;
+    }
+    expect(delivered).toBe(1);
+  },
+);
+
+it.for([
+  [0, 0, 0, 0],
+  [-1, -1, -1, -1],
+  [0, -1, 0, -1],
+  [-1, 1000, 0, 0],
+])('v3.2 prefix budget advances or becomes explicitly ambiguous %j', async (schedule) => {
+  const path = write(roots.codex, contextPrefix(512));
+  const n = statSync(path).size;
+  let r = await pass(undefined, [known], schedule[0] === 0 ? { maxBytes: n } : {});
+  const append = JSON.stringify(count) + '\n';
+  expect(Buffer.byteLength(append)).toBeLessThan(n - 1);
+  appendFileSync(path, append);
+  let sent = 0;
+  for (const delta of schedule) {
+    r = await pass(r.state, [known], { maxBytes: n + delta });
+    sent += r.records.length;
+    if (!sent) expect(r.coverage_complete).toBe(false);
+  }
+  const cursor = r.state.files[Object.keys(r.state.files)[0]!];
+  expect(cursor.o).toBe(statSync(path).size);
+  if (schedule.includes(1000)) expect(sent).toBe(1);
+  else {
+    expect(sent).toBe(0);
+    expect(cursor.ambiguous).toBe(true);
+  }
 });
