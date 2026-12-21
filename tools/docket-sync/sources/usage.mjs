@@ -37,7 +37,13 @@ import { join } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { collectLimits } from './usage-limits.mjs';
 import { collectOutside } from './usage-outside.mjs';
-import { collectSession } from './usage-session.mjs';
+import {
+  collectSession,
+  sessionRevision,
+  extendAnchor,
+  sealPlacement,
+  validPlacement,
+} from './usage-session.mjs';
 
 export const name = 'usage';
 export const intervalMs = 5 * 60_000;
@@ -250,6 +256,8 @@ function claudeLine(line, entry, known, records) {
     rememberUnknown(entry, line.cwd);
     return true;
   }
+  entry.sid = line.sessionId;
+  entry.ws = workspace;
   const record = {
     key: `claude-code:${message.id}`,
     client: 'claude-code',
@@ -335,7 +343,7 @@ function codexFolder(cwd, entry, known) {
 
 // ---- Reading ----
 
-const CLAUDE_MARKS = [Buffer.from('"usage"')];
+const CLAUDE_MARKS = [Buffer.from('"usage"'), Buffer.from('"cwd"')];
 const CODEX_MARKS = [
   Buffer.from('"token_count"'),
   Buffer.from('"session_meta"'),
@@ -354,6 +362,17 @@ function handleLine(bytes, file, entry, known, records, lineOffset, planLimits) 
     return;
   }
   if (!line || typeof line !== 'object') return;
+  // Track the whole file, including earlier workspaces and fragments that
+  // have no usage. Old offsets without this history cannot certify a log.
+  const cwd = file.client === 'codex' ? line.payload?.cwd : line.cwd;
+  if (entry.placed && cwd !== undefined) {
+    const ws = matchWorkspace(cwd, known);
+    const hash = ws && shortHash(ws);
+    if (!hash) entry.placed = null;
+    else if (!entry.placed.includes(hash)) {
+      entry.placed = entry.placed.length < MAX_ANCESTORS ? [...entry.placed, hash] : null;
+    }
+  }
   if (file.client === 'codex') planLimits?.observe(line);
   if (file.client === 'codex') return codexLine(line, entry, known, records, lineOffset) === true;
   return claudeLine(line, entry, known, records) === true;
@@ -384,6 +403,7 @@ async function readNew(file, entry, known, records, budget, io) {
         if (!skipping) {
           held += end - from;
           if (held > budget.limits.maxLineBytes) {
+            entry.placed = null;
             skipping = true;
             parts = [];
             held = 0;
@@ -396,9 +416,13 @@ async function readNew(file, entry, known, records, budget, io) {
           from = bytesRead;
           break;
         }
-        if (!skipping && held > 0) {
+        if (!skipping) {
+          const bytes = Buffer.concat(parts, held);
+          if (entry.placed && typeof entry.anchor === 'string') {
+            entry.anchor = extendAnchor(entry.anchor, bytes);
+          }
           const readable = handleLine(
-            Buffer.concat(parts, held),
+            bytes,
             file,
             entry,
             known,
@@ -584,6 +608,20 @@ export async function collect(ctx, options = {}) {
           replayUntil: Math.max(entry.o, entry.replayUntil ?? 0),
         };
       }
+      // A shrink can reset the checked snapshot even when the ordinary
+      // reader had not yet reached the previously observed end.
+      if (entry.pin && info.size !== entry.pin.observedSize) {
+        const pin =
+          info.size < entry.pin.observedSize ? null : { ...entry.pin, observedSize: info.size };
+        entry = { ...entry, pin };
+      }
+      file.size = info.size;
+      file.revision = sessionRevision(info);
+      // Never bless an in-place rewrite with the placement of its predecessor,
+      // even if a later append advances the normal cursor.
+      if (entry.s === file.size && entry.revision !== file.revision && entry.proof) {
+        entry = { ...entry, proof: null, pin: null };
+      }
       files[id] = entry;
       if (info.size > entry.o) work.push({ file, id, mtime: info.mtimeMs, size: info.size });
       else pending.delete(id);
@@ -643,6 +681,20 @@ export async function collect(ctx, options = {}) {
   for (const { file, id, size } of work) {
     if (budget.spent(records)) break;
     const entry = { ...files[id] };
+    if (entry.o === 0) {
+      delete entry.pin;
+      entry.placed = [];
+      entry.anchor = '';
+    } else if (
+      validPlacement(entry.proof, entry.i, entry.o, known.hashes) &&
+      entry.proof.size === entry.o
+    ) {
+      entry.placed = entry.proof.placed;
+      entry.anchor = entry.proof.anchor;
+    } else {
+      entry.placed = null;
+      entry.anchor = null;
+    }
     try {
       const before = budget.bytes;
       const observedEnd = await readNew(file, entry, known, records, budget, io);
@@ -651,7 +703,21 @@ export async function collect(ctx, options = {}) {
       if (budget.bytes > before) {
         if (observedEnd > (entry.s ?? 0)) budget.providerScan[file.client].logs_grew += 1;
         entry.s = Math.max(entry.s ?? 0, observedEnd);
+        entry.revision = file.revision;
       }
+      // Only the transient line reader builds individual fields. Persist and
+      // hand off one proof, never independent pieces from different passes.
+      entry.proof =
+        entry.placed?.length && entry.anchor && !entry.u?.length
+          ? sealPlacement({
+              inode: entry.i,
+              size: entry.o,
+              anchor: entry.anchor,
+              placed: entry.placed,
+            })
+          : null;
+      delete entry.placed;
+      delete entry.anchor;
       files[id] = entry;
       if (entry.o >= size) pending.delete(id);
       read += 1;
@@ -667,6 +733,10 @@ export async function collect(ctx, options = {}) {
 
   const out = [...records.values()];
   const acceptsExtras = Object.hasOwn(settings, 'session_check');
+  const session = (options.collectSession ?? collectSession)(
+    acceptsExtras ? settings.session_check : null,
+    { previous: previous.session, indexed: previous.files, candidates, files, known, now },
+  );
   // Counts only: no path, session or line ever reaches the log.
   log?.('usage_read', {
     files: read,
@@ -676,12 +746,13 @@ export async function collect(ctx, options = {}) {
   });
   return {
     records: out,
+    ...(session.afterUsageSave ? { afterUsageSave: session.afterUsageSave } : {}),
     provider_scan: Object.values(budget.providerScan),
     ...(acceptsExtras
       ? {
           plan_limits: budget.planLimits.readings(),
           outside_totals: collectOutside(),
-          session_check: collectSession(settings.session_check),
+          session_check: session.check ?? null,
         }
       : {}),
     // Diagnostic for a bounded pass, computed from the same count-only rows.
@@ -705,6 +776,7 @@ export async function collect(ctx, options = {}) {
     state: {
       v: 1,
       files,
+      ...(session.state ? { session: session.state } : {}),
       next: oldestFirst ? 'recent' : 'old',
       ...(scanned < regular.length && scanAfter ? { scan_after: scanAfter } : {}),
       ...(pending.size && urgentAfter ? { urgent_after: urgentAfter } : {}),

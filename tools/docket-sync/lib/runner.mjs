@@ -252,6 +252,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       entry.records_sent += records.length;
       entry.next_at = now() + source.intervalMs;
       store.save();
+      if (source.name === 'usage') result?.afterUsageSave?.();
       log('source_ok', { source: source.name, records: records.length });
       return 'ran';
     } catch (err) {
