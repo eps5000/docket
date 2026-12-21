@@ -1,0 +1,237 @@
+import { createHash } from 'node:crypto';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  statSync,
+  utimesSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { addProject, startDomain } from '../us1-helpers.js';
+
+const helper = async (path: string) =>
+  import(/* @vite-ignore */ new URL('../../../tools/docket-sync/' + path, import.meta.url).href);
+const reader = await helper('sources/usage.mjs');
+const { openStore } = await helper('lib/store.mjs');
+const { createRunner } = await helper('lib/runner.mjs');
+const at = '2026-12-18T12:01:00.000Z';
+const start = '2026-12-18T12:00:00.000Z';
+const folder = 'c:/fixture/hidden-folder';
+const known = 'c:/fixture/work';
+const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+let home: string;
+let roots: { claude: string; codex: string };
+let logs: unknown[];
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'dkt590-'));
+  roots = { claude: join(home, 'claude'), codex: join(home, 'codex') };
+  for (const root of Object.values(roots)) mkdirSync(root);
+  logs = [];
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+const line = (n: number, cwd = folder, timestamp = at) => ({
+  type: 'assistant',
+  sessionId: 'hidden-claude',
+  timestamp,
+  cwd,
+  message: {
+    id: 'hidden-msg-' + n,
+    content: 'hidden-text',
+    usage: {
+      input_tokens: 3,
+      cache_read_input_tokens: 7,
+      cache_creation_input_tokens: 2,
+      output_tokens: 5,
+    },
+  },
+});
+const meta = { type: 'session_meta', payload: { id: 'hidden-codex', cwd: folder } };
+const count = {
+  type: 'event_msg',
+  timestamp: at,
+  payload: {
+    type: 'token_count',
+    info: {
+      last_token_usage: { input_tokens: 10, cached_input_tokens: 7, output_tokens: 5 },
+      total_token_usage: { total_tokens: 15 },
+    },
+  },
+};
+function write(root: string, lines: unknown[], file = 'hidden-file.jsonl') {
+  const path = join(root, file);
+  writeFileSync(path, lines.map((v) => JSON.stringify(v) + '\n').join(''));
+  return path;
+}
+const pass = (state?: unknown, workspaces = [known], limits = {}) =>
+  reader.collect(
+    {
+      settings: { enabled: true, session_check: null, workspaces },
+      state,
+      log: (...args: unknown[]) => logs.push(args),
+    },
+    { roots, limits, now: Date.parse(at) },
+  );
+
+it('counts both providers once per response and UTC quarter even with no known folders', async () => {
+  write(roots.claude, [line(1), line(1), line(2), line(3, folder, '2026-12-18T12:15:00.000Z')]);
+  write(roots.codex, [meta, count, count]);
+  const result = await pass(undefined, []);
+  const expected = {
+    client: 'claude-code',
+    session_code: sha('hidden-claude'),
+    quarter_start: start,
+    responses: 1,
+    fresh_input: 3,
+    cached_input: 7,
+    cache_write: 2,
+    output: 5,
+  };
+  expect(result.outside_totals).toHaveLength(3);
+  expect(result.outside_totals).toEqual(
+    expect.arrayContaining([
+      { ...expected, responses: 2, fresh_input: 6, cached_input: 14, cache_write: 4, output: 10 },
+      { ...expected, quarter_start: '2026-12-18T12:15:00.000Z' },
+      { ...expected, client: 'codex', session_code: sha('hidden-codex'), cache_write: 0 },
+    ]),
+  );
+  expect(result.records).toEqual([]);
+  expect(JSON.stringify([result, logs])).not.toContain('hidden-');
+});
+
+it('forwards unknown counts without raw Codex metadata, even across a pass boundary', async () => {
+  write(roots.codex, [
+    meta,
+    { type: 'turn_context', payload: { model: 'hidden-model', cwd: folder } },
+    count,
+  ]);
+  const first = await pass();
+  expect(JSON.stringify([first, logs])).not.toContain('hidden-');
+  expect(first.outside_totals).toMatchObject([{ session_code: sha('hidden-codex'), responses: 1 }]);
+  write(roots.codex, [
+    meta,
+    { type: 'turn_context', payload: { model: 'hidden-model', cwd: folder } },
+    count,
+    {
+      ...count,
+      payload: {
+        ...count.payload,
+        info: { ...count.payload.info, total_token_usage: { total_tokens: 30 } },
+      },
+    },
+  ]);
+  const next = await pass(first.state);
+  expect(next.outside_totals).toMatchObject([{ responses: 2, output: 10 }]);
+  expect(JSON.stringify([next, logs])).not.toContain('hidden-');
+});
+
+it('removes legacy raw session IDs from saved reader state even for unchanged logs', async () => {
+  const store = openStore(home);
+  const files: Record<string, unknown> = {};
+  for (const [i, ws] of [null, known].entries()) {
+    const path = write(roots.codex, [meta, count], 'hidden-' + i + '.jsonl');
+    const info = statSync(path);
+    files[sha(path).slice(0, 16)] = {
+      o: info.size,
+      s: info.size,
+      i: String(info.ino),
+      sid: 'hidden-legacy-' + i,
+      ws,
+    };
+  }
+  store.source('usage').state = { v: 1, files };
+  store.save();
+  expect(readFileSync(store.path, 'utf8')).toContain('hidden-legacy');
+  const runner = createRunner({
+    store,
+    sources: [{ ...reader, collect: (ctx: unknown) => reader.collect(ctx, { roots }) }],
+    docket: {
+      readSource: async () => ({
+        settings: { enabled: true, session_check: null, workspaces: [known] },
+      }),
+      syncCapabilities: async () => ({ usageRunMetadata: true }),
+      post: async () => {},
+      reader: () => ({}),
+    },
+    log: (...args: unknown[]) => logs.push(args),
+    now: () => Date.parse(at),
+  });
+  expect(await runner.once()).toEqual({ usage: 'ran' });
+  expect(readFileSync(store.path, 'utf8')).not.toContain('hidden-');
+});
+
+it('keeps placed plus outside stable through lost state, replay, and one-record placement passes', async ({
+  onTestFinished,
+}) => {
+  const d = startDomain({ seed: false });
+  onTestFinished(() => d.cleanup());
+  addProject(d, 'OV');
+  d.write(OWNER_ACTOR, (w, s) =>
+    s.usage.setSettings(w, {
+      enabled: true,
+      coordinator_folders: [{ project: 'OV', path: folder }],
+    }),
+  );
+  write(roots.claude, [line(1), line(2), line(3, folder, '2026-12-18T12:17:00.000Z')]);
+  const sync = async (state?: unknown, workspaces = [known], maxRecords = 10) => {
+    const r = await pass(state, workspaces, { maxRecords });
+    for (let i = 0; i < 2; i++) {
+      d.services.usage.ingest(d.read(), {
+        records: r.records,
+        outside_totals: r.outside_totals,
+        run: { ok: true, interval_ms: 300000 },
+      });
+      expect(
+        d.rows(
+          'SELECT sum(output) AS n FROM (SELECT output FROM usage_turns UNION ALL SELECT output FROM usage_outside)',
+        ),
+      ).toEqual([{ n: 15 }]);
+    }
+    return r;
+  };
+  await sync();
+  expect(JSON.stringify([d.rows('SELECT * FROM usage_outside'), logs])).not.toContain('hidden-');
+  let state;
+  for (let i = 0; i < 3; i++) state = (await sync(state, [known], 1)).state;
+  for (let i = 0; i < 3; i++) {
+    const r = await sync(state, [folder], 1);
+    expect(r.records).toHaveLength(1);
+    state = r.state;
+  }
+  expect(d.rows('SELECT * FROM usage_outside')).toEqual([]);
+  await sync(undefined, [folder]);
+});
+
+it('reads a small placed session before a large unknown log spends the byte budget', async () => {
+  const small = write(roots.claude, [line(1, known)], 'placed.jsonl');
+  const large = write(
+    roots.claude,
+    Array.from({ length: 2000 }, (_, i) => line(i)),
+  );
+  utimesSync(small, new Date(at), new Date(at));
+  utimesSync(large, new Date(Date.parse(at) + 1000), new Date(Date.parse(at) + 1000));
+  const r = await pass(undefined, [known], { maxBytes: 4096, chunkBytes: 512 });
+  expect(r.records).toHaveLength(1);
+  expect(r.outside_totals).toHaveLength(1);
+  expect(r.outside_totals[0].responses).toBeLessThan(20);
+  expect(r.coverage_complete).toBe(false);
+});
+
+it('resumes beyond the upload limit without dropping the next anonymous quarter', async () => {
+  write(
+    roots.claude,
+    Array.from({ length: 501 }, (_, i) =>
+      line(i, folder, new Date(Date.parse(at) + i * 900000).toISOString()),
+    ),
+  );
+  const first = await pass();
+  expect(first.outside_totals).toHaveLength(500);
+  expect(first.coverage_complete).toBe(false);
+  const next = await pass(first.state);
+  expect(next.outside_totals).toHaveLength(1);
+  expect(next.coverage_complete).toBe(true);
+});
