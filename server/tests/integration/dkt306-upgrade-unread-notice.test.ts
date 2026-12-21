@@ -1,3 +1,5 @@
+import { questionEntries } from '../../src/domain/questions/entries.js';
+import { questionSetSchema } from '@docket/shared';
 import { afterEach, expect, it } from 'vitest';
 import type { In } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
@@ -76,5 +78,93 @@ it('keeps an announced answer available immediately and out of a later Send batc
   d.write(OWNER_ACTOR, (w, s) => s.questions.sendNow(w, { item_id: 'RCP-1' }));
   expect(notices()).toEqual([{ type: 'question.answered' }]);
   expect(read()).toEqual([expect.stringContaining('Per 100 g')]);
+  expect(read()).toEqual([]);
+});
+
+it('shows only genuinely held answers in Needs you and the Send window when more questions join', () => {
+  const { old, ask, save } = upgrade();
+  const owner = d.read(OWNER_ACTOR);
+  const group = () =>
+    questionEntries(owner, { config: d.server.runtime.config }, 'RCP').find(
+      (g) => g.item_id === 'RCP-1',
+    );
+  const window = (open?: string) =>
+    questionSetSchema.parse(d.services.questions.set(owner, { item_id: 'RCP-1', open }));
+  const next = ask('Which weight should the index use?');
+  const later = ask('Which weight should the notes use?');
+  save(next);
+  expect.soft(group()?.unsent).toBe(1);
+  expect(window().unsent).toBe(1);
+  expect
+    .soft(
+      window()
+        .questions.map((q) => q.id)
+        .sort(),
+    )
+    .toEqual([next, later].sort());
+  expect(window(old).questions.find((q) => q.id === old)?.state).toBe('answered');
+  d.write(OWNER_ACTOR, (w, s) => s.questions.sendNow(w, { item_id: 'RCP-1' }));
+  expect(group()?.unsent).toBe(0);
+  expect(window().questions.map((q) => q.id)).toEqual([later]);
+});
+
+it('keeps a previously announced unread answer available when edited beside another open question', () => {
+  const { old, ask, read } = upgrade();
+  ask('Which weight should the sidebar use?');
+  d.write(OWNER_ACTOR, (w, s) =>
+    s.questions.answer(w, { question_id: old, expected_version: 1, option: 'Per serving' }),
+  );
+  expect(read()).toEqual([expect.stringContaining('Per serving')]);
+  expect(read()).toEqual([]);
+});
+
+it('sends one later question immediately without resending the old answer', () => {
+  const { old, ask, save, notices, read } = upgrade();
+  const next = ask('Which weight should the header use?');
+  const owner = d.read(OWNER_ACTOR);
+  const window = (open?: string) =>
+    questionSetSchema.parse(d.services.questions.set(owner, { item_id: 'RCP-1', open }));
+  expect
+    .soft(
+      questionEntries(owner, { config: d.server.runtime.config }, 'RCP').find(
+        (g) => g.item_id === 'RCP-1',
+      )?.unsent,
+    )
+    .toBe(0);
+  expect(window().unsent).toBe(0);
+  expect.soft(window().questions.map((q) => q.id)).toEqual([next]);
+  expect(window(old).questions.find((q) => q.id === old)?.state).toBe('answered');
+  save(next);
+  expect(d.row('SELECT answer_ready_at FROM questions WHERE id=?', next)).toMatchObject({
+    answer_ready_at: expect.any(String),
+  });
+  expect(notices()).toEqual([{ type: 'question.answered' }]);
+  expect(read()).toEqual([expect.stringContaining('Per 100 g')]);
+  expect(read()).toEqual([]);
+});
+
+it('does not create a coordinator relay when editing an already announced answer without a relay', () => {
+  const { old, read } = upgrade();
+  d.sql
+    .prepare('UPDATE runs SET orchestrator=? WHERE id=(SELECT run_id FROM questions WHERE id=?)')
+    .run(
+      JSON.stringify({
+        name: 'codex',
+        dispatch_id: 'ctx_synthetic',
+        session_id: 'sess-coordinator',
+      }),
+      old,
+    );
+  d.write(OWNER_ACTOR, (w, s) =>
+    s.questions.answer(w, { question_id: old, expected_version: 1, option: 'Per serving' }),
+  );
+  d.clock.advance(minutes(3));
+  answersOnce(d.server.runtime);
+  expect(
+    d.rows(
+      "SELECT type FROM events WHERE item_id='RCP-17' AND type IN ('question.relayed','question.answers_sent')",
+    ),
+  ).toEqual([]);
+  expect(read()).toEqual([expect.stringContaining('Per serving')]);
   expect(read()).toEqual([]);
 });

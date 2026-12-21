@@ -62,7 +62,7 @@ export const reachOf = (q: StoredQuestion) => q.answer_reach ?? q.reach;
  */
 export function isReady(r: Ctx, _deps: SwitchDeps, q: StoredQuestion): boolean {
   if (q.answered_at === null || q.withdrawn_at !== null) return false;
-  if (q.answer_ready_at !== null || announced(r, q)) return true;
+  if (alreadySent(r, q)) return true;
   return stateOf(q, factsOf(r as ReadContext, q), r.now).ready;
 }
 
@@ -105,7 +105,8 @@ export function changedFrom(r: Pick<ReadContext, 'db'>, q: StoredQuestion): stri
 // Before 0079 an unheld owner event was itself the notice. A null send time
 // alone cannot distinguish that answer from one still waiting for Send.
 // Missing history is not proof of a notice. Keep such answers eligible.
-function announced(r: Pick<ReadContext, 'db'>, q: StoredQuestion): boolean {
+export function alreadySent(r: Pick<ReadContext, 'db'>, q: StoredQuestion): boolean {
+  if (q.answer_ready_at !== null) return true;
   const event = latestAnswer(r, q);
   return event?.actor_kind === 'owner' && !event.held;
 }
@@ -189,7 +190,7 @@ export function unsent(
     )
     .all(topId, topId) as StoredQuestion[];
   // The current save has already written its event but still needs its relay.
-  return candidates.filter((q) => q.id === saving || !announced(r, q));
+  return candidates.filter((q) => q.id === saving || !alreadySent(r, q));
 }
 
 /**
@@ -269,7 +270,7 @@ function due(r: Ctx, _deps: SwitchDeps): Due {
            AND read_by_agent_at IS NULL AND answer_ready_at IS NULL ORDER BY created_at, id`,
         )
         .all() as StoredQuestion[]
-    ).filter((q) => !announced(r, q) && stateOf(q, factsOf(r as ReadContext, q), r.now).ready),
+    ).filter((q) => !alreadySent(r, q) && stateOf(q, factsOf(r as ReadContext, q), r.now).ready),
   );
   for (const itemId of [...ready.keys()])
     if (neededNow(r as ReadContext, itemId).length > 0) ready.delete(itemId);
@@ -613,7 +614,7 @@ export function readyAt(r: ReadContext, q: StoredQuestion): string | null {
   if (q.answered_at === null || q.withdrawn_at !== null) return null;
   return (
     q.answer_ready_at ??
-    (announced(r, q) ? q.answered_at : stateOf(q, factsOf(r, q), r.now).ready_at)
+    (alreadySent(r, q) ? q.answered_at : stateOf(q, factsOf(r, q), r.now).ready_at)
   );
 }
 
