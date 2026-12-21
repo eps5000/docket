@@ -237,3 +237,27 @@ it('treats conflicting results for one boundary as unavailable in either order',
   expect(advance({}, [quiet, high], now)).toEqual(unknown);
   expect(advance({}, [high, structuredClone(high)], now)).toEqual(advance({}, [high], now));
 });
+
+it('serializes equivalent limit maps identically across insertion and delivery orders', () => {
+  const t = 1797098400000;
+  const reading = (keys: string[], at = t) => ({
+    at,
+    sample: {
+      ...sample(40),
+      typical: 90,
+      p99: 20,
+      limits: new Map(keys.map((key) => [key, { rise: 20, busy: 10 }])),
+    },
+  });
+  const a = reading(['a', 'b']);
+  const b = reading(['b', 'a']);
+  const expected = advance({}, [a, b], t);
+  expect(JSON.stringify(advance({}, [b, a], t))).toBe(JSON.stringify(expected));
+  expect(expected.latest?.limits).toEqual(['a', 'b']);
+  for (const steps of [[a], [b], [a, b], [b, a]]) {
+    expect(JSON.stringify(advance({}, steps, t))).toBe(JSON.stringify(expected));
+    const grown = advance({}, [...steps, reading(['c', 'a', '0'], t + q)], t + q);
+    expect(grown.latest?.limits).toEqual(['0', 'a', 'b', 'c']);
+    expect(grown.latest?.asks).toEqual([t]);
+  }
+});
