@@ -773,3 +773,23 @@ it.skipIf(process.platform === 'win32')('B1 never follows state links to an exte
   expect(() => openStore(home)).toThrow('state_unavailable');
   expect(readFileSync(external, 'utf8')).toBe('keep me');
 });
+
+it('B3 an appended complete line supplies new content after terminal uncertainty', async () => {
+  const path = write(roots.claude, [line(1)]);
+  let r = await pass();
+  for (let i = 0; i < 2; i++) r = await pass(r.state, [known], { maxBytes: 1 });
+  appendFileSync(path, JSON.stringify(line(2)) + '\n');
+  r = await pass(r.state);
+  expect(r.outside_totals).toMatchObject([{ responses: 2 }]);
+  expect((await pass(r.state)).coverage_complete).toBe(true);
+});
+
+it('B3 never inherits members from a cursor reset to zero', async () => {
+  write(roots.claude, [line(1)]);
+  const r = await pass();
+  const file = Object.keys(r.state.files)[0]!;
+  r.state.files[file].o = 0;
+  write(roots.claude, [line(2)]);
+  const next = await pass(r.state);
+  expect(next.outside_totals).toMatchObject([{ responses: 1 }]);
+});

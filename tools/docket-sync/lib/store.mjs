@@ -9,6 +9,7 @@ import {
   closeSync,
   readdirSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -157,8 +158,8 @@ function serialize(state) {
 function writeAtomic(path, state, original) {
   const text = serialize(state);
   if (text === original) return;
-  const temp = `${path}.${process.pid}.tmp`;
-  const fd = openSync(temp, 'w', 0o600);
+  const temp = `${path}.${randomBytes(12).toString('hex')}.tmp`;
+  const fd = openSync(temp, 'wx', 0o600);
   try {
     writeSync(fd, text);
     fsyncSync(fd);
@@ -200,6 +201,7 @@ function parseState(text) {
 function readWithRetry(path) {
   for (let attempt = 0; ; attempt += 1) {
     try {
+      if (!lstatSync(path).isFile()) throw Error('state_unavailable');
       return readFileSync(path, 'utf8');
     } catch (err) {
       if (attempt >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
@@ -244,12 +246,9 @@ export function openStore(home, now = Date.now) {
   if (text !== null) {
     const parsed = parseState(text);
     if (parsed) {
-      state = parsed;
-      if (parsed.sources.usage) {
-        const clean = serialize(parsed);
-        if (clean !== text) writeAtomic(path, parsed);
-        state = parseState(clean);
-      }
+      const clean = serialize(parsed);
+      if (clean !== text) writeAtomic(path, parsed);
+      state = parseState(clean);
     } else {
       writeAtomic(`${path}.corrupt-${now()}`, { damaged_bytes: Buffer.byteLength(text) });
       writeAtomic(path, state);
