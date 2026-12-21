@@ -6,13 +6,14 @@ import { ToolError } from '@docket/shared';
 import type { Runtime } from '../runtime.js';
 import { readContext, type ReadContext } from './contracts.js';
 import { isReady, itemAnswers, readyAt, unreadAnswers } from './questions/delivery.js';
+import { canDeliverAnswer, reviewLead } from './questions/rights.js';
 import {
   neededNow,
   newestOpenQuestion,
   questionTalkStarted,
   type StoredQuestion,
 } from './questions/state.js';
-import { SYSTEM_ACTOR } from './write.js';
+import { SYSTEM_ACTOR, type Actor } from './write.js';
 import { packetTalk } from './packet-talk.js';
 
 export interface ConditionalInput {
@@ -20,6 +21,9 @@ export interface ConditionalInput {
   since_commit?: string;
   until_decision?: string;
   decision_ref?: string;
+  run?: string;
+  /** Trusted route header, never taken from the query. */
+  session_id?: string;
 }
 
 export interface ConditionalResult {
@@ -84,24 +88,84 @@ function firstReady(r: ReadContext, answers: StoredQuestion[]): number | undefin
 }
 
 /**
- * DKT-650: an item wait without a named question. It ends when every needed
- * question of the item is answered and ready, or when the owner sent answers on
- * the item (*Send these now*) or chose *Let's discuss* on one of its questions
- * (DKT-608) after it began. It doesn't know who waits
- * (docket-wait sends no run), so it never ends for one agent's answer alone.
+ * DKT-650's item-wide wait, or DKT-747's wait for the authenticated run's own
+ * ready answer and discussion. The runless form keeps the older item-wide rule.
  */
-function itemDecision(runtime: Runtime, r: ReadContext, item: string, since: number): Decision {
+function mayReceive(runtime: Runtime, actor: Actor, q: StoredQuestion, now: string): boolean {
+  const asking = q.asking_session_id ? runtime.mcp.session(q.asking_session_id) : undefined;
+  return canDeliverAnswer(
+    runtime.db,
+    actor,
+    q,
+    undefined,
+    now,
+    asking ? { ...asking, stream_open: runtime.mcp.hasStream(asking.session_id) } : undefined,
+    runtime.config.liveWindowMs,
+  );
+}
+
+function itemDecision(
+  runtime: Runtime,
+  r: ReadContext,
+  item: string,
+  since: number,
+  actor?: Actor,
+): Decision {
   const deps = { services: () => runtime.services };
-  const { ready } = itemAnswers(r, deps, item);
-  // A review's discussion also ends the item decision wait (packet-talk.ts).
-  const sent = runtime.db.sqlite
-    .prepare(
-      `SELECT 1 FROM events WHERE item_id = ? AND seq > ?
-       AND type IN ('question.answers_sent', 'question.discussion_started', 'packet.discussion_started') LIMIT 1`,
-    )
-    .get(item, since);
-  const unready = unreadAnswers(r, item).filter((q) => !isReady(r, deps, q));
-  return { ref: `${item}_${since}`, done: ready || !!sent, recheckAt: firstReady(r, unready) };
+  const unread = unreadAnswers(r, item).filter(
+    (q) => !actor || mayReceive(runtime, actor, q, r.now),
+  );
+  const ready = actor ? unread.some((q) => isReady(r, deps, q)) : itemAnswers(r, deps, item).ready;
+  // A runless caller keeps the legacy event wake. A run sees only its own discussion or deferral;
+  // Send these now makes its unread answer ready, which the first predicate catches.
+  const sent = actor
+    ? (
+        runtime.db.sqlite
+          .prepare(
+            `SELECT type, data FROM events WHERE item_id = ? AND seq > ?
+             AND (type IN ('question.discussion_started', 'packet.discussion_started')
+               OR (type = 'question.wait_set' AND actor_kind = 'owner'))`,
+          )
+          .all(item, since) as { type: string; data: string }[]
+      ).some((event) => {
+        const data = JSON.parse(event.data) as { question_id?: string; packet_id?: string };
+        if (event.type !== 'packet.discussion_started') {
+          const q = runtime.db.sqlite
+            .prepare('SELECT * FROM questions WHERE id = ? AND item_id = ?')
+            .get(data.question_id, item) as StoredQuestion | undefined;
+          if (!q || !mayReceive(runtime, actor, q, r.now)) return false;
+          // Answer later releases this run only after its last needed question.
+          return (
+            event.type !== 'question.wait_set' ||
+            !neededNow(r, item).some((needed) => mayReceive(runtime, actor, needed, r.now))
+          );
+        }
+        return !!data.packet_id && reviewLead(runtime.db, item, r.now)?.id === actor.run_id;
+      })
+    : !!runtime.db.sqlite
+        .prepare(
+          `SELECT 1 FROM events WHERE item_id = ? AND seq > ?
+           AND type IN ('question.answers_sent', 'question.discussion_started', 'packet.discussion_started') LIMIT 1`,
+        )
+        .get(item, since);
+  const discussed = actor
+    ? (
+        runtime.db.sqlite
+          .prepare(
+            `SELECT * FROM questions WHERE item_id = ?
+             AND answered_at IS NULL AND withdrawn_at IS NULL`,
+          )
+          .all(item) as StoredQuestion[]
+      ).some((q) => questionTalkStarted(q) && mayReceive(runtime, actor, q, r.now))
+    : false;
+  return {
+    ref: `${item}_${since}`,
+    done: ready || sent || discussed,
+    recheckAt: firstReady(
+      r,
+      unread.filter((q) => !isReady(r, deps, q)),
+    ),
+  };
 }
 
 /** DKT-655: the owner put `question` off until a ticket after event `since` (*Answer later*). */
@@ -119,17 +183,23 @@ function decision(
   item: string,
   ref: string | undefined,
   since: number,
+  actor?: Actor,
 ): Decision {
   const sql = runtime.db.sqlite;
   const r = readContext(runtime.db, SYSTEM_ACTOR, runtime.clock());
   const deps = { services: () => runtime.services };
   if (ref) {
     const began = itemRef(item, ref);
-    if (began !== null) return itemDecision(runtime, r, item, began);
+    if (began !== null) return itemDecision(runtime, r, item, began, actor);
     const question = sql
       .prepare('SELECT * FROM questions WHERE id = ? AND item_id = ?')
       .get(ref, item) as StoredQuestion | undefined;
     if (question) {
+      if (actor && !mayReceive(runtime, actor, question, r.now))
+        throw new ToolError(
+          'forbidden',
+          'This run cannot wait on that question. Read the item again.',
+        );
       if (question.withdrawn_at)
         throw new ToolError('conflict', 'That question was withdrawn. Read the item again.');
       // A named question: its answer, once it is ready, or
@@ -148,6 +218,11 @@ function decision(
       .prepare('SELECT id, state FROM packets WHERE id = ? AND item_id = ?')
       .get(ref, item) as { id: string; state: string } | undefined;
     if (packet) {
+      if (actor && reviewLead(runtime.db, item, r.now)?.id !== actor.run_id)
+        throw new ToolError(
+          'forbidden',
+          'This run cannot wait on that packet. Read the item again.',
+        );
       if (packet.state === 'withdrawn')
         throw new ToolError('conflict', 'That packet was withdrawn. Read the item again.');
       // DKT-657: the owner wants to discuss the review: its agent has to talk, not wait.
@@ -160,6 +235,20 @@ function decision(
   }
   // One needed question and no answer to read: wait for it, as before.
   const needed = neededNow(r, item);
+  if (actor) {
+    // A run cannot acquire another run's question reference through an item wait.
+    // A review lead still pins its packet when no question or answer needs it.
+    if (!itemAnswers(r, deps, item).waits) {
+      const packet = sql
+        .prepare(
+          "SELECT id FROM packets WHERE item_id = ? AND state = 'open' ORDER BY round DESC LIMIT 1",
+        )
+        .get(item) as { id: string } | undefined;
+      if (packet && reviewLead(runtime.db, item, r.now)?.id === actor.run_id)
+        return { ref: packet.id, done: packetTalk(runtime.db, packet.id) !== null };
+    }
+    return itemDecision(runtime, r, item, since, actor);
+  }
   if (needed.length === 1 && unreadAnswers(r, item).length === 0)
     return { ref: needed[0]!.id, done: false };
   // Several, or answers too: wait for every needed answer of the item.
@@ -195,6 +284,34 @@ export async function waitForCondition(
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<ConditionalResult> {
+  let actor: Actor | undefined;
+  if (input.run) {
+    if (!input.until_decision) throw new ToolError('validation', 'run requires until_decision.');
+    const session = input.session_id ? runtime.mcp.session(input.session_id) : undefined;
+    const row = runtime.db.sqlite
+      .prepare('SELECT item_id, session_id, client, label FROM runs WHERE id = ?')
+      .get(input.run) as
+      | { item_id: string; session_id: string | null; client: string; label: string | null }
+      | undefined;
+    if (
+      !session ||
+      !row ||
+      row.item_id !== input.until_decision ||
+      row.session_id !== input.session_id ||
+      row.client !== session.client
+    )
+      throw new ToolError(
+        'forbidden',
+        'This run is not bound to the caller session. Rebind the run and retry.',
+      );
+    actor = {
+      kind: 'agent',
+      client: session.client,
+      label: row.label,
+      session_id: input.session_id,
+      run_id: input.run,
+    };
+  }
   if (!!input.until_production === !!input.until_decision)
     throw new ToolError('validation', 'Choose exactly one wait condition.');
   if (input.until_production) {
@@ -239,7 +356,7 @@ export async function waitForCondition(
     .get() as {
     seq: number;
   };
-  const first = decision(runtime, item, input.decision_ref, latest.seq);
+  const first = decision(runtime, item, input.decision_ref, latest.seq, actor);
   if (first.done) return { condition_status: 'changed', decision_ref: first.ref };
   // An answer that becomes ready by time writes no event: look again then.
   const untilReady =
@@ -265,6 +382,6 @@ export async function waitForCondition(
   });
   if (waited.status === 'closed' || waited.status === 'aborted')
     return { condition_status: waited.status };
-  const after = decision(runtime, item, first.ref, latest.seq);
+  const after = decision(runtime, item, first.ref, latest.seq, actor);
   return { condition_status: after.done ? 'changed' : 'timeout', decision_ref: first.ref };
 }

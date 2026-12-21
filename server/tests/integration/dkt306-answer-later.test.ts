@@ -18,6 +18,7 @@ import type { In, Services } from '../../src/domain/contracts.js';
 import { waitForCondition } from '../../src/domain/conditional-wait.js';
 import { holding, type StoredQuestion } from '../../src/domain/questions/state.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
+import { initializeBody, MCP_HEADERS } from './harness.js';
 import { askForm } from '../helpers.js';
 import {
   addProject,
@@ -208,6 +209,45 @@ describe('Answer later with a ticket', () => {
     putOff(q, chain[2]);
     await expect(named).resolves.toMatchObject({ condition_status: 'changed' });
     await expect(item).resolves.toMatchObject({ condition_status: 'changed' });
+  });
+
+  it('releases only the asking run on Answer later, including its pinned item ref', async () => {
+    async function child(label: string) {
+      const response = await d.server.request('/mcp', {
+        method: 'POST',
+        headers: MCP_HEADERS,
+        body: initializeBody('codex'),
+      });
+      expect(response.status).toBe(200);
+      const session_id = response.headers.get('mcp-session-id')!;
+      const actor = d.agent('codex', { label, session_id });
+      const { run_id } = d.write(actor, (w, s) =>
+        s.runs.startRun(w, { id: epic, parent_run_id: planner.run_id!, agent_label: label }),
+      );
+      return { ...actor, session_id, run_id };
+    }
+    const a = await child('worker-a');
+    const b = await child('worker-b');
+    const q = ask(a, epic, 'Should the third step show amounts per serving?');
+    ask(b, epic, 'Which list opens first?');
+    const runtime = d.server.runtime;
+    const input = (actor: typeof a) => ({
+      until_decision: epic,
+      run: actor.run_id,
+      session_id: actor.session_id,
+    });
+    const first = await waitForCondition(runtime, input(a), 0);
+    expect(first.condition_status).toBe('timeout');
+    const decision_ref = first.decision_ref!;
+    expect(decision_ref).toMatch(new RegExp('^' + epic + '_[0-9]+$'));
+    const pending = waitForCondition(runtime, input(a), 5000);
+    putOff(q, chain[2]);
+    const wake = await pending;
+    const resume = (actor: typeof a) =>
+      waitForCondition(runtime, { ...input(actor), decision_ref }, 0);
+    expect(await resume(b)).toEqual({ condition_status: 'timeout', decision_ref });
+    expect(await resume(a)).toEqual({ condition_status: 'changed', decision_ref });
+    expect(wake).toEqual({ condition_status: 'changed', decision_ref });
   });
 
   it('can be taken back with Undo: needed again, and its run waits again', async () => {
