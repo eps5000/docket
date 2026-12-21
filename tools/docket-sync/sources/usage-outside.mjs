@@ -103,7 +103,7 @@ export function collectOutside(workspaces) {
     bound,
     readings,
     begin(entry) {
-      members = { ...entry.receipt?.members };
+      members = entry.o ? { ...entry.receipt?.members } : {};
       anchor = entry.o ? entry.receipt?.anchor : '';
     },
     line(bytes) {

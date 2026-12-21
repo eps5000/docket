@@ -906,7 +906,8 @@ export async function collect(ctx, options = {}) {
       files[id] = { o: 0, i: receipt.inode, replayUntil: files[id].o };
     } else {
       const current = files[id].receipt;
-      const next = valid ? 0 : Math.min(2, misses + 1);
+      const advanced = current.offset > receipt.offset && !!current.anchor;
+      const next = valid || advanced ? 0 : Math.min(2, misses + 1);
       files[id] = { ...files[id], receipt: { ...current, misses: next } };
     }
     if (!valid) verified = false;
