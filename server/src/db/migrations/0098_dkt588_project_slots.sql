@@ -15,7 +15,8 @@ CREATE TABLE usage_chat_logs (
  cache_write integer NOT NULL DEFAULT 0, cache_write_1h integer NOT NULL DEFAULT 0,
  output integer NOT NULL DEFAULT 0, received_at text NOT NULL
 );--> statement-breakpoint
-CREATE INDEX usage_chat_logs_session ON usage_chat_logs(session_id, at);--> statement-breakpoint
+CREATE INDEX usage_chat_logs_session ON usage_chat_logs(session_id, at, key);--> statement-breakpoint
+CREATE INDEX usage_turns_chat_page ON usage_turns(session_id, at, key);--> statement-breakpoint
 ALTER TABLE usage_slots ADD COLUMN ambiguous_responses integer NOT NULL DEFAULT 0;--> statement-breakpoint
 ALTER TABLE usage_slots ADD COLUMN ambiguous_fresh_input integer NOT NULL DEFAULT 0;--> statement-breakpoint
 ALTER TABLE usage_slots ADD COLUMN ambiguous_cached_input integer NOT NULL DEFAULT 0;--> statement-breakpoint

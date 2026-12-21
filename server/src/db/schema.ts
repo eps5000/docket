@@ -2634,10 +2634,11 @@ function usageColumns() {
   };
 }
 export const usage_chat_logs = sqliteTable('usage_chat_logs', usageColumns(), (t) => [
-  index('usage_chat_logs_session').on(t.session_id, t.at),
+  index('usage_chat_logs_session').on(t.session_id, t.at, t.key),
 ]);
 export const usage_turns = sqliteTable('usage_turns', usageColumns(), (t) => [
   index('usage_turns_at').on(t.at),
+  index('usage_turns_chat_page').on(t.session_id, t.at, t.key),
   index('usage_turns_slot_source').on(t.session_id, t.project_key, t.at, t.key),
   index('usage_turns_project_at').on(t.project_key, t.at),
   index('usage_turns_item').on(t.item_id),

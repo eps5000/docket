@@ -257,8 +257,64 @@ function ownership(log: Source, turns: ChatFact[], canonical: string) {
   return disjoint ? 'uncovered' : 'ambiguous';
 }
 
+type ChatGroup = {
+  total: Total;
+  uncertain: Counts;
+  at: string;
+  workspace: string | null;
+  chat?: ChatFact;
+};
+export type ChatPage = {
+  turn?: string;
+  session?: string;
+  groups?: [string, ChatGroup][];
+  alias?: number;
+  at?: string;
+  key?: string;
+};
+export const HISTORY_KEY = 'usage_slots_backfill_v1';
+function invalidatePage(db: Db, session: string | null = null) {
+  db.sqlite
+    .prepare(
+      "UPDATE settings SET value=json_remove(value,'$.page') WHERE key=? AND json_type(value,'$.page') IS NOT NULL AND (? IS NULL OR json_extract(value,'$.page.session')=?)",
+    )
+    .run(HISTORY_KEY, session, session);
+}
+
+/** Losing or gaining a chat changes role evidence even without a priced turn.
+ * Return surviving logs to their original source when pricing no longer owns them. */
+export function refreshChatAliases(db: Db, now: string, aliases: string[]) {
+  const sql = db.sqlite;
+  invalidatePage(db);
+  const priced = pricedChatSessions(db).priced;
+  const write = slotWriter(db, now);
+  for (const session of new Set(aliases)) {
+    if (priced.has(session)) {
+      const id = sql
+        .prepare(
+          'SELECT id FROM chat_turns WHERE ended_at IS NOT NULL AND (agent_session_id=? OR mcp_session_id=?) ORDER BY ended_at DESC LIMIT 1',
+        )
+        .pluck()
+        .get(session, session) as string;
+      if (id) rebuildChatSession(db, now, id);
+      continue;
+    }
+    sql
+      .prepare('INSERT INTO usage_turns SELECT * FROM usage_chat_logs WHERE session_id=?')
+      .run(session);
+    sql.prepare('DELETE FROM usage_chat_logs WHERE session_id=?').run(session);
+    sql.prepare('DELETE FROM usage_slots WHERE session_id=?').run(session);
+    const dates = sql
+      .prepare('SELECT DISTINCT at FROM usage_turns WHERE session_id=?')
+      .pluck()
+      .all(session) as string[];
+    for (const start of new Set(dates.map(quarterStart)))
+      rebuildQuarter(db, start, write, new Set([session]));
+  }
+}
+
 /** One projection from both durable sources. Never add a delta to a saved slot. */
-export function rebuildChatSession(db: Db, now: string, id: string) {
+export function rebuildChatSession(db: Db, now: string, id: string, page?: ChatPage) {
   const sql = db.sqlite;
   const canonical = sql
     .prepare(
@@ -281,14 +337,11 @@ export function rebuildChatSession(db: Db, now: string, id: string) {
  ORDER BY t.ended_at,t.id`,
     )
     .all(session_id) as ChatFact[];
-  const aliases = JSON.stringify([
-    session_id,
-    ...turns.flatMap((t) => (t.mcp_session_id ? [t.mcp_session_id] : [])),
-  ]);
-  const groups = new Map<
-    string,
-    { total: Total; uncertain: Counts; at: string; workspace: string | null; chat?: ChatFact }
-  >();
+  if (!page) invalidatePage(db, session_id);
+  const aliases = [
+    ...new Set([session_id, ...turns.flatMap((t) => (t.mcp_session_id ? [t.mcp_session_id] : []))]),
+  ];
+  const groups = new Map<string, ChatGroup>(page?.groups);
   function group(
     row: Pick<Total, 'project_key' | 'item_id' | 'link' | 'provider'>,
     at: string,
@@ -322,7 +375,7 @@ export function rebuildChatSession(db: Db, now: string, id: string) {
     groups.set(key, value);
     return value;
   }
-  for (const turn of turns) {
+  for (const turn of page?.groups ? [] : turns) {
     if (!complete(turn)) continue;
     const { total } = group(
       {
@@ -339,27 +392,42 @@ export function rebuildChatSession(db: Db, now: string, id: string) {
     total.fresh_input += turn.input!;
     total.output += turn.output!;
   }
-  const logs = sql
-    .prepare(
-      `SELECT *,client provider FROM usage_turns WHERE session_id IN (SELECT value FROM json_each(?))
- UNION ALL SELECT *,client provider FROM usage_chat_logs WHERE session_id IN (SELECT value FROM json_each(?))
- ORDER BY at,key`,
-    )
-    .iterate(aliases, aliases) as IterableIterator<Source>;
-  for (const log of logs) {
-    const state = ownership(log, turns, session_id);
-    if (state === 'covered') continue;
-    const g = group(log, log.at, log.workspace);
-    const counts = state === 'ambiguous' ? g.uncertain : g.total;
-    counts.responses++;
-    counts.fresh_input += log.fresh_input;
-    counts.cached_input += log.cached_input;
-    counts.cache_write += log.cache_write;
-    counts.output += log.output;
+  // Both sources seek by alias and immutable activity key. A history step
+  // checkpoints partial aggregates only. Live writes discard the stale page.
+  const logs =
+    sql.prepare(`SELECT *,client provider FROM usage_turns WHERE session_id=@session AND (at,key)>(@at,@key)
+ UNION ALL SELECT *,client provider FROM usage_chat_logs WHERE session_id=@session AND (at,key)>(@at,@key)
+ ORDER BY at,key LIMIT @limit`);
+  let remaining = 256;
+  for (let alias = page?.alias ?? 0; alias < aliases.length; alias++) {
+    const rows = logs.iterate({
+      session: aliases[alias],
+      at: alias === page?.alias ? page.at : '',
+      key: alias === page?.alias ? page.key : '',
+      limit: page ? remaining : -1,
+    }) as IterableIterator<Source>;
+    for (const log of rows) {
+      if (page && --remaining === 0)
+        Object.assign(page, { turn: id, session: session_id, alias, at: log.at, key: log.key });
+      const state = ownership(log, turns, session_id);
+      if (state === 'covered') continue;
+      const g = group(log, log.at, log.workspace);
+      const counts = state === 'ambiguous' ? g.uncertain : g.total;
+      counts.responses++;
+      counts.fresh_input += log.fresh_input;
+      counts.cached_input += log.cached_input;
+      counts.cache_write += log.cache_write;
+      counts.output += log.output;
+    }
+    if (page && remaining === 0) {
+      page.groups = [...groups];
+      return true;
+    }
   }
+  if (page) delete page.groups;
   sql
     .prepare('DELETE FROM usage_slots WHERE session_id IN (SELECT value FROM json_each(?))')
-    .run(aliases);
+    .run(JSON.stringify(aliases));
   const write = slotWriter(db, now);
   for (const g of groups.values())
     write(g.total, g.at, g.workspace, g.chat?.role, g.chat?.mcp_session_id, g.uncertain);

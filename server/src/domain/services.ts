@@ -50,7 +50,7 @@ import { createUpdaterService } from './updater.js';
 import { createEpicPlanningService } from './epic-planning.js';
 import { createUsageService } from './usage.js';
 import { withUsageSlots } from './usage-ingest/slots.js';
-import { rebuildChatSession, archiveChatLogs } from './usage-slots.js';
+import { rebuildChatSession, archiveChatLogs, refreshChatAliases } from './usage-slots.js';
 import { createDeliveryService } from './delivery-metrics.js';
 import { createEstimateTrendsService } from './estimate-trends.js';
 import { createUndoService } from './undo.js';
@@ -89,7 +89,16 @@ export function createServices(
       finish(w, id, input, token) {
         if (input.cost_usd != null) archiveChatLogs(w.db, id);
         const result = chatTurnsService.finish(w, id, input, token);
-        rebuildChatSession(w.db, w.now, id);
+        if (!rebuildChatSession(w.db, w.now, id)) {
+          const aliases = w.db.sqlite
+            .prepare(
+              'SELECT agent_session_id FROM chat_turns WHERE id=? UNION SELECT mcp_session_id FROM chat_turns WHERE id=?',
+            )
+            .pluck()
+            .all(id, id)
+            .filter(Boolean) as string[];
+          refreshChatAliases(w.db, w.now, aliases);
+        }
         return result;
       },
     },
@@ -169,8 +178,18 @@ export function createServices(
     projects: {
       ...projects,
       delete(w, input) {
+        const aliases = w.db.sqlite
+          .prepare(
+            `WITH removed AS (SELECT t.* FROM chat_turns t JOIN chats c ON c.id=t.chat_id WHERE c.project_key=?)
+ SELECT agent_session_id FROM removed UNION SELECT mcp_session_id FROM removed
+ UNION SELECT mcp_session_id FROM chat_turns WHERE agent_session_id IN (SELECT agent_session_id FROM removed)`,
+          )
+          .pluck()
+          .all(input.key)
+          .filter(Boolean) as string[];
         const result = projects.delete(w, input);
         w.db.sqlite.prepare('DELETE FROM usage_chat_logs WHERE project_key=?').run(input.key);
+        refreshChatAliases(w.db, w.now, aliases);
         return result;
       },
     },

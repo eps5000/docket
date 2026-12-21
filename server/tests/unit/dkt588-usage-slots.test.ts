@@ -562,7 +562,7 @@ const ledger = {
 function projection() {
   return d
     .rows(
-      `SELECT session_id,quarter_start,project_key,responses,fresh_input,output,
+      `SELECT session_id,quarter_start,project_key,role,responses,fresh_input,output,
  ambiguous_responses,ambiguous_fresh_input,ambiguous_output FROM usage_slots ORDER BY 1,2,3`,
     )
     .map((r) => Object.values(r));
@@ -615,10 +615,20 @@ it.each(Object.keys(ledger) as (keyof typeof ledger)[])(
             ? ledger.duplicate
             : ledger[mode].map((n) => (n === 11 ? 2 + output : n === 9 ? output : n));
         expect(projection(), prefix).toEqual(
-          !finished && !output ? [] : [[finished ? 's0001' : session_id, from, 'OV', ...counts]],
+          !finished && !output
+            ? []
+            : [
+                [
+                  finished ? 's0001' : session_id,
+                  from,
+                  'OV',
+                  !finished && mode === 'duplicate' ? 'coordinator' : 'producer',
+                  ...counts,
+                ],
+              ],
         );
       }
-      const expected = [['s0001', from, 'OV', ...ledger[mode]]];
+      const expected = [['s0001', from, 'OV', 'producer', ...ledger[mode]]];
       expect(projection(), order).toEqual(expected);
       upload({ ...log, at: '2026-12-01T01:00:00.000Z', output: 9 }, log);
       expect(projection()).toEqual(expected);
@@ -640,7 +650,7 @@ it.each(Object.keys(ledger) as (keyof typeof ledger)[])(
             .prepare("UPDATE chat_turns SET started_at=? WHERE mcp_session_id='s0012'")
             .run(start);
           reconstruct();
-          expect(projection()).toEqual([['s0001', from, 'OV', ...ledger[target]]]);
+          expect(projection()).toEqual([['s0001', from, 'OV', 'producer', ...ledger[target]]]);
         }
       }
     }
@@ -675,7 +685,9 @@ it.each(['OV', 'OW'])('A1 reconstructs surviving log or chat after deleting %s',
   );
   d.write(OWNER_ACTOR, (w, s) => s.projects.delete(w, { key, confirm_key: key }));
   const live = slots();
+  const before = projection();
   reconstruct();
+  expect(projection()).toEqual(before);
   const expected =
     key === 'OV'
       ? { project_key: 'OW', role: 'coordinator', fresh_input: 7, output: 2 }
@@ -691,7 +703,9 @@ it.each(['LF', 'FL'])('A2 derives unpriced role in order %s', (order) => {
     else finishProducerTurn('s0011', null, null);
   }
   const live = slots();
+  const before = projection();
   reconstruct();
+  expect(projection()).toEqual(before);
   expect(slots()).toMatchObject([{ role: 'producer' }]);
   expect(live).toMatchObject([{ role: 'producer' }]);
 });
@@ -711,11 +725,20 @@ it('A3 pages 30000 archived responses in a priced quarter under 50 ms', () => {
   let max = 0,
     steps = 0,
     more = true;
-  while (more) {
-    const start = performance.now();
-    more = backfillUsageStep(d.read().db, to);
-    max = Math.max(max, performance.now() - start);
-    if (++steps > 1000) throw new Error('Unfinished archive');
+  let db = d.read().db;
+  try {
+    while (more) {
+      if (steps === 50) {
+        expect(slots()).toEqual([]);
+        db = openDb(db.path);
+      }
+      const start = performance.now();
+      more = backfillUsageStep(db, to);
+      max = Math.max(max, performance.now() - start);
+      if (++steps > 1000) throw new Error('Unfinished archive');
+    }
+  } finally {
+    if (db !== d.read().db) db.sqlite.close();
   }
   console.info({ steps, max });
   expect(slots()).toMatchObject([{ responses: 30001, output: 30002 }]);

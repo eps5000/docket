@@ -1,11 +1,16 @@
 import type { Db } from '../db/client.js';
 import type { Runtime } from '../runtime.js';
-import { type HistoryCursor, historyPage, rebuildChatSession } from '../domain/usage-slots.js';
+import {
+  type ChatPage,
+  HISTORY_KEY as KEY,
+  type HistoryCursor,
+  historyPage,
+  rebuildChatSession,
+} from '../domain/usage-slots.js';
 
-const KEY = 'usage_slots_backfill_v1';
-type Cursor = HistoryCursor | { chat: number } | { done: true };
+type Cursor = HistoryCursor | { chat: number; page?: ChatPage } | { done: true };
 
-/** Commit up to 256 responses in eight groups or one priced chat session and its checkpoint together.
+/** Checkpoint up to 256 ordinary or archived responses per transaction.
  * New and late uploads use the same writer independently of this high-water mark. */
 export function backfillUsageStep(db: Db, now: string): boolean {
   const sql = db.sqlite;
@@ -29,8 +34,9 @@ export function backfillUsageStep(db: Db, now: string): boolean {
           )
           .get(cursor.chat) as { rowid: number; id: string } | undefined;
         if (turn) {
-          rebuildChatSession(db, now, turn.id);
-          next = { chat: turn.rowid };
+          const page: ChatPage = cursor.page?.turn === turn.id ? cursor.page : {};
+          rebuildChatSession(db, now, turn.id, page);
+          next = page.groups ? { chat: cursor.chat, page } : { chat: turn.rowid };
         } else next = { done: true };
       }
       sql
