@@ -1,27 +1,33 @@
 import { openDb } from '../../src/db/client.js';
 import { createHash } from 'node:crypto';
 import { queueTurn } from '../../src/domain/chat-turns.js';
-import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { gunzipSync } from 'node:zlib';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { UsageRecord } from '@docket/shared';
 import { readUsageSlots } from '../../src/domain/usage-slots.js';
 import { backfillUsageStep } from '../../src/jobs/usage-slots.js';
-import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { OWNER_ACTOR, SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 
 const folder = new URL('../fixtures/usage-replay/', import.meta.url);
 const from = '2026-12-01T00:00:00.000Z';
 const to = '2026-12-14T00:00:00.000Z';
-const lines = () =>
-  gunzipSync(readFileSync(new URL('turns.csv.gz', folder)))
-    .toString()
-    .trimEnd()
-    .split('\n');
+function lines() {
+  const data = readFileSync(new URL('turns.csv.gz', folder));
+  // Reject gzip filename, comment and other optional metadata.
+  expect(data[3]).toBe(0);
+  const rows = gunzipSync(data).toString().split('\n');
+  expect(rows.pop()).toBe('');
+  return rows;
+}
 const safe = /^\d{13},s\d{4},(?:gpt-6-(?:luna|sol)|claude-(?:opus|haiku|sonnet)-5-5)(?:,\d+){5}$/;
 it('admits only the replay columns, pseudonyms and known models', () => {
-  expect(readdirSync(folder).sort()).toEqual(['synthetic-limits.csv', 'turns.csv.gz']);
+  expect(readdirSync(folder).sort()).toEqual([
+    'coordinator-logs.csv',
+    'synthetic-limits.csv',
+    'turns.csv.gz',
+  ]);
   const turns = lines();
   expect(turns.length).toBe(203502);
   expect(turns.every((line) => safe.test(line))).toBe(true);
@@ -270,5 +276,82 @@ it('hides stored counts while tracking is disabled and restores them on re-enabl
   d.write(OWNER_ACTOR, (w, s) => s.usage.setSettings(w, { enabled: false }));
   expect(slots()).toEqual([]);
   settings(['ws01']);
+  expect(slots()).toHaveLength(1);
+});
+
+const coordinatorRows = () =>
+  readFileSync(new URL('coordinator-logs.csv', folder), 'utf8').trimEnd().split('\n');
+it('replays the coordinator separately through Settings, preserving the three-hour total', () => {
+  const rows = coordinatorRows();
+  expect(rows).toHaveLength(513);
+  expect(
+    rows.every((line) =>
+      /^2026-\d\d-\d\dT\d\d:(?:00|15|30|45):00Z,s\d{4},claude-(?:opus|sonnet)-5-5,(568|830|831)(?:,\d+){6}$/.test(
+        line,
+      ),
+    ),
+  ).toBe(true);
+  settings(['ws568', 'ws830', 'ws831']);
+  const begin = '2026-12-13T04:00:00Z',
+    end = '2026-12-13T07:00:00Z';
+  let responses = 0;
+  const records: UsageRecord[] = [];
+  for (const row of rows) {
+    const [at, session_id, model, ws, count, fresh, cached, write, output, hour] = row.split(',');
+    if (session_id !== 's0806' || at! < begin || at! >= end) continue;
+    responses += Number(count);
+    // The provider export is already grouped. Send one aggregate per quarter for attribution only.
+    records.push({
+      key: 'claude-code:msg_' + records.length,
+      session_id,
+      at: at!,
+      workspace: 'ws' + ws,
+      client: 'claude-code',
+      model: model!,
+      fresh_input: Number(fresh),
+      cached_input: Number(cached),
+      cache_write: Number(write),
+      cache_write_1h: Number(hour),
+      output: Number(output),
+    });
+  }
+  upload(...records);
+  const totals = slots();
+  expect(responses).toBe(221);
+  expect(totals.every((r) => r.role === 'coordinator')).toBe(true);
+  expect(
+    totals.reduce((n, r) => n + r.fresh_input + r.cached_input + r.cache_write + r.output, 0),
+  ).toBe(188843427);
+});
+
+it('splits a busy quarter across transactions without skipping a session', () => {
+  settings([]);
+  const add = d.sql
+    .prepare(`INSERT INTO usage_turns(key,project_key,link,client,session_id,at,workspace,received_at)
+ VALUES (?,'OV','unlinked','codex',?,?,'ws01',?)`);
+  for (let i = 0; i < 64; i++) add.run(String(i), 's' + i, from, from);
+  expect(backfillUsageStep(d.read().db, to)).toBe(true);
+  expect(slots().length).toBeLessThan(64);
+  while (backfillUsageStep(d.read().db, to)) {
+    /* finish */
+  }
+  expect(slots()).toHaveLength(64);
+  expect(slots().every((r) => r.role === 'outside')).toBe(true);
+});
+
+it('does not carry a partial session cursor into a later quarter after a deletion', () => {
+  settings([]);
+  d.sql
+    .prepare(
+      "INSERT INTO settings(key,value,created_at,updated_at) VALUES ('usage_slots_backfill_v1',?,?,?)",
+    )
+    .run(JSON.stringify({ from, after: 's0999' }), from, from);
+  d.sql
+    .prepare(
+      `INSERT INTO usage_turns(key,project_key,link,client,session_id,at,workspace,received_at)
+ VALUES ('one','OV','unlinked','codex','s0001',?,'ws01',?)`,
+    )
+    .run('2026-12-01T00:15:00.000Z', from);
+  backfillUsageStep(d.read().db, to);
   expect(slots()).toHaveLength(1);
 });

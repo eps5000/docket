@@ -9,9 +9,9 @@ import {
 } from '../domain/usage-slots.js';
 
 const KEY = 'usage_slots_backfill_v1';
-type Cursor = { from: string } | { chat: number } | { done: true };
+type Cursor = { from: string; after?: string } | { chat: number } | { done: true };
 
-/** Commit a populated quarter or one chat session and its checkpoint together.
+/** Commit up to eight sessions in one quarter or one chat turn and its checkpoint together.
  * New and late uploads use the same writer independently of this high-water mark. */
 export function backfillUsageStep(db: Db, now: string): boolean {
   const sql = db.sqlite;
@@ -29,8 +29,15 @@ export function backfillUsageStep(db: Db, now: string): boolean {
           .get(cursor.from) as string | undefined;
         if (at) {
           const start = quarterStart(at);
-          rebuildQuarter(db, start, slotWriter(db, now));
-          next = { from: new Date(Date.parse(start) + QUARTER_MS).toISOString() };
+          const after = rebuildQuarter(
+            db,
+            start,
+            slotWriter(db, now),
+            start === cursor.from ? cursor : {},
+          );
+          next = after
+            ? { from: start, after }
+            : { from: new Date(Date.parse(start) + QUARTER_MS).toISOString() };
         } else next = { chat: 0 };
       } else {
         const turn = sql

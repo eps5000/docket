@@ -116,25 +116,32 @@ export function rebuildQuarter(
   db: Db,
   start: string,
   write: ReturnType<typeof slotWriter>,
-  sessions?: Set<string>,
+  scope: Set<string> | { after?: string },
 ) {
   const end = new Date(Date.parse(start) + QUARTER_MS).toISOString();
+  const live = scope instanceof Set;
+  const limit = 8;
   const rows = db.sqlite
     .prepare(
       `SELECT project_key,item_id,session_id,client provider,link,workspace,at,
  max(at||key) latest,count(*) responses,sum(fresh_input) fresh_input,sum(cached_input) cached_input,
  sum(cache_write) cache_write,sum(output) output FROM usage_turns
- WHERE at>=? AND at<? GROUP BY session_id`,
+ WHERE at>=? AND at<? AND session_id>? GROUP BY session_id ORDER BY session_id LIMIT ?`,
     )
-    .all(start, end) as (Omit<Total, 'quarter_start'> & {
+    .all(start, end, live ? '' : (scope.after ?? ''), live ? -1 : limit + 1) as (Omit<
+    Total,
+    'quarter_start'
+  > & {
     workspace: string;
     at: string;
     latest: string;
   })[];
+  const more = !live && rows.length > limit;
+  if (more) rows.pop();
   for (const { workspace, at, ...row } of rows) {
-    if (!sessions || sessions.has(row.session_id))
-      write({ ...row, quarter_start: start }, at, workspace);
+    if (!live || scope.has(row.session_id)) write({ ...row, quarter_start: start }, at, workspace);
   }
+  return more ? rows.at(-1)!.session_id : null;
 }
 
 /** Mirror the existing chat finish and upload exclusion. A priced chat takes
