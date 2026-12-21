@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+import { measure, compare, type Quarter, type Sample } from '../../src/domain/notices/rule.js';
+import { advance, type State } from '../../src/domain/notices/lifecycle.js';
+
+const q = 900000;
+const now = Date.parse('2026-12-13T02:00Z');
+const slot = { session_id: 'one', responses: 1, confident_tokens: 10, ambiguous_tokens: 0 };
+const data = new Map<number, Quarter>();
+for (let i = 1; i <= 212; i++) {
+  data.set(now - i * q, {
+    slots: [slot],
+    limits: new Map([['weekly', { percent: 100 - i / 4, reset: now + q }]]),
+  });
+}
+const read = (at: number) => measure(data, at);
+const sample = (tokens: number, ids: string[] = []): Extract<Sample, { status: 'ready' }> => ({
+  status: 'ready',
+  tokens,
+  typical: 100,
+  busy: 100,
+  p99: 100,
+  sessions: ids,
+  limits: new Map(),
+  workingHours: 48,
+});
+describe('closed quarters', () => {
+  it('needs 48 hourly active samples, compares strictly and sums projects by session', () => {
+    const history = new Map(data);
+    history.delete(now - 212 * q);
+    expect(compare((at) => measure(history, at), now)).toMatchObject({
+      status: 'learning',
+      workingHours: 47,
+    });
+    expect(compare(read, now)).toMatchObject({
+      status: 'ready',
+      tokens: 120,
+      busy: 120,
+      p99: 120,
+      sessions: [],
+    });
+    history.set(now - 212 * q, data.get(now - 212 * q)!);
+    for (const extra of [60, 61]) {
+      history.set(now - q, {
+        slots: [
+          slot,
+          { ...slot, confident_tokens: extra },
+          { ...slot, session_id: 'two', confident_tokens: 181 },
+        ],
+        limits: new Map(),
+      });
+      expect(compare((at) => measure(history, at), now)).toMatchObject({
+        sessions: extra === 60 ? ['two'] : ['one', 'two'],
+      });
+    }
+  });
+  it('distinguishes explicit idle from absent or ambiguous quarters', () => {
+    expect(compare(read, now).status).toBe('ready');
+    for (const value of [
+      undefined,
+      { slots: [slot, { ...slot, ambiguous_tokens: 1 }], limits: new Map() },
+    ]) {
+      const history = new Map(data);
+      if (value) history.set(now - q, value);
+      else history.delete(now - q);
+      expect(compare((at) => measure(history, at), now).status).toBe('unavailable');
+    }
+  });
+  it('compares three-hour percentage point rises independently and rejects resets and gaps', () => {
+    const history = new Map(data);
+    const check = () => compare((at) => measure(history, at), now);
+    history.set(now - q, {
+      slots: [slot],
+      limits: new Map([['weekly', { percent: 100, reset: now + q }]]),
+    });
+    // 3.25 points, below the threshold.
+    expect(check()).toMatchObject({ limits: new Map([['weekly', { rise: 3.25, busy: 3 }]]) });
+    for (let i = 1; i <= 12; i++)
+      history.set(now - i * q, {
+        slots: [slot],
+        limits: new Map([['weekly', { percent: 100 - i / 4, reset: now + 2 * q }]]),
+      });
+    expect(check()).toMatchObject({ limits: new Map([['weekly', null]]) });
+    history.delete(now - 5 * q);
+    expect(check().status).toBe('unavailable');
+  });
+});
+describe('one usage notice', () => {
+  const run = (steps: Sample[], state: State = {}, start = now, asOf?: number) =>
+    advance(
+      state,
+      steps.map((sample, i) => ({ at: start + i * q, sample })),
+      asOf ?? start + (steps.length - 1) * q,
+    );
+  const quiet = sample(100);
+  const high = sample(151);
+  it('counts only consecutive normal quarters, joins from last abnormal through 12h', () => {
+    const first = run([
+      high,
+      ...Array<Sample>(11).fill(quiet),
+      { status: 'unavailable' },
+      ...Array<Sample>(11).fill(quiet),
+    ]);
+    expect(first.latest?.closed).toBeNull();
+    const closed = run([quiet], first, now + 24 * q);
+    expect(closed.latest?.closed).toBe(now + 24 * q);
+    expect(run([high], closed, now + 48 * q).latest?.opened).toBe(now);
+    expect(run([high], closed, now + 49 * q).latest?.opened).toBe(now + 49 * q);
+  });
+  it('asks on actual growth, caps by Chicago day and retains all findings', () => {
+    const state = run([sample(200), sample(299), sample(300), sample(400, ['a', 'b'])]);
+    expect(state.latest?.asks).toEqual([now, now + 2 * q]);
+    expect(state.latest?.sessions).toEqual(['a', 'b']);
+    const next = run([sample(400, ['a', 'b', 'c'])], state, now + 16 * q);
+    expect(next.latest?.asks).toEqual([now, now + 2 * q, now + 16 * q]);
+    expect(run([sample(400, ['c'])], next, now + 16 * q)).toEqual(next);
+  });
+  it('opens and joins on a readable fast limit, only asks again on changed verdict', () => {
+    const limit = { ...quiet, limits: new Map([['weekly', { rise: 13, busy: 8 }]]) };
+    expect(run([limit]).latest?.limits).toEqual(['weekly']);
+    const state = run([high, limit, { ...limit, unexpected: true }]);
+    expect(state.latest).toMatchObject({ limits: ['weekly'], asks: [now, now + 2 * q] });
+  });
+  it('keeps late closed spells in history without spending asks', () => {
+    const state = run([high, ...Array<Sample>(12).fill(quiet)], {}, now, now + 25 * q);
+    expect(state.latest).toMatchObject({ foundLater: true, asks: [], closed: now + 12 * q });
+  });
+});
