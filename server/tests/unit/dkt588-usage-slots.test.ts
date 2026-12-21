@@ -745,3 +745,12 @@ it('A3 pages 30000 archived responses in a priced quarter under 50 ms', () => {
   expect(max).toBeLessThan(50);
   expect(steps).toBeGreaterThan(100);
 });
+
+it('leaves the Work ETag write counter unchanged on a fresh database without usage', () => {
+  const writes = d.sql.prepare('SELECT total_changes()').pluck();
+  const before = writes.get();
+  while (backfillUsageStep(d.read().db, to)) {
+    /* include every startup checkpoint */
+  }
+  expect(writes.get()).toBe(before);
+});

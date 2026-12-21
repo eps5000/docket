@@ -18,6 +18,18 @@ export function backfillUsageStep(db: Db, now: string): boolean {
     .transaction(() => {
       const stored = sql.prepare('SELECT value FROM settings WHERE key=?').pluck().get(KEY) as
         string | undefined;
+      // Work revalidates against SQLite total_changes(). A fresh database has
+      // nothing to resume, so even a completion marker would invalidate Work.
+      if (
+        !stored &&
+        !sql
+          .prepare(
+            `SELECT 1 FROM usage_turns UNION ALL
+        SELECT 1 FROM chat_turns WHERE cost_usd IS NOT NULL AND ended_at IS NOT NULL LIMIT 1`,
+          )
+          .get()
+      )
+        return false;
       const cursor: Cursor = stored ? JSON.parse(stored) : { after: ['', '', '', ''] };
       if ('done' in cursor) return false;
       let next: Cursor;
