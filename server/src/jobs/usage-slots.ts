@@ -1,0 +1,66 @@
+import type { Db } from '../db/client.js';
+import type { Runtime } from '../runtime.js';
+import {
+  type ChatPage,
+  HISTORY_KEY as KEY,
+  type HistoryCursor,
+  historyPage,
+  rebuildChatSession,
+} from '../domain/usage-slots.js';
+
+type Cursor = HistoryCursor | { chat: number; page?: ChatPage } | { done: true };
+
+/** Checkpoint up to 256 ordinary or archived responses per transaction.
+ * New and late uploads use the same writer independently of this high-water mark. */
+export function backfillUsageStep(db: Db, now: string): boolean {
+  const sql = db.sqlite;
+  return sql
+    .transaction(() => {
+      const stored = sql.prepare('SELECT value FROM settings WHERE key=?').pluck().get(KEY) as
+        string | undefined;
+      const cursor: Cursor = stored ? JSON.parse(stored) : { after: ['', '', '', ''] };
+      if ('done' in cursor) return false;
+      let next: Cursor;
+      if ('after' in cursor) {
+        next = historyPage(db, now, cursor) ?? { chat: 0 };
+      } else {
+        const turn = sql
+          .prepare(
+            `SELECT t.rowid,t.id FROM chat_turns t WHERE t.rowid>? AND t.ended_at IS NOT NULL
+ AND t.cost_usd IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM chat_turns p WHERE p.agent_session_id=t.agent_session_id
+ AND p.cost_usd IS NOT NULL AND p.ended_at IS NOT NULL AND p.rowid<t.rowid)
+ ORDER BY t.rowid LIMIT 1`,
+          )
+          .get(cursor.chat) as { rowid: number; id: string } | undefined;
+        if (turn) {
+          const page: ChatPage = cursor.page?.turn === turn.id ? cursor.page : {};
+          rebuildChatSession(db, now, turn.id, page);
+          next = page.groups ? { chat: cursor.chat, page } : { chat: turn.rowid };
+        } else next = { done: true };
+      }
+      sql
+        .prepare(
+          `INSERT INTO settings(key,value,created_at,updated_at) VALUES (?,?,?,?)
+  ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`,
+        )
+        .run(KEY, JSON.stringify(next), now, now);
+      return !('done' in next);
+    })
+    .immediate();
+}
+
+export function startUsageSlots(runtime: Runtime) {
+  let timer: ReturnType<typeof setTimeout>;
+  function tick() {
+    try {
+      if (backfillUsageStep(runtime.db, runtime.clock().toISOString()))
+        timer = setTimeout(tick, 10);
+    } catch {
+      runtime.log('Usage history step failed. Retrying in one minute.');
+      timer = setTimeout(tick, 60000);
+    }
+  }
+  timer = setTimeout(tick, 1000);
+  return { stop: () => clearTimeout(timer) };
+}

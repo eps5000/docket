@@ -2609,9 +2609,8 @@ export const question_relays = sqliteTable(
  * Sits outside the write path and events: it's measured data, like the radar's
  * bookkeeping. Deleting a project deletes its rows.
  */
-export const usage_turns = sqliteTable(
-  'usage_turns',
-  {
+function usageColumns() {
+  return {
     key: text('key').primaryKey(),
     project_key: text('project_key')
       .notNull()
@@ -2632,17 +2631,22 @@ export const usage_turns = sqliteTable(
     cache_write_1h: integer('cache_write_1h').notNull().default(0),
     output: integer('output').notNull().default(0),
     received_at: text('received_at').notNull(),
-  },
-  (t) => [
-    index('usage_turns_at').on(t.at),
-    index('usage_turns_project_at').on(t.project_key, t.at),
-    index('usage_turns_item').on(t.item_id),
-    index('usage_turns_link_at').on(t.link, t.at),
-    index('usage_turns_workspace').on(t.workspace),
-    check('usage_turns_link', oneOf('link', USAGE_LINKS)),
-    check('usage_turns_client', oneOf('client', USAGE_CLIENTS)),
-  ],
-);
+  };
+}
+export const usage_chat_logs = sqliteTable('usage_chat_logs', usageColumns(), (t) => [
+  index('usage_chat_logs_session').on(t.session_id, t.at, t.key),
+]);
+export const usage_turns = sqliteTable('usage_turns', usageColumns(), (t) => [
+  index('usage_turns_at').on(t.at),
+  index('usage_turns_chat_page').on(t.session_id, t.at, t.key),
+  index('usage_turns_slot_source').on(t.session_id, t.project_key, t.at, t.key),
+  index('usage_turns_project_at').on(t.project_key, t.at),
+  index('usage_turns_item').on(t.item_id),
+  index('usage_turns_link_at').on(t.link, t.at),
+  index('usage_turns_workspace').on(t.workspace),
+  check('usage_turns_link', oneOf('link', USAGE_LINKS)),
+  check('usage_turns_client', oneOf('client', USAGE_CLIENTS)),
+]);
 
 /**
  * DKT-539 notices storage (DKT-586). These tables are additive and unused until
@@ -2663,6 +2667,11 @@ export const usage_slots = sqliteTable(
     provider: text('provider').notNull(),
     link: text('link', { enum: USAGE_LINKS }).notNull().default('unlinked'),
     role: text('role'),
+    ambiguous_responses: integer('ambiguous_responses').notNull().default(0),
+    ambiguous_fresh_input: integer('ambiguous_fresh_input').notNull().default(0),
+    ambiguous_cached_input: integer('ambiguous_cached_input').notNull().default(0),
+    ambiguous_cache_write: integer('ambiguous_cache_write').notNull().default(0),
+    ambiguous_output: integer('ambiguous_output').notNull().default(0),
     responses: integer('responses').notNull().default(0),
     fresh_input: integer('fresh_input').notNull().default(0),
     cached_input: integer('cached_input').notNull().default(0),
@@ -2671,7 +2680,11 @@ export const usage_slots = sqliteTable(
     ...timestamps,
   },
   (t) => [
-    uniqueIndex('usage_slots_session_quarter').on(t.session_id, t.quarter_start),
+    uniqueIndex('usage_slots_session_quarter_project').on(
+      t.session_id,
+      t.quarter_start,
+      t.project_key,
+    ),
     index('usage_slots_project_quarter').on(t.project_key, t.quarter_start),
     index('usage_slots_item_quarter').on(t.item_id, t.quarter_start),
     check('usage_slots_link', oneOf('link', USAGE_LINKS)),
