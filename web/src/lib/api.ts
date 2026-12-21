@@ -360,6 +360,7 @@ export const QUERY_FAMILIES = [
   'chat',
   'bootstrap',
   'needsYou',
+  'notices',
   'work',
   'workers',
   'burndown',
@@ -435,6 +436,8 @@ export const queryKeys = {
   /** Under the item, so it refreshes with the ticket. */
   usageItem: (id: string) => [ROOT, 'item', id, 'usage'] as const,
   usageSettings: () => [ROOT, 'settings', 'usage'] as const,
+  notices: (query: RouteQueryInput<'notices.list'> = {}) => [ROOT, 'notices', query] as const,
+  notice: (id: string) => [ROOT, 'notices', id] as const,
   work: (query: RouteQueryInput<'work.get'> = {}) => [ROOT, 'work', query] as const,
   workers: () => [ROOT, 'workers'] as const,
   /** DKT-454: a project's worker settings, refreshed with the workers. */
@@ -704,6 +707,9 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'service.restarted': RUNS,
   // Decision 49: a sync's new data, on Settings, tickets and Overview's Merged count.
   'sync.ingested': ['item', 'github', 'itemGithub', 'needsYou'],
+  'notice.raised': ['notices', 'needsYou', 'item'],
+  'notice.updated': ['notices', 'needsYou', 'item'],
+  'notice.acknowledged': ['notices', 'needsYou', 'item'],
   'github.sync_health_changed': ['item', 'github', 'itemGithub', 'needsYou'],
   'github.merge_queue_health_changed': ['needsYou', 'bootstrap'],
   'github.settings_changed': ['item', 'github', 'itemGithub', 'needsYou'],

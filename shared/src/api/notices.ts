@@ -1,0 +1,139 @@
+/** DKT-539 notice reads and owner actions. No agent tool or Needs you field. */
+import { z } from 'zod';
+import {
+  NOTICE_CHECKS,
+  NOTICE_KINDS,
+  NOTICE_REASONS,
+  NOTICE_ROLES,
+  NOTICE_STATES,
+} from '../notices/index.js';
+import {
+  expectedVersion,
+  input,
+  jsonResponse,
+  noInput,
+  ownerMutationOutput,
+  queryInt,
+  scopeSchema,
+} from './common.js';
+import { json, route } from './route.js';
+
+export {
+  NOTICE_CHECKS,
+  NOTICE_KINDS,
+  NOTICE_REASONS,
+  NOTICE_ROLES,
+  NOTICE_STATES,
+  OVERVIEW_STATES,
+  NOTICE_KIND_WORDS,
+  NOTICE_ACTION_WORDS,
+  noticeWords,
+  healthWords,
+} from '../notices/index.js';
+export type {
+  NoticeCheck,
+  NoticeKind,
+  NoticeReason,
+  NoticeRole,
+  NoticeState,
+  NoticeWordsInput,
+  HealthState,
+  OverviewState,
+} from '../notices/index.js';
+
+export const noticeCheckSchema = z.enum(NOTICE_CHECKS);
+export const noticeKindSchema = z.enum(NOTICE_KINDS);
+export const noticeReasonSchema = z.enum(NOTICE_REASONS);
+export const noticeRoleSchema = z.enum(NOTICE_ROLES);
+export const noticeStateSchema = z.enum(NOTICE_STATES);
+
+export const noticeRecordSchema = z.object({
+  id: z.string(),
+  version: z.number().int().nonnegative(),
+  check: noticeCheckSchema,
+  kind: noticeKindSchema,
+  state: noticeStateSchema,
+  reason: noticeReasonSchema,
+  role: noticeRoleSchema.nullable(),
+  subject: z.string(),
+  started_at: z.string(),
+  last_seen_at: z.string(),
+  ended_at: z.string().nullable(),
+  observed_at: z.string(),
+  bug_id: z.string().nullable(),
+  acknowledged_by: z.string().nullable(),
+  acknowledged_at: z.string().nullable(),
+  useful: z.boolean().nullable(),
+});
+export type NoticeRecord = z.infer<typeof noticeRecordSchema>;
+
+export const noticeParams = input({ id: z.string().trim().min(1) });
+export const noticesListQuery = input({
+  scope: scopeSchema,
+  cursor: z.string().optional(),
+  limit: queryInt(1, 100).default(50),
+});
+export const noticesListResponse = jsonResponse({
+  notices: z.array(noticeRecordSchema),
+  next_cursor: z.string().nullable(),
+});
+export const noticeReadResponse = jsonResponse({ notice: noticeRecordSchema });
+export const noticeMutationBody = input({
+  expected_version: expectedVersion,
+  idempotency_key: z.string().optional(),
+});
+export const noticeUsefulBody = input({
+  expected_version: expectedVersion,
+  useful: z.boolean(),
+  idempotency_key: z.string().optional(),
+});
+export const noticeMutationResponse = ownerMutationOutput({ notice: noticeRecordSchema });
+
+export const noticesRoutes = {
+  'notices.list': route({
+    method: 'GET',
+    path: '/api/notices',
+    group: 'notices',
+    params: noInput,
+    query: noticesListQuery,
+    body: null,
+    response: json(noticesListResponse),
+  }),
+  'notices.read': route({
+    method: 'GET',
+    path: '/api/notices/:id',
+    group: 'notices',
+    params: noticeParams,
+    query: noInput,
+    body: null,
+    response: json(noticeReadResponse),
+  }),
+  'notices.acknowledge': route({
+    method: 'POST',
+    path: '/api/notices/:id/acknowledge',
+    group: 'notices',
+    params: noticeParams,
+    query: noInput,
+    body: noticeMutationBody,
+    response: json(noticeMutationResponse),
+    undoable: true,
+  }),
+  'notices.undo': route({
+    method: 'POST',
+    path: '/api/notices/:id/undo',
+    group: 'notices',
+    params: noticeParams,
+    query: noInput,
+    body: noticeMutationBody,
+    response: json(noticeMutationResponse),
+  }),
+  'notices.useful': route({
+    method: 'POST',
+    path: '/api/notices/:id/useful',
+    group: 'notices',
+    params: noticeParams,
+    query: noInput,
+    body: noticeUsefulBody,
+    response: json(noticeMutationResponse),
+  }),
+} as const;

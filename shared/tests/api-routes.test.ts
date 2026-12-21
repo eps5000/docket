@@ -4,10 +4,19 @@
  * server and the web client rely on.
  */
 import { describe, expect, it } from 'vitest';
+import { healthWords, noticeWords, NOTICE_STATES } from '../src/notices/wording.js';
 import type { z } from 'zod';
 import {
   API_GROUPS,
   API_ROUTES,
+  EVENT_TYPES,
+  FOR_YOU_EVENT_TYPES,
+  QUIET_EVENT_TYPES,
+  NOTICE_REASONS,
+  NOTICE_ROLES,
+  NOTICE_KINDS,
+  NOTICE_ACTION_WORDS,
+  OVERVIEW_STATES,
   ROUTE_IDS,
   agentFileParams,
   roadmapMutationResult,
@@ -97,6 +106,11 @@ const EXPECTED = [
   'GET /api/overview/items',
   'GET /api/brief',
   'GET /api/usage',
+  'GET /api/notices',
+  'GET /api/notices/:id',
+  'POST /api/notices/:id/acknowledge',
+  'POST /api/notices/:id/undo',
+  'POST /api/notices/:id/useful',
   'GET /api/usage/items/:id',
   'GET /api/usage/settings',
   'PUT /api/usage/settings',
@@ -308,7 +322,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(215);
+    expect(labels).toHaveLength(220);
   });
 
   it('puts each route in a known group, and every group has a route', () => {
@@ -841,5 +855,163 @@ describe('roadmap read (DKT-301)', () => {
       }).success,
     ).toBe(true);
     expect(roadmapResponse.safeParse(res).success).toBe(false);
+  });
+});
+
+const example = {
+  amount: 3,
+  laterAmount: 5,
+  tickets: 16,
+  laterTickets: 25,
+  usualTickets: 6,
+  share: 17,
+  outsideShare: 18,
+  agentShare: 22,
+  session: 'The coordinator',
+  ticket: 'DKT-486',
+  contextTokens: '850,000',
+  bug: 'DKT-9540',
+  readTime: '5:30 am',
+  provider: 'Codex',
+  limitPoints: 13,
+  usualPoints: 3,
+  acknowledgedAt: '8:20 pm',
+  acknowledgedAmount: 3,
+  combinedAmount: 4,
+  repeatInterval: 'this week',
+  agentTokensUsed: '0.2M',
+  agentTokenLimit: '1M',
+  limitWindow: 'weekly',
+};
+
+const cases = {
+  busy: [
+    'Busier than usual.',
+    'Agents used about 3 times the typical amount in the last 3 hours, because 16 tickets are being worked on instead of about 6. Nothing looks wrong.',
+  ],
+  grew: [
+    'Still getting busier.',
+    'Agents used about 5 times the typical amount in the last 3 hours, because more sessions are working. Nothing looks wrong. You acknowledged this at 8:20 pm, when it was about 3 times.',
+  ],
+  look: [
+    'One session is using far more than usual.',
+    'The coordinator used 17% of everything in the last 3 hours. Docket is reading its log to find out why.',
+  ],
+  bug: [
+    'One session is using far more than usual.',
+    'The coordinator used 17% of everything in the last 3 hours, because each step re-reads a conversation of about 850,000 tokens. Docket filed DKT-9540 for you to triage.',
+  ],
+  both: [
+    'One session is using far more than usual.',
+    'The coordinator used 17% of everything in the last 3 hours, because each step re-reads a conversation of about 850,000 tokens. Docket filed DKT-9540 for you to triage. It’s also busy: about 4 times the typical amount, with 25 tickets being worked on instead of about 6.',
+  ],
+  again: [
+    'It happened again.',
+    'The coordinator is re-reading a very long conversation on every step, for the second time this week. Docket added it to DKT-9540, which is still in the Inbox.',
+  ],
+  agent: [
+    'One session is using far more than usual.',
+    'DKT-486 used 22% of everything in the last 3 hours. Its log doesn’t show why, so one agent is looking into it. It has used 0.2M of its 1M tokens.',
+  ],
+  unclear: [
+    'One session is using far more than usual.',
+    'DKT-486 used 22% of everything in the last 3 hours. Docket and one agent looked and couldn’t tell why. What they found is on DKT-9540 for you to triage.',
+  ],
+  miss: [
+    'Usage isn’t known since 5:30 am.',
+    'Docket isn’t getting usage from this PC. It fills in the gap when the reader is back.',
+  ],
+  outside: [
+    'One session outside your tickets is using far more than usual.',
+    'It used 18% of everything in the last 3 hours. Docket only counts sessions it can’t place, so it doesn’t look inside them or file a bug.',
+  ],
+  limit: [
+    'The weekly Codex limit is going faster than the work explains.',
+    'It rose 13 points in 3 hours; 3 is typical. Docket counted no extra work, so something it can’t see may be using the limit.',
+  ],
+} as const;
+
+describe('prototype notice wording', () => {
+  it.each([
+    ['quiet', null, 'ok'],
+    ['expected', 'busy', 'ok'],
+    ['looking', 'look', 'ok'],
+    ['bug', 'bug', 'ok'],
+    ['again', 'again', 'ok'],
+    ['grew', 'grew', 'ok'],
+    ['two', 'both', 'ok'],
+    ['ack', null, 'run'],
+    ['missing', 'miss', 'miss'],
+    ['agent', 'agent', 'ok'],
+    ['unclear', 'unclear', 'ok'],
+    ['limit', 'limit', 'ok'],
+    ['outside', 'outside', 'ok'],
+    ['learning', null, 'learn'],
+    ['part', null, 'part'],
+    ['off', null, 'off'],
+  ])('%s uses its prototype notice and health states', (state, notice, health) => {
+    expect(OVERVIEW_STATES[state as keyof typeof OVERVIEW_STATES]).toMatchObject({
+      notice,
+      health,
+    });
+  });
+
+  it('keeps the approved kind, reason and role vocabulary fixed', () => {
+    expect(NOTICE_KINDS).toEqual(['expected', 'unexpected', 'missing']);
+    expect(NOTICE_REASONS).toEqual([
+      'more_work',
+      'longer_conversations',
+      'more_steps',
+      'very_long_conversation',
+      'same_call_repeated',
+      'very_large_outputs',
+      'many_failures_in_a_row',
+      'many_helpers_started',
+      'outside_your_tickets',
+      'limit_faster_than_work',
+      'not_clear',
+    ]);
+    expect(NOTICE_ROLES).toContain('coordinator');
+    expect(NOTICE_ROLES).toContain('verifier');
+    expect(NOTICE_ROLES).toContain('outside');
+  });
+
+  it('streams exactly three notice updates, none waking owner or agents by default', () => {
+    const events = EVENT_TYPES.filter((type) => type.startsWith('notice.'));
+    expect(events).toEqual(['notice.raised', 'notice.updated', 'notice.acknowledged']);
+    for (const event of events) {
+      expect(FOR_YOU_EVENT_TYPES).not.toContain(event);
+      expect(QUIET_EVENT_TYPES).toContain(event);
+    }
+  });
+
+  it('keeps the looking, no-bug-yet and unclear states honest', () => {
+    expect(noticeWords('look', example).detail).toContain('reading its log to find out why');
+    expect(NOTICE_ACTION_WORDS.noBug).toBe('No bug');
+    expect(noticeWords('agent', example).detail).toContain('one agent is looking into it');
+    expect(noticeWords('unclear', example).detail).toContain('couldn’t tell why');
+  });
+
+  it('covers every notice state', () => {
+    expect([...NOTICE_STATES].sort()).toEqual(Object.keys(cases).sort());
+  });
+
+  it.each(Object.entries(cases))('%s matches the approved prototype', (state, [title, detail]) => {
+    expect(noticeWords(state as keyof typeof cases, example)).toEqual({ title, detail });
+  });
+
+  it('uses a single health wording module for quiet, running, learning, off and missing states', () => {
+    expect(healthWords('ok', { age: '2 min' })).toBe('Usage checked 2 min ago');
+    expect(healthWords('run', { age: '2 min' })).toBe(
+      'Usage checked 2 min ago. One notice is still running',
+    );
+    expect(healthWords('learn', { seen: 31 })).toBe(
+      'Learning your usual usage: 31 of 48 working hours seen',
+    );
+    expect(healthWords('off', {})).toBe('Usage isn’t tracked. Turn it on in Settings');
+    expect(healthWords('miss', { readTime: '5:30 am' })).toBe('Usage last read 5:30 am');
+    expect(healthWords('part', { age: '2 min', provider: 'Claude' })).toBe(
+      'Usage checked 2 min ago. Claude’s plan limit isn’t available',
+    );
   });
 });

@@ -315,6 +315,9 @@ describe('Settings', () => {
     expect((toggle as HTMLInputElement).checked).toBe(false);
     expect(document.querySelector('[data-usage-note]')!.textContent).toBe(USAGE_SOURCE_NOTE);
     expect(USAGE_SOURCE_NOTE).toContain('include your conversations with those agents');
+    expect(USAGE_SOURCE_NOTE).toContain('anonymous totals per session and quarter hour');
+    expect(USAGE_SOURCE_NOTE).toContain('A requested session check keeps counts and tool names');
+    expect(USAGE_SOURCE_NOTE).not.toContain('nothing else is stored or sent');
     expect(document.body.textContent).toContain('Counts already collected stay in Docket');
     expect(document.querySelector('[data-usage-status]')!.textContent).toBe('Off');
     expect(screen.queryByText('Coordinator folders')).toBeNull();

@@ -49,6 +49,7 @@ import { timelineRoutes } from './routes/timeline.js';
 import { undoRoutes } from './routes/undo.js';
 import { updaterRoutes } from './routes/updater.js';
 import { usageRoutes, usageSyncRoutes } from './routes/usage.js';
+import { noticesRoutes } from './routes/notices.js';
 import {
   requireCsrf,
   requireSession,
@@ -158,6 +159,7 @@ export function createApiApp(deps: ApiDeps): Hono<ApiEnv> {
   sharedRoutes(api, routeDeps);
   syncRoutes(api, routeDeps);
   usageRoutes(api, routeDeps);
+  noticesRoutes(api, routeDeps);
   // DKT-100: the owner's update request and the host updater's polls and reports.
   updaterRoutes(api, routeDeps);
 

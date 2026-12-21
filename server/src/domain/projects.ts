@@ -310,6 +310,12 @@ export function createProjectsService(deps: ServiceDeps): ProjectsService {
           'DELETE FROM events WHERE project_key = @key OR item_id IN (SELECT id FROM items WHERE project_key = @key)',
         )
         .run({ key: row.key });
+      // DKT-586: a project is tombstoned, not physically deleted, so the new
+      // usage and notice foreign keys cannot perform this cleanup themselves.
+      // Remove session checks first, including those on a cross-project notice.
+      sql.prepare('DELETE FROM notice_sessions WHERE project_key = ?').run(row.key);
+      sql.prepare('DELETE FROM notices WHERE project_key = ?').run(row.key);
+      sql.prepare('DELETE FROM usage_slots WHERE project_key = ?').run(row.key);
       sql.prepare('DELETE FROM usage_turns WHERE project_key = ?').run(row.key);
       // Chats belong to the project even when the project row remains as a tombstone.
       // Their messages and turns cascade from the chat rows.
