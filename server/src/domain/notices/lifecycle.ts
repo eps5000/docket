@@ -131,7 +131,8 @@ export function advance(state: State, steps: readonly Step[], asOf: number): Sta
     notice.foundLater = false;
     notice.unexpected ||= unexpected;
     notice.sessions = [...new Set([...notice.sessions, ...sessions])];
-    notice.limits = [...new Set([...notice.limits, ...fast])];
+    // Equivalent Maps can iterate differently. Canonicalize the entire union for storage.
+    notice.limits = [...new Set([...notice.limits, ...fast])].sort();
   }
   if (current) settle(current);
   return next;
