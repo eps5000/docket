@@ -1,0 +1,725 @@
+import { open, opendir } from 'node:fs/promises';
+import { appendFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  statSync,
+  utimesSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { addProject, startDomain } from '../us1-helpers.js';
+
+const helper = async (path: string) =>
+  import(/* @vite-ignore */ new URL('../../../tools/docket-sync/' + path, import.meta.url).href);
+const reader = await helper('sources/usage.mjs');
+const { openStore } = await helper('lib/store.mjs');
+const { createRunner } = await helper('lib/runner.mjs');
+const at = '2026-12-18T12:01:00.000Z';
+const start = '2026-12-18T12:00:00.000Z';
+const folder = 'c:/fixture/hidden-folder';
+const known = 'c:/fixture/work';
+const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+let home: string;
+let roots: { claude: string; codex: string };
+let logs: unknown[];
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'dkt590-'));
+  roots = { claude: join(home, 'claude'), codex: join(home, 'codex') };
+  for (const root of Object.values(roots)) mkdirSync(root);
+  logs = [];
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+const line = (n: number, cwd = folder, timestamp = at) => ({
+  type: 'assistant',
+  sessionId: 'hidden-claude',
+  timestamp,
+  cwd,
+  message: {
+    id: 'hidden-msg-' + n,
+    content: 'hidden-text',
+    usage: {
+      input_tokens: 3,
+      cache_read_input_tokens: 7,
+      cache_creation_input_tokens: 2,
+      output_tokens: 5,
+    },
+  },
+});
+const meta = { type: 'session_meta', payload: { id: 'hidden-codex', cwd: folder } };
+const count = {
+  type: 'event_msg',
+  timestamp: at,
+  payload: {
+    type: 'token_count',
+    info: {
+      last_token_usage: { input_tokens: 10, cached_input_tokens: 7, output_tokens: 5 },
+      total_token_usage: { total_tokens: 15 },
+    },
+  },
+};
+function write(root: string, lines: unknown[], file = 'hidden-file.jsonl') {
+  const path = join(root, file);
+  writeFileSync(path, lines.map((v) => JSON.stringify(v) + '\n').join(''));
+  return path;
+}
+const pass = (state?: unknown, workspaces = [known], limits = {}) =>
+  reader.collect(
+    {
+      settings: { enabled: true, session_check: null, workspaces },
+      state,
+      log: (...args: unknown[]) => logs.push(args),
+    },
+    { roots, limits, now: Date.parse(at) },
+  );
+
+it('counts both providers once per response and UTC quarter even with no known folders', async () => {
+  write(roots.claude, [line(1), line(1), line(2), line(3, folder, '2026-12-18T12:15:00.000Z')]);
+  write(roots.codex, [meta, count, count]);
+  const result = await pass(undefined, []);
+  const expected = {
+    client: 'claude-code',
+    session_code: sha('hidden-claude'),
+    quarter_start: start,
+    responses: 1,
+    fresh_input: 3,
+    cached_input: 7,
+    cache_write: 2,
+    output: 5,
+  };
+  expect(result.outside_totals).toHaveLength(3);
+  expect(result.outside_totals).toEqual(
+    expect.arrayContaining([
+      { ...expected, responses: 2, fresh_input: 6, cached_input: 14, cache_write: 4, output: 10 },
+      { ...expected, quarter_start: '2026-12-18T12:15:00.000Z' },
+      { ...expected, client: 'codex', session_code: sha('hidden-codex'), cache_write: 0 },
+    ]),
+  );
+  expect(result.records).toEqual([]);
+  expect(JSON.stringify([result, logs])).not.toContain('hidden-');
+});
+
+it('forwards unknown counts without raw Codex metadata, even across a pass boundary', async () => {
+  write(roots.codex, [
+    meta,
+    { type: 'turn_context', payload: { model: 'hidden-model', cwd: folder } },
+    count,
+  ]);
+  const first = await pass();
+  expect(JSON.stringify([first, logs])).not.toContain('hidden-');
+  expect(first.outside_totals).toMatchObject([{ session_code: sha('hidden-codex'), responses: 1 }]);
+  write(roots.codex, [
+    meta,
+    { type: 'turn_context', payload: { model: 'hidden-model', cwd: folder } },
+    count,
+    {
+      ...count,
+      payload: {
+        ...count.payload,
+        info: { ...count.payload.info, total_token_usage: { total_tokens: 30 } },
+      },
+    },
+  ]);
+  const next = await pass(first.state);
+  expect(next.outside_totals).toMatchObject([{ responses: 2, output: 10 }]);
+  expect(JSON.stringify([next, logs])).not.toContain('hidden-');
+});
+
+it('removes legacy raw session IDs from saved reader state even for unchanged logs', async () => {
+  const store = openStore(home);
+  const files: Record<string, unknown> = {};
+  for (const [i, ws] of [null, known].entries()) {
+    const path = write(roots.codex, [meta, count], 'hidden-' + i + '.jsonl');
+    const info = statSync(path);
+    files[sha(path).slice(0, 16)] = {
+      o: info.size,
+      s: info.size,
+      i: String(info.ino),
+      sid: 'hidden-legacy-' + i,
+      ws,
+    };
+  }
+  store.source('usage').state = { v: 1, files };
+  writeFileSync(store.path, JSON.stringify(store.state));
+  expect(readFileSync(store.path, 'utf8')).toContain('hidden-legacy');
+  const runner = createRunner({
+    store,
+    sources: [{ ...reader, collect: (ctx: unknown) => reader.collect(ctx, { roots }) }],
+    docket: {
+      readSource: async () => ({
+        settings: { enabled: true, session_check: null, workspaces: [known] },
+      }),
+      syncCapabilities: async () => ({ usageRunMetadata: true }),
+      post: async () => {},
+      reader: () => ({}),
+    },
+    log: (...args: unknown[]) => logs.push(args),
+    now: () => Date.parse(at),
+  });
+  expect(await runner.once()).toEqual({ usage: 'ran' });
+  expect(readFileSync(store.path, 'utf8')).not.toContain('hidden-');
+});
+
+it('keeps placed plus outside stable through lost state, replay, and one-record placement passes', async ({
+  onTestFinished,
+}) => {
+  const d = startDomain({ seed: false });
+  onTestFinished(() => d.cleanup());
+  addProject(d, 'OV');
+  d.write(OWNER_ACTOR, (w, s) =>
+    s.usage.setSettings(w, {
+      enabled: true,
+      coordinator_folders: [{ project: 'OV', path: folder }],
+    }),
+  );
+  write(roots.claude, [line(1), line(2), line(3, folder, '2026-12-18T12:17:00.000Z')]);
+  const sync = async (state?: unknown, workspaces = [known], maxRecords = 10) => {
+    const r = await pass(state, workspaces, { maxRecords });
+    for (let i = 0; i < 2; i++) {
+      d.services.usage.ingest(d.read(), {
+        records: r.records,
+        outside_totals: r.outside_totals,
+        run: { ok: true, interval_ms: 300000 },
+      });
+      expect(
+        d.rows(
+          'SELECT sum(output) AS n FROM (SELECT output FROM usage_turns UNION ALL SELECT output FROM usage_outside)',
+        ),
+      ).toEqual([{ n: 15 }]);
+    }
+    return r;
+  };
+  await sync();
+  expect(JSON.stringify([d.rows('SELECT * FROM usage_outside'), logs])).not.toContain('hidden-');
+  let state;
+  for (let i = 0; i < 3; i++) state = (await sync(state, [known], 1)).state;
+  for (let i = 0; i < 3; i++) {
+    const r = await sync(state, [folder], 1);
+    expect(r.records).toHaveLength(1);
+    state = r.state;
+  }
+  expect(d.rows('SELECT * FROM usage_outside')).toEqual([]);
+  await sync(undefined, [folder]);
+});
+
+it('reads a small placed session before a large unknown log spends the byte budget', async () => {
+  const small = write(roots.claude, [line(1, known)], 'placed.jsonl');
+  const large = write(
+    roots.claude,
+    Array.from({ length: 2000 }, (_, i) => line(i)),
+  );
+  utimesSync(small, new Date(at), new Date(at));
+  utimesSync(large, new Date(Date.parse(at) + 1000), new Date(Date.parse(at) + 1000));
+  const r = await pass(undefined, [known], { maxBytes: 4096, chunkBytes: 512 });
+  expect(r.records).toHaveLength(1);
+  expect(r.outside_totals).toHaveLength(1);
+  expect(r.outside_totals[0].responses).toBeLessThan(20);
+  expect(r.coverage_complete).toBe(false);
+});
+
+it('resumes beyond the upload limit without dropping the next anonymous quarter', async () => {
+  write(
+    roots.claude,
+    Array.from({ length: 501 }, (_, i) =>
+      line(i, folder, new Date(Date.parse(at) + i * 900000).toISOString()),
+    ),
+  );
+  const first = await pass();
+  expect(first.outside_totals).toHaveLength(500);
+  expect(first.coverage_complete).toBe(false);
+  const next = await pass(first.state);
+  expect(next.outside_totals).toHaveLength(1);
+  expect(next.coverage_complete).toBe(true);
+});
+
+it('processes the last complete line when a single chunk fills the byte allowance exactly', async () => {
+  const path = write(roots.claude, [line(1), line(2)]);
+  const maxBytes = statSync(path).size;
+  const result = await pass(undefined, [known], { maxBytes, chunkBytes: maxBytes });
+  expect(result.outside_totals).toMatchObject([{ responses: 2, output: 10 }]);
+  expect(result.coverage_complete).toBe(true);
+});
+
+it('gives a placed log a turn before a large new file can fill the response allowance', async () => {
+  const small = write(roots.claude, [line(1, known)], 'placed.jsonl');
+  const large = write(
+    roots.claude,
+    Array.from({ length: 2000 }, (_, i) => line(i)),
+  );
+  utimesSync(small, new Date(at), new Date(at));
+  utimesSync(large, new Date(Date.parse(at) + 1000), new Date(Date.parse(at) + 1000));
+  const result = await pass(undefined, [known], { maxRecords: 3 });
+  expect(result.records).toHaveLength(1);
+  expect(result.outside_totals).toMatchObject([{ responses: 2 }]);
+});
+
+it('B1 keeps raw legacy IDs out of recovery files after a truncated store is reopened', async () => {
+  const store = openStore(home);
+  store.source('usage').state = { v: 1, files: { a: { sid: 'hidden-legacy', o: 42 } } };
+  const raw = JSON.stringify(store.state);
+  writeFileSync(store.path, raw.slice(0, -1));
+  writeFileSync(store.path + '.corrupt-122', raw.slice(0, -2));
+  writeFileSync(store.path + '.456.tmp', raw);
+  writeFileSync(store.path + '.bak', raw);
+  const restored = openStore(home, () => 123);
+  expect(restored.recovered).toBe(true);
+  restored.source('usage').state = (await pass(restored.source('usage').state)).state;
+  restored.save();
+  for (const name of readdirSync(home).filter((name) => name.startsWith('state.json')))
+    expect(readFileSync(join(home, name), 'utf8')).not.toContain('hidden-legacy');
+});
+
+it('B2 keeps distinct known and unknown responses in the same session and quarter', async ({
+  onTestFinished,
+}) => {
+  const d = startDomain({ seed: false });
+  onTestFinished(() => d.cleanup());
+  addProject(d, 'OV');
+  d.write(OWNER_ACTOR, (w, s) =>
+    s.usage.setSettings(w, {
+      enabled: true,
+      coordinator_folders: [{ project: 'OV', path: known }],
+    }),
+  );
+  write(roots.claude, [line(1, known), line(2)]);
+  const sync = async (state?: unknown, workspaces = [known], maxRecords = 10) => {
+    const r = await pass(state, workspaces, { maxRecords });
+    d.services.usage.ingest(d.read(), {
+      records: r.records,
+      outside_totals: r.outside_totals,
+      run: { ok: true, interval_ms: 300000 },
+    });
+    expect(
+      d.rows(
+        'SELECT sum(output) AS n FROM (SELECT output FROM usage_turns UNION ALL SELECT output FROM usage_outside)',
+      ),
+    ).toEqual([{ n: 10 }]);
+    return r.state;
+  };
+  await sync();
+  const state = await sync(undefined, [known], 1);
+  await sync(state, [known], 1);
+  expect(d.rows('SELECT output FROM usage_outside')).toEqual([{ output: 5 }]);
+});
+
+it('B3 migrates a legacy unknown EOF cursor even after a failed stat on the first pass', async () => {
+  const path = write(roots.claude, [line(1)]);
+  const { size, ino } = statSync(path);
+  const state = {
+    v: 1,
+    files: {
+      [sha(path).slice(0, 16)]: { i: String(ino), o: size, s: size, u: [sha(folder).slice(0, 16)] },
+    },
+  };
+  const partial = await reader.collect(
+    { settings: { enabled: true, session_check: null, workspaces: [known] }, state },
+    {
+      roots,
+      io: {
+        opendir,
+        open,
+        stat: async () => {
+          throw Error();
+        },
+      },
+    },
+  );
+  expect(partial.coverage_complete).toBe(false);
+  const restored = await pass(partial.state);
+  expect(restored.outside_totals).toMatchObject([{ responses: 1, output: 5 }]);
+  expect(restored.coverage_complete).toBe(true);
+});
+
+it('B4 restores placement on an append after one unchanged pass without the workspace', async () => {
+  const path = write(roots.codex, [meta, count]);
+  const first = await pass(undefined, [folder]);
+  expect(first.records).toHaveLength(1);
+  const absent = await pass(first.state);
+  expect(JSON.stringify(absent.state)).not.toContain('hidden-');
+  appendFileSync(
+    path,
+    JSON.stringify({
+      ...count,
+      payload: {
+        ...count.payload,
+        info: { ...count.payload.info, total_token_usage: { total_tokens: 30 } },
+      },
+    }) + '\n',
+  );
+  const back = await pass(absent.state, [folder]);
+  expect(back.records.some((r: { key: string }) => r.key === 'codex:hidden-codex:30')).toBe(true);
+  expect(back.outside_totals).toEqual([]);
+});
+
+it('B5 makes progress on a large known log beside a newer large unplaced log at default limits', async () => {
+  const placed = write(
+    roots.claude,
+    Array.from({ length: 1400 }, (_, i) => line(i, known)),
+    'placed.jsonl',
+  );
+  const outside = write(
+    roots.claude,
+    Array.from({ length: 2800 }, (_, i) => line(i + 2000)),
+  );
+  utimesSync(placed, new Date(at), new Date(at));
+  utimesSync(outside, new Date(Date.parse(at) + 1000), new Date(Date.parse(at) + 1000));
+  const result = await pass();
+  expect(result.records.length).toBeGreaterThan(0);
+  expect(result.coverage_complete).toBe(false);
+});
+
+it('B5 advances both backlogs when fresh unknown files keep arriving', async () => {
+  write(
+    roots.claude,
+    Array.from({ length: 12 }, (_, i) => line(i, known)),
+    'placed.jsonl',
+  );
+  write(
+    roots.claude,
+    Array.from({ length: 12 }, (_, i) => line(i + 20)),
+    'older.jsonl',
+  );
+  // Force the old outside log to be classified before the arrival stream.
+  const oldPath = join(roots.claude, 'older.jsonl');
+  utimesSync(oldPath, new Date('2030-01-01'), new Date('2030-01-01'));
+  let state = (await pass(undefined, [known], { maxRecords: 1 })).state;
+  const oldKey = sha(oldPath).slice(0, 16);
+  const original = state.files[oldKey].o;
+  const keys = new Set();
+  for (let i = 0; i < 10; i++) {
+    write(roots.claude, [line(i + 100)], 'arrival-' + i + '.jsonl');
+    const r = await pass(state, [known], { maxRecords: 2 });
+    for (const record of r.records) keys.add(record.key);
+    state = r.state;
+  }
+  expect(keys.size).toBeGreaterThan(1);
+  const cursor = state.files[sha(join(roots.claude, 'older.jsonl')).slice(0, 16)];
+  expect(cursor.o).toBeGreaterThan(original);
+});
+
+it('B5 gives a complete line larger than a byte share a full turn', async () => {
+  write(
+    roots.claude,
+    Array.from({ length: 30 }, (_, i) => line(i)),
+    'small-lines.jsonl',
+  );
+  const big = { ...line(100, known), padding: 'x'.repeat(600) };
+  const path = write(roots.claude, [big], 'big-line.jsonl');
+  const limits = { maxBytes: statSync(path).size };
+  // Classify the shorter lines first, then keep both logs eligible.
+  const smaller = join(roots.claude, 'small-lines.jsonl');
+  const state = { v: 1, files: {}, waiting: [sha(smaller).slice(0, 16), sha(path).slice(0, 16)] };
+  const first = await pass(state, [known], limits);
+  const second = await pass(first.state, [known], limits);
+  expect([...first.records, ...second.records]).toHaveLength(1);
+});
+
+it('B1 sweeps every state artifact regardless of its name and keeps unrelated files intact', () => {
+  const store = openStore(home);
+  const legacy = () => ({
+    v: 1,
+    files: { a: { sid: 'hidden-first' }, b: { sid: 'hidden-second' } },
+  });
+  store.source('usage').state = legacy();
+  const raw = JSON.stringify(store.state);
+  store.save();
+  expect(readFileSync(store.path, 'utf8')).not.toContain('hidden-');
+  for (const name of [
+    'state.json.tmp',
+    'state.json.456.tmp',
+    'state.json.bak',
+    'state.json.copied-cursor',
+  ])
+    writeFileSync(join(home, name), raw);
+  writeFileSync(store.path + '.corrupt-121', JSON.stringify({ ...JSON.parse(raw), version: 0 }));
+  writeFileSync(store.path + '.corrupt-120', JSON.stringify(legacy()));
+  // V3 #1: identical bytes cannot confer ownership. A prefix lacking any
+  // recognizable state shape is still owned by location.
+  writeFileSync(join(home, 'copied-cursor'), raw);
+  writeFileSync(store.path + '.corrupt-119', '{"sid":"hidden-first","sources":{');
+  writeFileSync(join(home, 'unrelated'), 'keep me');
+  writeFileSync(store.path + '.corrupt-122', raw.slice(0, -2));
+  writeFileSync(store.path, raw.slice(0, -1));
+  const recovered = openStore(home, () => 123);
+  expect(recovered.recovered).toBe(true);
+  recovered.source('usage').state = legacy();
+  recovered.save();
+  expect(readFileSync(join(home, 'unrelated'), 'utf8')).toBe('keep me');
+  expect(readFileSync(join(home, 'copied-cursor'), 'utf8')).toBe(raw);
+  const leaks = readdirSync(home, { withFileTypes: true })
+    .filter((f) => f.name !== 'copied-cursor')
+    .filter(
+      (file) =>
+        file.isFile() && /hidden-(first|second)/.test(readFileSync(join(home, file.name), 'utf8')),
+    )
+    .map((file) => file.name);
+  expect(leaks).toEqual([]);
+});
+
+it.for(['placed first', 'outside first'] as const)(
+  'B2 reconciles distinct responses across capability and cursor loss, %s',
+  async (order, { onTestFinished }) => {
+    const d = startDomain({ seed: false });
+    onTestFinished(() => d.cleanup());
+    addProject(d, 'OV');
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.usage.setSettings(w, {
+        enabled: true,
+        coordinator_folders: [{ project: 'OV', path: known }],
+      }),
+    );
+    const placed = line(1, known);
+    const outside = line(2);
+    const rows = order === 'placed first' ? [placed, outside] : [outside, placed];
+    const upload = (r: Awaited<ReturnType<typeof pass>>) => {
+      for (let retry = 0; retry < 2; retry++)
+        d.services.usage.ingest(d.read(), {
+          records: r.records,
+          outside_totals: r.outside_totals,
+          run: { ok: true, interval_ms: 300000, coverage_complete: r.coverage_complete },
+        });
+    };
+    const check = () => {
+      expect(d.rows('SELECT output FROM usage_outside')).toEqual([{ output: 5 }]);
+      expect(d.rows('SELECT output FROM usage_turns')).toEqual([{ output: 5 }]);
+    };
+    const path = write(roots.claude, [rows[0]]);
+    const first = await reader.collect(
+      { settings: { enabled: true, workspaces: [known] }, state: undefined },
+      { roots },
+    );
+    upload(first);
+    appendFileSync(path, JSON.stringify(rows[1]) + '\n');
+    for (const initial of [first.state, undefined]) {
+      let state = initial;
+      let complete = false;
+      for (let i = 0; i < 6 && !complete; i++) {
+        const r = await pass(state, [known], { maxRecords: 1 });
+        upload(r);
+        state = r.state;
+        complete = r.coverage_complete;
+        if (complete) check();
+      }
+      expect(complete).toBe(true);
+    }
+  },
+);
+
+it.for(['placed first', 'outside first'] as const)(
+  'B2 preserves a prior outside contribution on cold one-record passes, %s',
+  async (order, { onTestFinished }) => {
+    const d = startDomain({ seed: false });
+    onTestFinished(() => d.cleanup());
+    addProject(d, 'OV');
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.usage.setSettings(w, {
+        enabled: true,
+        coordinator_folders: [{ project: 'OV', path: known }],
+      }),
+    );
+    const outside = line(2);
+    const placed = line(1, known);
+    write(roots.claude, [outside]);
+    const upload = (r: Awaited<ReturnType<typeof pass>>) =>
+      d.services.usage.ingest(d.read(), {
+        records: r.records,
+        outside_totals: r.outside_totals,
+        run: { ok: true, interval_ms: 300000, coverage_complete: r.coverage_complete },
+      });
+    upload(await pass());
+    write(roots.claude, order === 'placed first' ? [placed, outside] : [outside, placed]);
+    let state;
+    for (let i = 0; i < 6; i++) {
+      const r = await pass(state, [known], { maxRecords: 1 });
+      upload(r);
+      // V3 #3: historical floor plus unresolved evidence. Even when a
+      // larger placed floor hides the residual, the envelope must survive.
+      expect(
+        d.rows(
+          "SELECT json_extract(value,'$.multiplicity') AS m FROM settings WHERE key GLOB 'usage_ambiguous:*'",
+        ),
+      ).toEqual([{ m: 'unavailable' }]);
+      expect(
+        d.rows(
+          'SELECT sum(output) AS n FROM (SELECT output FROM usage_turns UNION ALL SELECT output FROM usage_outside)',
+        ),
+      ).toEqual([{ n: r.coverage_complete ? 10 : 5 }]);
+      if (r.coverage_complete) {
+        expect(d.rows('SELECT output FROM usage_outside')).toEqual([{ output: 5 }]);
+        expect(d.rows('SELECT output FROM usage_turns')).toEqual([{ output: 5 }]);
+        return;
+      }
+      state = r.state;
+    }
+    throw Error('Reader did not reconcile two rows');
+  },
+);
+
+it.each([false, true])(
+  'B3 replays legacy EOF without cwd, failed first stat = %s',
+  async (failStat) => {
+    const path = write(roots.claude, [{ ...line(1), cwd: undefined }]);
+    const { size, ino } = statSync(path);
+    const legacy = {
+      v: 1,
+      files: { [sha(path).slice(0, 16)]: { i: String(ino), o: size, s: size } },
+    };
+    let state = legacy;
+    if (failStat) {
+      const partial = await reader.collect(
+        { settings: { enabled: true, session_check: null, workspaces: [known] }, state },
+        {
+          roots,
+          io: {
+            open,
+            opendir,
+            stat: async () => {
+              throw Error();
+            },
+          },
+        },
+      );
+      expect(partial.coverage_complete).toBe(false);
+      state = partial.state;
+    }
+    const fresh = await pass();
+    expect(fresh.outside_totals).toMatchObject([{ responses: 1, output: 5 }]);
+    const restored = await pass(state);
+    expect(restored.outside_totals).toEqual(fresh.outside_totals);
+    expect(restored.coverage_complete).toBe(true);
+  },
+);
+
+it('B1 serializes inside the only atomic writer, with no state copy bypass', () => {
+  const src = readFileSync(
+    new URL('../../../tools/docket-sync/lib/store.mjs', import.meta.url),
+    'utf8',
+  );
+  // V3 #1: pin the import boundary as well as the physical writes. Aliasing
+  // a filesystem capability cannot bypass this guard.
+  const fsImports = src.match(/import[^;]+from ['"]node:fs[^'"]*['"]/g) ?? [];
+  expect(fsImports).toHaveLength(1);
+  expect(fsImports[0]).not.toMatch(/\bas\b|\*/);
+  expect(src).not.toMatch(/(?:require|import)\(['"](?:node:)?fs/);
+  expect(
+    src.match(/\b(?:writeSync|appendFileSync|copyFileSync|writeFileSync|createWriteStream)\(/g),
+  ).toEqual(['writeSync(', 'appendFileSync(']);
+  expect(src).toContain('appendFileSync(path, line, { mode: 0o600 })');
+  expect(src.slice(src.indexOf('function writeAtomic'), src.indexOf('writeSync('))).toContain(
+    'serialize',
+  );
+});
+
+it.for([false, true])(
+  'B3 binds a no-cwd prefix to content even with matching metadata = %s',
+  async (same) => {
+    const event = (n: number) => ({ ...line(n), cwd: undefined });
+    const path = write(roots.claude, [event(1)]);
+    const first = await pass();
+    const info = statSync(path);
+    write(roots.claude, [event(2)]);
+    utimesSync(path, new Date(at), new Date(at));
+    const collect = (state: unknown) =>
+      reader.collect(
+        { settings: { enabled: true, session_check: null, workspaces: [known] }, state },
+        { roots, io: { opendir, open, stat: async () => (same ? info : statSync(path)) } },
+      );
+    let r = await collect(first.state);
+    if (!r.coverage_complete) r = await collect(r.state);
+    expect(r.coverage_complete).toBe(true);
+    expect(r.outside_totals).toMatchObject([{ responses: 1, output: 5 }]);
+    expect(JSON.stringify(r.state.files)).not.toContain(sha('hidden-msg-1').slice(0, 32));
+  },
+);
+
+it('B3 a prefix that cannot be verified in the spare budget stays partial without blocking an append', async () => {
+  const path = write(roots.claude, [line(1), line(2), line(3)]);
+  const first = await pass();
+  const append = JSON.stringify(line(4, known)) + '\n';
+  appendFileSync(path, append);
+  const partial = await pass(first.state, [known], { maxBytes: Buffer.byteLength(append) });
+  expect(partial.records).toHaveLength(1);
+  expect(partial.coverage_complete).toBe(false);
+  expect((await pass(partial.state)).coverage_complete).toBe(true);
+  write(roots.claude, [line(5)]);
+  const shorter = await pass(partial.state);
+  expect(shorter.outside_totals).toMatchObject([{ responses: 1, output: 5 }]);
+});
+
+// V3 #7: scope registration and rewrite must select a single generation.
+it.for([false, true])('B3 registration after equal-size rewrite, placed = %s', async (placed) => {
+  const path = write(roots.claude, [line(1)]);
+  const first = await pass();
+  const old = statSync(path);
+  write(roots.claude, [line(2)]);
+  expect(statSync(path).size).toBe(old.size);
+  let current = await pass(first.state, placed ? [folder] : [known]);
+  if (!current.coverage_complete) current = await pass(current.state, placed ? [folder] : [known]);
+  expect(current.coverage_complete).toBe(true);
+  expect(current.records).toHaveLength(placed ? 1 : 0);
+  expect(
+    current.outside_totals.reduce((sum: number, t: { responses: number }) => sum + t.responses, 0),
+  ).toBe(placed ? 0 : 1);
+  expect(JSON.stringify(current.state.files)).not.toContain(sha('hidden-msg-1').slice(0, 32));
+});
+
+it('B3 two missed verification opportunities settle as unavailable without a third read', async () => {
+  write(roots.claude, [line(1)]);
+  const first = await pass();
+  const second = await pass(first.state, [known], { maxBytes: 1 });
+  const third = await pass(second.state, [known], { maxBytes: 1 });
+  let reads = 0;
+  const final = await reader.collect(
+    { settings: { enabled: true, workspaces: [known], session_check: null }, state: third.state },
+    {
+      roots,
+      io: {
+        opendir,
+        stat: async (p: string) => statSync(p),
+        open: async (p: string) => {
+          reads++;
+          return open(p, 'r');
+        },
+      },
+    },
+  );
+  expect([second, third, final].map((r) => r.coverage_complete)).toEqual([false, false, false]);
+  expect(reads).toBe(0);
+});
+
+it('B3 persists an unresolved reader attempt before scanning and retains it if the upload fails', async () => {
+  const store = openStore(home);
+  const seen: unknown[] = [];
+  const runner = createRunner({
+    store,
+    sources: [
+      {
+        ...reader,
+        collect: async (ctx: unknown) => {
+          seen.push(JSON.parse(readFileSync(store.path, 'utf8')).sources.usage.state.inventory);
+          return reader.collect(ctx, { roots });
+        },
+      },
+    ],
+    docket: {
+      readSource: async () => ({
+        settings: { enabled: true, session_check: null, workspaces: [known] },
+      }),
+      syncCapabilities: async () => ({ usageRunMetadata: true }),
+      post: async () => {
+        throw Error();
+      },
+      reader: () => ({}),
+    },
+    log: () => {},
+  });
+  await runner.once();
+  expect(seen).toMatchObject([{ scope: 'inventory', outcome: 'unresolved' }]);
+  expect(openStore(home).source('usage').state.inventory).toEqual(seen[0]);
+});
