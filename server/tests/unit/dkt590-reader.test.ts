@@ -419,3 +419,154 @@ it('B5 gives a complete line larger than a byte share a full turn', async () => 
   const second = await pass(first.state, [known], limits);
   expect([...first.records, ...second.records]).toHaveLength(1);
 });
+
+it('B1 sweeps every state artifact regardless of its name and keeps unrelated files intact', () => {
+  const store = openStore(home);
+  const legacy = () => ({
+    v: 1,
+    files: { a: { sid: 'hidden-first' }, b: { sid: 'hidden-second' } },
+  });
+  store.source('usage').state = legacy();
+  const raw = JSON.stringify(store.state);
+  store.save();
+  expect(readFileSync(store.path, 'utf8')).not.toContain('hidden-');
+  for (const name of ['state.json.tmp', 'state.json.456.tmp', 'state.json.bak', 'copied-cursor'])
+    writeFileSync(join(home, name), raw);
+  writeFileSync(join(home, 'unrelated'), 'keep me');
+  writeFileSync(store.path + '.corrupt-122', raw.slice(0, -2));
+  writeFileSync(store.path, raw.slice(0, -1));
+  const recovered = openStore(home, () => 123);
+  expect(recovered.recovered).toBe(true);
+  recovered.source('usage').state = legacy();
+  recovered.save();
+  expect(readFileSync(join(home, 'unrelated'), 'utf8')).toBe('keep me');
+  const leaks = readdirSync(home, { withFileTypes: true })
+    .filter(
+      (file) =>
+        file.isFile() && /hidden-(first|second)/.test(readFileSync(join(home, file.name), 'utf8')),
+    )
+    .map((file) => file.name);
+  expect(leaks).toEqual([]);
+});
+
+it.for(['placed first', 'outside first'] as const)(
+  'B2 reconciles distinct responses across capability and cursor loss, %s',
+  async (order, { onTestFinished }) => {
+    const d = startDomain({ seed: false });
+    onTestFinished(() => d.cleanup());
+    addProject(d, 'OV');
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.usage.setSettings(w, {
+        enabled: true,
+        coordinator_folders: [{ project: 'OV', path: known }],
+      }),
+    );
+    const placed = line(1, known);
+    const outside = line(2);
+    const rows = order === 'placed first' ? [placed, outside] : [outside, placed];
+    const upload = (r: Awaited<ReturnType<typeof pass>>) => {
+      for (let retry = 0; retry < 2; retry++)
+        d.services.usage.ingest(d.read(), {
+          records: r.records,
+          outside_totals: r.outside_totals,
+          run: { ok: true, interval_ms: 300000, coverage_complete: r.coverage_complete },
+        });
+    };
+    const check = () => {
+      expect(d.rows('SELECT output FROM usage_outside')).toEqual([{ output: 5 }]);
+      expect(d.rows('SELECT output FROM usage_turns')).toEqual([{ output: 5 }]);
+    };
+    const path = write(roots.claude, [rows[0]]);
+    const first = await reader.collect(
+      { settings: { enabled: true, workspaces: [known] }, state: undefined },
+      { roots },
+    );
+    upload(first);
+    appendFileSync(path, JSON.stringify(rows[1]) + '\n');
+    for (const initial of [first.state, undefined]) {
+      let state = initial;
+      let complete = false;
+      for (let i = 0; i < 6 && !complete; i++) {
+        const r = await pass(state, [known], { maxRecords: 1 });
+        upload(r);
+        state = r.state;
+        complete = r.coverage_complete;
+        if (complete) check();
+      }
+      expect(complete).toBe(true);
+    }
+  },
+);
+
+it.for(['placed first', 'outside first'] as const)(
+  'B2 preserves a prior outside contribution on cold one-record passes, %s',
+  async (order, { onTestFinished }) => {
+    const d = startDomain({ seed: false });
+    onTestFinished(() => d.cleanup());
+    addProject(d, 'OV');
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.usage.setSettings(w, {
+        enabled: true,
+        coordinator_folders: [{ project: 'OV', path: known }],
+      }),
+    );
+    const outside = line(2);
+    const placed = line(1, known);
+    write(roots.claude, [outside]);
+    const upload = (r: Awaited<ReturnType<typeof pass>>) =>
+      d.services.usage.ingest(d.read(), {
+        records: r.records,
+        outside_totals: r.outside_totals,
+        run: { ok: true, interval_ms: 300000, coverage_complete: r.coverage_complete },
+      });
+    upload(await pass());
+    write(roots.claude, order === 'placed first' ? [placed, outside] : [outside, placed]);
+    let state;
+    for (let i = 0; i < 6; i++) {
+      const r = await pass(state, [known], { maxRecords: 1 });
+      upload(r);
+      expect(d.rows('SELECT output FROM usage_outside')).toEqual([{ output: 5 }]);
+      if (r.coverage_complete) {
+        expect(d.rows('SELECT output FROM usage_turns')).toEqual([{ output: 5 }]);
+        return;
+      }
+      state = r.state;
+    }
+    throw Error('Reader did not reconcile two rows');
+  },
+);
+
+it.each([false, true])(
+  'B3 replays legacy EOF without cwd, failed first stat = %s',
+  async (failStat) => {
+    const path = write(roots.claude, [{ ...line(1), cwd: undefined }]);
+    const { size, ino } = statSync(path);
+    const legacy = {
+      v: 1,
+      files: { [sha(path).slice(0, 16)]: { i: String(ino), o: size, s: size } },
+    };
+    let state = legacy;
+    if (failStat) {
+      const partial = await reader.collect(
+        { settings: { enabled: true, session_check: null, workspaces: [known] }, state },
+        {
+          roots,
+          io: {
+            open,
+            opendir,
+            stat: async () => {
+              throw Error();
+            },
+          },
+        },
+      );
+      expect(partial.coverage_complete).toBe(false);
+      state = partial.state;
+    }
+    const fresh = await pass();
+    expect(fresh.outside_totals).toMatchObject([{ responses: 1, output: 5 }]);
+    const restored = await pass(state);
+    expect(restored.outside_totals).toEqual(fresh.outside_totals);
+    expect(restored.coverage_complete).toBe(true);
+  },
+);
