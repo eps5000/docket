@@ -12,8 +12,8 @@
  *   log line. Parse errors are never logged, because they can quote the input.
  * - A response whose folder isn't known is not sent as a usage record. Only
  *   short hashes are kept, so it can be picked up if the folder becomes known.
- *   The separate outside-totals seam may later send anonymous counts, never
- *   that folder or its session ID.
+ *   The outside totals carry only a one-way session code, provider, UTC
+ *   quarter and counts. Raw session IDs never enter the saved cursor.
  *
  * Read-only and incremental by byte offset. A partial last line waits for the
  * next pass, a rotated file starts again (keys make a re-read harmless), and
@@ -36,7 +36,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { collectLimits } from './usage-limits.mjs';
-import { collectOutside } from './usage-outside.mjs';
+import { attempt, collectOutside, sanitizeFiles, sessionCode } from './usage-outside.mjs';
 import {
   collectSession,
   sessionRevision,
@@ -254,8 +254,10 @@ function claudeLine(line, entry, known, records) {
   const workspace = matchWorkspace(line.cwd, known);
   if (!workspace) {
     rememberUnknown(entry, line.cwd);
+    known.outside?.observe('claude-code', sessionCode(line.sessionId), message.id, at, counts);
     return true;
   }
+  known.outside?.observe('claude-code', sessionCode(line.sessionId), message.id, at, counts, true);
   entry.sid = line.sessionId;
   entry.ws = workspace;
   const record = {
@@ -302,7 +304,10 @@ function codexLine(line, entry, known, records, lineOffset) {
   if (!payload || typeof payload !== 'object') return;
   if (line.type === 'session_meta') {
     const id = payload.session_id ?? payload.id;
-    if (typeof id === 'string' && SESSION_ID.test(id)) entry.sid = id;
+    if (typeof id === 'string' && SESSION_ID.test(id)) {
+      entry.sid = id;
+      entry.code = sessionCode(id);
+    }
     codexFolder(payload.cwd, entry, known);
     return;
   }
@@ -313,15 +318,23 @@ function codexLine(line, entry, known, records, lineOffset) {
   }
   if (line.type !== 'event_msg' || payload.type !== 'token_count') return;
   const last = payload.info?.last_token_usage;
-  if (!last || typeof last !== 'object' || !entry.sid) return;
+  if (!last || typeof last !== 'object' || (!entry.sid && !entry.code)) return;
   const counts = codexTokens(last);
   if (!hasTokens(counts)) return;
-  // `entry.ws` comes from an earlier pass, and that folder may no longer be known.
-  if (!entry.ws || !known.set.has(entry.ws)) return true;
   const at = timeOf(line.timestamp);
   if (!at) return;
   const cumulative = payload.info.total_token_usage;
   const total = cumulative && typeof cumulative === 'object' ? field(cumulative, 'total') : 0;
+  const placed = !!entry.sid && known.set.has(entry.ws);
+  known.outside?.observe(
+    'codex',
+    entry.code ?? sessionCode(entry.sid),
+    String(total > 0 ? total : `o${lineOffset}`),
+    at,
+    counts,
+    placed,
+  );
+  if (!placed) return true;
   const record = {
     key: `codex:${entry.sid}:${total > 0 ? total : `o${lineOffset}`}`,
     client: 'codex',
@@ -373,6 +386,15 @@ function handleLine(bytes, file, entry, known, records, lineOffset, planLimits) 
       entry.placed = entry.placed.length < MAX_ANCESTORS ? [...entry.placed, hash] : null;
     }
   }
+  if (file.client === 'codex' && line.type === 'session_meta') {
+    const id = line.payload?.session_id ?? line.payload?.id;
+    if (typeof id === 'string' && SESSION_ID.test(id)) {
+      // Remember only where to recover the random ID on a placed append.
+      const index = bytes.indexOf('"' + id + '"');
+      if (index >= 0) entry.identity = [lineOffset + index + 1, id.length];
+      else delete entry.identity;
+    }
+  }
   if (file.client === 'codex') planLimits?.observe(line);
   if (file.client === 'codex') return codexLine(line, entry, known, records, lineOffset) === true;
   return claudeLine(line, entry, known, records) === true;
@@ -382,6 +404,15 @@ function handleLine(bytes, file, entry, known, records, lineOffset, planLimits) 
 async function readNew(file, entry, known, records, budget, io) {
   const handle = await io.open(file.path, 'r');
   try {
+    if (file.client === 'codex' && entry.code && entry.identity && !entry.sid) {
+      const [offset, length] = entry.identity;
+      if (length > 128 || length > budget.byteEnd - budget.bytes) return entry.o;
+      const id = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(id, 0, length, offset);
+      budget.bytes += bytesRead;
+      if (bytesRead !== length || sessionCode(id) !== entry.code) throw Error();
+      entry.sid = id.toString();
+    }
     const chunk = Buffer.allocUnsafe(budget.limits.chunkBytes);
     let position = entry.o;
     let observedEnd = entry.o;
@@ -390,12 +421,18 @@ async function readNew(file, entry, known, records, budget, io) {
     let held = 0;
     let skipping = entry.x === 1;
     while (!budget.spent(records)) {
-      const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+      const { bytesRead } = await handle.read(
+        chunk,
+        0,
+        Math.min(chunk.length, budget.byteEnd - budget.bytes),
+        position,
+      );
       if (bytesRead === 0) break;
       observedEnd = Math.max(observedEnd, position + bytesRead);
       budget.bytes += bytesRead;
       let from = 0;
-      while (from < bytesRead && !budget.spent(records)) {
+      // The chunk is already charged. Its final line still belongs to this pass.
+      while (from < bytesRead && !budget.spent(records, true)) {
         // The buffer is reused, so a newline past `bytesRead` is left over from an earlier read.
         const newline = chunk.indexOf(0x0a, from);
         const complete = newline !== -1 && newline < bytesRead;
@@ -407,6 +444,7 @@ async function readNew(file, entry, known, records, budget, io) {
             skipping = true;
             parts = [];
             held = 0;
+            known.outside?.line(null);
             budget.longLines += 1;
           } else if (end > from) {
             parts.push(Buffer.from(chunk.subarray(from, end)));
@@ -418,6 +456,7 @@ async function readNew(file, entry, known, records, budget, io) {
         }
         if (!skipping) {
           const bytes = Buffer.concat(parts, held);
+          known.outside?.line(bytes);
           if (entry.placed && typeof entry.anchor === 'string') {
             entry.anchor = extendAnchor(entry.anchor, bytes);
           }
@@ -458,6 +497,50 @@ async function readNew(file, entry, known, records, budget, io) {
     }
     if (entry.replayUntil !== undefined && entry.o >= entry.replayUntil) delete entry.replayUntil;
     return observedEnd;
+  } finally {
+    await handle.close();
+  }
+}
+
+// Spend only spare bytes after normal work. An incomplete check never
+// certifies the prefix, and a mismatch retires its contribution references.
+async function verifyPrefix(file, receipt, budget, io, expired) {
+  const { offset, anchor } = receipt;
+  if (!anchor || offset > budget.limits.maxBytes - budget.bytes || expired()) return null;
+  const handle = await io.open(file.path, 'r');
+  try {
+    const chunk = Buffer.allocUnsafe(Math.min(offset, budget.limits.chunkBytes));
+    let position = 0,
+      hash = '',
+      held = 0,
+      parts = [];
+    while (position < offset) {
+      if (expired()) return null;
+      const { bytesRead } = await handle.read(
+        chunk,
+        0,
+        Math.min(offset - position, chunk.length),
+        position,
+      );
+      if (!bytesRead) return false;
+      budget.bytes += bytesRead;
+      position += bytesRead;
+      let from = 0;
+      while (from < bytesRead) {
+        const lf = chunk.subarray(0, bytesRead).indexOf(10, from);
+        const end = lf < 0 ? bytesRead : lf;
+        held += end - from;
+        if (held > budget.limits.maxLineBytes) return false;
+        parts.push(Buffer.from(chunk.subarray(from, end)));
+        if (lf < 0) break;
+        hash = extendAnchor(hash, Buffer.concat(parts, held));
+        held = 0;
+        parts = [];
+        from = lf + 1;
+      }
+    }
+    const after = await handle.stat();
+    return String(after.ino) === receipt.inode && after.size >= offset && !held && hash === anchor;
   } finally {
     await handle.close();
   }
@@ -526,11 +609,16 @@ export async function collect(ctx, options = {}) {
     settings.orca_worktrees === true && workspaces.length > 0
       ? registeredWorktrees(options.orcaReply ?? (await listOrcaWorktrees()), workspaces)
       : [];
+  const acceptsExtras = Object.hasOwn(settings, 'session_check');
+  const outside = acceptsExtras ? collectOutside(new Set([...workspaces, ...orca])) : null;
+  const inventory = ctx.inventory ?? attempt(previous, settings, options.now ?? Date.now());
   const known = {
+    outside,
     set: new Set([...workspaces, ...orca]),
     hashes: new Set([...workspaces, ...orca].map(shortHash)),
   };
-  if (known.set.size === 0) return { records: [], state: previous };
+  if (!acceptsExtras && known.set.size === 0)
+    return { records: [], state: { ...previous, files: sanitizeFiles(previous.files, known.set) } };
 
   const io = options.io ?? { open, opendir, stat };
   const limits = { ...DEFAULT_LIMITS, ...options.limits };
@@ -538,7 +626,21 @@ export async function collect(ctx, options = {}) {
   const now = options.now ?? Date.now();
   const started = Date.now();
   const records = new Map();
-  const files = { ...previous.files };
+  // Session checks need a transient match to the requested ID, including
+  // the earlier complete prefix. Keep the stored proof and pin untouched.
+  const indexed = { ...previous.files };
+  const byCode = new Map([...known.set].map((ws) => [sessionCode(ws), ws]));
+  for (const [id, entry] of Object.entries(indexed)) {
+    if (entry.workspaceCode) indexed[id] = { ...entry, ws: byCode.get(entry.workspaceCode) };
+  }
+  const requested = settings.session_check?.session_id;
+  if (requested) {
+    const digest = sessionCode(requested);
+    for (const [id, entry] of Object.entries(indexed)) {
+      if (entry.code === digest) indexed[id] = { ...entry, sid: requested };
+    }
+  }
+  const files = { ...indexed };
   const budget = {
     planLimits: Object.hasOwn(settings, 'session_check') ? collectLimits(now) : null,
     limits,
@@ -548,10 +650,16 @@ export async function collect(ctx, options = {}) {
       'claude-code': { client: 'claude-code', logs_grew: 0, usage_lines: 0 },
       codex: { client: 'codex', logs_grew: 0, usage_lines: 0 },
     },
-    spent(held) {
+    byteEnd: limits.maxBytes,
+    recordEnd: limits.maxRecords,
+    used() {
+      return records.size + (outside?.size() ?? 0);
+    },
+    spent(held, processingChunk = false) {
       return (
-        this.bytes >= limits.maxBytes ||
-        held.size >= limits.maxRecords ||
+        (!processingChunk && this.bytes >= this.byteEnd) ||
+        held.size + (outside?.size() ?? 0) >= this.recordEnd ||
+        outside?.full() ||
         Date.now() - started >= limits.maxMs ||
         signal?.aborted === true
       );
@@ -568,6 +676,8 @@ export async function collect(ctx, options = {}) {
   candidates.sort((a, b) => a.id.localeCompare(b.id));
   const seen = new Set(candidates.map(({ id }) => id));
   const work = [];
+  const waitingDone = new Set();
+  const prefixes = [];
   const listed = completeCodex && completeClaude;
   // Listing is much cheaper than metadata lookup. Remember only path hashes so
   // a newly listed log is reachable even when old metadata spans many passes.
@@ -600,7 +710,15 @@ export async function collect(ctx, options = {}) {
       const inode = String(info.ino);
       if (!entry || entry.i !== inode || info.size < Math.max(entry.o, entry.s ?? 0)) {
         entry = { o: 0, i: inode };
-      } else if (becameKnown(entry, known)) {
+      } else if (
+        becameKnown(entry, known) ||
+        (outside && entry.o > 0 && !outside.bound(entry, id)) ||
+        (file.client === 'codex' &&
+          entry.code &&
+          !entry.identity &&
+          !entry.sid &&
+          info.size > entry.o)
+      ) {
         entry = {
           o: 0,
           i: inode,
@@ -615,6 +733,7 @@ export async function collect(ctx, options = {}) {
           info.size < entry.pin.observedSize ? null : { ...entry.pin, observedSize: info.size };
         entry = { ...entry, pin };
       }
+      if (outside && entry.o) prefixes.push({ file, id, receipt: entry.receipt });
       file.size = info.size;
       file.revision = sessionRevision(info);
       // Never bless an in-place rewrite with the placement of its predecessor,
@@ -624,7 +743,10 @@ export async function collect(ctx, options = {}) {
       }
       files[id] = entry;
       if (info.size > entry.o) work.push({ file, id, mtime: info.mtimeMs, size: info.size });
-      else pending.delete(id);
+      else {
+        pending.delete(id);
+        waitingDone.add(id);
+      }
     }
   };
   let statComplete = true;
@@ -669,17 +791,45 @@ export async function collect(ctx, options = {}) {
     if (urgentBatch.length) urgentAfter = urgentBatch.at(-1).id;
     urgentBatch = [];
   }
-  // One file can spend the pass's byte, record or time budget. Alternating the
-  // starting end gives recent sessions bounded latency without starving the
-  // historical backfill when fresh files keep arriving.
+  // Carry unfinished files ahead of new arrivals. Rotate only the first
+  // attempted file, even after a failed open. Rotating every attempted file
+  // can leave the same log last forever with too few bytes for its next line.
+  const waiting = new Map((previous.waiting ?? []).map((id, i) => [id, i]));
+  const rank = (id) => waiting.get(id) ?? waiting.size;
+  const priority = ({ id, size }) => {
+    const entry = files[id];
+    if (entry.u?.length) return 3;
+    if (entry.ws && known.set.has(entry.ws)) return 0;
+    return size - entry.o > Math.min(limits.chunkBytes, limits.maxBytes) ? 2 : 1;
+  };
   const oldestFirst = previous.next === 'old';
   work.sort(
-    (a, b) => (oldestFirst ? a.mtime - b.mtime : b.mtime - a.mtime) || a.id.localeCompare(b.id),
+    (a, b) =>
+      (outside && rank(a.id) - rank(b.id)) ||
+      (outside && priority(a) - priority(b)) ||
+      (oldestFirst ? a.mtime - b.mtime : b.mtime - a.mtime) ||
+      a.id.localeCompare(b.id),
   );
 
   let read = 0;
-  for (const { file, id, size } of work) {
+  const deferred = new Set((previous.waiting ?? []).filter((id) => !waitingDone.has(id)));
+  for (const { id } of work) deferred.add(id);
+  for (const [index, { file, id, size }] of work.entries()) {
+    budget.byteEnd = limits.maxBytes;
+    budget.recordEnd = limits.maxRecords;
     if (budget.spent(records)) break;
+    if (outside) {
+      if (index === 0) {
+        deferred.delete(id);
+        deferred.add(id);
+      }
+      // Divide the remaining allowance among up to eight contenders. A
+      // stalled first line gets an entire byte budget on its next turn.
+      const shares = Math.min(8, work.length - index);
+      budget.recordEnd = budget.used() + Math.ceil((limits.maxRecords - budget.used()) / shares);
+      if (!files[id].needsBytes)
+        budget.byteEnd = budget.bytes + Math.ceil((limits.maxBytes - budget.bytes) / shares);
+    }
     const entry = { ...files[id] };
     if (entry.o === 0) {
       delete entry.pin;
@@ -697,6 +847,7 @@ export async function collect(ctx, options = {}) {
     }
     try {
       const before = budget.bytes;
+      outside?.begin(entry);
       const observedEnd = await readNew(file, entry, known, records, budget, io);
       // The offset may remain at an incomplete line. Keep a separate byte
       // high-water mark so rereading the same tail is not new log growth.
@@ -716,10 +867,17 @@ export async function collect(ctx, options = {}) {
               placed: entry.placed,
             })
           : null;
+      if (outside && entry.o === files[id].o && entry.o < size) entry.needsBytes = true;
+      else delete entry.needsBytes;
+      if (outside) entry.receipt = outside.receipt(entry, id);
+      else delete entry.receipt;
       delete entry.placed;
       delete entry.anchor;
       files[id] = entry;
-      if (entry.o >= size) pending.delete(id);
+      if (entry.o >= size) {
+        pending.delete(id);
+        deferred.delete(id);
+      }
       read += 1;
     } catch {
       // A file that vanished or can't be read is tried again next pass.
@@ -732,11 +890,38 @@ export async function collect(ctx, options = {}) {
   }
 
   const out = [...records.values()];
-  const acceptsExtras = Object.hasOwn(settings, 'session_check');
   const session = (options.collectSession ?? collectSession)(
     acceptsExtras ? settings.session_check : null,
-    { previous: previous.session, indexed: previous.files, candidates, files, known, now },
+    { previous: previous.session, indexed, candidates, files, known, now },
   );
+  // The independently checked, pinned session answer describes the earlier
+  // prefix. Deliver it before retiring any invalid current cursor.
+  let verified = true;
+  const expired = () => signal?.aborted || Date.now() - started >= limits.maxMs;
+  for (const { file, id, receipt } of prefixes) {
+    const misses = receipt.misses ?? 0;
+    const valid =
+      misses >= 2 ? null : await verifyPrefix(file, receipt, budget, io, expired).catch(() => null);
+    if (valid === false) {
+      files[id] = { o: 0, i: receipt.inode, replayUntil: files[id].o };
+    } else {
+      const current = files[id].receipt;
+      const next = valid ? 0 : Math.min(2, misses + 1);
+      files[id] = { ...files[id], receipt: { ...current, misses: next } };
+    }
+    if (!valid) verified = false;
+  }
+
+  const complete =
+    ctx.attemptFailed !== true &&
+    listed &&
+    verified &&
+    (!outside || work.every(({ id }) => !files[id]?.o || files[id].receipt?.anchor)) &&
+    statComplete &&
+    !signal?.aborted &&
+    scanned >= regular.length &&
+    pending.size === 0 &&
+    work.every(({ id, size }) => files[id]?.o >= size);
   // Counts only: no path, session or line ever reaches the log.
   log?.('usage_read', {
     files: read,
@@ -751,7 +936,7 @@ export async function collect(ctx, options = {}) {
     ...(acceptsExtras
       ? {
           plan_limits: budget.planLimits.readings(),
-          outside_totals: collectOutside(),
+          outside_totals: outside.readings(files),
           session_check: session.check ?? null,
         }
       : {}),
@@ -766,16 +951,16 @@ export async function collect(ctx, options = {}) {
       Math.max(0, regular.length - scanned) +
       pending.size +
       work.filter(({ id, size }) => (files[id]?.o ?? 0) < size).length,
-    coverage_complete:
-      listed &&
-      statComplete &&
-      !signal?.aborted &&
-      scanned >= regular.length &&
-      pending.size === 0 &&
-      work.every(({ id, size }) => files[id]?.o >= size),
+    coverage_complete: complete,
     state: {
       v: 1,
-      files,
+      files: sanitizeFiles(files, known.set),
+      ...(outside && deferred.size
+        ? { waiting: [...deferred].filter((id) => files[id] && (!listed || seen.has(id))) }
+        : {}),
+      ...(outside
+        ? { inventory: { ...inventory, outcome: complete ? 'resolved' : 'unresolved' } }
+        : {}),
       ...(session.state ? { session: session.state } : {}),
       next: oldestFirst ? 'recent' : 'old',
       ...(scanned < regular.length && scanAfter ? { scan_after: scanAfter } : {}),
@@ -790,4 +975,5 @@ export async function collect(ctx, options = {}) {
   };
 }
 
-export default { name, intervalMs, enabled, collect };
+export { attempt };
+export default { name, intervalMs, enabled, collect, attempt };

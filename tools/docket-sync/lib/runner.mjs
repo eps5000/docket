@@ -196,7 +196,20 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
         compatReasons.set(source.name, capabilities.reason);
       }
       if (!capabilities?.reason) compatReasons.delete(source.name);
+      let inventory,
+        attemptFailed = false;
+      if (source.name === 'usage' && Object.hasOwn(settings, 'session_check') && source.attempt) {
+        try {
+          inventory = source.attempt(entry.state, settings, now());
+          entry.state = { ...entry.state, inventory };
+          store.save();
+        } catch {
+          attemptFailed = true;
+          log('usage_attempt_unavailable', {});
+        }
+      }
       const result = await source.collect({
+        ...(inventory || attemptFailed ? { inventory, attemptFailed } : {}),
         state: structuredClone(entry.state),
         log,
         signal,
