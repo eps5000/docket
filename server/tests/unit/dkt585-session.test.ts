@@ -494,7 +494,7 @@ it.each(['selection', 'open', 'delivery'])(
       expect([after.ino, after.size]).toEqual([before.ino, before.size]);
       expect(after.mtimeMs).toBeGreaterThan(before.mtimeMs);
     };
-    const start = vi.fn(async (task: unknown) => session.readSession(task));
+    const start = vi.fn(session.readSession);
     const collectSession = session.createSessionCollector(start);
     const settings = { enabled: true, workspaces: [work], session_check: job.request };
     const index = await source.collect(
@@ -556,7 +556,7 @@ it.each([
         content: [{ type: 'tool_use', id: 'new', name: 'SuffixTool', input: {} }],
       },
     }) + '\n';
-  const start = vi.fn(async (task: unknown) => session.readSession(task));
+  const start = vi.fn(session.readSession);
   const collectSession = session.createSessionCollector(start);
   const settings = { enabled: true, workspaces: [work], session_check: job.request };
   const pass = async (state: unknown, delta: number, check = true) => {

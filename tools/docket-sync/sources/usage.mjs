@@ -37,7 +37,7 @@ import { join } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { collectLimits } from './usage-limits.mjs';
 import { collectOutside } from './usage-outside.mjs';
-import { collectSession, sessionRevision } from './usage-session.mjs';
+import { collectSession, sessionRevision, extendAnchor } from './usage-session.mjs';
 
 export const name = 'usage';
 export const intervalMs = 5 * 60_000;
@@ -409,15 +409,12 @@ async function readNew(file, entry, known, records, budget, io) {
           from = bytesRead;
           break;
         }
-        if (!skipping && held > 0) {
-          const readable = handleLine(
-            Buffer.concat(parts, held),
-            file,
-            entry,
-            known,
-            records,
-            lineStart,
-          );
+        if (!skipping) {
+          const bytes = Buffer.concat(parts, held);
+          if (entry.placed && typeof entry.anchor === 'string') {
+            entry.anchor = extendAnchor(entry.anchor, bytes);
+          }
+          const readable = handleLine(bytes, file, entry, known, records, lineStart);
           // A chunk can contain lines deferred by the record limit. Only
           // suppress lines already processed before an attribution replay.
           if (readable && lineStart >= (entry.replayUntil ?? 0)) {
@@ -661,7 +658,10 @@ export async function collect(ctx, options = {}) {
   for (const { file, id, size } of work) {
     if (budget.spent(records)) break;
     const entry = { ...files[id] };
-    if (entry.o === 0) entry.placed = [];
+    if (entry.o === 0) {
+      entry.placed = [];
+      entry.anchor = '';
+    }
     try {
       const before = budget.bytes;
       const observedEnd = await readNew(file, entry, known, records, budget, io);
@@ -672,6 +672,7 @@ export async function collect(ctx, options = {}) {
         entry.s = Math.max(entry.s ?? 0, observedEnd);
         entry.revision = file.revision;
       }
+      if (!entry.placed || entry.u?.length) delete entry.anchor;
       files[id] = entry;
       if (entry.o >= size) pending.delete(id);
       read += 1;
@@ -689,7 +690,7 @@ export async function collect(ctx, options = {}) {
   const acceptsExtras = Object.hasOwn(settings, 'session_check');
   const session = (options.collectSession ?? collectSession)(
     acceptsExtras ? settings.session_check : null,
-    { previous: previous.session, candidates, files, known, now },
+    { previous: previous.session, indexed: previous.files, candidates, files, known, now },
   );
   // Counts only: no path, session or line ever reaches the log.
   log?.('usage_read', {

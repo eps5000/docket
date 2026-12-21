@@ -6,8 +6,13 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { setPriority, constants as os } from 'node:os';
 
-/** Bind placement to the metadata observed by the incremental pass. An
- * in-place rewrite can preserve both the inode and the byte length. */
+/** Chain complete raw lines, including the LF. No buffered tail, log text or
+ * argument digest is persisted. The chain can resume at a classified cursor. */
+export function extendAnchor(previous, bytes) {
+  return createHash('sha256').update(previous).update(bytes).update('\n').digest('hex');
+}
+
+/** A fast rejection signal only. Matching metadata cannot certify a prefix. */
 export function sessionRevision(info) {
   return Number.isFinite(info.mtimeMs) && Number.isFinite(info.ctimeMs)
     ? `${info.mtimeMs}:${info.ctimeMs}`
@@ -139,9 +144,10 @@ function counter(request) {
   };
 }
 
-export async function readSession(job) {
+export async function readSession(job, invalidate = () => {}) {
   const { path, request, inode, size } = job;
   const unavailable = missing(job);
+  let verified = false;
   try {
     if (!path.endsWith('.jsonl') || size <= 0 || size > 64 * 1024 * 1024) return unavailable;
     const file = await open(
@@ -150,29 +156,37 @@ export async function readSession(job) {
     );
     try {
       const before = await file.stat();
-      if (
-        !before.isFile() ||
-        String(before.ino) !== inode ||
-        before.size !== size ||
-        !job.revision ||
-        sessionRevision(before) !== job.revision
-      )
+      if (!before.isFile() || String(before.ino) !== inode || before.size < size || !job.anchor)
         return unavailable;
+      // Count provisionally from the very same buffers that establish proof.
+      // Neither an append nor the line reader's chunk boundaries change [0,size).
       const counts = counter(request);
-      let tail = '';
-      for await (const chunk of file.createReadStream({
-        autoClose: false,
-        end: size - 1,
-        encoding: 'utf8',
-      })) {
-        const lines = (tail + chunk).split('\n');
-        tail = lines.pop();
-        if (tail.length > 4 * 1024 * 1024) return unavailable;
-        for (const line of lines) if (line.trim()) counts.add(JSON.parse(line));
+      let hash = '',
+        length = 0,
+        held = 0;
+      let parts = [];
+      for await (const chunk of file.createReadStream({ autoClose: false, end: size - 1 })) {
+        length += chunk.length;
+        let from = 0;
+        while (from < chunk.length) {
+          const lf = chunk.indexOf(10, from);
+          const end = lf < 0 ? chunk.length : lf;
+          held += end - from;
+          if (held > 4 * 1024 * 1024) return unavailable;
+          parts.push(chunk.subarray(from, end));
+          if (lf < 0) break;
+          const bytes = Buffer.concat(parts, held);
+          hash = extendAnchor(hash, bytes);
+          const text = bytes.toString('utf8');
+          if (text.trim()) counts.add(JSON.parse(text));
+          parts = [];
+          held = 0;
+          from = lf + 1;
+        }
       }
       const after = await file.stat();
-      if (tail.trim() || after.size !== size || sessionRevision(after) !== job.revision)
-        return unavailable;
+      if (held || length !== size || after.size < size || hash !== job.anchor) return unavailable;
+      verified = true;
       const { client, session_id, checked_at } = unavailable;
       return { client, session_id, checked_at, ...counts.finish() };
     } finally {
@@ -180,6 +194,8 @@ export async function readSession(job) {
     }
   } catch {
     return unavailable;
+  } finally {
+    if (!verified) invalidate();
   }
 }
 
@@ -189,13 +205,17 @@ if (process.send && process.argv[2] === '--count-one-session') {
   process.once('message', async (job) => {
     try {
       setPriority(0, os.priority.PRIORITY_LOW);
-      process.send(await readSession(job));
+      let invalid = false;
+      const check = await readSession(job, () => {
+        invalid = true;
+      });
+      process.send({ check, invalid });
     } catch {
-      process.send(missing(job));
+      process.send({ check: missing(job) });
     }
   });
 }
-function background(job) {
+function background(job, invalidate) {
   return new Promise((resolve) => {
     const child = fork(new URL(import.meta.url), ['--count-one-session'], {
       execArgv: [],
@@ -203,7 +223,10 @@ function background(job) {
       timeout: 30_000,
       windowsHide: true,
     });
-    child.once('message', resolve);
+    child.once('message', ({ check, invalid }) => {
+      if (invalid) invalidate();
+      resolve(check);
+    });
     child.once('error', () => resolve(missing(job)));
     child.once('exit', () => resolve(missing(job)));
     child.send(job);
@@ -216,10 +239,16 @@ function background(job) {
 export function createSessionCollector(start = background) {
   let running, answer;
   // Convert even a synchronous launch error into a rejected promise.
-  async function launch(task) {
-    return start(task);
+  async function launch(task, invalidate) {
+    return start(task, invalidate);
   }
-  function collect(request, { previous, candidates, files, known, now }) {
+  function collect(request, { previous, indexed, candidates, files, known, now }) {
+    // A failed proof poisons every extension of that prefix. Reading more
+    // suffixes cannot repair it. Only classification from zero starts a chain.
+    if (answer?.invalid) {
+      const entry = files[answer.id];
+      if (entry?.i === answer.inode) files[answer.id] = { ...entry, placed: null, anchor: null };
+    }
     if (!request) {
       answer = undefined;
       return { state: previous };
@@ -227,31 +256,31 @@ export function createSessionCollector(start = background) {
     const key = digest(request.client + ':' + request.session_id);
     const job = { request, now };
     if (running) return { state: previous };
-    const matches = candidates.filter(({ file, id }) => {
-      const entry = files[id];
-      return (
-        file.client === request.client &&
-        entry?.sid === request.session_id &&
-        file.revision &&
-        entry.revision === file.revision &&
-        entry.o === file.size &&
-        entry.s === file.size &&
-        !entry.x &&
-        entry.placed?.length &&
-        entry.placed.every((hash) => known.hashes.has(hash)) &&
-        known.set.has(entry.ws) &&
-        !entry.u?.length
-      );
-    });
+    const eligible = (entry) =>
+      entry?.sid === request.session_id &&
+      entry.anchor &&
+      !entry.x &&
+      entry.placed?.length &&
+      entry.placed.every((hash) => known.hashes.has(hash)) &&
+      known.set.has(entry.ws) &&
+      !entry.u?.length;
+    const matches = candidates.filter(
+      ({ file, id }) =>
+        file.client === request.client && eligible(files[id]) && file.size >= files[id].o,
+    );
+    const match = matches.length === 1 ? matches[0] : null;
     if (previous && now - previous.at < hour) {
       if (previous.key !== key) return { state: previous };
-      const match = matches.length === 1 ? matches[0] : null;
+      // Later growth may extend the current chain. Identify the verified
+      // snapshot by the durable pre-suffix pin, never by the latest cursor.
       if (
         !match ||
         answer?.key !== key ||
         answer.id !== match.id ||
         answer.inode !== files[match.id].i ||
-        answer.revision !== match.file.revision
+        answer.anchor !== previous.anchor ||
+        answer.size !== previous.size ||
+        match.file.size < previous.size
       ) {
         answer = undefined;
         return { state: previous, check: missing(job) };
@@ -260,23 +289,40 @@ export function createSessionCollector(start = background) {
     }
     const last = { key, at: now };
     answer = undefined;
-    if (matches.length !== 1) return { state: last, check: missing(job) };
-    const { file, id } = matches[0];
-    const entry = files[id];
-    const task = {
-      ...job,
-      path: file.path,
-      inode: entry.i,
-      size: entry.s,
-      revision: entry.revision,
-    };
+    if (!match) return { state: last, check: missing(job) };
+    const { file, id } = match;
+    // Select the earlier complete prefix even if this pass classified an
+    // append. On first discovery only a fully classified file can be pinned.
+    const entry = indexed[id] ?? files[id];
+    if (
+      !eligible(entry) ||
+      entry.i !== files[id].i ||
+      entry.o !== entry.s ||
+      entry.o > file.size ||
+      (!indexed[id] && entry.o !== file.size)
+    )
+      return { state: last, check: missing(job) };
+    const task = { ...job, path: file.path, inode: entry.i, size: entry.o, anchor: entry.anchor };
+    last.anchor = task.anchor;
+    last.size = task.size;
     // Only the runner can confirm that the reservation survived the upload
     // and atomic state save. A failed pass leaves no child to race a restart.
     const afterUsageSave = () => {
-      running = launch(task)
+      let invalid = false;
+      running = launch(task, () => {
+        invalid = true;
+      })
         .catch(() => missing(job))
         .then((value) => {
-          answer = { key, id, inode: task.inode, revision: task.revision, value };
+          answer = {
+            key,
+            id,
+            inode: task.inode,
+            anchor: task.anchor,
+            size: task.size,
+            invalid,
+            value,
+          };
           running = undefined;
         });
     };
