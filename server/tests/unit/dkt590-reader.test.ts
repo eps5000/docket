@@ -1575,6 +1575,7 @@ it('v3.3 only a live registry proof can render a canonical workspace', async () 
     known,
     {},
     structuredClone(proof),
+    a.restore(a.code(proof)),
     b.admit(known).proof,
     canonicalize(known),
   ])
