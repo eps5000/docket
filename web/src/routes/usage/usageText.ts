@@ -59,6 +59,6 @@ export const SUBSCRIPTION_NOTE = 'A subscription plan may cost less.';
 /** The Settings note, in the owner's words (decision 48). */
 export const USAGE_SOURCE_TITLE = 'Measure token use from local agent logs';
 export const USAGE_SOURCE_NOTE =
-  'Turn this on for more accurate token use per ticket and epic. To do this, a helper on this computer needs access to your local Codex and Claude Code session logs, which include your conversations with those agents. Docket doesn’t use that content. The helper keeps only token counts, model, session ID, time and working folder, and nothing else is stored or sent. Turn this off at any time to stop reading the logs.';
+  'Turn this on for more accurate token use per ticket and epic. To do this, a helper on this computer needs access to your local Codex and Claude Code session logs, which include your conversations with those agents. Docket doesn’t use that content. For sessions Docket can place, the helper keeps token counts, model, session ID, time and working folder. For sessions it can’t place, it may send anonymous totals per session and quarter hour, with no folder or session name. A requested session check keeps counts and tool names, never conversation text, commands, file names or paths. Turn this off at any time to stop reading the logs.';
 export const USAGE_SOURCE_OFF_NOTE =
   'Turning this off stops reading the logs on the helper’s next cycle and does nothing else. Counts already collected stay in Docket, hidden, until you turn this back on or delete their project.';
