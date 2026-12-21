@@ -126,11 +126,22 @@ for (const order of ['outside first', 'placed first']) {
       const coverage = () =>
         d.row<{ state: string }>(`SELECT json_extract(value,'$.state') AS state
         FROM settings WHERE key='usage_helper_pass'`).state;
+      function conserve(seen: number) {
+        const confident = d.row<{ n: number }>(
+          'SELECT coalesce(sum(output),0) AS n FROM usage_turns',
+        ).n;
+        const amount = pending()[0] as { output: number } | undefined;
+        // The fixture supplies identity only to this oracle. One response may
+        // overlap the placed turn, even though the wire cannot prove that.
+        const uncertain = seen === 1 && confident ? 0 : (amount?.output ?? 0);
+        expect(confident + uncertain).toBe(5 * seen);
+      }
       const prefix = order === 'outside first' ? [anonymous, placement] : [placement, anonymous];
       for (const [index, post] of prefix.entries()) {
         for (let attempt = 0; attempt < 2; attempt++) {
           post();
           expect(combined()).toMatchObject([{ responses: 1, output: 5 }]);
+          conserve(index === 0 ? 1 : n);
           if (index === 0) expect(pending()).toHaveLength(order === 'outside first' ? 1 : 0);
           else {
             expect(pending()).toEqual([
@@ -142,9 +153,11 @@ for (const order of ['outside first', 'placed first']) {
       }
       // A separate successful run cannot certify a still-unresolved slot.
       send([], []);
+      conserve(n);
       expect(coverage()).toBe('partial');
       for (let attempt = 0; attempt < 2; attempt++) {
         send([placed(1)], [total(first, n)]);
+        conserve(n);
         expect(combined()).toMatchObject([{ responses: n, output: 5 * n }]);
         expect(pending()).toHaveLength(1);
         expect(coverage()).toBe('partial');
@@ -152,6 +165,7 @@ for (const order of ['outside first', 'placed first']) {
       // Persisted proof must also survive stale deliveries in either order.
       for (const post of prefix.reverse()) {
         post();
+        conserve(n);
         expect(combined()).toMatchObject([{ responses: n, output: 5 * n }]);
         expect(pending()).toHaveLength(1);
       }
@@ -258,13 +272,20 @@ for (const order of ['ABC', 'ACB', 'BAC', 'BCA', 'CAB', 'CBA']) {
       B: () => upload([placed(2)], [total(first, 2)]),
       C: () => upload([], [total(first, 1)]),
     };
+    const injected = new Set(['C']);
     for (const key of order + order) {
-      posts[key]!();
-      posts[key]!();
-      const evidence = d.row<{ value: string }>(
-        "SELECT value FROM settings WHERE key GLOB 'usage_ambiguous:*'",
-      );
-      expect(JSON.parse(evidence.value)).toMatchObject({ multiplicity: 'unavailable' });
+      injected.add(key);
+      for (let retry = 0; retry < 2; retry++) {
+        posts[key]!();
+        const evidence = d.row<{ value: string }>(
+          "SELECT value FROM settings WHERE key GLOB 'usage_ambiguous:*'",
+        );
+        expect(JSON.parse(evidence.value)).toMatchObject({ multiplicity: 'unavailable' });
+        const confident = d.row<{ n: number }>(
+          'SELECT coalesce(sum(output),0) AS n FROM usage_turns',
+        ).n;
+        expect(confident + JSON.parse(evidence.value).output).toBe(injected.size * 5);
+      }
     }
     const row = d.row<{ value: string }>(
       "SELECT value FROM settings WHERE key GLOB 'usage_ambiguous:*'",
@@ -369,4 +390,23 @@ it('classifies all 142 sanitized conflicting source groups identically under ret
     expect(classify([a, { ...b, counts: a.counts }]).kind).toBe('covered');
   }
   expect(keys.size).toBe(142);
+});
+
+it('v3.1 serializes the entire outside ledger and its projections identically for PQP and QPQ', ({
+  onTestFinished,
+}) => {
+  function replay(order: string) {
+    const { d, upload } = setup(onTestFinished);
+    for (const step of order) {
+      if (step === 'P') upload([placed(1)], [total(first, 2), total(second, 1)]);
+      else upload([{ ...placed(1), output: 15 }], []);
+    }
+    return JSON.stringify([
+      d.rows("SELECT * FROM settings WHERE key GLOB 'usage_*' ORDER BY key"),
+      d.rows('SELECT * FROM usage_outside ORDER BY id'),
+      d.rows('SELECT * FROM usage_turns ORDER BY key'),
+    ]);
+  }
+  const expected = replay('PQP');
+  for (const order of ['QPQ', 'PQ', 'QP', 'PPQQ', 'QQPP']) expect(replay(order)).toBe(expected);
 });

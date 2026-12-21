@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import ts from 'typescript';
 import { open, opendir } from 'node:fs/promises';
 import { appendFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -13,7 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { addProject, startDomain } from '../us1-helpers.js';
 
@@ -539,6 +542,11 @@ it.for(['placed first', 'outside first'] as const)(
     for (let i = 0; i < 6; i++) {
       const r = await pass(state, [known], { maxRecords: 1 });
       upload(r);
+      const placedNow = d.row<{ n: number }>('SELECT count(*) AS n FROM usage_turns').n;
+      const pendingNow = d.row<{ n: number }>(
+        "SELECT json_extract(value,'$.output') AS n FROM settings WHERE key GLOB 'usage_ambiguous:*'",
+      ).n;
+      expect(placedNow * 5 + pendingNow).toBe(5 + 5 * Number(i > 0 || order === 'placed first'));
       // V3 #3: historical floor plus unresolved evidence. Even when a
       // larger placed floor hides the residual, the envelope must survive.
       expect(
@@ -801,4 +809,179 @@ it('B3 never inherits members from a cursor reset to zero', async () => {
   write(roots.claude, [line(2)]);
   const next = await pass(r.state);
   expect(next.outside_totals).toMatchObject([{ responses: 1 }]);
+});
+
+async function runnerPass(store: ReturnType<typeof openStore>, modern = true) {
+  const posts: { records: { model: string }[] }[] = [];
+  const runner = createRunner({
+    store,
+    sources: [{ ...reader, collect: (ctx: unknown) => reader.collect(ctx, { roots }) }],
+    docket: {
+      readSource: async () => ({
+        settings: {
+          enabled: true,
+          ...(modern ? { session_check: null } : {}),
+          workspaces: [known],
+        },
+      }),
+      syncCapabilities: async () => ({ usageRunMetadata: true }),
+      post: async (_: string, body: (typeof posts)[number]) => posts.push(body),
+      reader: () => ({}),
+    },
+    log: (...args: unknown[]) => logs.push(args),
+  });
+  expect(await runner.once()).toEqual({ usage: 'ran' });
+  return posts;
+}
+
+it.for([true, false])(
+  'v3.1 Codex restart derives a placed model from current context, modern = %s',
+  async (modern) => {
+    const path = write(roots.codex, [
+      { ...meta, payload: { ...meta.payload, cwd: known } },
+      { type: 'turn_context', payload: { model: 'gpt-5' } },
+    ]);
+    await runnerPass(openStore(home), modern);
+    appendFileSync(path, JSON.stringify(count) + '\n');
+    expect(await runnerPass(openStore(home), modern)).toMatchObject([
+      { records: [{ model: 'gpt-5' }] },
+    ]);
+  },
+);
+
+it.for([true, false])(
+  'v3.1 rewritten Codex context cannot construct a placed POST, modern = %s',
+  async (modern) => {
+    const prefix = (cwd: string) => [
+      { ...meta, payload: { ...meta.payload, cwd } },
+      { type: 'turn_context', payload: { model: 'gpt-5' } },
+    ];
+    const path = write(roots.codex, prefix(known));
+    const size = statSync(path).size;
+    await runnerPass(openStore(home), modern);
+    const store = openStore(home);
+    write(roots.codex, prefix('c:/fixture/hide'));
+    expect(statSync(path).size).toBe(size);
+    appendFileSync(path, JSON.stringify(count) + '\n');
+    const posts = await runnerPass(store, modern);
+    expect(posts).toMatchObject([{ records: [] }]);
+    expect(JSON.stringify(posts)).not.toMatch(/hidden-codex|fixture\/work/);
+  },
+);
+
+it('v3.1 never combines an unread prefix with a verified contribution', async () => {
+  write(roots.claude, [line(1)], 'old.jsonl');
+  const first = await pass();
+  write(roots.claude, [line(2)], 'new.jsonl');
+  const next = await reader.collect(
+    { settings: { enabled: true, workspaces: [known], session_check: null }, state: first.state },
+    {
+      roots,
+      io: {
+        open,
+        opendir,
+        stat: async (p: string) => {
+          if (p.endsWith('old.jsonl')) throw Error();
+          return statSync(p);
+        },
+      },
+    },
+  );
+  expect(next.coverage_complete).toBe(false);
+  expect(next.outside_totals).toMatchObject([{ responses: 1, output: 5 }]);
+});
+
+it('v3.1 retries and synchronous backoff cannot delay collection after a failed reservation', async () => {
+  const store = openStore(home);
+  let attempts = 0;
+  const original = fs.renameSync;
+  const rename = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    attempts++;
+    if (attempts === 1) throw Object.assign(Error(), { code: 'EBUSY' });
+    original(from, to);
+  });
+  const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+  syncBuiltinESMExports();
+  try {
+    await runnerPass(store);
+    expect(wait).not.toHaveBeenCalled();
+    expect(attempts).toBe(2);
+    expect(JSON.stringify(logs)).toContain('usage_attempt_unavailable');
+  } finally {
+    rename.mockRestore();
+    wait.mockRestore();
+    syncBuiltinESMExports();
+  }
+});
+
+it('keeps filesystem writer imports inside the reader state serializer', () => {
+  const check = (text: string) => {
+    const tree = ts.createSourceFile(
+      'reader.mjs',
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.JS,
+    );
+    function visit(node: ts.Node) {
+      if (
+        (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+        node.moduleSpecifier &&
+        ts.isStringLiteral(node.moduleSpecifier) &&
+        /^(node:)?fs(\/promises)?$/.test(node.moduleSpecifier.text)
+      ) {
+        if (!ts.isImportDeclaration(node) || node.importClause?.name) throw Error('fs namespace');
+        const bindings = node.importClause?.namedBindings;
+        if (!bindings || !ts.isNamedImports(bindings)) throw Error('fs namespace');
+        for (const el of bindings.elements) {
+          const name = (el.propertyName ?? el.name).text;
+          if (
+            ![
+              'open',
+              'constants',
+              'opendir',
+              'stat',
+              'readdirSync',
+              'readFile',
+              'existsSync',
+              'lstatSync',
+            ].includes(name)
+          )
+            throw Error('fs writer');
+          if (name === 'open' && el.propertyName) throw Error('aliased open');
+        }
+      }
+      if (ts.isCallExpression(node)) {
+        const fn = node.expression.getText(tree);
+        if (['require', 'import'].includes(fn) && /fs/.test(node.getText(tree)))
+          throw Error('fs loader');
+        if (fn === 'open' || fn === 'io.open') {
+          const flags = node.arguments[1]?.getText(tree);
+          if (
+            flags !== "'r'" &&
+            flags !==
+              'constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)'
+          )
+            throw Error('write mode');
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(tree);
+  };
+  const root = new URL('../../../tools/docket-sync/', import.meta.url);
+  for (const file of [
+    'lib/runner.mjs',
+    ...readdirSync(new URL('sources/', root))
+      .filter((n) => /^usage.*\.mjs$/.test(n))
+      .map((n) => 'sources/' + n),
+  ]) {
+    check(readFileSync(new URL(file, root), 'utf8'));
+  }
+  for (const fixture of [
+    "import {writeFileSync as safe} from 'node:fs'",
+    "import * as safe from 'fs'",
+    "import {open} from 'fs/promises'; open('x','w')",
+  ])
+    expect(() => check(fixture)).toThrow();
 });
