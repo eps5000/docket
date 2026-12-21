@@ -453,15 +453,22 @@ function internal(runtime: Runtime, tool: string, cause: unknown): ToolError {
   });
 }
 
-/** Register all 51 tools on a session's server (the McpHub `configure` hook). */
+/** Register all tools on a session's server (the McpHub `configure` hook). */
 export function registerTools(server: McpServer, opts: RegisterOptions): void {
   // The tool list is fixed for the life of the server (MCP_SPEC §1). Declared
   // on the low-level server, before connect: McpServer's own tool registration
   // would advertise `listChanged: true`.
   server.server.registerCapabilities({ tools: { listChanged: false } });
-  server.server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: toolList(opts.session()?.result_mode ?? 'structured'),
-  }));
+  server.server.setRequestHandler(ListToolsRequestSchema, () => {
+    const session = opts.session();
+    const tools = toolList(session?.result_mode ?? 'structured');
+    return {
+      tools:
+        session?.client === 'docket-relay'
+          ? tools
+          : tools.filter((tool) => tool.name !== 'record_question_relay_discard'),
+    };
+  });
   server.server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
     callTool(opts, request.params.name, request.params.arguments, extra.signal),
   );

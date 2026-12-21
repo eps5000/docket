@@ -58,7 +58,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   set_status:
     'Move an item through its gates. For done, pass changed_files and branch; for owner review, use submit_packet. Details: docket-worker status-moves.',
   link_items:
-    "Link items: 'blocks' or 'relates'. Give a reason for relates; optional for blocks. satisfied_when: done, merged or verified. Calling again updates; cycles fail.",
+    'Link as blocks or relates (reason required for relates). satisfied_when: done, merged or verified. Repeat to update. Cycles fail.',
   unlink_items: 'Remove a link between two items.',
   upsert_label:
     'Create a label or update its brief: an initiative across epics, with its shared decisions.',
@@ -72,13 +72,13 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   heartbeat:
     'Signal step, workspace, resources or phase; check_in_minutes marks a wait but not live work. Details: docket-worker waiting.',
   finish_run:
-    "End your run: 'finished', or 'failed' with an error; exit: complete, or partial with what's left. Hand off or close the item first. Details: docket-worker reference exit-reports.",
+    "Hand off or close first. End run as 'finished' or 'failed' with error. Exit complete or partial with remaining work. See docket-worker exit-reports.",
   park_run:
     'Park stopped work and name waiting_on; a run_id write resumes. Details: docket-worker waiting.',
   update_run_status:
     "Coordinators: set a lead run's status, phase or wait, or report a verified Orca dispatch (dispatch_observation). No run_id; coordinator is your name. Never signals, resumes or releases the run. Details: docket-coordinator reference parked-workers.",
   set_plan:
-    "Publish or revise your plan as one-line steps, with optional details and source. Patches: steps with an id update, others are added, remove lists what goes; mode 'replace' restates it.",
+    "Plan one-line steps with optional details and source. Patch by id, omit id to add, list deletions in remove. Mode 'replace' rewrites the plan.",
   update_step:
     "Update a step's state: current, done, or blocked or skipped with a note. details replaces its details (expected_details_version from get_step); on a Jira step, only add.",
   log_subagent:
@@ -124,7 +124,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   recovery_report:
     'After a crash, list runs, workspaces and resources; never prune those in use or at risk. Details: docket-coordinator crash-recovery.',
   get_agent_files:
-    'Read the agent files (skills, references, AGENTS.md block) and Workflow notes a project uses, with version_id. Pass file for its text; propose changes from it, not your installed copy.',
+    'List project skills, references, AGENTS.md block and Workflow notes with version_id. Pass file for text. Propose from that text, never a local copy.',
   propose_agent_file_change:
     'Propose agent-file or Workflow text from get_agent_files. Bundled docket-* skills: source PR or explicit project_override.',
   onboard_project:
@@ -134,16 +134,16 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_step:
     'Read one checklist step in full: text, state, source, details, history and subagent notes. Read-only.',
   apply_batch:
-    'Run up to 100 writes in order, each a tool and its arguments; a failure doesn\'t undo the others. "$1" is the ID operation 1 wrote. Pass idempotency_key. Details: docket-planner reference batch-writes.',
+    'Run up to 100 tool writes in order with arguments. No rollback on failure. "$1" is the first write\'s ID. Pass idempotency_key. See docket-planner batch-writes.',
   declare_shared_changes:
-    'Replace shared declaration with typed parts or none: true. Append-only parts need a member and add. Required before Ready; design_impact pauses for owner. Details: docket-worker reference shared-parts.',
+    'Replace shared parts before Ready (typed list or none: true). Append-only requires member and add. design_impact waits for owner. See docket-worker shared-parts.',
   list_shared_parts:
     'List shared parts and leases; declarations in Ready, In progress or Review. Planning declarations are on their tickets. Use full: true for idle details. Read-only.',
   take_lease:
     'Take the lease on a single-writer part before changing it; call again to renew. It lasts 2 hours. On lease_held, work on something else; never wait in a loop.',
   release_lease: 'Release your lease on a single-writer part as soon as your change is pushed.',
   propose_resolution:
-    'Propose how to resolve a problem that needs the owner: split, rescope, reorder or other, with plan_md and reason. Pass problem (from get_context) or id. Details: docket-worker reference shared-parts.',
+    'Ask the owner to split, rescope, reorder or resolve otherwise. Pass plan_md, reason and problem (get_context) or id. See docket-worker shared-parts.',
 };
 
 /**

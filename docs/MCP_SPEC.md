@@ -259,6 +259,8 @@ RCP-14 Generate shopping list from week plan
 - `get_item` and `search_items` take `fields: string[]`, which limits the output to those top-level fields. `id` and `version` are always included. For a planning or run brief document on that item, `get_item { id, view: 'summary', document_name, document_offset? }` reads up to 8,192 UTF-8 bytes from its latest version; `document_text.next_offset` continues it. The summary view leaves owner notes and answers unread.
 - **Output shapes** (B3 resolution 3): in `get_item`, `item` has every `Item` field optional except `id` and `version`. The summary view adds `counts: { work_done, work_total, checks_pass, checks_total }`, `has_open_question` and `unread_owner_notes_count`. Any view may add `questions?` and `unread_answers?` ([DKT-649](#dkt649)); neither is a field to pick: `questions` comes with `open_question`. `search_items` rows are `ItemSummary` with `id` and `version` required.
 
+**Catalog budgets (DKT-816).** Ordinary clients discover 59 tools. Only `docket-relay` lists all 60, including `record_question_relay_discard`. Discovery leaves invocation checks unchanged. Ordinary structured and text-only lists must fit 17,130 and 12,715 tokens respectively, measured as `Math.ceil(JSON.stringify(tools).length / 4)`.
+
 **Token budgets** are measured on the text block, as characters ÷ 4, against the seed data. Contract tests fail at more than 120% of these:
 
 | Call | Budget |
@@ -795,7 +797,7 @@ For a built-in code-release Epic, a resolved review with at least one current ap
 - **Notes:** Moving to `done` ends your open lead run as `finished` if you haven't, and records a complete exit (`via: 'done'`, decision 61). Moving to `progress` doesn't claim the item; use `claim_lead`.
 
 #### `link_items`
-**Description:** "Link items: 'blocks' or 'relates'. Give a reason for relates; optional for blocks. satisfied_when: done, merged or verified. Calling again updates; cycles fail."
+**Description:** "Link as blocks or relates (reason required for relates). satisfied_when: done, merged or verified. Repeat to update. Cycles fail."
 - **Input:** `from`, `to`, `type: 'blocks'|'relates'`, `reason?` (trimmed, 1–200 characters; required for relates), `satisfied_when?: 'done'|'merged'|'verified'` (blocks only; omit to use the project default).
 - **Output:** `{ link_id, from, to, type, reason: string|null, satisfied_when, updated: boolean }`. Older links return `reason: null`.
 - **Errors:** `validation`:
@@ -884,7 +886,7 @@ For a built-in code-release Epic, a resolved review with at least one current ap
 - **Errors:** `not_found`, `conflict` (the run has ended: lease expired or released; `current` holds the item's lead).
 
 #### `finish_run`
-**Description:** "End your run: 'finished', or 'failed' with an error; exit: complete, or partial with what's left. Hand off or close the item first. Details: docket-worker reference exit-reports."
+**Description:** "Hand off or close first. End run as 'finished' or 'failed' with error. Exit complete or partial with remaining work. See docket-worker exit-reports."
 - **Input:** `run_id`, `result: 'finished'|'failed'`, `summary` (≤ 500), `error?` (≤ 4,000; shown monospaced), `exit?: { outcome: 'complete'|'partial', left?: [{ text, why, needs, item? }] }` (decision 61; each text ≤ 300, at most 10 items). `complete`: everything in the acceptance criteria is done, and `left` is empty. `partial`: `left` lists each item still to do, `why` it couldn't be done here, `needs`, what would finish it (another ticket, a flag, an environment, an owner decision), and `item`, that ticket, when there is one (`not_found` if it doesn't exist).
 - **Exit reports (decision 61; BUILD_SPEC §5.42):** `park_run`, `release_lead` and `finish_run` take the same `exit`. A partial exit appends `run.finished_partly`, shows in `get_digest` `finished_partly` until someone acts on the ticket, and holds an agent's `set_status done` until then. The relay tells the producer that dispatched the work where it can. The run's `summary` leads with "Finished partly: N items left".
 - **Output:** `{ run_state, ended_by? }`. `ended_by: 'ticket_closed'` only when the ticket's close had already ended the run (below).
@@ -917,7 +919,7 @@ For a built-in code-release Epic, a resolved review with at least one current ap
 ### 5.5 Checklist
 
 #### `set_plan`
-**Description:** "Publish or revise your plan as one-line steps, with optional details and source. Patches: steps with an id update, others are added, remove lists what goes; mode 'replace' restates it."
+**Description:** "Plan one-line steps with optional details and source. Patch by id, omit id to add, list deletions in remove. Mode 'replace' rewrites the plan."
 - **Input:**
   - `id`, `reason` (required unless this is the first plan);
   - `mode?: 'patch'|'replace' = 'patch'`;
@@ -1220,7 +1222,7 @@ Ask one question per distinct decision, name its `reach`, and use `can_wait` onl
 Agents read the agent files and Workflow notes in effect for a project, and change them only by proposing (BUILD_SPEC §5.19; FR-128–FR-130). Shipped in B26 (tasks T159): the two descriptions below, `claim_lead`'s `instructions` (§5.4, with its description), and the server-instructions bullet (§2), in MCP_SPEC, `mcp-copy.ts` and the snapshot together. Both tools answer `unavailable` until B27 (T160) implements them.
 
 #### `get_agent_files`
-**Description:** "Read the agent files (skills, references, AGENTS.md block) and Workflow notes a project uses, with version_id. Pass file for its text; propose changes from it, not your installed copy."
+**Description:** "List project skills, references, AGENTS.md block and Workflow notes with version_id. Pass file for text. Propose from that text, never a local copy."
 - **Input:** `project`, `file?` (one key: `agents_block`, `workflow`, `skill:<name>` or `skill:<name>--<topic>`; otherwise all).
 - **Skill references** (owner decision 66; B83): each `skills/<name>/references/<topic>.md` is an agent file of its own, keyed `skill:<name>--<topic>`, with kind `skill`. It is listed right after its skill, read and proposed like one, and installed at `.claude/skills/<name>/references/<topic>.md` (or `.codex/…`). A skill or topic name never holds `--`, so the key is unambiguous.
 - **Output:** `{ project, files: [{ key, kind: 'skill'|'agents_block'|'workflow', version_id: string|null, sha256, source: 'default'|'project', content: string|null }] }`.
@@ -1316,7 +1318,7 @@ B33 also stores details and source through `set_plan`, `update_step` and the own
 The Gameflow onboarding (305 matches, 44 enrichments, 39 documents) didn't fit single calls, so the agent fell back to a script on a second MCP connection. `apply_batch` lets one session do it (BUILD_SPEC §5.20; FR-151–FR-153). Contracts shipped in B36 (T177), in MCP_SPEC, `mcp-copy.ts` and the snapshot together: the description below, the descriptions of `set_plan` and `update_step` (imported steps, §5.5), and the tool count (43 → 44).
 
 #### `apply_batch`
-**Description:** "Run up to 100 writes in order, each a tool and its arguments; a failure doesn't undo the others. "$1" is the ID operation 1 wrote. Pass idempotency_key. Details: docket-planner reference batch-writes."
+**Description:** "Run up to 100 tool writes in order with arguments. No rollback on failure. "$1" is the first write's ID. Pass idempotency_key. See docket-planner batch-writes."
 - **Input:** `operations: [{ op, args, idempotency_key? }]` (1–100), plus `run_id?` and `idempotency_key?`.
   - `op` is one of `create_item`, `update_item`, `link_items`, `upsert_label`, `set_plan`, `update_step`, `put_document`, `publish_decision`.
   - `args` are that tool's arguments as §5 defines them, without `run_id` (the batch's applies to every operation).
@@ -1381,7 +1383,7 @@ B38 implemented the registry, `declare_shared_changes` and `list_shared_parts`. 
 - **`set_status` to `done` with undeclared parts** is refused with `not_declared` (`details.undeclared`, `details.files`), raises the same owner question as a held packet (*Add to the declaration* or *Send back*), and leaves the item where it was. Reusing `not_declared` keeps three new codes (coordinator).
 
 #### `declare_shared_changes`
-**Description:** "Replace shared declaration with typed parts or none: true. Append-only parts need a member and add. Required before Ready; design_impact pauses for owner. Details: docket-worker reference shared-parts."
+**Description:** "Replace shared parts before Ready (typed list or none: true). Append-only requires member and add. design_impact waits for owner. See docket-worker shared-parts."
 - **Input:** `id`, and either `changes?: [{ part, change: 'add'|'change'|'remove', note?, design_impact?, design_note?, disputed? }]` (1–50; `note` and `design_note` ≤ 500; B46) or `none?: true`; with `changes`, optionally `new_parts?: [{ key, kind?, paths?, note? }]` (1–20; `paths` ≤ 20 globs of ≤ 300; `note` ≤ 1,000); `branch?` (≤ 200, B40) or `branches?: string[]` (0–10, each ≤ 200, B41), not both, plus `run_id?` and `idempotency_key?`.
 - **Output:** `{ declaration: Declaration, registered: string[], overlaps: [{ with: { id, title, status }, parts: string[], outcome?, reason? }], design_hold?: DesignHold }` (§4). `design_hold` (decision 39) is present while the owner's review of a change to an approved design pauses this item. `registered` lists the keys `new_parts` added to the registry.
 - **Rules:**
@@ -1456,7 +1458,7 @@ Every problem says what's wrong, what fixes it and who acts, in the words the ow
 **Tickets Docket won't start (DKT-711; BUILD_SPEC §5.75):** kind `start_stopped`, ID `start_stopped:<item>`, while the planner won't start a Ready ticket again (three failed starts, two restarts, or a lost worker with no known branch): "Docket won't start GF-1 again by itself: three starts failed". It routes as `failed_run` and goes when the ticket is claimed or moved. Kind `requested_worker_lost`, ID `requested_worker_lost:<run>`: a requested worker lost for good whose `run.ended` woke nobody; it goes when the role is asked for again or the ticket closes. A Docket worker lost on a ticket in progress or Review is a `failed_run` with ID `failed_run:lost:<dispatch>`, until the ticket is claimed or moved.
 
 #### `propose_resolution`
-**Description:** "Propose how to resolve a problem that needs the owner: split, rescope, reorder or other, with plan_md and reason. Pass problem (from get_context) or id. Details: docket-worker reference shared-parts."
+**Description:** "Ask the owner to split, rescope, reorder or resolve otherwise. Pass plan_md, reason and problem (get_context) or id. See docket-worker shared-parts."
 - **Input:** `problem?` (a problem ID, ≤ 300), `id?` (the item), at least one of them; `kind: 'split'|'rescope'|'reorder'|'other'`, `plan_md` (Markdown, ≤ 10,000), `reason` (≤ 1,000), plus `run_id?` and `idempotency_key?`.
 - **Output:** `{ resolution: { id, item_id, problem_id, kind, state, created_at }, superseded: string[] }`. `superseded` lists your earlier open proposals for the same problem (or the item, without one), which this one replaces.
 - **Rules:**

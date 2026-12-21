@@ -146,6 +146,7 @@ export const BEFORE_TEXT = 12_990;
  * keeping its required inputs lean. Measured 59-tool main: 17,178 structured /
  * 12,752 text-only; 60-tool head: 17,480 / 12,949. Caps rise only to the measured
  * totals from 17,180 / 12,765; see docs/decisions/DKT-806.md. */
+/** DKT-816 restores ordinary client limits to the DKT-306 planning baseline. */
 const STRUCTURED_BUDGET = 17_130;
 const TEXT_BUDGET = 12_715;
 const ASK_OWNER_STRUCTURED_MAX = 529;
