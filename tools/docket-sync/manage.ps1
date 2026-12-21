@@ -21,7 +21,7 @@ param(
 $script:AppFiles = @('docket-sync.mjs', 'launch.ps1', 'manage.ps1', 'managed-dispatch.mjs', 'MANAGED-DISPATCH.md', 'README.md')
 $script:LibFiles = @('docket.mjs', 'gh.mjs', 'git.mjs', 'github.mjs', 'inspectors.mjs', 'runner.mjs', 'store.mjs')
 # A new source file is added here too, so Install copies it and Remove knows it.
-$script:SourceFiles = @('git.mjs', 'github.mjs', 'orca-audit.mjs', 'orca-presence.mjs', 'resource-cleanup.mjs', 'resource-register.mjs', 'usage.mjs', 'worktrees.mjs')
+$script:SourceFiles = @('git.mjs', 'github.mjs', 'orca-audit.mjs', 'orca-presence.mjs', 'resource-cleanup.mjs', 'resource-register.mjs', 'usage-limits.mjs', 'usage-outside.mjs', 'usage-session.mjs', 'usage.mjs', 'worktrees.mjs')
 $script:StateFiles = @('state.json', 'sync.log', 'sync.log.1', 'instance.json', 'sync.sock', 'host-capability')
 $script:StatePattern = '^(state\.json\.corrupt-\d+|(state|instance)\.json\.\d+\.tmp)$'
 # How far the recorded start may be from the one Windows reports.

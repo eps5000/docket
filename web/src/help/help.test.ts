@@ -47,6 +47,14 @@ const screens = sourceFiles(SRC_DIR)
   .map((p) => ({ path: p.slice(SRC_DIR.length).replace(/\\/g, '/'), text: read(p) }));
 
 describe('Help articles', () => {
+  it('discloses anonymous outside totals and the content-free session check', () => {
+    const tokenUse = read(join(HELP_DIR, 'token-use.md'));
+    expect(tokenUse).not.toContain('It sends nothing for a session whose working folder');
+    expect(tokenUse).toContain('anonymous token totals per quarter hour');
+    expect(tokenUse).toContain('one-way code for the random session ID');
+    expect(tokenUse).toContain('tools used by name');
+    expect(tokenUse).toContain('keeps no message text, commands, file names or paths');
+  });
   it('has the articles T152 asks for', () => {
     expect(fromDisk.map((a) => a.slug).sort()).toEqual(
       expect.arrayContaining([
