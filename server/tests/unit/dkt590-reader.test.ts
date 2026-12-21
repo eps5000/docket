@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
   statSync,
+  symlinkSync,
   utimesSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -603,7 +604,7 @@ it('B1 serializes inside the only atomic writer, with no state copy bypass', () 
   );
   // V3 #1: pin the import boundary as well as the physical writes. Aliasing
   // a filesystem capability cannot bypass this guard.
-  const fsImports = src.match(/import[^;]+from ['"]node:fs[^'"]*['"]/g) ?? [];
+  const fsImports = src.match(/import[^;]+from ['"](?:node:)?fs[^'"]*['"]/g) ?? [];
   expect(fsImports).toHaveLength(1);
   expect(fsImports[0]).not.toMatch(/\bas\b|\*/);
   expect(src).not.toMatch(/(?:require|import)\(['"](?:node:)?fs/);
@@ -751,4 +752,24 @@ it('attempt save failure diagnoses without exposing the error or blocking a mode
   expect(posts[0]!.run.coverage_complete).toBe(false);
   expect(JSON.stringify(logs)).toContain('usage_attempt_unavailable');
   expect(JSON.stringify(logs)).not.toContain('hidden-error');
+});
+
+it('B1 reconstructs primary state even without an intact usage section', () => {
+  const path = openStore(home).path;
+  writeFileSync(path, JSON.stringify({ version: 1, sources: {}, sid: 'hidden-first' }));
+  openStore(home);
+  expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 1, sources: {} });
+});
+
+it.skipIf(process.platform === 'win32')('B1 never follows state links to an external copy', () => {
+  const store = openStore(home);
+  const external = join(home, 'external');
+  writeFileSync(external, 'keep me');
+  symlinkSync(external, store.path + '.' + process.pid + '.tmp');
+  store.save();
+  expect(readFileSync(external, 'utf8')).toBe('keep me');
+  rmSync(store.path);
+  symlinkSync(external, store.path);
+  expect(() => openStore(home)).toThrow('state_unavailable');
+  expect(readFileSync(external, 'utf8')).toBe('keep me');
 });
