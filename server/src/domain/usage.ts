@@ -627,21 +627,29 @@ function settingsView(db: Db, now: string): UsageSettingsResponse {
   };
 }
 
+type RelinkObserver = (
+  before: TurnLink,
+  after: TurnLink,
+  row: { client: UsageClient; session_id: string; workspace: string; at: string },
+  archived: boolean,
+) => void;
+
 /** Look again at turns the owner's folders or a late-recorded workspace may now explain. */
-function relink(
+function relink(db: Db, a: Attribution, where: string, params: unknown[], touched: RelinkObserver) {
+  relinkTable('usage_turns', db, a, where, params, touched);
+  relinkTable('usage_chat_logs', db, a, where, params, touched);
+}
+function relinkTable(
+  table: 'usage_turns' | 'usage_chat_logs',
   db: Db,
   a: Attribution,
   where: string,
-  params: unknown[] = [],
-  touched?: (
-    before: TurnLink,
-    after: TurnLink,
-    row: { client: UsageClient; session_id: string; workspace: string; at: string },
-  ) => void,
+  params: unknown[],
+  touched: RelinkObserver,
 ): void {
   const rows = db.sqlite
     .prepare(
-      `SELECT key, client, session_id, workspace, at, project_key, item_id, link FROM usage_turns
+      `SELECT key, client, session_id, workspace, at, project_key, item_id, link FROM ${table}
        WHERE ${where} ORDER BY at DESC LIMIT ${RELINK_LIMIT}`,
     )
     .all(...params) as ({
@@ -652,7 +660,7 @@ function relink(
     at: string;
   } & TurnLink)[];
   const update = db.sqlite.prepare(
-    'UPDATE usage_turns SET project_key = ?, item_id = ?, link = ? WHERE key = ?',
+    `UPDATE ${table} SET project_key = ?, item_id = ?, link = ? WHERE key = ?`,
   );
   for (const row of rows) {
     const next = attribute(row, a);
@@ -663,9 +671,58 @@ function relink(
       next.project_key !== row.project_key
     ) {
       update.run(next.project_key, next.item_id, next.link, row.key);
-      touched?.({ project_key: row.project_key, item_id: row.item_id, link: row.link }, next, row);
+      touched(
+        { project_key: row.project_key, item_id: row.item_id, link: row.link },
+        next,
+        row,
+        table === 'usage_chat_logs',
+      );
     }
   }
+}
+
+// A priced session takes over its aliases, except when a finished turn
+// has no complete ACP counts to replace that quarter's log.
+export function pricedChatSessions(db: Db) {
+  const ids = db.sqlite
+    .prepare(
+      `WITH priced AS (
+  SELECT agent_session_id FROM chat_turns WHERE cost_usd IS NOT NULL AND agent_session_id IS NOT NULL
+ )
+ SELECT agent_session_id FROM priced UNION ALL
+ SELECT mcp_session_id FROM chat_turns WHERE mcp_session_id IS NOT NULL
+ AND (cost_usd IS NOT NULL OR agent_session_id IN (SELECT agent_session_id FROM priced))`,
+    )
+    .pluck()
+    .all() as string[];
+  const priced = new Set(ids);
+  const gaps = new Map<string, Set<number>>();
+  const missing = db.sqlite
+    .prepare(
+      `SELECT agent_session_id,mcp_session_id,ended_at FROM chat_turns
+    WHERE ended_at IS NOT NULL AND CASE WHEN json_valid(usage_json) THEN
+    json_type(usage_json,'$.input_tokens') IS NOT 'integer' OR
+    json_type(usage_json,'$.output_tokens') IS NOT 'integer' ELSE 1 END`,
+    )
+    .all() as {
+    agent_session_id: string | null;
+    mcp_session_id: string | null;
+    ended_at: string;
+  }[];
+  for (const turn of missing) {
+    for (const id of [turn.agent_session_id, turn.mcp_session_id]) {
+      if (!id) continue;
+      const quarters = gaps.get(id) ?? new Set<number>();
+      quarters.add(Math.floor(Date.parse(turn.ended_at) / 900000));
+      gaps.set(id, quarters);
+    }
+  }
+  return {
+    priced,
+    covers(session: string, at: string) {
+      return priced.has(session) && !gaps.get(session)?.has(Math.floor(Date.parse(at) / 900000));
+    },
+  };
 }
 
 export function createUsageService(deps: ServiceDeps): UsageService {
@@ -983,8 +1040,9 @@ export function createUsageService(deps: ServiceDeps): UsageService {
           enqueue.run(run.id);
         }
       };
-      const upsert = db.sqlite.prepare(
-        `INSERT INTO usage_turns (key, project_key, item_id, link, client, session_id, at,
+      const statement = (table: 'usage_turns' | 'usage_chat_logs') =>
+        db.sqlite.prepare(
+          `INSERT INTO ${table} (key, project_key, item_id, link, client, session_id, at,
            workspace, model, fresh_input, cached_input, cache_write, cache_write_1h, output,
            received_at)
          VALUES (@key, @project_key, @item_id, @link, @client, @session_id, @at, @workspace,
@@ -1001,20 +1059,18 @@ export function createUsageService(deps: ServiceDeps): UsageService {
            OR excluded.cache_write > cache_write OR excluded.cache_write_1h > cache_write_1h
            OR excluded.output > output OR (model IS NULL AND excluded.model IS NOT NULL)
          RETURNING client, session_id, at, workspace, project_key, item_id, link`,
-      );
-      // ACP chat usage is already priced on the durable chat turn. A CLI log
-      // for that session would otherwise be counted a second time.
-      const pricedChatSession = db.sqlite.prepare(`
-        SELECT 1 FROM chat_turns WHERE cost_usd IS NOT NULL
-          AND (mcp_session_id = ? OR agent_session_id = ?) LIMIT 1
-      `);
+        );
+      const upsert = statement('usage_turns');
+      const archive = statement('usage_chat_logs');
+      const archived = db.sqlite.prepare('SELECT 1 FROM usage_chat_logs WHERE key=?');
+      const stored = db.sqlite.prepare('SELECT 1 FROM usage_turns WHERE key=?');
+      const pricedChatSession = pricedChatSessions(db);
       db.sqlite
         .transaction(() => {
           for (const record of records) {
-            if (pricedChatSession.get(record.session_id, record.session_id)) {
-              out.ignored += 1;
-              continue;
-            }
+            // Preserve excluded chat evidence outside the legacy usage and
+            // budget paths. Corrections stay with the original durable source.
+            const excluded = pricedChatSession.covers(record.session_id, record.at);
             const at = new Date(record.at).toISOString();
             const workspace = normalizeWorkspace(record.workspace);
             const link = attribute({ workspace, at }, attribution);
@@ -1022,7 +1078,8 @@ export function createUsageService(deps: ServiceDeps): UsageService {
               out.ignored += 1;
               continue;
             }
-            const persisted = upsert.get({
+            const separate = archived.get(record.key) || (excluded && !stored.get(record.key));
+            const persisted = (separate ? archive : upsert).get({
               ...record,
               ...link,
               at,
@@ -1036,19 +1093,20 @@ export function createUsageService(deps: ServiceDeps): UsageService {
                   workspace: string;
                 })
               | undefined;
-            out.accepted += 1;
+            if (excluded) out.ignored += 1;
+            else out.accepted += 1;
             if (persisted) {
-              out.changed += 1;
+              if (!excluded) out.changed += 1;
               // Conflict updates retain the original turn's time and attribution.
               const { client, session_id, at, workspace, ...scope } = persisted;
               quarters.add(client, session_id, at, scope);
-              touch(scope, workspace, at);
+              if (!separate && !excluded) touch(scope, workspace, at);
             }
           }
-          relink(db, attribution, "link = 'unlinked'", [], (before, after, row) => {
+          relink(db, attribution, "link = 'unlinked'", [], (before, after, row, archived) => {
             quarters.add(row.client, row.session_id, row.at, before);
             quarters.add(row.client, row.session_id, row.at, after);
-            touch(after, row.workspace, row.at);
+            if (!archived) touch(after, row.workspace, row.at);
           });
           ingestUsageExtras(db, body, r.now);
           quarters.emit(onTouchedQuarters);

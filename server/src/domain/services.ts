@@ -49,6 +49,8 @@ import { createSyncService } from './sync.js';
 import { createUpdaterService } from './updater.js';
 import { createEpicPlanningService } from './epic-planning.js';
 import { createUsageService } from './usage.js';
+import { withUsageSlots } from './usage-ingest/slots.js';
+import { rebuildChatSession, archiveChatLogs, refreshChatAliases } from './usage-slots.js';
 import { createDeliveryService } from './delivery-metrics.js';
 import { createEstimateTrendsService } from './estimate-trends.js';
 import { createUndoService } from './undo.js';
@@ -77,11 +79,29 @@ export function createServices(
   const baseViews = createViewsService(full, liveSessions, (db, now) =>
     workerStops(db, deps.config, now),
   );
+  const projects = createProjectsService(full);
   const services: Services = {
     advisorMemory: createAdvisorMemoryService(full),
     chats: chatsService,
     chatAttachments: createChatAttachmentsService(full),
-    chatTurns: chatTurnsService,
+    chatTurns: {
+      ...chatTurnsService,
+      finish(w, id, input, token) {
+        if (input.cost_usd != null) archiveChatLogs(w.db, id);
+        const result = chatTurnsService.finish(w, id, input, token);
+        if (!rebuildChatSession(w.db, w.now, id)) {
+          const aliases = w.db.sqlite
+            .prepare(
+              'SELECT agent_session_id FROM chat_turns WHERE id=? UNION SELECT mcp_session_id FROM chat_turns WHERE id=?',
+            )
+            .pluck()
+            .all(id, id)
+            .filter(Boolean) as string[];
+          refreshChatAliases(w.db, w.now, aliases);
+        }
+        return result;
+      },
+    },
     workerMachines: {
       ...workerMachinesService,
       workers: (read, project) => ({
@@ -155,7 +175,24 @@ export function createServices(
     questions: createQuestionsService(full),
     documents: createDocumentsService(full),
     archive: createArchiveService(full),
-    projects: createProjectsService(full),
+    projects: {
+      ...projects,
+      delete(w, input) {
+        const aliases = w.db.sqlite
+          .prepare(
+            `WITH removed AS (SELECT t.* FROM chat_turns t JOIN chats c ON c.id=t.chat_id WHERE c.project_key=?)
+ SELECT agent_session_id FROM removed UNION SELECT mcp_session_id FROM removed
+ UNION SELECT mcp_session_id FROM chat_turns WHERE agent_session_id IN (SELECT agent_session_id FROM removed)`,
+          )
+          .pluck()
+          .all(input.key)
+          .filter(Boolean) as string[];
+        const result = projects.delete(w, input);
+        w.db.sqlite.prepare('DELETE FROM usage_chat_logs WHERE project_key=?').run(input.key);
+        refreshChatAliases(w.db, w.now, aliases);
+        return result;
+      },
+    },
     backup: createBackupService(full),
     forecast: createForecastService(full),
     jiraImport: createJiraImportService(full),
@@ -172,7 +209,7 @@ export function createServices(
     sync: createSyncService(full),
     updater: createUpdaterService(full),
     epicPlanning: createEpicPlanningService(full),
-    usage: createUsageService(full),
+    usage: withUsageSlots(createUsageService(full)),
     delivery: createDeliveryService(full),
     estimateTrends: createEstimateTrendsService(),
     roadmap: createRoadmapService(full),
