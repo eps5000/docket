@@ -235,3 +235,24 @@ it('resumes beyond the upload limit without dropping the next anonymous quarter'
   expect(next.outside_totals).toHaveLength(1);
   expect(next.coverage_complete).toBe(true);
 });
+
+it('processes the last complete line when a single chunk fills the byte allowance exactly', async () => {
+  const path = write(roots.claude, [line(1), line(2)]);
+  const maxBytes = statSync(path).size;
+  const result = await pass(undefined, [known], { maxBytes, chunkBytes: maxBytes });
+  expect(result.outside_totals).toMatchObject([{ responses: 2, output: 10 }]);
+  expect(result.coverage_complete).toBe(true);
+});
+
+it('gives a placed log a turn before a large new file can fill the response allowance', async () => {
+  const small = write(roots.claude, [line(1, known)], 'placed.jsonl');
+  const large = write(
+    roots.claude,
+    Array.from({ length: 2000 }, (_, i) => line(i)),
+  );
+  utimesSync(small, new Date(at), new Date(at));
+  utimesSync(large, new Date(Date.parse(at) + 1000), new Date(Date.parse(at) + 1000));
+  const result = await pass(undefined, [known], { maxRecords: 3 });
+  expect(result.records).toHaveLength(1);
+  expect(result.outside_totals).toMatchObject([{ responses: 2 }]);
+});
