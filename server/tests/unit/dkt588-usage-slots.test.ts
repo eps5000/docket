@@ -363,31 +363,40 @@ it('does not carry a partial session cursor into a later quarter after a deletio
   expect(slots()).toMatchObject([{ responses: 1, fresh_input: 0 }]);
 });
 
+const finishProducerTurn = (
+  alias: string,
+  cost_usd: number | null,
+  input_tokens: number | null,
+) => {
+  const turn = d.write(OWNER_ACTOR, (w) => queueTurn(w, 'ch_a_OV', { type: 'owner_message' }));
+  d.sql
+    .prepare(
+      `UPDATE chat_turns SET state='running',agent='codex',agent_session_id='s0001',mcp_session_id=?,
+ trigger_json='[{"chat_role":"producer"}]',lease_until=?,lease_token_hash=? WHERE id=?`,
+    )
+    .run(alias, to, createHash('sha256').update('lease').digest('hex'), turn.id);
+  d.write(SYSTEM_ACTOR, (w, s) =>
+    s.chatTurns.finish(
+      w,
+      turn.id,
+      {
+        outcome: 'ok',
+        usage: input_tokens === null ? null : { input_tokens, output_tokens: 2 },
+        cost_usd,
+      },
+      'lease',
+    ),
+  );
+  d.clock.advance(900000);
+};
+
 it('keeps complete unpriced producer turns before and after a priced quarter', () => {
   settings(['ws01']);
-  const finish = (alias: string, cost_usd: number | null, input_tokens: number) => {
-    const turn = d.write(OWNER_ACTOR, (w) => queueTurn(w, 'ch_a_OV', { type: 'owner_message' }));
-    d.sql
-      .prepare(
-        `UPDATE chat_turns SET state='running',agent='codex',agent_session_id='s0001',mcp_session_id=?,
- trigger_json='[{"chat_role":"producer"}]',lease_until=?,lease_token_hash=? WHERE id=?`,
-      )
-      .run(alias, to, createHash('sha256').update('lease').digest('hex'), turn.id);
-    d.write(SYSTEM_ACTOR, (w, s) =>
-      s.chatTurns.finish(
-        w,
-        turn.id,
-        { outcome: 'ok', usage: { input_tokens, output_tokens: 2 }, cost_usd },
-        'lease',
-      ),
-    );
-    d.clock.advance(900000);
-  };
-  finish('s0011', null, 23);
+  finishProducerTurn('s0011', null, 23);
   upload({ ...record, session_id: 's0011' });
   expect(slots()).toHaveLength(1);
-  finish('s0012', 0.01, 42);
-  finish('s0013', null, 37);
+  finishProducerTurn('s0012', 0.01, 42);
+  finishProducerTurn('s0013', null, 37);
   const expected = [23, 42, 37].map((fresh_input) => ({
     role: 'producer',
     fresh_input,
@@ -472,3 +481,44 @@ it('bounds every history step with 203,502 responses in one quarter and 64 sessi
   expect(slots()).toHaveLength(64);
   expect(slots().reduce((n, r) => n + r.output, 0)).toBe(203502);
 }, 60000);
+
+it.each(['s0011', 's0001'])(
+  'preserves a counted log for %s when the earlier turn lacks ACP counts',
+  (session_id) => {
+    settings(['ws01']);
+    finishProducerTurn('s0011', null, null);
+    const log = { ...record, session_id };
+    upload(log);
+    const first = {
+      quarter_start: from,
+      role: 'producer',
+      fresh_input: 7,
+      output: 2,
+      responses: 1,
+    };
+    expect(slots()).toMatchObject([first]);
+    finishProducerTurn('s0012', 0.01, 42);
+    const second = {
+      quarter_start: '2026-12-01T00:15:00.000Z',
+      role: 'producer',
+      fresh_input: 42,
+      output: 2,
+      responses: 1,
+    };
+    expect(slots()).toMatchObject([first, second]);
+    expect(upload({ ...log, output: 9 }).changed).toBe(1);
+    expect(
+      upload({ ...log, key: 'covered', session_id: 's0001', at: second.quarter_start }).ignored,
+    ).toBe(1);
+    d.sql.exec('DELETE FROM usage_slots');
+    const reopened = openDb(d.read().db.path);
+    try {
+      while (backfillUsageStep(reopened, to)) {
+        /* recover from the durable sources */
+      }
+    } finally {
+      reopened.sqlite.close();
+    }
+    expect(slots()).toMatchObject([{ ...first, output: 9 }, second]);
+  },
+);
