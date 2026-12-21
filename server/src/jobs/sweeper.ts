@@ -573,8 +573,8 @@ export function startSweeper(
   const seen = new Set<string>();
   let stopped = false;
   let sweeping: Promise<void> | null = null;
-  // Discover new batches on the regular sweep, but wake independently at
-  // the stored deadline. Re-read on every wake: another answer may have
+  // Wake independently at the stored deadline, with the regular sweep as
+  // recovery. Re-read on every wake: another answer may have
   // moved it, or Send these now or a competing sweep may have sent it.
   let answerTimer: NodeJS.Timeout | undefined;
   const checkAnswers = () => {
@@ -591,6 +591,24 @@ export function startSweeper(
       report('owner answers', err);
     }
   };
+  // Undo emits the original question.answered type and can restore a
+  // deadline earlier than the next sweep, even just after a restart.
+  // Defer the read/write until the committing call has returned.
+  const onAnswerChange = (seqs: number[]) => {
+    if (stopped) return;
+    try {
+      const changed = runtime.db.sqlite
+        .prepare(
+          `SELECT 1 FROM events WHERE seq IN (SELECT value FROM json_each(?))
+           AND type = 'question.answered' LIMIT 1`,
+        )
+        .get(JSON.stringify(seqs));
+      if (changed) queueMicrotask(checkAnswers);
+    } catch (err) {
+      report('answer change', err);
+    }
+  };
+  runtime.bus.on('change', onAnswerChange);
   checkAnswers(); // Recover overdue and near-deadline batches at startup.
   const yieldToRequests = () => new Promise<void>((resolve) => setImmediate(resolve));
   const tick = () => {
@@ -662,6 +680,7 @@ export function startSweeper(
   return {
     stop() {
       stopped = true;
+      runtime.bus.off('change', onAnswerChange);
       clearTimeout(answerTimer);
       clearInterval(sweep);
       clearInterval(ping);
