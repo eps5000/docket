@@ -334,7 +334,26 @@ export const usageSyncResponse = jsonResponse({
 });
 export type UsageSyncResponse = z.infer<typeof usageSyncResponse>;
 
+export const usageLimitsResponse = jsonResponse({
+  enabled: z.boolean(),
+  limits: z.array(
+    z.union([
+      usagePlanLimitSchema.extend({ resets_at: isoTime }),
+      z.strictObject({ client: z.enum(USAGE_CLIENTS), percent_used: z.null() }),
+    ]),
+  ),
+});
+export type UsageLimitsResponse = z.infer<typeof usageLimitsResponse>;
 export const usageRoutes = {
+  'usage.limits': route({
+    method: 'GET',
+    path: '/api/usage/limits',
+    group: 'usage',
+    params: noInput,
+    query: noInput,
+    body: null,
+    response: json(usageLimitsResponse),
+  }),
   'usage.get': route({
     method: 'GET',
     path: '/api/usage',

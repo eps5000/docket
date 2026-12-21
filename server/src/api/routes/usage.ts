@@ -4,9 +4,11 @@
  * collector's, in its `{ settings, status }` and `{ records, run }` shapes.
  */
 import type { Env, Hono } from 'hono';
+import { latestUsageLimits } from '../../domain/usage-limits.js';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function usageRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
+  defineRoute(api, 'usage.limits', deps, ({ read }) => latestUsageLimits(read));
   defineRoute(api, 'usage.get', deps, ({ services, read, query }) =>
     services.usage.summary(read, query),
   );
