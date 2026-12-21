@@ -120,10 +120,17 @@ async function controlsFit(page: Page) {
         visible: el.matches(':focus-visible'),
         width: parseFloat(style.outlineWidth),
         offset: parseFloat(style.outlineOffset),
+        left: tab.left,
+        right: tab.right,
+        stripLeft: scrollport.left,
+        stripRight: scrollport.right,
+        label: el.textContent,
         top: tab.top >= scrollport.top,
         bottom: tab.bottom <= scrollport.bottom,
       };
     });
+    expect(ring.left, ring.label ?? 'tab').toBeGreaterThanOrEqual(ring.stripLeft);
+    expect(ring.right, ring.label ?? 'tab').toBeLessThanOrEqual(ring.stripRight);
     expect(ring.visible).toBe(true);
     expect(ring.width).toBeGreaterThanOrEqual(2);
     expect(ring.offset + ring.width).toBeLessThanOrEqual(0);

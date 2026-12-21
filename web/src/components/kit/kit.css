@@ -934,6 +934,7 @@
     min-width: 0;
   }
   .tl .tabrow .tabs {
+    flex-wrap: wrap;
     flex: 1 1 100%;
     min-width: 0;
     overflow-x: auto;
