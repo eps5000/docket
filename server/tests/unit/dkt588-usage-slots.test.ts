@@ -248,27 +248,41 @@ it('prefers worker over chat and chat over folder for unpriced log sessions', ()
   expect(slots()).toMatchObject([{ role: 'verifier', responses: 1 }]);
 });
 
-it('replaces every old CLI quarter as soon as the host prices a chat', () => {
-  settings(['ws01']);
-  upload(record, { ...record, key: 'late', at: '2026-12-01T00:15:00.000Z' });
-  expect(slots()).toHaveLength(2);
-  const turn = d.write(OWNER_ACTOR, (w) => queueTurn(w, 'ch_a_OV', { type: 'owner_message' }));
-  d.sql
-    .prepare(
-      `UPDATE chat_turns SET state='running',agent='codex',agent_session_id='s0001',mcp_session_id='s0002',
+it.each(['s0001', 's0002'])(
+  'separates uncertain agent logs from covered MCP logs for %s',
+  (session_id) => {
+    settings(['ws01']);
+    upload(
+      { ...record, session_id },
+      { ...record, session_id, key: 'late', at: '2026-12-01T00:15:00.000Z' },
+    );
+    expect(slots()).toHaveLength(2);
+    const turn = d.write(OWNER_ACTOR, (w) => queueTurn(w, 'ch_a_OV', { type: 'owner_message' }));
+    d.sql
+      .prepare(
+        `UPDATE chat_turns SET state='running',agent='codex',agent_session_id='s0001',mcp_session_id='s0002',
  lease_until=?,lease_token_hash=? WHERE id=?`,
-    )
-    .run(to, createHash('sha256').update('lease').digest('hex'), turn.id);
-  d.write(SYSTEM_ACTOR, (w, s) =>
-    s.chatTurns.finish(
-      w,
-      turn.id,
-      { outcome: 'ok', usage: { input_tokens: 100, output_tokens: 5 }, cost_usd: 0 },
-      'lease',
-    ),
-  );
-  expect(slots()).toMatchObject([{ role: 'advisor', responses: 1, fresh_input: 100, output: 5 }]);
-});
+      )
+      .run(to, createHash('sha256').update('lease').digest('hex'), turn.id);
+    d.write(SYSTEM_ACTOR, (w, s) =>
+      s.chatTurns.finish(
+        w,
+        turn.id,
+        { outcome: 'ok', usage: { input_tokens: 100, output_tokens: 5 }, cost_usd: 0 },
+        'lease',
+      ),
+    );
+    const priced = { role: 'advisor', responses: 1, fresh_input: 100, output: 5 };
+    expect(slots()).toMatchObject(
+      session_id === 's0002'
+        ? [{ ...priced, ambiguous_tokens: 0 }]
+        : [
+            { ...priced, ambiguous_tokens: 25 },
+            { responses: 0, ambiguous_tokens: 25 },
+          ],
+    );
+  },
+);
 
 it('hides stored counts while tracking is disabled and restores them on re-enable', () => {
   settings(['ws01']);
@@ -498,7 +512,7 @@ it.each(['s0011', 's0001'])(
       responses: 1,
     };
     expect(slots()).toMatchObject([first]);
-    finishProducerTurn('s0012', 0.01, 42);
+    finishProducerTurn('s0012', 0.01, 42, '2026-12-01T00:14:00.000Z');
     const second = {
       quarter_start: '2026-12-01T00:15:00.000Z',
       role: 'producer',
@@ -509,7 +523,7 @@ it.each(['s0011', 's0001'])(
     expect(slots()).toMatchObject([first, second]);
     expect(upload({ ...log, output: 9 }).changed).toBe(1);
     expect(
-      upload({ ...log, key: 'covered', session_id: 's0001', at: second.quarter_start }).ignored,
+      upload({ ...log, key: 'covered', session_id: 's0012', at: second.quarter_start }).ignored,
     ).toBe(1);
     d.sql.exec('DELETE FROM usage_slots');
     const reopened = openDb(d.read().db.path);
@@ -570,7 +584,7 @@ it.each(Object.keys(ledger) as (keyof typeof ledger)[])(
     settings(['ws01']);
     for (const order of ['LFCR', 'LCRF', 'FLRC', 'RFCL', 'CFRL', 'RCLF']) {
       d.sql.exec(
-        "DELETE FROM usage_slots; DELETE FROM usage_turns; DELETE FROM chats; DELETE FROM settings WHERE key='usage_slots_backfill_v1'",
+        "DELETE FROM usage_slots; DELETE FROM usage_turns; DELETE FROM usage_chat_logs; DELETE FROM chats; DELETE FROM settings WHERE key='usage_slots_backfill_v1'",
       );
       d.clock.current = new Date(from);
       finishProducerTurn('s0011', null, null);
@@ -583,7 +597,9 @@ it.each(Object.keys(ledger) as (keyof typeof ledger)[])(
         cache_write: 0,
         cache_write_1h: 0,
       };
+      let prefix = '';
       for (const action of order) {
+        prefix += action;
         if (action === 'F') {
           d.clock.current = new Date('2026-12-01T00:12:00.000Z');
           const start =
@@ -591,6 +607,16 @@ it.each(Object.keys(ledger) as (keyof typeof ledger)[])(
           finishProducerTurn('s0012', 0.01, 42, start);
         } else if (action === 'R') reconstruct();
         else upload({ ...log, output: action === 'C' ? 9 : 2 });
+        const output = prefix.includes('C') ? 9 : prefix.includes('L') ? 2 : 0;
+        const finished = prefix.includes('F');
+        const counts = !finished
+          ? [1, 7, output, 0, 0, 0]
+          : !output
+            ? ledger.duplicate
+            : ledger[mode].map((n) => (n === 11 ? 2 + output : n === 9 ? output : n));
+        expect(projection(), prefix).toEqual(
+          !finished && !output ? [] : [[finished ? 's0001' : session_id, from, 'OV', ...counts]],
+        );
       }
       const expected = [['s0001', from, 'OV', ...ledger[mode]]];
       expect(projection(), order).toEqual(expected);
@@ -621,3 +647,16 @@ it.each(Object.keys(ledger) as (keyof typeof ledger)[])(
   },
   60000,
 );
+
+it('keeps a live correction to an already scanned key during a partial page', () => {
+  settings(['ws01']);
+  upload(...Array.from({ length: 257 }, (_, i) => ({ ...record, key: 'page' + i })));
+  d.sql.exec('DELETE FROM usage_slots');
+  expect(backfillUsageStep(d.read().db, to)).toBe(true);
+  expect(slots()).toEqual([]);
+  upload({ ...record, key: 'page0', output: 9 });
+  while (backfillUsageStep(d.read().db, to)) {
+    /* finish the old snapshot */
+  }
+  expect(slots()).toMatchObject([{ responses: 257, output: 521 }]);
+});

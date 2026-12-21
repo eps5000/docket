@@ -624,21 +624,29 @@ function settingsView(db: Db, now: string): UsageSettingsResponse {
   };
 }
 
+type RelinkObserver = (
+  before: TurnLink,
+  after: TurnLink,
+  row: { client: UsageClient; session_id: string; workspace: string; at: string },
+  archived: boolean,
+) => void;
+
 /** Look again at turns the owner's folders or a late-recorded workspace may now explain. */
-function relink(
+function relink(db: Db, a: Attribution, where: string, params: unknown[], touched: RelinkObserver) {
+  relinkTable('usage_turns', db, a, where, params, touched);
+  relinkTable('usage_chat_logs', db, a, where, params, touched);
+}
+function relinkTable(
+  table: 'usage_turns' | 'usage_chat_logs',
   db: Db,
   a: Attribution,
   where: string,
-  params: unknown[] = [],
-  touched?: (
-    before: TurnLink,
-    after: TurnLink,
-    row: { client: UsageClient; session_id: string; workspace: string; at: string },
-  ) => void,
+  params: unknown[],
+  touched: RelinkObserver,
 ): void {
   const rows = db.sqlite
     .prepare(
-      `SELECT key, client, session_id, workspace, at, project_key, item_id, link FROM usage_turns
+      `SELECT key, client, session_id, workspace, at, project_key, item_id, link FROM ${table}
        WHERE ${where} ORDER BY at DESC LIMIT ${RELINK_LIMIT}`,
     )
     .all(...params) as ({
@@ -649,7 +657,7 @@ function relink(
     at: string;
   } & TurnLink)[];
   const update = db.sqlite.prepare(
-    'UPDATE usage_turns SET project_key = ?, item_id = ?, link = ? WHERE key = ?',
+    `UPDATE ${table} SET project_key = ?, item_id = ?, link = ? WHERE key = ?`,
   );
   for (const row of rows) {
     const next = attribute(row, a);
@@ -660,7 +668,12 @@ function relink(
       next.project_key !== row.project_key
     ) {
       update.run(next.project_key, next.item_id, next.link, row.key);
-      touched?.({ project_key: row.project_key, item_id: row.item_id, link: row.link }, next, row);
+      touched(
+        { project_key: row.project_key, item_id: row.item_id, link: row.link },
+        next,
+        row,
+        table === 'usage_chat_logs',
+      );
     }
   }
 }
@@ -702,7 +715,7 @@ export function pricedChatSessions(db: Db) {
     }
   }
   return {
-    gaps,
+    priced,
     covers(session: string, at: string) {
       return priced.has(session) && !gaps.get(session)?.has(Math.floor(Date.parse(at) / 900000));
     },
@@ -1021,8 +1034,9 @@ export function createUsageService(deps: ServiceDeps): UsageService {
           enqueue.run(run.id);
         }
       };
-      const upsert = db.sqlite.prepare(
-        `INSERT INTO usage_turns (key, project_key, item_id, link, client, session_id, at,
+      const statement = (table: 'usage_turns' | 'usage_chat_logs') =>
+        db.sqlite.prepare(
+          `INSERT INTO ${table} (key, project_key, item_id, link, client, session_id, at,
            workspace, model, fresh_input, cached_input, cache_write, cache_write_1h, output,
            received_at)
          VALUES (@key, @project_key, @item_id, @link, @client, @session_id, @at, @workspace,
@@ -1039,15 +1053,18 @@ export function createUsageService(deps: ServiceDeps): UsageService {
            OR excluded.cache_write > cache_write OR excluded.cache_write_1h > cache_write_1h
            OR excluded.output > output OR (model IS NULL AND excluded.model IS NOT NULL)
          RETURNING client, session_id, at, workspace, project_key, item_id, link`,
-      );
+        );
+      const upsert = statement('usage_turns');
+      const archive = statement('usage_chat_logs');
+      const archived = db.sqlite.prepare('SELECT 1 FROM usage_chat_logs WHERE key=?');
+      const stored = db.sqlite.prepare('SELECT 1 FROM usage_turns WHERE key=?');
       const pricedChatSession = pricedChatSessions(db);
       db.sqlite
         .transaction(() => {
           for (const record of records) {
-            if (pricedChatSession.covers(record.session_id, record.at)) {
-              out.ignored += 1;
-              continue;
-            }
+            // Preserve excluded chat evidence outside the legacy usage and
+            // budget paths. Corrections stay with the original durable source.
+            const excluded = pricedChatSession.covers(record.session_id, record.at);
             const at = new Date(record.at).toISOString();
             const workspace = normalizeWorkspace(record.workspace);
             const link = attribute({ workspace, at }, attribution);
@@ -1055,7 +1072,8 @@ export function createUsageService(deps: ServiceDeps): UsageService {
               out.ignored += 1;
               continue;
             }
-            const persisted = upsert.get({
+            const separate = archived.get(record.key) || (excluded && !stored.get(record.key));
+            const persisted = (separate ? archive : upsert).get({
               ...record,
               ...link,
               at,
@@ -1069,19 +1087,20 @@ export function createUsageService(deps: ServiceDeps): UsageService {
                   workspace: string;
                 })
               | undefined;
-            out.accepted += 1;
+            if (excluded) out.ignored += 1;
+            else out.accepted += 1;
             if (persisted) {
-              out.changed += 1;
+              if (!excluded) out.changed += 1;
               // Conflict updates retain the original turn's time and attribution.
               const { client, session_id, at, workspace, ...scope } = persisted;
               quarters.add(client, session_id, at, scope);
-              touch(scope, workspace, at);
+              if (!separate && !excluded) touch(scope, workspace, at);
             }
           }
-          relink(db, attribution, "link = 'unlinked'", [], (before, after, row) => {
+          relink(db, attribution, "link = 'unlinked'", [], (before, after, row, archived) => {
             quarters.add(row.client, row.session_id, row.at, before);
             quarters.add(row.client, row.session_id, row.at, after);
-            touch(after, row.workspace, row.at);
+            if (!archived) touch(after, row.workspace, row.at);
           });
           ingestUsageExtras(db, body);
           quarters.emit(onTouchedQuarters);

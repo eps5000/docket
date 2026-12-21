@@ -5,7 +5,7 @@ import { type HistoryCursor, historyPage, rebuildChatSession } from '../domain/u
 const KEY = 'usage_slots_backfill_v1';
 type Cursor = HistoryCursor | { chat: number } | { done: true };
 
-/** Commit up to 256 responses in eight groups or one chat turn and its checkpoint together.
+/** Commit up to 256 responses in eight groups or one priced chat session and its checkpoint together.
  * New and late uploads use the same writer independently of this high-water mark. */
 export function backfillUsageStep(db: Db, now: string): boolean {
   const sql = db.sqlite;
@@ -21,11 +21,15 @@ export function backfillUsageStep(db: Db, now: string): boolean {
       } else {
         const turn = sql
           .prepare(
-            `SELECT rowid,id FROM chat_turns WHERE rowid>? AND ended_at IS NOT NULL ORDER BY rowid LIMIT 1`,
+            `SELECT t.rowid,t.id FROM chat_turns t WHERE t.rowid>? AND t.ended_at IS NOT NULL
+ AND t.cost_usd IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM chat_turns p WHERE p.agent_session_id=t.agent_session_id
+ AND p.cost_usd IS NOT NULL AND p.ended_at IS NOT NULL AND p.rowid<t.rowid)
+ ORDER BY t.rowid LIMIT 1`,
           )
           .get(cursor.chat) as { rowid: number; id: string } | undefined;
         if (turn) {
-          rebuildChatSession(db, now, turn.id, true);
+          rebuildChatSession(db, now, turn.id);
           next = { chat: turn.rowid };
         } else next = { done: true };
       }

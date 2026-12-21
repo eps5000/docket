@@ -50,7 +50,7 @@ import { createUpdaterService } from './updater.js';
 import { createEpicPlanningService } from './epic-planning.js';
 import { createUsageService } from './usage.js';
 import { withUsageSlots } from './usage-ingest/slots.js';
-import { rebuildChatSession, retainUncoveredLogs } from './usage-slots.js';
+import { rebuildChatSession, archiveChatLogs } from './usage-slots.js';
 import { createDeliveryService } from './delivery-metrics.js';
 import { createEstimateTrendsService } from './estimate-trends.js';
 import { createUndoService } from './undo.js';
@@ -79,6 +79,7 @@ export function createServices(
   const baseViews = createViewsService(full, liveSessions, (db, now) =>
     workerStops(db, deps.config, now),
   );
+  const projects = createProjectsService(full);
   const services: Services = {
     advisorMemory: createAdvisorMemoryService(full),
     chats: chatsService,
@@ -86,10 +87,8 @@ export function createServices(
     chatTurns: {
       ...chatTurnsService,
       finish(w, id, input, token) {
-        const restore =
-          input.cost_usd == null ? undefined : retainUncoveredLogs(w.db, id, w.now, input.usage);
+        if (input.cost_usd != null) archiveChatLogs(w.db, id);
         const result = chatTurnsService.finish(w, id, input, token);
-        restore?.();
         rebuildChatSession(w.db, w.now, id);
         return result;
       },
@@ -167,7 +166,14 @@ export function createServices(
     questions: createQuestionsService(full),
     documents: createDocumentsService(full),
     archive: createArchiveService(full),
-    projects: createProjectsService(full),
+    projects: {
+      ...projects,
+      delete(w, input) {
+        const result = projects.delete(w, input);
+        w.db.sqlite.prepare('DELETE FROM usage_chat_logs WHERE project_key=?').run(input.key);
+        return result;
+      },
+    },
     backup: createBackupService(full),
     forecast: createForecastService(full),
     jiraImport: createJiraImportService(full),

@@ -5,20 +5,23 @@ import type { usage_slots } from '../db/schema.js';
 import { pricedChatSessions, usageSetting } from './usage.js';
 
 type Slot = typeof usage_slots.$inferSelect;
-type Total = Omit<Slot, 'created_at' | 'updated_at' | 'id' | 'role'>;
+type Total = Omit<Slot, 'created_at' | 'updated_at' | 'id' | 'role' | `ambiguous_${string}`>;
+type Reading = Slot & { confident_tokens: number; ambiguous_tokens: number };
 export const QUARTER_MS = 900_000;
 export function quarterStart(at: string) {
   return new Date(Math.floor(Date.parse(at) / QUARTER_MS) * QUARTER_MS).toISOString();
 }
 
 /** Half-open UTC window. Leave gaps in the series for the coverage reader. */
-export function readUsageSlots(db: Db, from: string, to: string): Slot[] {
+export function readUsageSlots(db: Db, from: string, to: string): Reading[] {
   if (!usageSetting(db).enabled) return [];
   return db.sqlite
     .prepare(
-      'SELECT * FROM usage_slots WHERE quarter_start>=? AND quarter_start<? ORDER BY quarter_start,session_id,project_key',
+      `SELECT *,fresh_input+cached_input+cache_write+output confident_tokens,
+ ambiguous_fresh_input+ambiguous_cached_input+ambiguous_cache_write+ambiguous_output ambiguous_tokens
+ FROM usage_slots WHERE quarter_start>=? AND quarter_start<? ORDER BY quarter_start,session_id,project_key`,
     )
-    .all(from, to) as Slot[];
+    .all(from, to) as Reading[];
 }
 
 function knownRole(value: string | null): NoticeRole | undefined {
@@ -43,15 +46,15 @@ export function slotWriter(db: Db, now: string, history = false, priced = priced
     usageSetting(db).coordinator_folders.map((f) => [normalizeWorkspace(f.path), f.project]),
   );
   const save =
-    sql.prepare(`INSERT INTO usage_slots(id,project_key,item_id,session_id,quarter_start,provider,link,role,responses,fresh_input,cached_input,cache_write,output,created_at,updated_at)
- VALUES(@id,@project_key,@item_id,@session_id,@quarter_start,@provider,@link,@role,@responses,@fresh_input,@cached_input,@cache_write,@output,@now,@now)
+    sql.prepare(`INSERT INTO usage_slots(id,project_key,item_id,session_id,quarter_start,provider,link,role,responses,fresh_input,cached_input,cache_write,output,ambiguous_responses,ambiguous_fresh_input,ambiguous_cached_input,ambiguous_cache_write,ambiguous_output,created_at,updated_at)
+ VALUES(@id,@project_key,@item_id,@session_id,@quarter_start,@provider,@link,@role,@responses,@fresh_input,@cached_input,@cache_write,@output,@ambiguous_responses,@ambiguous_fresh_input,@ambiguous_cached_input,@ambiguous_cache_write,@ambiguous_output,@now,@now)
  ON CONFLICT(session_id,quarter_start,project_key) DO ${
    history
      ? 'NOTHING'
      : `UPDATE SET item_id=excluded.item_id,
  provider=excluded.provider,link=excluded.link,role=excluded.role,responses=excluded.responses,
  fresh_input=excluded.fresh_input,cached_input=excluded.cached_input,cache_write=excluded.cache_write,
- output=excluded.output,updated_at=excluded.updated_at`
+ output=excluded.output,ambiguous_responses=excluded.ambiguous_responses,ambiguous_fresh_input=excluded.ambiguous_fresh_input,ambiguous_cached_input=excluded.ambiguous_cached_input,ambiguous_cache_write=excluded.ambiguous_cache_write,ambiguous_output=excluded.ambiguous_output,updated_at=excluded.updated_at`
  }`);
   function roleOf(
     total: Total,
@@ -104,10 +107,16 @@ export function slotWriter(db: Db, now: string, history = false, priced = priced
     workspace: string | null,
     chatRole?: string,
     alias?: string | null,
+    uncertain: Counts = emptyCounts(),
   ) => {
-    if (workspace !== null && priced.covers(total.session_id, total.quarter_start)) return;
+    if (history && priced.priced.has(total.session_id)) return;
     save.run({
       ...total,
+      ambiguous_responses: uncertain.responses,
+      ambiguous_fresh_input: uncertain.fresh_input,
+      ambiguous_cached_input: uncertain.cached_input,
+      ambiguous_cache_write: uncertain.cache_write,
+      ambiguous_output: uncertain.output,
       role: roleOf(total, at, workspace, chatRole, alias),
       now,
       id: (workspace === null ? 'usc_' : 'usl_') + ulid(),
@@ -199,119 +208,160 @@ export function historyPage(db: Db, now: string, cursor: HistoryCursor): History
   return null;
 }
 
-/** The existing finish handler clears both current CLI IDs session-wide.
- * Within that same transaction retain only responses for earlier gaps, so a
- * restart can rebuild them from source even if no collector uploads again. */
-export function retainUncoveredLogs(db: Db, id: string, now: string, usage: unknown) {
-  const sql = db.sqlite;
-  const turn = sql
-    .prepare('SELECT agent_session_id,mcp_session_id FROM chat_turns WHERE id=?')
-    .get(id) as { agent_session_id: string | null; mcp_session_id: string | null } | undefined;
-  if (!turn) return;
-  const { gaps } = pricedChatSessions(db);
-  const counts = usage as { input_tokens?: number; output_tokens?: number } | null;
-  const complete =
-    Number.isSafeInteger(counts?.input_tokens) && Number.isSafeInteger(counts?.output_tokens);
-  const read = sql.prepare('SELECT * FROM usage_turns WHERE session_id=? AND at>=? AND at<?').raw();
-  const rows: unknown[][] = [];
-  for (const session of new Set([turn.agent_session_id, turn.mcp_session_id])) {
-    if (!session) continue;
-    const quarters = gaps.get(session) ?? new Set<number>();
-    if (!complete) quarters.add(Math.floor(Date.parse(now) / QUARTER_MS));
-    for (const quarter of quarters) {
-      const start = new Date(quarter * QUARTER_MS).toISOString();
-      const end = new Date((quarter + 1) * QUARTER_MS).toISOString();
-      for (const row of read.iterate(session, start, end)) rows.push(row as unknown[]);
-    }
-  }
-  if (!rows.length) return;
-  return () => {
-    const restore = sql.prepare(
-      'INSERT INTO usage_turns VALUES (' + rows[0]!.map(() => '?').join(',') + ')',
-    );
-    for (const row of rows) restore.run(...row);
-  };
+const emptyCounts = (): Counts => ({
+  responses: 0,
+  fresh_input: 0,
+  cached_input: 0,
+  cache_write: 0,
+  output: 0,
+});
+/** Preserve only the known log rows the legacy pricing path is about to remove.
+ * Both tables use the same columns. A log key has one durable owner. */
+export function archiveChatLogs(db: Db, id: string) {
+  db.sqlite
+    .prepare(
+      `INSERT INTO usage_chat_logs SELECT * FROM usage_turns WHERE session_id IN (
+ SELECT agent_session_id FROM chat_turns WHERE id=? UNION SELECT mcp_session_id FROM chat_turns WHERE id=?)`,
+    )
+    .run(id, id);
+}
+type ChatFact = {
+  id: string;
+  project_key: string;
+  item_id: string | null;
+  started_at: string | null;
+  ended_at: string;
+  mcp_session_id: string | null;
+  provider: string | null;
+  role: string;
+  input: number | null;
+  output: number | null;
+};
+const complete = (row: ChatFact) =>
+  Number.isSafeInteger(row.input) && Number.isSafeInteger(row.output);
+// Same five-minute clock allowance as the sync observations.
+const SKEW_MS = 5 * 60_000;
+function ownership(log: Source, turns: ChatFact[], canonical: string) {
+  const matches = turns.filter((t) => t.mcp_session_id === log.session_id);
+  const exact =
+    turns.find((t) => t.id === log.key || t.id === log.session_id) ??
+    (log.session_id !== canonical && matches.length === 1 ? matches[0] : undefined);
+  if (exact) return complete(exact) ? 'covered' : 'uncovered';
+  const time = Date.parse(log.at);
+  const disjoint = turns.every(
+    (t) =>
+      !complete(t) ||
+      (t.started_at &&
+        (time < Date.parse(t.started_at) - SKEW_MS || time > Date.parse(t.ended_at) + SKEW_MS)),
+  );
+  return disjoint ? 'uncovered' : 'ambiguous';
 }
 
-/** Price selects the source for the whole session, not which turns count.
- * On takeover reconcile earlier unpriced quarters too. The history job visits
- * every finished turn, so it only needs the quarter containing its cursor. */
-export function rebuildChatSession(db: Db, now: string, id: string, history = false) {
+/** One projection from both durable sources. Never add a delta to a saved slot. */
+export function rebuildChatSession(db: Db, now: string, id: string) {
   const sql = db.sqlite;
-  const source = sql
+  const canonical = sql
     .prepare(
-      `SELECT coalesce(t.agent_session_id,t.mcp_session_id,t.id) session_id,t.ended_at
+      `SELECT coalesce(t.agent_session_id,t.mcp_session_id,t.id)
  FROM chat_turns t WHERE t.id=? AND t.ended_at IS NOT NULL AND (t.cost_usd IS NOT NULL OR EXISTS (
  SELECT 1 FROM chat_turns p WHERE p.agent_session_id=t.agent_session_id AND p.cost_usd IS NOT NULL))`,
     )
-    .get(id) as { session_id: string; ended_at: string } | undefined;
-  if (!source) return;
-  const { session_id, ended_at } = source;
-  const coverage = pricedChatSessions(db);
-  const logs = sql
+    .pluck()
+    .get(id) as string | undefined;
+  if (!canonical) return false;
+  const session_id = canonical;
+  const turns = sql
     .prepare(
-      `SELECT id,session_id,quarter_start FROM usage_slots
-    WHERE id GLOB 'usl_*' AND (session_id=? OR session_id IN (
-      SELECT mcp_session_id FROM chat_turns WHERE agent_session_id=?))`,
-    )
-    .all(session_id, session_id) as Pick<Slot, 'id' | 'session_id' | 'quarter_start'>[];
-  const remove = sql.prepare('DELETE FROM usage_slots WHERE id=?');
-  for (const log of logs)
-    if (coverage.covers(log.session_id, log.quarter_start)) remove.run(log.id);
-  const start = quarterStart(ended_at);
-  const rows = sql
-    .prepare(
-      `SELECT c.project_key,c.item_id,t.ended_at,t.mcp_session_id,
+      `SELECT t.id,c.project_key,c.item_id,t.started_at,t.ended_at,t.mcp_session_id,
  coalesce(t.reply_agent,t.agent,c.agent) provider,coalesce(json_extract(t.trigger_json,'$[0].chat_role'),c.role) role,
- json_extract(t.usage_json,'$.input_tokens') input,json_extract(t.usage_json,'$.output_tokens') output
+ CASE WHEN json_valid(t.usage_json) THEN json_extract(t.usage_json,'$.input_tokens') END input,
+ CASE WHEN json_valid(t.usage_json) THEN json_extract(t.usage_json,'$.output_tokens') END output
  FROM chat_turns t JOIN chats c ON c.id=t.chat_id JOIN projects p ON p.key=c.project_key
- WHERE p.deleted_at IS NULL AND t.ended_at>=? AND t.ended_at<?
- AND coalesce(t.agent_session_id,t.mcp_session_id,t.id)=? AND json_valid(t.usage_json)
- ORDER BY c.project_key,t.ended_at,t.id`,
+ WHERE p.deleted_at IS NULL AND t.ended_at IS NOT NULL AND coalesce(t.agent_session_id,t.mcp_session_id,t.id)=?
+ ORDER BY t.ended_at,t.id`,
     )
-    .all(
-      history ? start : '',
-      history ? new Date(Date.parse(start) + QUARTER_MS).toISOString() : '9999',
-      session_id,
-    ) as {
-    project_key: string;
-    item_id: string | null;
-    ended_at: string;
-    mcp_session_id: string | null;
-    provider: string | null;
-    role: string;
-    input: number | null;
-    output: number | null;
-  }[];
-  const write = slotWriter(db, now, false, coverage);
-  let total: Total | undefined;
-  let last: (typeof rows)[number] | undefined;
-  function flush() {
-    if (total && last) write(total, last.ended_at, null, last.role, last.mcp_session_id);
-  }
-  for (const row of rows) {
-    if (!Number.isSafeInteger(row.input) || !Number.isSafeInteger(row.output)) continue;
-    const quarter_start = quarterStart(row.ended_at);
-    if (!total || total.quarter_start !== quarter_start || total.project_key !== row.project_key) {
-      flush();
-      total = {
-        session_id,
+    .all(session_id) as ChatFact[];
+  const aliases = JSON.stringify([
+    session_id,
+    ...turns.flatMap((t) => (t.mcp_session_id ? [t.mcp_session_id] : [])),
+  ]);
+  const groups = new Map<
+    string,
+    { total: Total; uncertain: Counts; at: string; workspace: string | null; chat?: ChatFact }
+  >();
+  function group(
+    row: Pick<Total, 'project_key' | 'item_id' | 'link' | 'provider'>,
+    at: string,
+    workspace: string | null,
+    chat?: ChatFact,
+  ) {
+    const quarter_start = quarterStart(at),
+      key = row.project_key + quarter_start;
+    const prior = groups.get(key);
+    const value = prior ?? {
+      total: {
+        ...emptyCounts(),
         quarter_start,
+        session_id,
         project_key: row.project_key,
         item_id: row.item_id,
-        link: row.item_id ? 'ticket' : 'overhead',
-        provider: row.provider === 'claude' ? 'claude-code' : (row.provider ?? 'unknown'),
-        responses: 0,
-        fresh_input: 0,
-        cached_input: 0,
-        cache_write: 0,
-        output: 0,
-      };
+        link: row.link,
+        provider: row.provider,
+      },
+      uncertain: emptyCounts(),
+      at,
+      workspace,
+      chat,
+    };
+    if (prior && at >= prior.at) {
+      Object.assign(value.total, { item_id: row.item_id, link: row.link, provider: row.provider });
+      value.at = at;
+      value.workspace = workspace;
+      value.chat = chat;
     }
-    total.responses++;
-    total.fresh_input += row.input!;
-    total.output += row.output!;
-    last = row;
+    groups.set(key, value);
+    return value;
   }
-  flush();
+  for (const turn of turns) {
+    if (!complete(turn)) continue;
+    const { total } = group(
+      {
+        project_key: turn.project_key,
+        item_id: turn.item_id,
+        link: turn.item_id ? 'ticket' : 'overhead',
+        provider: turn.provider === 'claude' ? 'claude-code' : (turn.provider ?? 'unknown'),
+      },
+      turn.ended_at,
+      null,
+      turn,
+    );
+    total.responses++;
+    total.fresh_input += turn.input!;
+    total.output += turn.output!;
+  }
+  const logs = sql
+    .prepare(
+      `SELECT *,client provider FROM usage_turns WHERE session_id IN (SELECT value FROM json_each(?))
+ UNION ALL SELECT *,client provider FROM usage_chat_logs WHERE session_id IN (SELECT value FROM json_each(?))
+ ORDER BY at,key`,
+    )
+    .iterate(aliases, aliases) as IterableIterator<Source>;
+  for (const log of logs) {
+    const state = ownership(log, turns, session_id);
+    if (state === 'covered') continue;
+    const g = group(log, log.at, log.workspace);
+    const counts = state === 'ambiguous' ? g.uncertain : g.total;
+    counts.responses++;
+    counts.fresh_input += log.fresh_input;
+    counts.cached_input += log.cached_input;
+    counts.cache_write += log.cache_write;
+    counts.output += log.output;
+  }
+  sql
+    .prepare('DELETE FROM usage_slots WHERE session_id IN (SELECT value FROM json_each(?))')
+    .run(aliases);
+  const write = slotWriter(db, now);
+  for (const g of groups.values())
+    write(g.total, g.at, g.workspace, g.chat?.role, g.chat?.mcp_session_id, g.uncertain);
+  return true;
 }
