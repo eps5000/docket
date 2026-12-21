@@ -7,6 +7,7 @@ import type { Env, Hono } from 'hono';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function usageRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
+  defineRoute(api, 'usage.limits', deps, ({ services, read }) => services.usage.limits(read));
   defineRoute(api, 'usage.get', deps, ({ services, read, query }) =>
     services.usage.summary(read, query),
   );

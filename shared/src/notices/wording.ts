@@ -172,3 +172,34 @@ export const NOTICE_ACTION_WORDS = {
   cleared: 'Cleared by itself',
   fix: 'How to fix it',
 } as const;
+
+/** Token use card, prototype-notices.html v1. */
+export function planLimitWords(
+  input: {
+    client: 'codex' | 'claude-code';
+  } & (
+    | { percent: null; minutes?: never; account?: never }
+    | { percent: number; minutes: number; account?: string; reset: string; read: string }
+  ),
+) {
+  const provider = input.client === 'codex' ? 'Codex' : 'Claude';
+  const minutes = input.minutes ?? 10080;
+  const window =
+    minutes === 10080
+      ? 'weekly'
+      : minutes % 60 === 0
+        ? `${minutes / 60}-hour`
+        : `${minutes}-minute`;
+  const label = `${provider}${input.account ? ' ' + input.account : ''}, ${window} limit`;
+  if (input.percent === null)
+    return {
+      label,
+      value: 'Not available',
+      detail: input.client === 'claude-code' ? 'Claude doesn’t report it here' : '',
+    };
+  return {
+    label,
+    value: `${input.percent}% used`,
+    detail: `resets ${input.reset} · read ${input.read}`,
+  };
+}

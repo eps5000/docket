@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-589 adds an owner-only GET for plan limit readings and shared card wording. Existing upload fields and routes are unchanged. Older clients can ignore this route.",
+  "sources": ["api/usage.ts", "notices/wording.ts"]
+}

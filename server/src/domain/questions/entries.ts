@@ -9,6 +9,7 @@
  */
 import { WAITS_FOR_LATER, type QuestionGroup } from '@docket/shared';
 import type { ReadContext, ServiceDeps } from '../contracts.js';
+import { alreadySent } from './delivery.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
 import { allPacketTalks } from '../packet-talk.js';
 
@@ -86,6 +87,7 @@ function read(r: ReadContext, _deps: Pick<ServiceDeps, 'config'>, where: Where):
     return titles.get(id)!;
   };
   for (const q of rows) {
+    if (q.answered_at !== null && alreadySent(r, q)) continue;
     const group = groupOf(q.top_id, q.top_title, q.top_project, q.top_type);
     if (q.answered_at !== null) {
       group.unsent++;

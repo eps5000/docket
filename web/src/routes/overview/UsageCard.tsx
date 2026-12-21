@@ -4,6 +4,7 @@ import { Card, CardHeader } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
+import { PlanLimits } from '../usage/PlanLimits';
 import { CostLine, TokenKinds } from '../usage/UsageParts';
 import { allTokens, formatTokens } from '../usage/usageText';
 import { WINDOW_WORDS } from './overviewWindow';
@@ -47,9 +48,10 @@ export function UsageCard({ scope, window }: { scope: string; window: OverviewWi
                 <b>{formatTokens(allTokens(data.unlinked.tokens))}</b> not linked to a ticket
               </li>
             </ul>
-            <CostLine cost={data.total.cost} asOf={data.prices_as_of} />
           </>
         )}
+        <PlanLimits />
+        {!empty && <CostLine cost={data.total.cost} asOf={data.prices_as_of} />}
       </div>
     </Card>
   );

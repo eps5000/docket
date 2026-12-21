@@ -660,3 +660,65 @@ it('keeps a live correction to an already scanned key during a partial page', ()
   }
   expect(slots()).toMatchObject([{ responses: 257, output: 521 }]);
 });
+
+it.each(['OV', 'OW'])('A1 reconstructs surviving log or chat after deleting %s', (key) => {
+  settings(['ws01']);
+  addProject(d, 'OW');
+  upload(record);
+  d.clock.current = new Date('2026-12-01T00:12:00.000Z');
+  finishProducerTurn('s0012', 0.01, 42, '2026-12-01T00:10:00.000Z');
+  d.write(OWNER_ACTOR, (w, s) =>
+    s.usage.setSettings(w, {
+      enabled: true,
+      coordinator_folders: [{ project: 'OW', path: 'ws01' }],
+    }),
+  );
+  d.write(OWNER_ACTOR, (w, s) => s.projects.delete(w, { key, confirm_key: key }));
+  const live = slots();
+  reconstruct();
+  const expected =
+    key === 'OV'
+      ? { project_key: 'OW', role: 'coordinator', fresh_input: 7, output: 2 }
+      : { project_key: 'OV', role: 'producer', fresh_input: 42, output: 2 };
+  expect(slots()).toMatchObject([expected]);
+  expect(live).toMatchObject([expected]);
+});
+
+it.each(['LF', 'FL'])('A2 derives unpriced role in order %s', (order) => {
+  settings(['ws01']);
+  for (const action of order) {
+    if (action === 'L') upload(record);
+    else finishProducerTurn('s0011', null, null);
+  }
+  const live = slots();
+  reconstruct();
+  expect(slots()).toMatchObject([{ role: 'producer' }]);
+  expect(live).toMatchObject([{ role: 'producer' }]);
+});
+
+it('A3 pages 30000 archived responses in a priced quarter under 50 ms', () => {
+  settings(['ws01']);
+  d.clock.current = new Date('2026-12-01T00:12:00.000Z');
+  finishProducerTurn('s0012', 0.01, 42, '2026-12-01T00:10:00.000Z');
+  d.sql
+    .prepare(
+      `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<30000)
+ INSERT INTO usage_chat_logs(key,project_key,link,client,session_id,at,workspace,received_at,output)
+ SELECT 'log'||i,'OV','overhead','codex','s0001',?,'ws01',?,1 FROM n`,
+    )
+    .run(from, from);
+  d.sql.exec('DELETE FROM usage_slots');
+  let max = 0,
+    steps = 0,
+    more = true;
+  while (more) {
+    const start = performance.now();
+    more = backfillUsageStep(d.read().db, to);
+    max = Math.max(max, performance.now() - start);
+    if (++steps > 1000) throw new Error('Unfinished archive');
+  }
+  console.info({ steps, max });
+  expect(slots()).toMatchObject([{ responses: 30001, output: 30002 }]);
+  expect(max).toBeLessThan(50);
+  expect(steps).toBeGreaterThan(100);
+});
