@@ -298,3 +298,113 @@ it('rejects mixed-format logs instead of counting only the lines it still unders
   job.size = statSync(path).size;
   expect(await session.readSession(job)).toEqual(unavailable);
 });
+
+it('requires every workspace at delivery, including the first Claude workspace', async () => {
+  const { roots, path, job } = fixture('claude-code');
+  const other = 'C:/fixture/second';
+  writeFileSync(
+    path,
+    JSON.stringify({
+      type: 'assistant',
+      sessionId: request.session_id,
+      cwd: other,
+      timestamp: at,
+      message: { id: 'msg-2', usage: { input_tokens: 2 } },
+    }) + '\n',
+    { flag: 'a' },
+  );
+  const start = vi.fn(session.readSession);
+  const collectSession = session.createSessionCollector(start);
+  const settings = { enabled: true, workspaces: [work, other], session_check: job.request };
+  const first = await source.collect({ settings }, { roots, now, collectSession });
+  first.afterUsageSave?.();
+  await collectSession.idle();
+  expect(start).toHaveBeenCalledTimes(1);
+  const next = await source.collect(
+    { state: first.state, settings: { ...settings, workspaces: [other] } },
+    { roots, now: now + 1, collectSession },
+  );
+  expect(next.session_check).toEqual({
+    ...job.request,
+    checked_at: new Date(now + 1).toISOString(),
+    unavailable: true,
+  });
+});
+
+it('never schedules a file when the byte high-water exceeds classified lines', async () => {
+  const { roots } = fixture();
+  const start = vi.fn();
+  const collectSession = session.createSessionCollector(start);
+  const result = await source.collect(
+    { settings: { enabled: true, workspaces: [work], session_check: request } },
+    { roots, now, limits: { maxRecords: 1 }, collectSession },
+  );
+  result.afterUsageSave?.();
+  await collectSession.idle();
+  expect(start).not.toHaveBeenCalled();
+  expect(result.session_check).toEqual(unavailable);
+});
+
+it('refuses partial Claude counts when a distinct assistant ID lacks usage', async () => {
+  const { job, path } = fixture('claude-code');
+  writeFileSync(
+    path,
+    JSON.stringify({
+      type: 'assistant',
+      sessionId: request.session_id,
+      cwd: work,
+      timestamp: at,
+      message: { id: 'msg-2', content: [] },
+    }) + '\n',
+    { flag: 'a' },
+  );
+  job.size = statSync(path).size;
+  expect(await session.readSession(job)).toEqual({
+    ...job.request,
+    checked_at: at,
+    unavailable: true,
+  });
+});
+
+it('persists the hour before launch across failed POST and reader restarts', async () => {
+  const { roots } = fixture();
+  const { createRunner } = await load('../lib/runner');
+  const { openStore } = await load('../lib/store');
+  const home = join(temp!, 'reader');
+  const durable: unknown[] = [];
+  const start = vi.fn(async () => {
+    durable.push(openStore(home).source('usage').state.session?.at);
+    return unavailable;
+  });
+  async function restart(fail: boolean) {
+    const collectSession = session.createSessionCollector(start);
+    const usage = {
+      ...source,
+      collect: (ctx: unknown) => source.collect(ctx, { roots, now, collectSession }),
+    };
+    const docket = {
+      readSource: async () => ({
+        settings: { enabled: true, workspaces: [work], session_check: request },
+      }),
+      syncCapabilities: async () => ({ usageRunMetadata: true }),
+      reader: () => ({}),
+      post: async () => {
+        if (fail) throw Error('fixture failure');
+      },
+    };
+    const runner = createRunner({
+      sources: [usage],
+      docket,
+      store: openStore(home),
+      now: () => now,
+      log: () => {},
+    });
+    expect(await runner.once()).toEqual({ usage: fail ? 'failed' : 'ran' });
+    await collectSession.idle();
+  }
+  await restart(true);
+  await restart(false);
+  await restart(false);
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(durable).toEqual([now]);
+});
