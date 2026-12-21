@@ -250,6 +250,8 @@ function claudeLine(line, entry, known, records) {
     rememberUnknown(entry, line.cwd);
     return true;
   }
+  entry.sid = line.sessionId;
+  entry.ws = workspace;
   const record = {
     key: `claude-code:${message.id}`,
     client: 'claude-code',
@@ -664,6 +666,10 @@ export async function collect(ctx, options = {}) {
 
   const out = [...records.values()];
   const acceptsExtras = Object.hasOwn(settings, 'session_check');
+  const session = (options.collectSession ?? collectSession)(
+    acceptsExtras ? settings.session_check : null,
+    { previous: previous.session, candidates, files, known, now },
+  );
   // Counts only: no path, session or line ever reaches the log.
   log?.('usage_read', {
     files: read,
@@ -678,7 +684,7 @@ export async function collect(ctx, options = {}) {
       ? {
           plan_limits: collectLimits(),
           outside_totals: collectOutside(),
-          session_check: collectSession(settings.session_check),
+          session_check: session.check ?? null,
         }
       : {}),
     // Diagnostic for a bounded pass, computed from the same count-only rows.
@@ -702,6 +708,7 @@ export async function collect(ctx, options = {}) {
     state: {
       v: 1,
       files,
+      ...(session.state ? { session: session.state } : {}),
       next: oldestFirst ? 'recent' : 'old',
       ...(scanned < regular.length && scanAfter ? { scan_after: scanAfter } : {}),
       ...(pending.size && urgentAfter ? { urgent_after: urgentAfter } : {}),
