@@ -228,3 +228,12 @@ describe('round one replay invariants', () => {
     expect(result.latest?.asks).toEqual([t, t + 2 * q]);
   });
 });
+
+it('treats conflicting results for one boundary as unavailable in either order', () => {
+  const high = { at: now, sample: sample(200) };
+  const quiet = { at: now, sample: sample(1) };
+  const unknown = advance({}, [{ at: now, sample: { status: 'unavailable' } }], now);
+  expect(advance({}, [high, quiet], now)).toEqual(unknown);
+  expect(advance({}, [quiet, high], now)).toEqual(unknown);
+  expect(advance({}, [high, structuredClone(high)], now)).toEqual(advance({}, [high], now));
+});
