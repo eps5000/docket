@@ -158,6 +158,7 @@ it.each(['codex', 'claude-code'])(
     const settings = { enabled: true, workspaces: [work], session_check: job.request };
     const collectSession = session.createSessionCollector();
     const first = await source.collect({ settings, log }, { roots, now, collectSession });
+    first.afterUsageSave?.();
     expect(first.session_check).toBeFalsy();
     await collectSession.idle();
     const second = await source.collect(
@@ -226,6 +227,7 @@ it('returns before the job resolves, never repeats within an hour and ignores ol
       { roots, now: now + delta, collectSession },
     );
   const first = await pass(old.state, 0);
+  first.afterUsageSave?.();
   expect(first.session_check).toBeFalsy();
   expect(start).toHaveBeenCalledTimes(1);
   release(unavailable);
@@ -234,7 +236,8 @@ it('returns before the job resolves, never repeats within an hour and ignores ol
   expect(next.session_check).toEqual(unavailable);
   await pass(next.state, 3599999);
   expect(start).toHaveBeenCalledTimes(1);
-  await pass(next.state, 3600000);
+  (await pass(next.state, 3600000)).afterUsageSave?.();
+  await collectSession.idle();
   expect(start).toHaveBeenCalledTimes(2);
 });
 it('does not open a log for an unplaced session check', async () => {
@@ -273,6 +276,7 @@ it('drops a finished child result if placement was lost before the next pass', a
   const collectSession = session.createSessionCollector(start);
   const settings = { enabled: true, workspaces: [work], session_check: request };
   const first = await source.collect({ settings }, { roots, now, collectSession });
+  first.afterUsageSave?.();
   await collectSession.idle();
   const next = await source.collect(
     { state: first.state, settings: { ...settings, workspaces: ['C:/elsewhere'] } },
@@ -407,4 +411,32 @@ it('persists the hour before launch across failed POST and reader restarts', asy
   await restart(false);
   expect(start).toHaveBeenCalledTimes(1);
   expect(durable).toEqual([now]);
+});
+
+it('does not launch a session check when atomic state save fails', async () => {
+  const { roots } = fixture();
+  const { createRunner } = await load('../lib/runner');
+  const { openStore } = await load('../lib/store');
+  const store = openStore(join(temp!, 'reader'));
+  const start = vi.fn();
+  const collectSession = session.createSessionCollector(start);
+  const usage = {
+    ...source,
+    collect: (ctx: unknown) => source.collect(ctx, { roots, now, collectSession }),
+  };
+  const docket = {
+    readSource: async () => ({
+      settings: { enabled: true, workspaces: [work], session_check: request },
+    }),
+    syncCapabilities: async () => ({ usageRunMetadata: true }),
+    reader: () => ({}),
+    post: async () => {},
+  };
+  const runner = createRunner({ sources: [usage], docket, store, now: () => now, log: () => {} });
+  vi.spyOn(store, 'save').mockImplementationOnce(() => {
+    throw Error('fixture save failure');
+  });
+  expect(await runner.once()).toEqual({ usage: 'failed' });
+  await collectSession.idle();
+  expect(start).not.toHaveBeenCalled();
 });
