@@ -50,6 +50,7 @@ import { createUpdaterService } from './updater.js';
 import { createEpicPlanningService } from './epic-planning.js';
 import { createUsageService } from './usage.js';
 import { withUsageSlots } from './usage-ingest/slots.js';
+import { rebuildChatSession } from './usage-slots.js';
 import { createDeliveryService } from './delivery-metrics.js';
 import { createEstimateTrendsService } from './estimate-trends.js';
 import { createUndoService } from './undo.js';
@@ -82,7 +83,14 @@ export function createServices(
     advisorMemory: createAdvisorMemoryService(full),
     chats: chatsService,
     chatAttachments: createChatAttachmentsService(full),
-    chatTurns: chatTurnsService,
+    chatTurns: {
+      ...chatTurnsService,
+      finish(w, id, input, token) {
+        const result = chatTurnsService.finish(w, id, input, token);
+        if (input.cost_usd != null) rebuildChatSession(w.db, w.now, id);
+        return result;
+      },
+    },
     workerMachines: {
       ...workerMachinesService,
       workers: (read, project) => ({

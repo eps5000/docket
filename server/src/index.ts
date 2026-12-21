@@ -22,6 +22,7 @@ import {
 import { join } from 'node:path';
 import { syncBundledFiles } from './jobs/bundled.js';
 import { startupHousekeeping } from './jobs/startup.js';
+import { startUsageSlots } from './jobs/usage-slots.js';
 import { startWorkflowReconciler } from './jobs/workflow-reconcile.js';
 import {
   classifyLegacyOverlapsOnce,
@@ -166,6 +167,7 @@ const backups = startBackupJob({
 // Decision 39: overlaps from before it get the new rule once.
 classifyLegacyOverlapsOnce(runtime);
 const workflowReconciler = startWorkflowReconciler(runtime);
+const usageSlots = startUsageSlots(runtime);
 const sweeper = startSweeper(runtime);
 // The push folder's drift check, at startup and every DOCKET_DRIFT_CHECK_INTERVAL (decision 30).
 const driftCheck = startDriftCheck(runtime);
@@ -189,6 +191,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
     stopping = true;
     workflowReconciler.stop();
+    usageSlots.stop();
     void sweeper.stop();
     void driftCheck.stop();
     backups.stop();

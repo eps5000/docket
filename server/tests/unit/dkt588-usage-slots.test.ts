@@ -1,3 +1,7 @@
+import { openDb } from '../../src/db/client.js';
+import { createHash } from 'node:crypto';
+import { queueTurn } from '../../src/domain/chat-turns.js';
+import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { gunzipSync } from 'node:zlib';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -151,7 +155,8 @@ it('restarts a historical replay and matches every December session-quarter', ()
       );
     }
   })();
-  const db = d.read().db;
+  settings([]);
+  let db = openDb(d.read().db.path);
   let steps = 0,
     max = 0;
   const step = () => {
@@ -161,7 +166,12 @@ it('restarts a historical replay and matches every December session-quarter', ()
     steps++;
     return more;
   };
-  for (let n = 0; n < 100; n++) expect(step()).toBe(true);
+  try {
+    for (let n = 0; n < 600; n++) expect(step()).toBe(true);
+  } finally {
+    db.sqlite.close();
+  }
+  db = d.read().db;
   const partial = d.row<{ n: number }>('SELECT count(*) n FROM usage_slots').n;
   expect(partial).toBeGreaterThan(0);
   while (step()) expect(steps).toBeLessThan(3000);
@@ -230,4 +240,35 @@ it('prefers worker over chat and chat over folder for unpriced log sessions', ()
     .run(from, from, from);
   upload({ ...record, output: 8 });
   expect(slots()).toMatchObject([{ role: 'verifier', responses: 1 }]);
+});
+
+it('replaces every old CLI quarter as soon as the host prices a chat', () => {
+  settings(['ws01']);
+  upload(record, { ...record, key: 'late', at: '2026-12-01T00:15:00.000Z' });
+  expect(slots()).toHaveLength(2);
+  const turn = d.write(OWNER_ACTOR, (w) => queueTurn(w, 'ch_a_OV', { type: 'owner_message' }));
+  d.sql
+    .prepare(
+      `UPDATE chat_turns SET state='running',agent='codex',agent_session_id='s0001',mcp_session_id='s0002',
+ lease_until=?,lease_token_hash=? WHERE id=?`,
+    )
+    .run(to, createHash('sha256').update('lease').digest('hex'), turn.id);
+  d.write(SYSTEM_ACTOR, (w, s) =>
+    s.chatTurns.finish(
+      w,
+      turn.id,
+      { outcome: 'ok', usage: { input_tokens: 100, output_tokens: 5 }, cost_usd: 0 },
+      'lease',
+    ),
+  );
+  expect(slots()).toMatchObject([{ role: 'advisor', responses: 1, fresh_input: 100, output: 5 }]);
+});
+
+it('hides stored counts while tracking is disabled and restores them on re-enable', () => {
+  settings(['ws01']);
+  upload(record);
+  d.write(OWNER_ACTOR, (w, s) => s.usage.setSettings(w, { enabled: false }));
+  expect(slots()).toEqual([]);
+  settings(['ws01']);
+  expect(slots()).toHaveLength(1);
 });

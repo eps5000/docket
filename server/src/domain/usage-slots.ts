@@ -13,6 +13,7 @@ export function quarterStart(at: string) {
 
 /** Half-open UTC window. Leave gaps in the series for the coverage reader. */
 export function readUsageSlots(db: Db, from: string, to: string): Slot[] {
+  if (!usageSetting(db).enabled) return [];
   return db.sqlite
     .prepare(
       'SELECT * FROM usage_slots WHERE quarter_start>=? AND quarter_start<? ORDER BY quarter_start,session_id',
@@ -104,7 +105,7 @@ export function slotWriter(db: Db, now: string) {
       ...total,
       role: roleOf(total, at, workspace, chatRole, alias),
       now,
-      id: 'usl_' + ulid(),
+      id: (workspace === null ? 'usc_' : 'usl_') + ulid(),
     });
   };
 }
@@ -134,4 +135,70 @@ export function rebuildQuarter(
     if (!sessions || sessions.has(row.session_id))
       write({ ...row, quarter_start: start }, at, workspace);
   }
+}
+
+/** Mirror the existing chat finish and upload exclusion. A priced chat takes
+ * over both CLI aliases, including any log slots built before it was priced.
+ * ACP already folds cache reads and writes into input_tokens. */
+export function rebuildChatSession(db: Db, now: string, id: string) {
+  const sql = db.sqlite;
+  const source = sql
+    .prepare(
+      `SELECT coalesce(agent_session_id,mcp_session_id,id) session_id,mcp_session_id,ended_at
+ FROM chat_turns WHERE id=? AND cost_usd IS NOT NULL`,
+    )
+    .get(id) as
+    { session_id: string; mcp_session_id: string | null; ended_at: string | null } | undefined;
+  if (!source) return;
+  const { session_id, mcp_session_id, ended_at } = source;
+  sql
+    .prepare("DELETE FROM usage_slots WHERE session_id IN (?,?) AND id GLOB 'usl_*'")
+    .run(session_id, mcp_session_id);
+  if (!ended_at) return;
+  const start = quarterStart(ended_at);
+  const end = new Date(Date.parse(start) + QUARTER_MS).toISOString();
+  const rows = sql
+    .prepare(
+      `SELECT c.project_key,c.item_id,t.ended_at,t.mcp_session_id,
+ coalesce(t.reply_agent,t.agent,c.agent) provider,coalesce(json_extract(t.trigger_json,'$[0].chat_role'),c.role) role,
+ json_extract(t.usage_json,'$.input_tokens') input,json_extract(t.usage_json,'$.output_tokens') output
+ FROM chat_turns t JOIN chats c ON c.id=t.chat_id JOIN projects p ON p.key=c.project_key
+ WHERE p.deleted_at IS NULL AND t.cost_usd IS NOT NULL AND t.ended_at>=? AND t.ended_at<?
+ AND coalesce(t.agent_session_id,t.mcp_session_id,t.id)=? AND json_valid(t.usage_json)
+ ORDER BY t.ended_at,t.id`,
+    )
+    .all(start, end, session_id) as {
+    project_key: string;
+    item_id: string | null;
+    ended_at: string;
+    mcp_session_id: string | null;
+    provider: string | null;
+    role: string;
+    input: number | null;
+    output: number | null;
+  }[];
+  const complete = rows.filter(
+    (r) => Number.isSafeInteger(r.input) && Number.isSafeInteger(r.output),
+  );
+  const last = complete.at(-1);
+  if (!last) return;
+  slotWriter(db, now)(
+    {
+      session_id,
+      quarter_start: start,
+      project_key: last.project_key,
+      item_id: last.item_id,
+      link: last.item_id ? 'ticket' : 'overhead',
+      provider: last.provider === 'claude' ? 'claude-code' : (last.provider ?? 'unknown'),
+      responses: complete.length,
+      fresh_input: complete.reduce((n, r) => n + r.input!, 0),
+      cached_input: 0,
+      cache_write: 0,
+      output: complete.reduce((n, r) => n + r.output!, 0),
+    },
+    last.ended_at,
+    null,
+    last.role,
+    last.mcp_session_id,
+  );
 }
