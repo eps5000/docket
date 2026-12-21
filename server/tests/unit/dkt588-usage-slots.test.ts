@@ -81,7 +81,7 @@ it('replaces touched quarters after a correction, duplicate and Settings re-link
     { ...record, key: 'turn2', at: '2026-12-01T00:14:59.999Z' },
     { ...record, key: 'turn3', at: '2026-12-01T00:15:00.000Z' },
   );
-  upload({ ...record, output: 12 }, record);
+  upload({ ...record, at: '2026-12-01T00:30:00.000Z', output: 12 }, record);
   expect(slots()).toMatchObject([
     {
       quarter_start: from,
@@ -355,3 +355,105 @@ it('does not carry a partial session cursor into a later quarter after a deletio
   backfillUsageStep(d.read().db, to);
   expect(slots()).toHaveLength(1);
 });
+
+it('keeps complete unpriced producer turns before and after a priced quarter', () => {
+  settings(['ws01']);
+  const finish = (alias: string, cost_usd: number | null, input_tokens: number) => {
+    const turn = d.write(OWNER_ACTOR, (w) => queueTurn(w, 'ch_a_OV', { type: 'owner_message' }));
+    d.sql
+      .prepare(
+        `UPDATE chat_turns SET state='running',agent='codex',agent_session_id='s0001',mcp_session_id=?,
+ trigger_json='[{"chat_role":"producer"}]',lease_until=?,lease_token_hash=? WHERE id=?`,
+      )
+      .run(alias, to, createHash('sha256').update('lease').digest('hex'), turn.id);
+    d.write(SYSTEM_ACTOR, (w, s) =>
+      s.chatTurns.finish(
+        w,
+        turn.id,
+        { outcome: 'ok', usage: { input_tokens, output_tokens: 2 }, cost_usd },
+        'lease',
+      ),
+    );
+    d.clock.advance(900000);
+  };
+  finish('s0011', null, 23);
+  upload(record);
+  expect(slots()).toHaveLength(1);
+  finish('s0012', 0.01, 42);
+  finish('s0013', null, 37);
+  const expected = [23, 42, 37].map((fresh_input) => ({
+    role: 'producer',
+    fresh_input,
+    output: 2,
+    responses: 1,
+  }));
+  expect(slots()).toMatchObject(expected);
+  expect(upload(record, { ...record, key: 'alias', session_id: 's0011' }).ignored).toBe(2);
+  d.sql.exec('DELETE FROM usage_slots');
+  while (backfillUsageStep(d.read().db, to)) {
+    /* reconstruct */
+  }
+  expect(slots()).toMatchObject(expected);
+});
+
+it.each(['OV', 'OW'])(
+  'preserves the other project when deleting %s from a shared session-quarter',
+  (key) => {
+    addProject(d, 'OW');
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.usage.setSettings(w, {
+        enabled: true,
+        coordinator_folders: [
+          { project: 'OV', path: 'ws01' },
+          { project: 'OW', path: 'ws02' },
+        ],
+      }),
+    );
+    upload(record);
+    upload({
+      ...record,
+      key: 'turn2',
+      workspace: 'ws02',
+      output: 11,
+      at: '2026-12-01T00:10:00.000Z',
+    });
+    const both = [
+      { project_key: 'OV', output: 2, responses: 1 },
+      { project_key: 'OW', output: 11, responses: 1 },
+    ];
+    expect(slots()).toMatchObject(both);
+    d.sql.exec('DELETE FROM usage_slots');
+    while (backfillUsageStep(d.read().db, to)) {
+      /* reconstruct */
+    }
+    expect(slots()).toMatchObject(both);
+    d.write(OWNER_ACTOR, (w, s) => s.projects.delete(w, { key, confirm_key: key }));
+    expect(slots()).toMatchObject(both.filter((r) => r.project_key !== key));
+    expect(d.sql.pragma('foreign_key_check')).toEqual([]);
+  },
+);
+
+it('bounds every history step with 203,502 responses in one quarter and 64 sessions', () => {
+  settings([]);
+  d.sql
+    .prepare(
+      `WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<203502)
+ INSERT INTO usage_turns(key,project_key,link,client,session_id,at,workspace,received_at,output)
+ SELECT 'turn'||i,'OV','unlinked','codex','s'||(i%64),?,'ws01',?,1 FROM numbers`,
+    )
+    .run(from, from);
+  const db = d.read().db;
+  let more = true,
+    max = 0,
+    steps = 0;
+  while (more) {
+    const start = performance.now();
+    more = backfillUsageStep(db, to);
+    max = Math.max(max, performance.now() - start);
+    if (++steps > 10000) throw new Error('History did not finish');
+  }
+  console.info({ steps, max });
+  expect(max).toBeLessThan(50);
+  expect(slots()).toHaveLength(64);
+  expect(slots().reduce((n, r) => n + r.output, 0)).toBe(203502);
+}, 60000);
