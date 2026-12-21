@@ -266,3 +266,35 @@ it.each(['missing', 'packed', 'oversize', 'changed', 'unknown format'])(
     expect(await session.readSession(job)).toEqual(unavailable);
   },
 );
+
+it('drops a finished child result if placement was lost before the next pass', async () => {
+  const { roots } = fixture();
+  const start = vi.fn(async () => ({ ...request, checked_at: at, ...expected }));
+  const collectSession = session.createSessionCollector(start);
+  const settings = { enabled: true, workspaces: [work], session_check: request };
+  const first = await source.collect({ settings }, { roots, now, collectSession });
+  await collectSession.idle();
+  const next = await source.collect(
+    { state: first.state, settings: { ...settings, workspaces: ['C:/elsewhere'] } },
+    { roots, now: now + 1, collectSession },
+  );
+  expect(next.session_check).toEqual({
+    ...unavailable,
+    checked_at: new Date(now + 1).toISOString(),
+  });
+  expect(start).toHaveBeenCalledTimes(1);
+});
+
+it('rejects mixed-format logs instead of counting only the lines it still understands', async () => {
+  const { path, job } = fixture();
+  writeFileSync(
+    path,
+    JSON.stringify({
+      type: 'event_msg',
+      payload: { type: 'token_count', info: { changed_usage: { input_tokens: 20 } } },
+    }) + '\n',
+    { flag: 'a' },
+  );
+  job.size = statSync(path).size;
+  expect(await session.readSession(job)).toEqual(unavailable);
+});
