@@ -1,5 +1,7 @@
 import {
   ToolError,
+  USAGE_HELPER_STALE_MS as stale,
+  type RouteBody,
   NOTICE_ACTION_WORDS,
   noticeReasonSchema,
   type NoticeRecord,
@@ -10,13 +12,16 @@ import type { notices } from '../../db/schema.js';
 import { usageSetting } from '../usage.js';
 import { readUsageSlots } from '../usage-slots.js';
 import { checks, type Notice, type Quarter, type State } from './index.js';
-import { rule, measure, type Sample } from './rule.js';
+import { rule, measure, compare, type Window, type Sample } from './rule.js';
 import { verdictFor, type Verdict } from './reason.js';
 
 type Row = typeof notices.$inferSelect;
+// History pages never load the potentially large per-quarter evidence.
+const columns = `id, version, kind, reason_code, subject, started_at, last_seen_at,
+ ended_at, bug_item_id, acknowledged_by, acknowledged_at, useful`;
 const iso = (at: number) => new Date(at).toISOString();
 const boundary = (at: number) => Math.floor(at / rule.quarter) * rule.quarter;
-const stale = 20 * 60_000;
+
 type Pass = {
   state: string;
   at: string;
@@ -47,7 +52,7 @@ function missing(r: ReadContext): NoticeRecord[] {
     .pluck()
     .get() as string;
   const start = seen ?? source;
-  if (!p.gaps.at(-1)?.start || p.gaps.at(-1)?.end) {
+  if (p.gaps.at(-1)?.end !== null) {
     if (unreadable(pass) || !seen || Date.parse(r.now) - Date.parse(start) >= stale)
       p.gaps.push({ start, end: null });
   }
@@ -91,7 +96,7 @@ function record(row: Row): NoticeRecord {
           : 'look',
     started_at: row.started_at,
     last_seen_at: row.last_seen_at,
-    observed_at: row.updated_at,
+    observed_at: row.last_seen_at,
     ended_at: row.ended_at,
     bug_id: row.bug_item_id,
     acknowledged_by: row.acknowledged_by,
@@ -106,7 +111,7 @@ export function readNotice(r: ReadContext, id: string) {
   if (!usageSetting(r.db).enabled) return absent();
   if (id.startsWith('gap-')) return missing(r).find((n) => n.id === id) ?? absent();
   const row = r.db.sqlite
-    .prepare("SELECT * FROM notices WHERE check_name='usage' AND id=?")
+    .prepare(`SELECT ${columns} FROM notices WHERE check_name='usage' AND id=?`)
     .get(id) as Row | undefined;
   return row ? record(row) : absent();
 }
@@ -114,7 +119,7 @@ export function listNotices(r: ReadContext, q: RouteQuery<'notices.list'>) {
   if (!usageSetting(r.db).enabled) return { notices: [], next_cursor: null };
   const rows = r.db.sqlite
     .prepare(
-      "SELECT * FROM notices WHERE check_name='usage' AND (?='all' OR project_key IS NULL OR project_key=?)",
+      `SELECT ${columns} FROM notices WHERE check_name='usage' AND (?='all' OR project_key IS NULL OR project_key=?)`,
     )
     .all(q.scope, q.scope) as Row[];
   const all = [...missing(r), ...rows.map(record)].sort(
@@ -158,58 +163,64 @@ export function answer(
   return { notice: readNotice(w, id) };
 }
 
-type Slot = Quarter['slots'][number] & {
-  project: string | null;
-  item: string | null;
-  role: string | null;
-  provider: string;
-};
+type Counts = { fresh_input: number; cached_input: number; cache_write: number; output: number };
+type Slot = Quarter['slots'][number] &
+  Counts & {
+    project: string | null;
+    item: string | null;
+    role: string | null;
+    provider: string;
+  };
 type Bucket = { slots: Slot[]; limits: Map<string, { percent: number; reset: number }> };
 function buckets(r: ReadContext, start: number, end: number) {
   const data = new Map<number, Bucket>();
   for (let t = start; t < end; t += rule.quarter) data.set(t, { slots: [], limits: new Map() });
   const range = [iso(start), iso(end)];
   for (const s of readUsageSlots(r.db, range[0]!, range[1]!)) {
-    data
-      .get(Date.parse(s.quarter_start))
-      ?.slots.push({
-        session_id: s.session_id,
-        project: s.project_key,
-        item: s.item_id,
-        role: s.role,
-        provider: s.provider,
-        responses: s.responses,
-        confident_tokens: s.confident_tokens,
-        ambiguous_tokens: s.ambiguous_tokens,
-        ambiguous_responses: s.ambiguous_responses,
-      });
+    data.get(Date.parse(s.quarter_start))?.slots.push({
+      session_id: s.session_id,
+      project: s.project_key,
+      item: s.item_id,
+      role: s.role,
+      provider: s.provider,
+      responses: s.responses,
+      fresh_input: s.fresh_input,
+      cached_input: s.cached_input,
+      cache_write: s.cache_write,
+      output: s.output,
+      confident_tokens: s.confident_tokens,
+      ambiguous_tokens: s.ambiguous_tokens,
+      ambiguous_responses: s.ambiguous_responses,
+    });
   }
   const sql = r.db.sqlite;
   const outside = sql
     .prepare(
-      `SELECT quarter_start,session_code,provider,responses,fresh_input+cached_input+cache_write+output AS tokens FROM usage_outside WHERE quarter_start>=? AND quarter_start<? ORDER BY quarter_start,session_code`,
+      `SELECT quarter_start,session_code,provider,responses,fresh_input,cached_input,cache_write,output,fresh_input+cached_input+cache_write+output AS tokens FROM usage_outside WHERE quarter_start>=? AND quarter_start<? ORDER BY quarter_start,session_code`,
     )
-    .all(...range) as {
+    .all(...range) as (Counts & {
     quarter_start: string;
     session_code: string;
     provider: string;
     responses: number;
     tokens: number;
-  }[];
+  })[];
   for (const s of outside)
-    data
-      .get(Date.parse(s.quarter_start))
-      ?.slots.push({
-        session_id: 'outside:' + s.session_code,
-        project: null,
-        item: null,
-        role: 'outside',
-        provider: s.provider,
-        responses: s.responses,
-        confident_tokens: s.tokens,
-        ambiguous_tokens: 0,
-        ambiguous_responses: 0,
-      });
+    data.get(Date.parse(s.quarter_start))?.slots.push({
+      session_id: 'outside:' + s.session_code,
+      project: null,
+      item: null,
+      role: 'outside',
+      provider: s.provider,
+      responses: s.responses,
+      fresh_input: s.fresh_input,
+      cached_input: s.cached_input,
+      cache_write: s.cache_write,
+      output: s.output,
+      confident_tokens: s.tokens,
+      ambiguous_tokens: 0,
+      ambiguous_responses: 0,
+    });
   const limits = sql
     .prepare(
       `SELECT quarter_start,provider,account_number,window_minutes,percentage_used,reset_at FROM usage_limit_readings WHERE quarter_start>=? AND quarter_start<? ORDER BY quarter_start,provider,account_number,window_minutes`,
@@ -236,14 +247,29 @@ export type Evidence = {
   at: number;
   sample: Omit<Ready, 'limits'> & { limits: [string, { rise: number; busy: number } | null][] };
   quarters: { at: number; slots: Slot[] }[];
-  history: { tokens: number; responses: number; sessions: number }[];
+  history: { at: number; tokens: number; responses: number; sessions: number; tickets: number }[];
 };
-function evidence(data: Map<number, Bucket>, at: number, sample: Ready): Evidence {
+function evidence(
+  data: Map<number, Bucket>,
+  at: number,
+  sample: Ready,
+  read: (t: number) => Window | null,
+): Evidence {
   const history: Evidence['history'] = [];
   for (let t = at - rule.span; t > at - rule.lookback; t -= 4 * rule.quarter) {
-    const w = measure(data, t);
-    if (w && w.responses >= rule.minTurns)
-      history.push({ tokens: w.tokens, responses: w.responses, sessions: w.totals.size });
+    const w = read(t);
+    if (!w || w.responses < rule.minTurns) continue;
+    const tickets = new Set<string>();
+    for (let q = t - rule.span; q < t; q += rule.quarter) {
+      for (const slot of data.get(q)!.slots) if (slot.item) tickets.add(slot.item);
+    }
+    history.push({
+      at: t,
+      tokens: w.tokens,
+      responses: w.responses,
+      sessions: w.totals.size,
+      tickets: tickets.size,
+    });
   }
   const quarters: Evidence['quarters'] = [];
   for (let t = at - rule.span; t < at; t += rule.quarter)
@@ -258,18 +284,25 @@ function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor
   const first = Math.max(coverage + rule.span, (p.through ?? coverage) + rule.quarter);
   if (first > end || !Number.isFinite(first)) return;
   const data = buckets(r, Math.max(coverage, first - rule.lookback - rule.span), end);
+  // Historical windows overlap across evaluations. Measure each once per pass.
+  const cache = new Map<number, Window | null>();
+  function read(t: number) {
+    if (!cache.has(t)) cache.set(t, measure(data, t));
+    return cache.get(t) ?? null;
+  }
   const steps: { at: number; sample: Sample }[] = [];
   const findings: Finding[] = [];
   for (let at = first; at <= end; at += rule.quarter) {
-    const sample = checks.usage.evaluate(data, at);
+    const sample = compare(read, at);
     if (
       sample.status === 'ready' &&
       (sample.tokens > rule.high * sample.busy ||
         sample.sessions.length ||
         Array.from(sample.limits.values()).some((l) => l && l.rise > rule.high * l.busy))
     ) {
-      const input = evidence(data, at, sample);
+      const input = evidence(data, at, sample, read);
       const verdict = decide(input);
+      // Stop before this boundary. A later pass must retry it first.
       if ('status' in verdict) break;
       sample.unexpected = verdict.unexpected;
       input.sample.unexpected = sample.unexpected;
@@ -278,8 +311,12 @@ function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor
     steps.push({ at, sample });
   }
   if (!steps.length) return;
+  // DKT-584 uses older asks to enforce the daily cap. Only the latest
+  // stored spell can change or reopen during a chronological walk.
   const rows = sql
-    .prepare("SELECT * FROM notices WHERE check_name='usage' ORDER BY started_at")
+    .prepare(
+      "SELECT id,started_at,numbers_json,asks_json FROM notices WHERE check_name='usage' ORDER BY started_at",
+    )
     .all() as Row[];
   const history = rows.map((row) => JSON.parse(row.numbers_json) as Notice);
   const state: State = { through: p.through, latest: history.pop(), history };
@@ -292,8 +329,13 @@ function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor
   for (const n of changed) {
     const old = rows.find((row) => row.started_at === iso(n.opened));
     if (old?.numbers_json === JSON.stringify(n)) continue;
-    const prior: Finding[] = old ? JSON.parse(old.findings_json) : [];
+    const prior: Finding[] = old
+      ? JSON.parse(
+          sql.prepare('SELECT findings_json FROM notices WHERE id=?').pluck().get(old.id) as string,
+        )
+      : [];
     const all = prior.concat(findings.filter((f) => f.at >= n.opened && f.at <= n.last));
+    // A subsequent busy reading cannot erase an unexpected finding.
     const latest = all.findLast((f) => f.verdict.unexpected === n.unexpected) ?? all.at(-1)!;
     const again = old && n.asks.length > (JSON.parse(old.asks_json) as number[]).length;
     sql
@@ -321,10 +363,26 @@ function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor
   }
 }
 
-export function runNotices(r: ReadContext, decide = verdictFor) {
+// Keep each completion's own counters. A newer POST can overwrite the helper
+// setting before the event loop starts this callback.
+export function runNotices(
+  r: ReadContext,
+  decide = verdictFor,
+  run?: RouteBody<'usageSync.post'>['run'],
+) {
   if (!usageSetting(r.db).enabled) return;
-  const pass = setting<Pass>(r, 'usage_helper_pass');
-  if (!pass || pass.at !== setting<string>(r, 'usage_helper_seen_at')) return;
+  const latest = setting<Pass>(r, 'usage_helper_pass');
+  const seen = setting<string>(r, 'usage_helper_seen_at');
+  if (!latest || !seen || (!run && latest.at !== seen) || (run && r.now > seen)) return;
+  const pass: Pass = run
+    ? {
+        at: r.now,
+        coverage_start_at: latest.coverage_start_at,
+        state: run.coverage_complete ? 'complete' : 'partial',
+        backlog_files: run.backlog_files ?? null,
+        provider_scan: run.provider_scan ?? null,
+      }
+    : latest;
   const sql = r.db.sqlite;
   sql
     .transaction(() => {

@@ -40,7 +40,7 @@ export function usageSyncRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): v
     if (body.run.ok && !body.run.partial)
       setImmediate(() => {
         try {
-          runNotices(read);
+          runNotices(read, undefined, body.run);
         } catch {
           // The transaction rolls back. Retry on the next finished reading.
         }
