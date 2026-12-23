@@ -60,6 +60,7 @@ function setup() {
   const cfg = {
     stateDir,
     container: 'docket-proof',
+    composeFiles: ['compose.yaml'],
     quietWaitMinutes: 0.001,
     includePrereleases: false,
   };
@@ -69,7 +70,7 @@ function setup() {
     return { recorded: true };
   };
   const verify = async () => ({
-    manifest: { commit: 'a'.repeat(40), digest: `sha256:${'b'.repeat(64)}`, min_updater: '0.1.0' },
+    manifest: { commit: 'a'.repeat(40), digest: `sha256:${'b'.repeat(64)}`, min_updater: '0.1.1' },
   });
   return { sys, cfg, reports, report, verify };
 }
@@ -263,7 +264,9 @@ describe('docket-deploy serve', () => {
                   archive: 'backup.zip',
                   backup_at: new Date().toISOString(),
                   previous_migrations: 4,
-                  previous_tools: 20,
+                  previous_tools: 1,
+                  previous_ordinary_tools: ['a'],
+                  previous_relay_tools: ['a'],
                   baseline: { restarted: [], parkedIds: ['run_parked'] },
                 },
               }),
@@ -287,73 +290,101 @@ describe('docket-deploy serve', () => {
     expect([...h.reports.values()].at(-1)!.restore_point!.backup).toBe('backup.zip');
   });
 
-  it('recovers an unfinished swap after a new serve process starts', async () => {
-    const h = setup();
-    saveState(h.cfg, {
-      id: 'upd_restarted123',
-      version: '0.2.0',
-      when: 'now',
-      outcome: null,
-      reports: [
-        {
-          updater: { version: '0.1.0', host: 'windows' },
-          attempt_id: 'upd_restarted123',
-          version: '0.2.0',
-          when: 'now',
-          seq: 1,
-          stage: 'swap',
-          state: 'running',
+  it.each(['valid', 'wrong name', 'invalid point'])(
+    'recovers an unfinished swap after restart (%s)',
+    async (scenario) => {
+      const h = setup();
+      saveState(h.cfg, {
+        id: 'upd_restarted123',
+        version: '0.2.0',
+        when: 'now',
+        outcome: null,
+        reports: [
+          {
+            updater: { version: '0.1.0', host: 'windows' },
+            attempt_id: 'upd_restarted123',
+            version: '0.2.0',
+            when: 'now',
+            seq: 1,
+            stage: 'swap',
+            state: 'running',
+          },
+        ],
+        swap_started: true,
+        recovery: {
+          previous_ref: 'old',
+          archive: 'backup.zip',
+          backup_at: new Date().toISOString(),
+          previous_migrations: 4,
+          previous_tools: scenario === 'invalid point' ? 1 : 2,
+          previous_ordinary_tools: ['a'],
+          previous_relay_tools: ['a', 'record_question_relay_discard'],
+          baseline: { restarted: [], parkedIds: ['run_parked'] },
         },
-      ],
-      swap_started: true,
-      recovery: {
-        previous_ref: 'old',
-        archive: 'backup.zip',
-        backup_at: new Date().toISOString(),
-        previous_migrations: 4,
-        previous_tools: 2,
-        previous_ordinary_tools: ['a'],
-        previous_relay_tools: ['a', 'record_question_relay_discard'],
-        baseline: { restarted: [], parkedIds: ['run_parked'] },
-      },
-    });
-    let recovered = 0;
-    await expect(
-      serveOnce(h.sys, h.cfg, {
+      });
+      let recovered = 0;
+      await expect(
+        serveOnce(h.sys, h.cfg, {
+          deps: {
+            status: async () => {
+              throw new Error('Docket is restarting');
+            },
+            report: h.report,
+            rollback: async (
+              _s: unknown,
+              _c: unknown,
+              opts: { verify: () => Promise<unknown> },
+            ) => {
+              recovered++;
+              await opts.verify();
+              return {};
+            },
+            readback: async (_s: unknown, _c: unknown, { expected }: { expected: unknown }) => {
+              const { verifyCatalog } = await load('proc.mjs');
+              const sys = {
+                http: async (
+                  _url: string,
+                  init: { body: string; headers: Record<string, string> },
+                ) => {
+                  const msg = JSON.parse(init.body);
+                  if (msg.method === 'initialize')
+                    return {
+                      status: 200,
+                      headers: new Headers({ 'mcp-session-id': msg.params.clientInfo.name }),
+                    };
+                  if (msg.method === 'notifications/initialized') return { status: 202 };
+                  const tools = [{ name: 'a' }];
+                  if (init.headers['mcp-session-id'] === 'docket-relay')
+                    tools.push({
+                      name: scenario === 'wrong name' ? 'wrong' : 'record_question_relay_discard',
+                    });
+                  return { status: 200, text: JSON.stringify({ result: { tools } }) };
+                },
+              };
+              await verifyCatalog(sys, '', expected, ['a']);
+              return { holds: [], facts: {} };
+            },
+            readCensus: async () => ({ restarted: [], parked: [{ id: 'run_parked' }] }),
+          },
+        }),
+      ).rejects.toThrow(/restarting/);
+      expect(recovered).toBe(scenario === 'invalid point' ? 0 : 1);
+      if (scenario !== 'valid') {
+        expect(readState(h.cfg).outcome).toBe('rollback_failed');
+        return;
+      }
+      expect(readState(h.cfg).outcome).toBe('rolled_back');
+      h.reports.clear();
+      await serveOnce(h.sys, h.cfg, {
         deps: {
-          status: async () => {
-            throw new Error('Docket is restarting');
-          },
+          next: async () => ({ request: null }),
+          status: async () => ({ attempt: null }),
           report: h.report,
-          rollback: async (_s: unknown, _c: unknown, opts: { verify: () => Promise<unknown> }) => {
-            recovered++;
-            await opts.verify();
-            return {};
-          },
-          readback: async (_s: unknown, _c: unknown, { expected }: { expected: unknown }) => {
-            expect(expected).toMatchObject({
-              tools: 2,
-              ordinary_tools: ['a'],
-              relay_tools: ['a', 'record_question_relay_discard'],
-            });
-            return { holds: [], facts: {} };
-          },
-          readCensus: async () => ({ restarted: [], parked: [{ id: 'run_parked' }] }),
         },
-      }),
-    ).rejects.toThrow(/restarting/);
-    expect(recovered).toBe(1);
-    expect(readState(h.cfg).outcome).toBe('rolled_back');
-    h.reports.clear();
-    await serveOnce(h.sys, h.cfg, {
-      deps: {
-        next: async () => ({ request: null }),
-        status: async () => ({ attempt: null }),
-        report: h.report,
-      },
-    });
-    expect([...h.reports.values()].filter((r) => r.outcome)).toHaveLength(1);
-  });
+      });
+      expect([...h.reports.values()].filter((r) => r.outcome)).toHaveLength(1);
+    },
+  );
 
   it('retains every host attempt and re-reports a rolled-back attempt after database restore', async () => {
     const h = setup();

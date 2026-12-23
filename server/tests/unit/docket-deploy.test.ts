@@ -1688,7 +1688,7 @@ describe('DKT-816 exact image catalogs', () => {
   });
   it.each(
     [
-      ['wrong', ...TOOLS.slice(1)],
+      [...TOOLS.slice(0, -1), 'wrong'],
       TOOLS.slice(1),
       [...TOOLS, 'extra'],
       [TOOLS[0], ...TOOLS.slice(0, -1)],
@@ -1725,6 +1725,11 @@ describe('DKT-816 exact image catalogs', () => {
       expect(last(h).result === 'rolled_back').toBe(!corrupt);
     },
   );
+  it('holds when the previous image lacks commit evidence', async () => {
+    const { h, code } = await deploy({ previousManifest: { tools: 58, migrations: 31 } });
+    expect(code).not.toBe(0);
+    expect(swapped(h)).toBe(false);
+  });
   it('holds before swap on an unexpected previous view', async () => {
     const { h } = await deploy({ previousRelay: ['wrong', ...TOOLS.slice(1)] });
     expect(swapped(h)).toBe(false);

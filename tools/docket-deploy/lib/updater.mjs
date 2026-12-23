@@ -1,10 +1,12 @@
 /** Host poller and durable attempt journal for Settings → Updates. */
 import { readCensus } from './census.mjs';
 import { runDeploy, EXIT } from './deploy.mjs';
+import { expectedAt } from './expect.mjs';
+import { DISCARD, validateNames, verifyNames } from './proc.mjs';
 import { readback } from './readback.mjs';
 import { compareVersions } from './version.mjs';
 import { verifyRequestedRelease, checkReleases } from './releases.mjs';
-import { reportReleaseCheck } from './docket-api.mjs';
+import { reportReleaseCheck, UPDATER_VERSION } from './docket-api.mjs';
 import { rollback, recoverySteps } from './rollback.mjs';
 import { readOverride } from './swap.mjs';
 import {
@@ -15,7 +17,7 @@ import {
   updaterStopRequested,
 } from './state.mjs';
 
-export const UPDATER_VERSION = '0.1.0';
+export { UPDATER_VERSION };
 const POLL_MS = 15_000;
 const RELEASE_MS = 60 * 60_000;
 const STAGE = {
@@ -158,6 +160,30 @@ async function outcomeRuns(sys, cfg, state, deps) {
   }
 }
 
+// A count-only checkpoint predates the two views. Recover its authority from
+// the immutable previous image, never from what the restored server happens to list.
+async function recoveryCatalog(sys, cfg, point) {
+  const {
+    previous_tools: tools,
+    previous_ordinary_tools: ordinary_tools,
+    previous_relay_tools: relay_tools,
+  } = point;
+  if (ordinary_tools === undefined && relay_tools === undefined) {
+    const previous = await expectedAt(sys, cfg, undefined, { imageRef: point.previous_ref });
+    if (previous.tools !== tools) throw new Error('Previous tool count disagrees with image');
+    return previous;
+  }
+  validateNames(relay_tools, 'saved relay');
+  validateNames(ordinary_tools, 'saved ordinary');
+  if (relay_tools.length !== tools) throw new Error('Invalid previous tool count');
+  verifyNames(
+    ordinary_tools,
+    ordinary_tools.length === tools ? relay_tools : relay_tools.filter((n) => n !== DISCARD),
+    'saved ordinary',
+  );
+  return { tools, ordinary_tools, relay_tools };
+}
+
 async function recover(sys, cfg, j, deps) {
   if (!j.state.recovery || !j.state.swap_started) {
     finish(
@@ -171,13 +197,14 @@ async function recover(sys, cfg, j, deps) {
   const point = j.state.recovery;
   j.report('rollback', 'running', 'Recovering an interrupted production swap.');
   try {
+    const catalog = await recoveryCatalog(sys, cfg, point);
     const receipt = await (deps.rollback ?? rollback)(sys, cfg, {
       previousRef: point.previous_ref,
       archive: point.archive,
       verify: async () => {
         const old = await (deps.readback ?? readback)(sys, cfg, {
           ref: point.previous_ref,
-          expected: { migrations: point.previous_migrations, tools: point.previous_tools },
+          expected: { ...catalog, migrations: point.previous_migrations },
           baseline: point.baseline,
           overrideBefore: point.override_before
             ? Buffer.from(point.override_before, 'base64')

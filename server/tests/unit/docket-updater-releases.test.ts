@@ -13,6 +13,7 @@ const { main, parseArgs } = await import(
   /* @vite-ignore */ pathToFileURL(join(root, 'tools/docket-deploy/docket-deploy.mjs')).href
 );
 
+const legacyNames = Array.from({ length: 58 }, (_, i) => 'tool_' + i);
 const runningCommit = 'a'.repeat(40);
 const releaseCommit = 'b'.repeat(40);
 const digest = `sha256:${'c'.repeat(64)}`;
@@ -63,6 +64,12 @@ function fake({
         return { code: 0, stdout: JSON.stringify({ status: compareStatus }), stderr: '' };
       if (line.includes('imagetools'))
         return { code: 0, stdout: JSON.stringify(actualDigest), stderr: '' };
+      if (line.includes('tools-list.json?ref=' + releaseCommit))
+        return {
+          code: 0,
+          stdout: JSON.stringify(legacyNames.map((name) => ({ name }))),
+          stderr: '',
+        };
       if (line.includes('docker run'))
         return {
           code: 0,
@@ -155,7 +162,7 @@ describe('release ordering and verification', () => {
     );
     expect(sent.url).toBe('http://127.0.0.1:7431/api/updater/report');
     expect(sent.body).toMatchObject({
-      updater: { version: '0.1.0', host: 'windows' },
+      updater: { version: '0.1.1', host: 'windows' },
       available: result.available,
       check: result.check,
     });
@@ -224,11 +231,11 @@ describe('release ordering and verification', () => {
     });
   });
 
-  it('reads image manifest counts before source fallback', async () => {
+  it('pairs legacy image counts with commit-pinned tool names', async () => {
     const h = fake();
     expect(
       await expectedAt(h.sys, cfg, releaseCommit, { imageRef: `ghcr.io/eps5000/docket@${digest}` }),
-    ).toEqual({ migrations: 41, tools: 58 });
+    ).toEqual({ migrations: 41, tools: 58, ordinary_tools: legacyNames, relay_tools: legacyNames });
     expect(h.calls.some((c) => c.includes('docker run'))).toBe(true);
   });
 });

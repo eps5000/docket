@@ -246,6 +246,7 @@ describe('manifests (FR-015)', () => {
         commit: SHA,
         migrations: entries.length,
         tools: 4,
+        min_updater: '0.1.1',
         ordinary_tools: ['a', 'b', 'c'],
         relay_tools: ['a', 'b', 'c', 'record_question_relay_discard'],
       });
