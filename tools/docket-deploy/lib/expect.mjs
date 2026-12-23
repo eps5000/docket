@@ -4,7 +4,7 @@
  * read from the commit itself through `gh api` (no local clone, so it works on a
  * VPS). Never a constant: a count that can't be read holds the deploy.
  */
-import { must, shortSha } from './proc.mjs';
+import { DISCARD, validateNames, verifyNames, must, shortSha } from './proc.mjs';
 
 const JOURNAL = 'server/src/db/migrations/meta/_journal.json';
 const SNAPSHOT = 'server/tests/contract/snapshot.test.ts';
@@ -102,6 +102,28 @@ export function toolsFrom(text) {
   return Number(m[2]);
 }
 
+// The only released split catalog before images carried explicit views.
+// Its first parent has identical snapshot names but exposes discard to both clients.
+const SPLIT_COMMIT = '4e5c98c8c050d69129a0d529ee84eed20d64c053';
+async function catalog(sys, cfg, sha, counts) {
+  if (!SHA_RE.test(sha)) throw new Error('Missing catalog commit');
+  const { migrations, tools } = counts;
+  const explicit = 'ordinary_tools' in counts || 'relay_tools' in counts;
+  const relay_tools = explicit
+    ? counts.relay_tools
+    : JSON.parse(
+        await fileAt(sys, cfg, sha, 'server/tests/contract/__snapshots__/tools-list.json'),
+      ).map((t) => t.name);
+  validateNames(relay_tools, 'relay catalog');
+  if (relay_tools.length !== tools) throw new Error('catalog disagrees with tool count');
+  const split = explicit || sha === SPLIT_COMMIT;
+  if (split && !relay_tools.includes(DISCARD)) throw new Error('relay catalog missing discard');
+  const ordinary = split ? relay_tools.filter((n) => n !== DISCARD) : relay_tools;
+  const ordinary_tools = explicit ? counts.ordinary_tools : ordinary;
+  verifyNames(ordinary_tools, ordinary, 'ordinary catalog');
+  return { migrations, tools, ordinary_tools, relay_tools };
+}
+
 /** Image counts are authoritative after pull; legacy images fall back to source. */
 export async function expectedAt(sys, cfg, sha, { imageRef } = {}) {
   if (imageRef) {
@@ -130,20 +152,35 @@ export async function expectedAt(sys, cfg, sha, { imageRef } = {}) {
         throw new Error('image release.json is not JSON');
       }
       if (
-        manifest.commit !== sha ||
+        !manifest ||
+        typeof manifest.commit !== 'string' ||
+        !SHA_RE.test(manifest.commit) ||
+        (sha !== undefined && manifest.commit !== sha) ||
         !Number.isInteger(manifest.migrations) ||
         manifest.migrations < 1 ||
         !Number.isInteger(manifest.tools) ||
         manifest.tools < 1
       )
         throw new Error('image release.json has wrong commit or counts');
-      return { migrations: manifest.migrations, tools: manifest.tools };
+      return catalog(sys, cfg, manifest.commit, manifest);
     }
     if (!/release\.json.*(No such file|not found)|No such file.*release\.json/i.test(result.stderr))
       throw new Error(`could not read image release.json: ${result.stderr.trim().slice(-200)}`);
   }
-  return {
+  if (sha === undefined && imageRef)
+    sha = (
+      await must(sys, 'docker', [
+        'image',
+        'inspect',
+        imageRef,
+        '--format',
+        '{{index .Config.Labels "org.opencontainers.image.revision"}}',
+      ])
+    ).trim();
+  if (!SHA_RE.test(sha)) throw new Error('Missing image commit');
+  const counts = {
     migrations: migrationsFrom(await fileAt(sys, cfg, sha, JOURNAL)),
     tools: toolsFrom(await fileAt(sys, cfg, sha, SNAPSHOT)),
   };
+  return imageRef ? catalog(sys, cfg, sha, counts) : counts;
 }

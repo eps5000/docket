@@ -42,7 +42,7 @@ The first version is **0.1.0**, cut by the Release DKT-101 from the finished DKT
 
 ## The manifest
 
-The image holds `/app/release.json`, written by `scripts/release-manifest.mjs` during the Docker build:
+The Docker build writes `/app/release.json` with `scripts/release-manifest.mjs`. This legacy example predates separate ordinary and relay views.
 
 ```json
 {
@@ -59,8 +59,12 @@ The image holds `/app/release.json`, written by `scripts/release-manifest.mjs` d
 | `version` | The version above | The tag, or `git describe` (the image workflow passes it as the `DOCKET_VERSION` build argument, since `.git` isn't in the build context) |
 | `commit` | The full commit SHA | `DOCKET_COMMIT`, the workflow's `github.sha` (`unknown` for a local build) |
 | `migrations` | The migration count the release runs to | `server/src/db/migrations/meta/_journal.json` in the build |
-| `tools` | The MCP tool count | The built server's `tools/list` (`TOOL_LIST` in `server/dist/mcp/register.js`) |
+| `tools` | The full relay tool count | The built server's `tools/list` (`TOOL_LIST` in `server/dist/mcp/register.js`) |
+| `ordinary_tools` | Exact ordinary names on new images | Full catalog without `record_question_relay_discard` |
+| `relay_tools` | Exact relay names on new images | Built server's full catalog |
 | `min_updater` | The oldest host updater that can install it | `MIN_UPDATER` in `scripts/release-manifest.mjs` |
+
+**Host prerequisite for split catalogs (DKT-816).** New builds require updater `0.1.1` or later. Version `0.1.0` checks the ordinary list against the full count and cannot install these builds. The host updater does not update itself. Before requesting an Update, the owner installs the reviewed updater from a checkout containing this fix, following [host installation](../tools/docket-deploy/README.md#install-the-host-updater). On Windows run Install, Start if stopped, then Verify with `-Expect Running`. Confirm a fresh updater report at `0.1.1` or later before using **Settings → Updates**.
 
 The image's version is also its `org.opencontainers.image.version` label. Docket reads `/app/release.json` at startup as `APP_VERSION` (`server/src/version.ts`, falling back to `server/package.json`), so the MCP `whoami`, `GET /api/bootstrap`, backups, exports and Settings → Service health all show it.
 

@@ -119,7 +119,7 @@ const sseJson = (text) => {
 };
 
 /** The MCP tool names a Docket serves, read the way an agent client would. */
-export async function mcpTools(sys, base) {
+async function listTools(sys, base, name, previousSession) {
   const h = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
   const post = (headers, body) =>
     sys.http(base + '/mcp', { method: 'POST', headers, body: JSON.stringify(body) });
@@ -130,15 +130,52 @@ export async function mcpTools(sys, base) {
     params: {
       protocolVersion: '2025-06-18',
       capabilities: {},
-      clientInfo: { name: 'docket-deploy', version: '1' },
+      clientInfo: { name, version: '1' },
     },
   });
   const sid = init.headers.get('mcp-session-id');
-  if (!sid) throw new Error(`MCP initialize gave no session (HTTP ${init.status})`);
+  if (!sid || init.status !== 200)
+    throw new Error(`MCP initialize gave no session (HTTP ${init.status})`);
+  if (sid === previousSession) throw new Error('MCP initialize reused the ordinary session');
   const h2 = { ...h, 'mcp-session-id': sid };
-  await post(h2, { jsonrpc: '2.0', method: 'notifications/initialized' });
+  const ready = await post(h2, { jsonrpc: '2.0', method: 'notifications/initialized' });
+  if (ready.status !== 202) throw new Error(name + ' MCP initialization failed');
   const list = await post(h2, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  return sseJson(list.text).result.tools.map((t) => t.name);
+  if (list.status !== 200) throw new Error(name + ' MCP listing failed');
+  const msg = sseJson(list.text);
+  if (msg.error || msg.result.nextCursor != null) throw new Error(name + ' incomplete tools/list');
+  return { sid, names: msg.result.tools.map((t) => t.name) };
+}
+
+export const DISCARD = 'record_question_relay_discard';
+export function validateNames(actual, label) {
+  if (
+    !Array.isArray(actual) ||
+    !actual.length ||
+    actual.some((n) => typeof n !== 'string' || !n.trim()) ||
+    new Set(actual).size !== actual.length
+  )
+    throw new Error(label + ' invalid or duplicate names');
+}
+
+export function verifyNames(actual, expected, label, required = []) {
+  validateNames(actual, label);
+  validateNames(expected, label + ' expectation');
+  if (actual.length !== expected.length)
+    throw new Error(label + ' ' + actual.length + ', expected ' + expected.length);
+  const missing = required.filter((n) => !actual.includes(n));
+  if (missing.length) throw new Error('required tools missing: ' + missing.join(', '));
+  if (expected.some((n) => !actual.includes(n))) throw new Error(label + ' unexpected tool names');
+}
+
+export async function verifyCatalog(sys, base, expected, required) {
+  const ordinary = await listTools(sys, base, 'docket-deploy');
+  const relay = await listTools(sys, base, 'docket-relay', ordinary.sid);
+  verifyNames(ordinary.names, expected.ordinary_tools, 'tools', required);
+  verifyNames(relay.names, expected.relay_tools, 'relay tools');
+
+  if (relay.names.length !== expected.tools) throw new Error('relay count disagrees with release');
+  return { tools: relay.names.length, ordinary_tools: ordinary.names, relay_tools: relay.names };
 }
 
 /** Read-only counts and the run census from a Docket container's database. */

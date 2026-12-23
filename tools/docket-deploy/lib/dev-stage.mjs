@@ -6,7 +6,7 @@
  */
 import { join } from 'node:path';
 import { COUNTS_JS } from './census.mjs';
-import { dbQuery, getJson, mcpTools, must, waitReady } from './proc.mjs';
+import { dbQuery, getJson, verifyCatalog, must, waitReady } from './proc.mjs';
 
 async function names(sys, args) {
   return (await must(sys, 'docker', args, { timeout: 30_000 })).split(/\s+/).filter(Boolean);
@@ -179,9 +179,12 @@ export async function smokeDev(sys, cfg, expected) {
   if (!dev.items || dev.items < prod.items - cfg.itemsTolerance) {
     throw new Error(`dev items ${dev.items}, production ${prod.items}`);
   }
-  const tools = await mcpTools(sys, base);
-  if (tools.length !== expected.tools)
-    throw new Error(`dev tools ${tools.length}, expected ${expected.tools}`);
+  let catalog;
+  try {
+    catalog = await verifyCatalog(sys, base, expected, cfg.requiredTools);
+  } catch (err) {
+    throw new Error('dev ' + err.message, { cause: err });
+  }
   const boot = await getJson(sys, base, '/api/bootstrap');
   const projects = (boot.body.projects ?? []).map((p) => p.key);
   if (boot.status !== 200 || !projects.length)
@@ -203,7 +206,8 @@ export async function smokeDev(sys, cfg, expected) {
   if (restarts !== '0') throw new Error(`dev restarted ${restarts} times`);
   return {
     migrations: dev.migrations,
-    tools: tools.length,
+    tools: catalog.tools,
+    ordinary_tools: catalog.ordinary_tools.length,
     items: dev.items,
     prod_items: prod.items,
     projects,

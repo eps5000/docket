@@ -216,7 +216,7 @@ describe('manifests (FR-015)', () => {
       mkdirSync(join(dist, 'mcp'), { recursive: true });
       writeFileSync(
         join(dist, 'mcp', 'register.js'),
-        'export const TOOL_LIST = [{}, {}, {}, {}];\n',
+        'export const TOOL_LIST = ["a","b","c","record_question_relay_discard"].map(name=>({name}));\n',
       );
       const out = join(dir, 'release.json');
       execFileSync(
@@ -246,6 +246,9 @@ describe('manifests (FR-015)', () => {
         commit: SHA,
         migrations: entries.length,
         tools: 4,
+        min_updater: '0.1.1',
+        ordinary_tools: ['a', 'b', 'c'],
+        relay_tools: ['a', 'b', 'c', 'record_question_relay_discard'],
       });
 
       const asset = join(dir, 'asset.json');

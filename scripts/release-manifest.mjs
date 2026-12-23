@@ -26,7 +26,7 @@ const JOURNAL = join(ROOT, 'server', 'src', 'db', 'migrations', 'meta', '_journa
  * The oldest host updater that can install a release built from this commit. Raise
  * it when a release needs something a released updater doesn't do (RELEASING.md).
  */
-export const MIN_UPDATER = '0.1.0';
+export const MIN_UPDATER = '0.1.1';
 
 const NUM = '(0|[1-9]\\d*)';
 const IDENT = '(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)';
@@ -138,12 +138,20 @@ export function migrationsFrom(text) {
   return journal.entries.length;
 }
 
-/** The tool count from the built server's tools/list (TOOL_LIST in mcp/register.js). */
+/** The full catalog from the built server's tools/list (TOOL_LIST in mcp/register.js). */
 export async function toolsFromBuild(serverDist) {
   const mod = await import(pathToFileURL(join(resolve(serverDist), 'mcp', 'register.js')).href);
   if (!Array.isArray(mod.TOOL_LIST))
     throw new Error(`no TOOL_LIST in ${serverDist}/mcp/register.js`);
-  return mod.TOOL_LIST.length;
+  const relay_tools = mod.TOOL_LIST.map((tool) => tool.name);
+  const discard = 'record_question_relay_discard';
+  if (
+    !relay_tools.includes(discard) ||
+    relay_tools.some((name) => typeof name !== 'string' || !name.trim()) ||
+    new Set(relay_tools).size !== relay_tools.length
+  )
+    throw new Error('Invalid built relay tool catalog');
+  return { relay_tools, ordinary_tools: relay_tools.filter((name) => name !== discard) };
 }
 
 const count = (name, n) => {
@@ -191,12 +199,14 @@ async function main([cmd, ...rest]) {
   if (cmd === 'tags') return console.log(JSON.stringify(releaseTags(rest[0])));
   const f = flags(rest);
   if (cmd === 'manifest') {
+    const views = await toolsFromBuild(f['server-dist'] ?? join(ROOT, 'server', 'dist'));
     const manifest = buildManifest({
       version: f.version,
       commit: f.commit,
       migrations: migrationsFrom(readFileSync(JOURNAL, 'utf8')),
-      tools: await toolsFromBuild(f['server-dist'] ?? join(ROOT, 'server', 'dist')),
+      tools: views.relay_tools.length,
     });
+    Object.assign(manifest, views);
     write(f.out, manifest);
     return console.log(JSON.stringify(manifest));
   }
