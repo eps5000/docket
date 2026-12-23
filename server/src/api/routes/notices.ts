@@ -1,17 +1,18 @@
 import type { Env, Hono } from 'hono';
 import { defineRoute, type RouteDeps } from '../define.js';
-import { answer, listNotices, readNotice } from '../../domain/notices/service.js';
 
 export function noticesRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
-  defineRoute(api, 'notices.list', deps, ({ read, query }) => listNotices(read, query));
-  defineRoute(api, 'notices.read', deps, ({ read, params }) => ({
-    notice: readNotice(read, params.id),
+  defineRoute(api, 'notices.list', deps, ({ services, read, query }) =>
+    services.notices.list(read, query),
+  );
+  defineRoute(api, 'notices.read', deps, ({ services, read, params }) => ({
+    notice: services.notices.read(read, params.id),
   }));
   for (const action of ['acknowledge', 'undo', 'useful'] as const) {
-    defineRoute(api, `notices.${action}`, deps, ({ mutate, body, params }) => {
+    defineRoute(api, `notices.${action}`, deps, ({ services, mutate, body, params }) => {
       const { result, mutation_id } = mutate(
         (w) =>
-          answer(
+          services.notices.answer(
             w,
             params.id,
             body.expected_version,
