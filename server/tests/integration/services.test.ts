@@ -86,6 +86,7 @@ describe('the service stubs', () => {
         'known',
         'links',
         'messages',
+        'notices',
         'onboarding',
         'packets',
         'problems',
@@ -465,6 +466,7 @@ describe('the service stubs', () => {
     ],
     // Decision 48 (B63): token use.
     usage: ['limits', 'summary', 'item', 'settings', 'setSettings', 'syncConfig', 'ingest'],
+    notices: ['list', 'read', 'answer', 'schedule'],
     delivery: ['get'],
     // DKT-109 (DKT-100): updating Docket from its UI.
     updater: ['status', 'next', 'request', 'cancel', 'acknowledge', 'report'],
