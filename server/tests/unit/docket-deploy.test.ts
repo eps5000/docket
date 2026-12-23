@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 /**
  * docket-deploy (DKT-103, DKT-100 US1): the staged deploy, against a fake host.
  * Every command, HTTP request, file and clock read goes through a fake `sys`, so
@@ -79,6 +80,15 @@ function fakeHost(over: Record<string, unknown> = {}) {
     } as Record<string, string>,
     written: {} as Record<string, string>,
     head: SHA,
+    previousManifest: { commit: SHA, tools: 58, migrations: 31 },
+    previousTools: TOOLS,
+    previousRelay: TOOLS,
+    restoredRelay: null as string[] | null,
+    sessions: new Map<string, string>(),
+    relay: null as string[] | null,
+    failRelay: false,
+    sameSession: false,
+    catalog: TOOLS,
     ci: [
       { name: 'ci', status: 'completed', conclusion: 'success' },
       { name: 'image', status: 'completed', conclusion: 'success' },
@@ -171,6 +181,8 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (args[0] === 'api' && args[1]!.includes('/commits/')) return ok(h.head + '\n');
       if (args[0] === 'run') return ok(JSON.stringify(h.ci));
       if (line.includes('_journal.json')) return h.journal === null ? fail('404') : ok(h.journal);
+      if (line.includes('tools-list.json'))
+        return ok(JSON.stringify(h.catalog.map((name) => ({ name }))));
       if (line.includes('snapshot.test.ts')) return ok(h.snapshot);
     }
     if (cmd === 'powershell.exe') {
@@ -217,9 +229,11 @@ function fakeHost(over: Record<string, unknown> = {}) {
             : fail('backup failed');
         if (args.includes('--entrypoint') && args.includes('node')) return ok('{"exists":false}\n');
         if (args.includes('--entrypoint') && args.includes('/app/release.json'))
-          return h.imageManifest
-            ? ok(JSON.stringify(h.imageManifest))
-            : fail('cat: /app/release.json: No such file or directory');
+          return args.includes(h.live)
+            ? ok(JSON.stringify(h.previousManifest))
+            : h.imageManifest
+              ? ok(JSON.stringify(h.imageManifest))
+              : fail('cat: /app/release.json: No such file or directory');
         const script = args[args.length - 1] ?? '';
         if (script.includes('/data/.stage-in/') && script.includes('install -o'))
           return h.devCopyOk ? ok() : fail('install: cannot stat');
@@ -320,7 +334,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
     text: typeof body === 'string' ? body : JSON.stringify(body),
   });
 
-  async function http(url: string, init: { body?: string } = {}) {
+  async function http(url: string, init: { body?: string; headers?: Record<string, string> } = {}) {
     h.calls.push(`http ${url}`);
     const u = new URL(url);
     const dev = u.port === '7421';
@@ -334,9 +348,22 @@ function fakeHost(over: Record<string, unknown> = {}) {
     }
     if (u.pathname === '/mcp') {
       const msg = JSON.parse(init.body ?? '{}');
-      if (msg.method === 'initialize') return res(200, '', { 'mcp-session-id': 'sid' });
+      if (msg.method === 'initialize') {
+        const sid = h.sameSession ? 'same' : String(h.sessions.size + 1);
+        h.sessions.set(sid, msg.params.clientInfo.name);
+        return res(200, '', { 'mcp-session-id': sid });
+      }
       if (msg.method === 'tools/list') {
-        const tools = dev ? h.devTools : h.swapped ? h.afterTools : TOOLS;
+        const relay = h.sessions.get(init.headers?.['mcp-session-id'] ?? '') === 'docket-relay';
+        if (relay && h.failRelay) return res(500, 'no list');
+        const ordinary = dev ? h.devTools : h.swapped ? h.afterTools : h.previousTools;
+        const tools = relay
+          ? dev || h.swapped
+            ? (h.relay ?? ordinary)
+            : h.rollingBack
+              ? (h.restoredRelay ?? h.previousRelay)
+              : h.previousRelay
+          : ordinary;
         return res(
           200,
           `event: message\ndata: ${JSON.stringify({ result: { tools: tools.map((name) => ({ name })) } })}\n`,
@@ -469,6 +496,7 @@ describe('deploy: the happy path', () => {
         tools: 61,
         min_updater: '0.1.0',
       },
+      catalog: Array.from({ length: 61 }, (_, i) => `t${i}`),
       devMigrations: 40,
       devTools: Array.from({ length: 61 }, (_, i) => `t${i}`),
     });
@@ -1587,5 +1615,128 @@ describe('the command line', () => {
     const { h, sys } = fakeHost();
     expect(await main(['check', '--own-run', OWN], sys)).toBe(2);
     expect(JSON.parse(h.out.at(-1)!).detail).toContain(`own run ${OWN} not found`);
+  });
+});
+
+describe('DKT-816 exact image catalogs', () => {
+  const split = '4e5c98c8c050d69129a0d529ee84eed20d64c053';
+  const parent = '25c388383915799eaeb91731e37d15cf1332e7f6';
+  const discard = 'record_question_relay_discard';
+  const relay: string[] = JSON.parse(
+    readFileSync(join(ROOT, 'server/tests/contract/__snapshots__/tools-list.json'), 'utf8'),
+  ).map((t: { name: string }) => t.name);
+  const ordinary = relay.filter((n) => n !== discard);
+  const legacy = { commit: split, migrations: 31, tools: 60 };
+  const views = { ordinary_tools: ordinary, relay_tools: relay };
+  const target = {
+    head: split,
+    imageManifest: legacy,
+    catalog: relay,
+    devTools: ordinary,
+    afterTools: ordinary,
+    relay,
+    previousManifest: { ...legacy, commit: parent },
+    previousTools: relay,
+    previousRelay: relay,
+  };
+  const skip = {
+    [CONFIG]: JSON.stringify({ composeDir: COMPOSE_DIR, devStage: 'skip' }),
+    [`${COMPOSE_DIR}/compose.override.yaml`]: 'x',
+  };
+  it.each([true, false])(
+    'checks merged split image in distinct sessions (stage only %s)',
+    async (stageOnly) => {
+      const { h, code } = await deploy(stageOnly ? target : { ...target, files: skip }, {
+        stageOnly,
+      });
+      expect(code, JSON.stringify(last(h))).toBe(0);
+      expect([...h.sessions.values()]).toEqual(
+        stageOnly
+          ? ['docket-deploy', 'docket-relay']
+          : ['docket-deploy', 'docket-relay', 'docket-deploy', 'docket-relay'],
+      );
+      expect(h.calls.some((c) => c.includes('tools-list.json?ref=' + split))).toBe(true);
+    },
+  );
+  it('distinguishes the equal-view parent with the same snapshot', async () => {
+    const equal = { ...target, head: parent, imageManifest: { ...legacy, commit: parent } };
+    expect((await deploy({ ...equal, devTools: relay }, { stageOnly: true })).code).toBe(0);
+    expect((await deploy(equal, { stageOnly: true })).code).not.toBe(0);
+    expect((await deploy({ ...target, devTools: relay }, { stageOnly: true })).code).not.toBe(0);
+  });
+  it('uses new image names without a source lookup', async () => {
+    const { code, h } = await deploy(
+      { ...target, head: SHA, imageManifest: { ...legacy, ...views, commit: SHA } },
+      { stageOnly: true },
+    );
+    expect(code).toBe(0);
+    expect(h.calls.some((c) => c.includes('tools-list.json'))).toBe(false);
+  });
+  it.each([
+    { ordinary_tools: null },
+    { relay_tools: undefined },
+    { ordinary_tools: relay },
+    { tools: 59 },
+    { relay_tools: [...ordinary, ordinary[0]] },
+  ])('holds malformed image views %j', async (bad) => {
+    const { h, code } = await deploy(
+      { ...target, imageManifest: { ...legacy, ...views, ...bad } },
+      { stageOnly: true },
+    );
+    expect(code).not.toBe(0);
+    expect(h.sessions.size).toBe(0);
+  });
+  it.each(
+    [
+      [...TOOLS.slice(0, -1), 'wrong'],
+      TOOLS.slice(1),
+      [...TOOLS, 'extra'],
+      [TOOLS[0], ...TOOLS.slice(0, -1)],
+    ].map((names) => ({ names })),
+  )('rejects altered names during smoke and readback', async ({ names }) => {
+    expect((await deploy({ devTools: names }, { stageOnly: true })).code).not.toBe(0);
+    expect((await deploy({ afterTools: names })).code).not.toBe(0);
+    expect((await deploy({ relay: names }, { stageOnly: true })).code).not.toBe(0);
+  });
+  it.each([{ sameSession: true }, { failRelay: true }])(
+    'rejects unavailable separate listing %j',
+    async (bad) => {
+      expect((await deploy(bad, { stageOnly: true })).code).not.toBe(0);
+    },
+  );
+  it.each([false, true])(
+    'captures both split predecessor views and verifies forced rollback (corrupt %s)',
+    async (corrupt) => {
+      const { h } = await deploy(
+        {
+          ...target,
+          previousManifest: legacy,
+          previousTools: ordinary,
+          afterTools: [],
+          restoredRelay: corrupt ? ['wrong', ...relay.slice(1)] : relay,
+        },
+        { reportStages: true },
+      );
+      expect(lines(h).find((l) => l.stage === 'recovery')?.data).toMatchObject({
+        previous_tools: 60,
+        previous_ordinary_tools: ordinary,
+        previous_relay_tools: relay,
+      });
+      expect(last(h).result === 'rolled_back').toBe(!corrupt);
+    },
+  );
+  it('holds when the previous image lacks commit evidence', async () => {
+    const { h, code } = await deploy({ previousManifest: { tools: 58, migrations: 31 } });
+    expect(code).not.toBe(0);
+    expect(swapped(h)).toBe(false);
+  });
+  it('holds before swap on an unexpected previous view', async () => {
+    const { h } = await deploy({ previousRelay: ['wrong', ...TOOLS.slice(1)] });
+    expect(swapped(h)).toBe(false);
+  });
+  it('keeps the deploy title and full snapshot count in agreement', () => {
+    expect(
+      toolsFrom(readFileSync(join(ROOT, 'server/tests/contract/snapshot.test.ts'), 'utf8')),
+    ).toBe(relay.length);
   });
 });

@@ -1,3 +1,5 @@
+export const UPDATER_VERSION = '0.1.1';
+
 /** Loopback client for the host updater's report route. */
 export async function reportReleaseCheck(sys, cfg, result) {
   const host = sys.platform === 'win32' ? 'windows' : sys.platform === 'linux' ? 'linux' : 'other';
@@ -11,7 +13,7 @@ export async function reportReleaseCheck(sys, cfg, result) {
       ...(cfg.updaterCredential ? { authorization: `Bearer ${cfg.updaterCredential}` } : {}),
     },
     body: JSON.stringify({
-      updater: { version: '0.1.0', host },
+      updater: { version: UPDATER_VERSION, host },
       available: result.available,
       check: result.check,
     }),

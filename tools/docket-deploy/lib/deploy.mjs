@@ -18,7 +18,7 @@ import { baselineOf } from './census.mjs';
 import { devStage } from './dev-stage.mjs';
 import { ciState, expectedAt, imageDigest, resolveCommit } from './expect.mjs';
 import { readGates } from './gates.mjs';
-import { mcpTools, shortSha } from './proc.mjs';
+import { verifyCatalog, shortSha } from './proc.mjs';
 import { readback } from './readback.mjs';
 import { recoverySteps, rollback } from './rollback.mjs';
 import {
@@ -178,7 +178,10 @@ export async function runDeploy(sys, cfg, opts = {}) {
     line('pull', 'pass', `pulled and verified ${digest.slice(0, 19)}`);
 
     const expected = await step('expect', () => expectedAt(sys, cfg, sha, { imageRef: ref_ }));
-    line('expect', 'pass', `migrations ${expected.migrations}, tools ${expected.tools}`, expected);
+    line('expect', 'pass', `migrations ${expected.migrations}, tools ${expected.tools}`, {
+      tools: expected.tools,
+      migrations: expected.migrations,
+    });
 
     await gate('backup');
     const backup = await step('backup', async () => {
@@ -239,7 +242,10 @@ export async function runDeploy(sys, cfg, opts = {}) {
 
     await gate('swap');
     const previous = await step('swap', () => previousImage(sys, cfg));
-    const previousTools = await step('swap', () => mcpTools(sys, cfg.url));
+    const prior = await step('swap', async () => {
+      const expectedPrevious = await expectedAt(sys, cfg, undefined, { imageRef: previous.ref });
+      return verifyCatalog(sys, cfg.url, expectedPrevious, cfg.requiredTools);
+    });
     summary.previous_image = previous.id;
     summary.previous_digest = previous.ref;
     let rb;
@@ -250,7 +256,9 @@ export async function runDeploy(sys, cfg, opts = {}) {
         archive: backup.archive,
         backup_at: summary.backup_at,
         previous_migrations: previousMigrations,
-        previous_tools: previousTools.length,
+        previous_tools: prior.tools,
+        previous_ordinary_tools: prior.ordinary_tools,
+        previous_relay_tools: prior.relay_tools,
         baseline,
         override_before: overrideBefore?.toString('base64') ?? null,
       });
@@ -300,7 +308,7 @@ export async function runDeploy(sys, cfg, opts = {}) {
           verify: async () => {
             const old = await readback(sys, cfg, {
               ref: previous.ref,
-              expected: { migrations: previousMigrations, tools: previousTools.length },
+              expected: { migrations: previousMigrations, ...prior },
               baseline,
               ownRun,
               overrideBefore,

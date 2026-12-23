@@ -68,6 +68,12 @@ Run it from any checkout of the repo (it reads the target commit through `gh api
    - `result`: `deployed`, `nothing`, `held`, `rolled_back` or `rollback_failed`, with the exit code, commit, digest, backup name and time, dev stage outcome and previous image.
 4. **Then watch:** `docket-deploy watch` samples `/healthz` every 0.5 s for 3 minutes and prints samples, failures, p50 and max, then times `/`, `/api/bootstrap` and `/api/workspaces` and counts runs. Exit 0 healthy, 1 not.
 
+**Tool discovery during smoke and recovery (DKT-816)**
+
+The image's `release.json` keeps `tools` as the full count. New images add two exact name arrays. Separate MCP sessions list `ordinary_tools` as `docket-deploy` and `relay_tools` as `docket-relay`. Only the relay lists `record_question_relay_discard`. Both lists must be complete and unique. Missing required tools, changed names, incomplete manifests and failed sessions hold the operation.
+
+If both arrays are absent, the host reads `server/tests/contract/__snapshots__/tools-list.json` at the image commit. The legacy views are equal except at `4e5c98c8c050d69129a0d529ee84eed20d64c053`, where ordinary discovery omits discard. The host needs GitHub access and an exact commit for this fallback. Before swap it verifies the previous image, records both lists and saves the full count in `previous_tools`. Immediate rollback and updater restart check those same names. Count-only recovery points need the previous image's manifest or revision and matching source evidence.
+
 **Deploying from your own claimed run:** pass `--own-run <run_id>` (the `run_…` ID `claim_lead` gave you). The census then ignores that one run, its part leases and its own writes; every other open run still holds. The readback proves the run survived the restart (still open, needing input or parked); if it didn't, the readback fails.
 
 **A busy project:** with `"runsRule": "live"` (the owner-approved variant of 2026-11-24) open and parked runs, leases, agent writes and heavy processes don't hold. CI, the digest, containers, free RAM, `/readyz`, the backup, the dev stage, migrations, tools and "no run ended by the restart" still do.
