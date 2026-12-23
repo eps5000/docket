@@ -1,3 +1,4 @@
+import { patternWords } from '../src/notices/wording.js';
 import { expect, it } from 'vitest';
 import { riseWords, exhaustionWords } from '../src/index.js';
 
@@ -26,4 +27,14 @@ it('pairs the predicted time with the reset', () => {
   expect(exhaustionWords('13 Dec, about 4 pm', '18 Dec, 10 pm')).toBe(
     'Runs out 13 Dec, about 4 pm. Resets 18 Dec, 10 pm',
   );
+});
+
+it.each([
+  ['very_long_conversation', 'Very long conversation'],
+  ['same_call_repeated', 'Same call repeated'],
+  ['very_large_outputs', 'Very large outputs'],
+  ['many_failures_in_a_row', 'Failures in a row'],
+  ['many_helpers_started', 'Helpers started'],
+] as const)('uses the prototype check label for %s', (cause, label) => {
+  expect(patternWords(cause)).toBe(label);
 });

@@ -237,3 +237,13 @@ export function riseWords(cause: RiseCause, parts: RiseParts) {
 export function exhaustionWords(full: string, reset: string) {
   return 'Runs out ' + full + '. Resets ' + reset;
 }
+
+type PatternCause =
+  | 'very_long_conversation'
+  | 'same_call_repeated'
+  | 'very_large_outputs'
+  | 'many_failures_in_a_row'
+  | 'many_helpers_started';
+export function patternWords(_cause: PatternCause): string {
+  return '';
+}

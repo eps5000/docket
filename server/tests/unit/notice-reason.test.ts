@@ -167,3 +167,35 @@ it.each([
     JSON.stringify(verdictFor(e, [other, match])),
   );
 });
+
+it('keeps an explained rise expected even when only the limit crosses its threshold', () => {
+  const e = evidence(3, 15, 150);
+  e.sample.limits = [['codex:1:10080', { rise: 9, busy: 4 }]];
+  expect(verdictFor(e)).toMatchObject({
+    unexpected: false,
+    reason: 'more_work',
+    parts: { sessions: 50, steps: 0, context: 0 },
+  });
+});
+
+it('does not infer a longer conversation from a residual when context actually fell', () => {
+  const e = evidence(4, 20, 500);
+  Object.assign(e.sample, { typical: 300, busy: 300 });
+  // Median 300 tokens, 4 sessions, 5 steps/session, 30 tokens/step.
+  e.history.forEach((h, i) =>
+    Object.assign(
+      h,
+      i < 23
+        ? { sessions: 2, responses: 10, tokens: 300 }
+        : i < 46
+          ? { sessions: 6, responses: 30, tokens: 300 }
+          : { sessions: 4, responses: 20, tokens: 600 },
+    ),
+  );
+  expect(verdictFor(e)).toMatchObject({
+    unexpected: true,
+    reason: 'not_clear',
+    current: { contextPerStep: 25 },
+    usual: { contextPerStep: 30 },
+  });
+});
