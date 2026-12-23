@@ -1,3 +1,4 @@
+import type { SessionPattern } from './patterns.js';
 import type { Evidence } from './service.js';
 import type { NoticeReason } from '@docket/shared';
 import { rule } from './rule.js';
@@ -76,7 +77,10 @@ function explain({ at, quarters, history, sample }: Evidence) {
 }
 
 // Keep the runner's injected decider contract narrow for alternative checks.
-export function verdictFor(e: Evidence): Verdict | typeof UNAVAILABLE {
+export function verdictFor(
+  e: Evidence,
+  _patterns: readonly SessionPattern[] = [],
+): Verdict | typeof UNAVAILABLE {
   const times = new Set(e.quarters.map((q) => q.at));
   if (
     e.history.length < rule.minHours ||

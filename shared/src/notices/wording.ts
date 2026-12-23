@@ -210,3 +210,14 @@ export function planLimitWords(
 export function noticeSubject(check: NoticeCheck, role: NoticeRole | null): string {
   return role === null ? check : check + ':' + role;
 }
+
+type RiseParts = { sessions: number; steps: number; context: number };
+type RiseCause = 'more_work' | 'more_steps' | 'longer_conversations' | 'not_clear';
+
+export function riseWords(_cause: RiseCause, _parts: RiseParts) {
+  return { detail: '', contributions: [] as string[] };
+}
+
+export function exhaustionWords(_full: string, _reset: string) {
+  return '';
+}

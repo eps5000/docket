@@ -147,3 +147,21 @@ it('keeps the outside reason for a standout anonymous session', () => {
   Object.assign(e.quarters[0]!.slots[0]!, { role: 'outside', item: null, project: null });
   expect(verdictFor(e)).toMatchObject({ unexpected: true, reason: 'outside_your_tickets' });
 });
+
+it.each([
+  'very_long_conversation',
+  'same_call_repeated',
+  'very_large_outputs',
+  'many_failures_in_a_row',
+  'many_helpers_started',
+] as const)('prioritizes a matching standout pattern: %s', (reason) => {
+  const e = evidence(4, 24, 300);
+  e.sample.sessions = ['0'];
+  const other = { sessionCode: '1', reason: 'very_long_conversation' } as const;
+  const match = { sessionCode: '0', reason };
+  expect(verdictFor(e, [other])).toMatchObject({ reason: 'not_clear' });
+  expect(verdictFor(e, [other, match])).toMatchObject({ unexpected: true, reason });
+  expect(JSON.stringify(verdictFor(e, [match, other]))).toEqual(
+    JSON.stringify(verdictFor(e, [other, match])),
+  );
+});
