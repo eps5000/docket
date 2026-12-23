@@ -1,4 +1,5 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import * as reason from '../../src/domain/notices/reason.js';
 import { startDomain, type Domain, minutes } from '../us1-helpers.js';
 import { listNotices, runNotices } from '../../src/domain/notices/service.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
@@ -98,4 +99,107 @@ it('leaves undecided readings walkable', () => {
   expect(d.rows('SELECT * FROM notices')).toEqual([]);
   runNotices(d.read(), expected);
   expect(list()).toHaveLength(1);
+});
+
+const post = (path: string, body: unknown) =>
+  d.server.request('/api/' + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+const upload = (partial = false, usage_lines = 1) =>
+  post('sync/usage', {
+    records: [],
+    run: {
+      ok: true,
+      partial,
+      coverage_complete: !partial,
+      interval_ms: 300000,
+      backlog_files: 0,
+      provider_scan: [{ client: 'codex', logs_grew: 1, usage_lines }],
+    },
+  });
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+afterEach(() => vi.restoreAllMocks());
+it('defers evaluation past the final response and retries failures in order', async () => {
+  fixture();
+  const decide = vi.spyOn(reason, 'verdictFor').mockImplementation(() => {
+    throw Error('unavailable');
+  });
+  expect((await upload(true)).status).toBe(200);
+  await tick();
+  expect(decide).not.toHaveBeenCalled();
+  expect((await upload()).status).toBe(200);
+  expect(decide).not.toHaveBeenCalled();
+  await tick();
+  expect(decide).toHaveBeenCalled();
+  expect(list()).toEqual([]);
+  decide.mockImplementation(expected);
+  expect((await upload()).status).toBe(200);
+  await tick();
+  const now = d.clock.now().getTime();
+  expect(list()).toMatchObject([
+    {
+      started_at: new Date(now - 5 * rule.quarter).toISOString(),
+      last_seen_at: new Date(now).toISOString(),
+    },
+  ]);
+  const before = d.rows('SELECT * FROM notices');
+  await upload();
+  await tick();
+  expect(d.rows('SELECT * FROM notices')).toStrictEqual(before);
+});
+it('reports unreadable growth immediately and retains the ended gap', async () => {
+  fixture();
+  await upload(false, 0);
+  await tick();
+  expect(list()).toMatchObject([{ kind: 'missing', observed_at: d.read().now, ended_at: null }]);
+  d.clock.advance(minutes(5));
+  await upload();
+  await tick();
+  expect(list()).toMatchObject([{ kind: 'missing', ended_at: d.read().now }]);
+});
+it('serializes the whole notice identically under reversed input and ignores open quarters', async () => {
+  const result = () => {
+    runNotices(d.read(), expected);
+    const rows = d.rows('SELECT * FROM notices');
+    expect(rows).toHaveLength(1);
+    return JSON.stringify(rows);
+  };
+  fixture();
+  const first = result();
+  await d.cleanup();
+  fixture(true);
+  d.sql
+    .prepare('UPDATE usage_slots SET fresh_input=999999 WHERE quarter_start>=?')
+    .run(d.read().now);
+  expect(result()).toBe(first);
+});
+it('keeps ambiguous windows unavailable', () => {
+  fixture();
+  d.sql.prepare("UPDATE usage_slots SET ambiguous_output=1 WHERE session_id='beta'").run();
+  runNotices(d.read(), expected);
+  expect(list()).toEqual([]);
+});
+it('lists and reads decided notices, guards versions, records answers and undoes acknowledgement', async () => {
+  fixture();
+  runNotices(d.read(), expected);
+  const page = await d.server.request('/api/notices?scope=all');
+  expect(page.status).toBe(200);
+  const { notices } = (await page.json()) as { notices: { id: string; version: number }[] };
+  expect(notices).toHaveLength(1);
+  const { id, version } = notices[0]!;
+  const path = 'notices/' + id;
+  expect(await (await d.server.request('/api/' + path)).json()).toEqual({ notice: notices[0] });
+  const ack = await post(path + '/acknowledge', { expected_version: version });
+  expect(ack.status).toBe(200);
+  expect(await ack.json()).toMatchObject({
+    notice: { acknowledged_by: 'owner', acknowledged_at: d.read().now, version: version + 1 },
+  });
+  expect((await post(path + '/undo', { expected_version: version })).status).toBe(409);
+  expect((await post(path + '/undo', { expected_version: version + 1 })).status).toBe(200);
+  expect(
+    (await post(path + '/useful', { expected_version: version + 2, useful: false })).status,
+  ).toBe(200);
+  expect(list()).toMatchObject([{ acknowledged_by: null, acknowledged_at: null, useful: false }]);
 });
