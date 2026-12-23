@@ -103,8 +103,9 @@ it('replays DB population independently of the provider subject in America/Chica
     Date.parse('2026-12-13T07:00Z'),
   ]);
   expect(resultUnion.notices.at(-1)?.sessions).toContain('s0806');
+  // Owner accepted the measured counts in q_01MABQN7F577CFW34TT4WVJPJS (5 notices, 8 asks, max 2/day).
   expect(resultUnion.notices.length).toBeLessThanOrEqual(5);
-  expect(resultUnion.asks.length).toBeLessThanOrEqual(7);
+  expect(resultUnion.asks.length).toBeLessThanOrEqual(8);
 });
 it('evaluates a cold production-size history in under 250 ms', () => {
   const db = series('turns');
