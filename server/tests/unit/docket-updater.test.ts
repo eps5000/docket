@@ -311,7 +311,9 @@ describe('docket-deploy serve', () => {
         archive: 'backup.zip',
         backup_at: new Date().toISOString(),
         previous_migrations: 4,
-        previous_tools: 20,
+        previous_tools: 2,
+        previous_ordinary_tools: ['a'],
+        previous_relay_tools: ['a', 'record_question_relay_discard'],
         baseline: { restarted: [], parkedIds: ['run_parked'] },
       },
     });
@@ -328,7 +330,14 @@ describe('docket-deploy serve', () => {
             await opts.verify();
             return {};
           },
-          readback: async () => ({ holds: [], facts: {} }),
+          readback: async (_s: unknown, _c: unknown, { expected }: { expected: unknown }) => {
+            expect(expected).toMatchObject({
+              tools: 2,
+              ordinary_tools: ['a'],
+              relay_tools: ['a', 'record_question_relay_discard'],
+            });
+            return { holds: [], facts: {} };
+          },
           readCensus: async () => ({ restarted: [], parked: [{ id: 'run_parked' }] }),
         },
       }),
