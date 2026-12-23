@@ -93,13 +93,36 @@ it.each(['expected', 'unexpected', 'missing'] as const)('FR-034 isolates %s noti
   expect(list().map((n) => n.kind)).toEqual([kind]);
   expect(effects()).toStrictEqual(before);
 });
-it('leaves undecided readings walkable', () => {
+it('F5 leaves the first undecided boundary walkable with byte-identical eventual state', async () => {
   fixture();
+  const now = d.clock.now().getTime();
+  const persisted = () =>
+    JSON.stringify({
+      rows: d.rows('SELECT * FROM notices ORDER BY id'),
+      progress: d.rows("SELECT * FROM settings WHERE key='usage_notice_progress'"),
+    });
+  const cursor = () =>
+    JSON.parse(
+      d.row<{ value: string }>("SELECT value FROM settings WHERE key='usage_notice_progress'")
+        .value,
+    ).through;
   runNotices(d.read());
   expect(list()).toEqual([]);
   expect(d.rows('SELECT * FROM notices')).toEqual([]);
+  expect(cursor()).toBe(now - 6 * rule.quarter);
+  const calls: number[] = [];
+  runNotices(d.read(), (input) => {
+    calls.push(input.at);
+    return expected();
+  });
+  expect(calls).toEqual(Array.from({ length: 6 }, (_, i) => now - (5 - i) * rule.quarter));
+  expect(list()[0]?.started_at).toBe(new Date(now - 5 * rule.quarter).toISOString());
+  expect(cursor()).toBe(now);
+  const replayed = persisted();
+  await d.cleanup();
+  fixture();
   runNotices(d.read(), expected);
-  expect(list()).toHaveLength(1);
+  expect(persisted()).toBe(replayed);
 });
 
 const post = (path: string, body: unknown) =>
@@ -281,3 +304,103 @@ it('walks past a finished gap, keeps history and paginates together with the lat
   await tick();
   expect(list().find((n) => n.kind === 'missing')?.ended_at).toBe(d.read().now);
 });
+
+it('F2 detects a warning even when a notice leaves the claim successful', () => {
+  fixture();
+  const before = effects();
+  runNotices(d.read(), expected);
+  const claim = d.services.runs.claim;
+  vi.spyOn(d.services.runs, 'claim').mockImplementation((w, input) => {
+    const result = claim(w, input);
+    if (list().length) w.warn('Fixture notice changed this response.');
+    return result;
+  });
+  const after = effects();
+  expect(JSON.stringify(after)).toContain('Fixture notice changed this response.');
+  expect(JSON.stringify(after)).not.toBe(JSON.stringify(before));
+});
+
+it('F3 does not count twelve absent quarters as a normal spell', async () => {
+  fixture();
+  runNotices(d.read(), expected);
+  const id = list()[0]!.id;
+  vi.spyOn(reason, 'verdictFor').mockImplementation(expected);
+  d.clock.advance(minutes(15 * 12));
+  await upload();
+  await tick();
+  const state = () =>
+    JSON.parse(
+      d.row<{ numbers_json: string }>('SELECT numbers_json FROM notices WHERE id=?', id)
+        .numbers_json,
+    );
+  expect(state()).toMatchObject({ closed: null, normalSince: null });
+  d.clock.advance(minutes(15 * 12));
+  await upload();
+  await tick();
+  expect(state()).toMatchObject({ closed: null, normalSince: null });
+});
+
+it('F4 snapshots complete coverage before a failed nonpartial upload', async () => {
+  fixture();
+  vi.spyOn(reason, 'verdictFor').mockImplementation(expected);
+  const now = d.clock.now().getTime();
+  expect((await upload()).status).toBe(200);
+  d.clock.advance(minutes(1));
+  expect(
+    (
+      await post('sync/usage', {
+        records: [],
+        run: { ok: false, partial: false, interval_ms: 300000 },
+      })
+    ).status,
+  ).toBe(200);
+  await tick();
+  expect(list()).toMatchObject([{ started_at: new Date(now - 5 * rule.quarter).toISOString() }]);
+});
+
+it.each(['placed', 'outside'])(
+  'F1 excludes every %s session reference from all owner endpoints',
+  async (placement) => {
+    fixture();
+    const code = 'a'.repeat(64);
+    const now = d.read().now;
+    const at = new Date(Date.parse(now) - rule.quarter).toISOString();
+    if (placement === 'placed')
+      d.sql
+        .prepare(
+          "UPDATE usage_slots SET role='coordinator',fresh_input=99999 WHERE session_id='alpha' AND quarter_start=?",
+        )
+        .run(at);
+    else
+      d.sql
+        .prepare(
+          "INSERT INTO usage_outside(id,session_code,quarter_start,provider,responses,fresh_input,created_at,updated_at) VALUES('outside',?,?,'codex',10,99999,?,?)",
+        )
+        .run(code, at, now, now);
+    runNotices(d.read(), () => ({
+      unexpected: true,
+      reason: placement === 'placed' ? 'more_steps' : 'outside_your_tickets',
+    }));
+    const n = list()[0]!;
+    const path = 'notices/' + n.id;
+    const replies = [
+      await d.server.request('/api/notices?scope=all'),
+      await d.server.request('/api/' + path),
+      await post(path + '/acknowledge', { expected_version: n.version }),
+      await post(path + '/undo', { expected_version: n.version }),
+      await post(path + '/undo', { expected_version: n.version + 1 }),
+      await post(path + '/useful', { expected_version: n.version + 2, useful: true }),
+    ];
+    expect(replies.map((r) => r.status)).toEqual([200, 200, 200, 409, 200, 200]);
+    const raw = d
+      .rows<{ session_id: string }>('SELECT DISTINCT session_id FROM usage_slots')
+      .map((s) => s.session_id);
+    for (const response of replies) {
+      const wire = JSON.stringify(await response.json());
+      for (const id of [...raw, code]) expect(wire.includes(id)).toBe(false);
+    }
+    expect(n.role).toBe(placement === 'placed' ? 'coordinator' : 'outside');
+    const stored = JSON.stringify(d.rows('SELECT * FROM notices'));
+    for (const id of raw) expect(stored.includes(id)).toBe(false);
+  },
+);
