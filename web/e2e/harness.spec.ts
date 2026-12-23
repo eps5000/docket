@@ -28,7 +28,7 @@ test.describe('e2e harness', () => {
     // 51 since decision 42 (B50): update_run_status.
     // 58 with DKT-36: seven run recovery, grant, and question relay tools.
     // 59 with DKT-231: set_decision_build.
-    // 60 with DKT-806: record_question_relay_discard.
+    // DKT-816 limits discard discovery to the relay.
     expect(tools).toEqual(
       expect.arrayContaining([
         'recover_run_session',
@@ -38,10 +38,10 @@ test.describe('e2e harness', () => {
         'record_delegated_choice',
         'record_question_relay_attempt',
         'ack_question_relay',
-        'record_question_relay_discard',
       ]),
     );
-    expect(tools.length).toBe(60);
+    expect(tools).not.toContain('record_question_relay_discard');
+    expect(tools.length).toBe(59);
 
     const res = await agent.call('whoami');
     if (res.isError) {
