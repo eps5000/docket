@@ -244,6 +244,14 @@ type PatternCause =
   | 'very_large_outputs'
   | 'many_failures_in_a_row'
   | 'many_helpers_started';
-export function patternWords(_cause: PatternCause): string {
-  return '';
+
+/** Prototype v1, What Docket checked. DKT-602 owns detection. */
+export function patternWords(cause: PatternCause): string {
+  return {
+    very_long_conversation: 'Very long conversation',
+    same_call_repeated: 'Same call repeated',
+    very_large_outputs: 'Very large outputs',
+    many_failures_in_a_row: 'Failures in a row',
+    many_helpers_started: 'Helpers started',
+  }[cause];
 }

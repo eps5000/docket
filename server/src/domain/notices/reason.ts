@@ -1,4 +1,3 @@
-import type { SessionPattern } from './patterns.js';
 import type { Evidence } from './service.js';
 import type { NoticeReason } from '@docket/shared';
 import { rule } from './rule.js';
@@ -18,7 +17,7 @@ function comparison(sessions: number, tickets: number, responses: number, tokens
   };
 }
 
-function explain({ at, quarters, history, sample }: Evidence, patterns: readonly SessionPattern[]) {
+function explain({ at, quarters, history, sample }: Evidence) {
   const slots = quarters.flatMap((q) => q.slots);
   const sessions = new Set(slots.map((s) => s.session_code)).size;
   const tickets = new Set(slots.flatMap((s) => (s.item === null ? [] : [s.item]))).size;
@@ -44,33 +43,36 @@ function explain({ at, quarters, history, sample }: Evidence, patterns: readonly
   const rise = sample.tokens - sample.typical;
   function reason(): NoticeReason {
     if (sample.sessions.length) {
-      // Only an observed cause for a flagged session can outrank unknown.
-      // Resolve simultaneous matches in plan order, independent of arrival.
-      const causes = [
-        'very_long_conversation',
-        'same_call_repeated',
-        'very_large_outputs',
-        'many_failures_in_a_row',
-        'many_helpers_started',
-      ] as const;
-      for (const cause of causes) {
-        if (patterns.some((p) => p.reason === cause && sample.sessions.includes(p.sessionCode)))
-          return cause;
-      }
       const standout = slots.filter((s) => s.session_code === sample.sessions[0]);
       return standout.length && standout.every((s) => s.role === 'outside')
         ? 'outside_your_tickets'
         : 'not_clear';
     }
+    // A below-threshold increase is still extra work. Only a flat or
+    // declining token count supports the limit-only explanation.
+    if (rise <= 0) {
+      return sample.limits.some(([, l]) => l && l.rise > rule.high * l.busy)
+        ? 'limit_faster_than_work'
+        : 'not_clear';
+    }
     if (
-      sample.tokens <= rule.high * sample.busy &&
-      sample.limits.some(([, l]) => l && l.rise > rule.high * l.busy)
+      sessions > usual.sessions &&
+      2 * sample.typical * (sessions - usual.sessions) >= rise * usual.sessions
     )
-      return 'limit_faster_than_work';
-    if (rise > 0 && 2 * sample.typical * (sessions - usual.sessions) >= rise * usual.sessions)
       return 'more_work';
-    if (parts.steps > 0) return 'more_steps';
-    if (parts.context > 0) return 'longer_conversations';
+    // A positive balancing amount alone is not evidence of growth.
+    if (
+      parts.steps > 0 &&
+      current.stepsPerSession !== null &&
+      current.stepsPerSession > usual.stepsPerSession
+    )
+      return 'more_steps';
+    if (
+      parts.context > 0 &&
+      current.contextPerStep !== null &&
+      current.contextPerStep > usual.contextPerStep
+    )
+      return 'longer_conversations';
     return 'not_clear';
   }
   const cause = reason();
@@ -90,10 +92,7 @@ function explain({ at, quarters, history, sample }: Evidence, patterns: readonly
 }
 
 // Keep the runner's injected decider contract narrow for alternative checks.
-export function verdictFor(
-  e: Evidence,
-  patterns: readonly SessionPattern[] = [],
-): Verdict | typeof UNAVAILABLE {
+export function verdictFor(e: Evidence): Verdict | typeof UNAVAILABLE {
   const times = new Set(e.quarters.map((q) => q.at));
   if (
     e.history.length < rule.minHours ||
@@ -105,5 +104,5 @@ export function verdictFor(
   )
     return UNAVAILABLE;
   for (let t = e.at - rule.span; t < e.at; t += rule.quarter) if (!times.has(t)) return UNAVAILABLE;
-  return explain(e, patterns);
+  return explain(e);
 }

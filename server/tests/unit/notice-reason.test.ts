@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, expectTypeOf, it } from 'vitest';
 import { verdictFor, UNAVAILABLE } from '../../src/domain/notices/reason.js';
 import type { Evidence } from '../../src/domain/notices/service.js';
 import { rule } from '../../src/domain/notices/rule.js';
@@ -150,22 +150,8 @@ it('keeps the outside reason for a standout anonymous session', () => {
   expect(verdictFor(e)).toMatchObject({ unexpected: true, reason: 'outside_your_tickets' });
 });
 
-it.each([
-  'very_long_conversation',
-  'same_call_repeated',
-  'very_large_outputs',
-  'many_failures_in_a_row',
-  'many_helpers_started',
-] as const)('prioritizes a matching standout pattern: %s', (reason) => {
-  const e = evidence(4, 24, 300);
-  e.sample.sessions = ['0'];
-  const other = { sessionCode: '1', reason: 'very_long_conversation' } as const;
-  const match = { sessionCode: '0', reason };
-  expect(verdictFor(e, [other])).toMatchObject({ reason: 'not_clear' });
-  expect(verdictFor(e, [other, match])).toMatchObject({ unexpected: true, reason });
-  expect(JSON.stringify(verdictFor(e, [match, other]))).toEqual(
-    JSON.stringify(verdictFor(e, [other, match])),
-  );
+it('keeps the single evidence argument until DKT-602 supplies session checks', () => {
+  expectTypeOf(verdictFor).parameters.toEqualTypeOf<[Evidence]>();
 });
 
 it('keeps an explained rise expected even when only the limit crosses its threshold', () => {
