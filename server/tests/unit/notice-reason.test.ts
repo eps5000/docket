@@ -126,3 +126,24 @@ it('reproduces the approved 8 pm comparison independently of input order', () =>
   for (const q of e.quarters) q.slots.reverse();
   expect(JSON.stringify(verdictFor(e))).toBe(JSON.stringify(result));
 });
+
+it('projects only before reset and distinguishes missing from zero pace', () => {
+  const e = evidence(4, 24, 300);
+  const reading = { rise: 9, busy: 4, percent: 39, reset: e.at + 73200001 };
+  const equal = { ...reading, reset: e.at + 73200000 };
+  const flat = { ...reading, rise: 0 };
+  e.sample.limits = [
+    ['a', reading],
+    ['b', equal],
+    ['c', flat],
+    ['d', null],
+  ];
+  expect(verdictFor(e)).toMatchObject({ projections: [e.at + 73200000, null, null, null] });
+});
+
+it('keeps the outside reason for a standout anonymous session', () => {
+  const e = evidence(4, 24, 300);
+  e.sample.sessions = ['0'];
+  Object.assign(e.quarters[0]!.slots[0]!, { role: 'outside', item: null, project: null });
+  expect(verdictFor(e)).toMatchObject({ unexpected: true, reason: 'outside_your_tickets' });
+});
