@@ -214,10 +214,26 @@ export function noticeSubject(check: NoticeCheck, role: NoticeRole | null): stri
 type RiseParts = { sessions: number; steps: number; context: number };
 type RiseCause = 'more_work' | 'more_steps' | 'longer_conversations' | 'not_clear';
 
-export function riseWords(_cause: RiseCause, _parts: RiseParts) {
-  return { detail: '', contributions: [] as string[] };
+export function riseWords(cause: RiseCause, parts: RiseParts) {
+  const { sessions, steps, context } = parts;
+  const rise = sessions + steps + context;
+  const format = (n: number) => (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US');
+  const contributions = [
+    'More sessions: ' + format(sessions),
+    'More steps per session: ' + format(steps),
+    'Longer conversations: ' + format(context),
+  ];
+  if (cause === 'not_clear') return { detail: 'Docket can’t tell why usage rose.', contributions };
+  const explanations = {
+    more_work: ['More sessions were working.', sessions],
+    more_steps: ['Sessions took more steps.', steps],
+    longer_conversations: ['Conversations were longer.', context],
+  } as const satisfies Record<Exclude<RiseCause, 'not_clear'>, readonly [string, number]>;
+  const [sentence, amount] = explanations[cause];
+  const coverage = amount >= rise ? 'all' : amount * 2 > rise ? 'most' : 'part';
+  return { detail: sentence + ' That explains ' + coverage + ' of the rise.', contributions };
 }
 
-export function exhaustionWords(_full: string, _reset: string) {
-  return '';
+export function exhaustionWords(full: string, reset: string) {
+  return 'Runs out ' + full + '. Resets ' + reset;
 }

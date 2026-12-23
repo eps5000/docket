@@ -18,7 +18,7 @@ function comparison(sessions: number, tickets: number, responses: number, tokens
   };
 }
 
-function explain({ at, quarters, history, sample }: Evidence) {
+function explain({ at, quarters, history, sample }: Evidence, patterns: readonly SessionPattern[]) {
   const slots = quarters.flatMap((q) => q.slots);
   const sessions = new Set(slots.map((s) => s.session_code)).size;
   const tickets = new Set(slots.flatMap((s) => (s.item === null ? [] : [s.item]))).size;
@@ -44,6 +44,19 @@ function explain({ at, quarters, history, sample }: Evidence) {
   const rise = sample.tokens - sample.typical;
   function reason(): NoticeReason {
     if (sample.sessions.length) {
+      // Only an observed cause for a flagged session can outrank unknown.
+      // Resolve simultaneous matches in plan order, independent of arrival.
+      const causes = [
+        'very_long_conversation',
+        'same_call_repeated',
+        'very_large_outputs',
+        'many_failures_in_a_row',
+        'many_helpers_started',
+      ] as const;
+      for (const cause of causes) {
+        if (patterns.some((p) => p.reason === cause && sample.sessions.includes(p.sessionCode)))
+          return cause;
+      }
       const standout = slots.filter((s) => s.session_code === sample.sessions[0]);
       return standout.length && standout.every((s) => s.role === 'outside')
         ? 'outside_your_tickets'
@@ -79,7 +92,7 @@ function explain({ at, quarters, history, sample }: Evidence) {
 // Keep the runner's injected decider contract narrow for alternative checks.
 export function verdictFor(
   e: Evidence,
-  _patterns: readonly SessionPattern[] = [],
+  patterns: readonly SessionPattern[] = [],
 ): Verdict | typeof UNAVAILABLE {
   const times = new Set(e.quarters.map((q) => q.at));
   if (
@@ -92,5 +105,5 @@ export function verdictFor(
   )
     return UNAVAILABLE;
   for (let t = e.at - rule.span; t < e.at; t += rule.quarter) if (!times.has(t)) return UNAVAILABLE;
-  return explain(e);
+  return explain(e, patterns);
 }

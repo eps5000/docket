@@ -35,4 +35,4 @@ export * from './connection.js';
 export * from './connection-shell.js';
 export * from './jira-site.js';
 export * from './workflow/index.js';
-export { noticeSubject } from './notices/wording.js';
+export { noticeSubject, riseWords, exhaustionWords } from './notices/wording.js';

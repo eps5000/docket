@@ -100,6 +100,8 @@ it('does not compare incomplete or ambiguous windows', () => {
 it('reproduces the approved 8 pm comparison independently of input order', () => {
   const e = evidence(41, 4650, 866000000, 16);
   Object.assign(e.sample, { typical: 254000000, busy: 563000000 });
+  // Controlled baseline from DKT-539 prototype-notices.html v1, busy Why table,
+  // and findings.md v3. The later DB export has different medians (DKT-591.md).
   // Independent medians for totals, steps per session and context per step.
   e.history.forEach((h, i) =>
     Object.assign(h, {

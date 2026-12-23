@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { riseWords, exhaustionWords } from '../src/notices/wording.js';
+import { riseWords, exhaustionWords } from '../src/index.js';
 
 it('uses the approved busy cause and balances signed contributions', () => {
   const parts = { sessions: 614000000, steps: -36000000, context: 34000000 };
