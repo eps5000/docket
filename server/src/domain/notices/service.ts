@@ -1,0 +1,452 @@
+import {
+  ToolError,
+  USAGE_HELPER_STALE_MS as stale,
+  NOTICE_ACTION_WORDS,
+  noticeReasonSchema,
+  noticeRoleSchema,
+  noticeSubject,
+  NOTICE_ROLES,
+  type NoticeRecord,
+  type RouteQuery,
+} from '@docket/shared';
+import type { ReadContext, WriteContext } from '../contracts.js';
+import type { notices } from '../../db/schema.js';
+import { sessionCode } from '../usage-ingest/session.js';
+import { usageSetting } from '../usage.js';
+import { readUsageSlots } from '../usage-slots.js';
+import { checks, type Notice, type Quarter, type State } from './index.js';
+import { rule, measure, compare, type Window, type Sample } from './rule.js';
+import { verdictFor, type Verdict } from './reason.js';
+
+type Row = typeof notices.$inferSelect;
+// History pages never load the potentially large per-quarter evidence.
+const columns = `id, version, kind, reason_code, subject, started_at, last_seen_at,
+ ended_at, bug_item_id, acknowledged_by, acknowledged_at, useful`;
+const iso = (at: number) => new Date(at).toISOString();
+const boundary = (at: number) => Math.floor(at / rule.quarter) * rule.quarter;
+
+type Pass = {
+  state: string;
+  at: string;
+  coverage_start_at: string | null;
+  backlog_files: number | null;
+  provider_scan: { logs_grew: number; usage_lines: number }[] | null;
+};
+type Gap = { start: string; end: string | null };
+type Progress = { through?: number; seen?: string; gaps: Gap[] };
+const key = 'usage_notice_progress';
+function setting<T>(r: ReadContext, name: string): T | undefined {
+  const value = r.db.sqlite.prepare('SELECT value FROM settings WHERE key=?').pluck().get(name) as
+    string | undefined;
+  return value ? JSON.parse(value) : undefined;
+}
+function unreadable(pass?: Pass) {
+  return pass?.provider_scan?.some((p) => p.logs_grew > 0 && p.usage_lines === 0);
+}
+function progress(r: ReadContext): Progress {
+  return setting<Progress>(r, key) ?? { gaps: [] };
+}
+function missing(r: ReadContext): NoticeRecord[] {
+  const p = progress(r);
+  const seen = setting<string>(r, 'usage_helper_seen_at');
+  const pass = setting<Pass>(r, 'usage_helper_pass');
+  const source = r.db.sqlite
+    .prepare("SELECT updated_at FROM settings WHERE key='usage_source'")
+    .pluck()
+    .get() as string;
+  const start = seen ?? source;
+  if (p.gaps.at(-1)?.end !== null) {
+    if (unreadable(pass) || !seen || Date.parse(r.now) - Date.parse(start) >= stale)
+      p.gaps.push({ start, end: null });
+  }
+  return p.gaps.map(({ start, end }) => ({
+    id: 'gap-' + Date.parse(start),
+    check: 'usage',
+    kind: 'missing',
+    state: 'miss',
+    reason: 'not_clear',
+    subject: noticeSubject('usage', null),
+    role: null,
+    started_at: start,
+    last_seen_at: end ?? start,
+    observed_at: start,
+    ended_at: end,
+    version: 1,
+    bug_id: null,
+    acknowledged_by: null,
+    acknowledged_at: null,
+    useful: null,
+  }));
+}
+
+function record(row: Row): NoticeRecord {
+  const reason = noticeReasonSchema.parse(row.reason_code);
+  const outside = reason === 'outside_your_tickets';
+  // Reconstruct from the vocabulary even when reading legacy or invalid subjects.
+  const role = outside
+    ? 'outside'
+    : (NOTICE_ROLES.find((role) => noticeSubject('usage', role) === row.subject) ?? null);
+  return {
+    id: row.id,
+    version: row.version,
+    check: 'usage',
+    kind: row.kind,
+    reason,
+    role,
+    subject: noticeSubject('usage', role),
+    state: outside
+      ? 'outside'
+      : reason === 'limit_faster_than_work'
+        ? 'limit'
+        : row.kind === 'expected'
+          ? 'busy'
+          : 'look',
+    started_at: row.started_at,
+    last_seen_at: row.last_seen_at,
+    observed_at: row.last_seen_at,
+    ended_at: row.ended_at,
+    bug_id: row.bug_item_id,
+    acknowledged_by: row.acknowledged_by,
+    acknowledged_at: row.acknowledged_at,
+    useful: row.useful === null ? null : Boolean(row.useful),
+  };
+}
+function absent(): never {
+  throw new ToolError('not_found', 'Notice not found.');
+}
+export function readNotice(r: ReadContext, id: string) {
+  if (!usageSetting(r.db).enabled) return absent();
+  if (id.startsWith('gap-')) return missing(r).find((n) => n.id === id) ?? absent();
+  const row = r.db.sqlite
+    .prepare(`SELECT ${columns} FROM notices WHERE check_name='usage' AND id=?`)
+    .get(id) as Row | undefined;
+  return row ? record(row) : absent();
+}
+export function listNotices(r: ReadContext, q: RouteQuery<'notices.list'>) {
+  if (!usageSetting(r.db).enabled) return { notices: [], next_cursor: null };
+  const rows = r.db.sqlite
+    .prepare(
+      `SELECT ${columns} FROM notices WHERE check_name='usage' AND (?='all' OR project_key IS NULL OR project_key=?)`,
+    )
+    .all(q.scope, q.scope) as Row[];
+  const all = [...missing(r), ...rows.map(record)].sort(
+    (a, b) => b.started_at.localeCompare(a.started_at) || a.id.localeCompare(b.id),
+  );
+  const start = q.cursor ? all.findIndex((n) => n.id === q.cursor) + 1 : 0;
+  if (q.cursor && !start) return absent();
+  const notices = all.slice(start, start + q.limit);
+  return { notices, next_cursor: start + q.limit < all.length ? notices.at(-1)!.id : null };
+}
+export function answer(
+  w: WriteContext,
+  id: string,
+  version: number | undefined,
+  action: 'acknowledge' | 'undo' | 'useful',
+  useful?: boolean,
+) {
+  const notice = readNotice(w, id);
+  if (notice.kind === 'missing') return absent();
+  // The generic checkVersion conflict includes the full internal evidence row.
+  try {
+    w.checkVersion('notices', id, version);
+  } catch (error) {
+    if (error instanceof ToolError && error.code === 'conflict')
+      throw new ToolError('conflict', error.message, { current: notice });
+    throw error;
+  }
+  const ack = action === 'acknowledge';
+  const inverse = w.update(
+    'notices',
+    id,
+    action === 'useful'
+      ? { useful: useful ? 1 : 0 }
+      : { acknowledged_by: ack ? 'owner' : null, acknowledged_at: ack ? w.now : null },
+  );
+  w.event({
+    type: 'project.updated',
+    summary: ack
+      ? NOTICE_ACTION_WORDS.acknowledged
+      : action === 'undo'
+        ? NOTICE_ACTION_WORDS.undo
+        : useful
+          ? NOTICE_ACTION_WORDS.useful
+          : NOTICE_ACTION_WORDS.notUseful,
+    data: { notice_id: id, action, useful },
+    inverse: ack ? [inverse] : null,
+  });
+  return { notice: readNotice(w, id) };
+}
+
+type Counts = { fresh_input: number; cached_input: number; cache_write: number; output: number };
+type Slot = Quarter['slots'][number] &
+  Counts & {
+    project: string | null;
+    item: string | null;
+    role: string | null;
+    provider: string;
+  };
+type Bucket = { slots: Slot[]; limits: Map<string, { percent: number; reset: number }> };
+function buckets(r: ReadContext, start: number, end: number) {
+  const data = new Map<number, Bucket>();
+  // A completed scan alone does not prove idle time. Only an actual
+  // usage observation establishes a quarter, even for a zero count.
+  function observe(at: string) {
+    const t = Date.parse(at);
+    let bucket = data.get(t);
+    if (!bucket) {
+      bucket = { slots: [], limits: new Map() };
+      data.set(t, bucket);
+    }
+    return bucket.slots;
+  }
+  const range = [iso(start), iso(end)];
+  for (const s of readUsageSlots(r.db, range[0]!, range[1]!)) {
+    observe(s.quarter_start).push({
+      session_id: sessionCode(s.session_id),
+      project: s.project_key,
+      item: s.item_id,
+      role: s.role,
+      provider: s.provider,
+      responses: s.responses,
+      fresh_input: s.fresh_input,
+      cached_input: s.cached_input,
+      cache_write: s.cache_write,
+      output: s.output,
+      confident_tokens: s.confident_tokens,
+      ambiguous_tokens: s.ambiguous_tokens,
+      ambiguous_responses: s.ambiguous_responses,
+    });
+  }
+  const sql = r.db.sqlite;
+  const outside = sql
+    .prepare(
+      `SELECT quarter_start,session_code,provider,responses,fresh_input,cached_input,cache_write,output,fresh_input+cached_input+cache_write+output AS tokens FROM usage_outside WHERE quarter_start>=? AND quarter_start<? ORDER BY quarter_start,session_code`,
+    )
+    .all(...range) as (Counts & {
+    quarter_start: string;
+    session_code: string;
+    provider: string;
+    responses: number;
+    tokens: number;
+  })[];
+  for (const s of outside)
+    observe(s.quarter_start).push({
+      session_id: s.session_code,
+      project: null,
+      item: null,
+      role: 'outside',
+      provider: s.provider,
+      responses: s.responses,
+      fresh_input: s.fresh_input,
+      cached_input: s.cached_input,
+      cache_write: s.cache_write,
+      output: s.output,
+      confident_tokens: s.tokens,
+      ambiguous_tokens: 0,
+      ambiguous_responses: 0,
+    });
+  const limits = sql
+    .prepare(
+      `SELECT quarter_start,provider,account_number,window_minutes,percentage_used,reset_at FROM usage_limit_readings WHERE quarter_start>=? AND quarter_start<? ORDER BY quarter_start,provider,account_number,window_minutes`,
+    )
+    .all(...range) as {
+    quarter_start: string;
+    provider: string;
+    account_number: number;
+    window_minutes: number;
+    percentage_used: number;
+    reset_at: string;
+  }[];
+  for (const l of limits)
+    data
+      .get(Date.parse(l.quarter_start))
+      ?.limits.set([l.provider, l.account_number, l.window_minutes].join(':'), {
+        percent: l.percentage_used,
+        reset: Date.parse(l.reset_at),
+      });
+  return data;
+}
+type Ready = Extract<Sample, { status: 'ready' }>;
+export type Evidence = {
+  at: number;
+  sample: Omit<Ready, 'limits'> & { limits: [string, { rise: number; busy: number } | null][] };
+  quarters: { at: number; slots: (Omit<Slot, 'session_id'> & { session_code: string })[] }[];
+  history: { at: number; tokens: number; responses: number; sessions: number; tickets: number }[];
+};
+function evidence(
+  data: Map<number, Bucket>,
+  at: number,
+  sample: Ready,
+  read: (t: number) => Window | null,
+): Evidence {
+  const history: Evidence['history'] = [];
+  for (let t = at - rule.span; t > at - rule.lookback; t -= 4 * rule.quarter) {
+    const w = read(t);
+    if (!w || w.responses < rule.minTurns) continue;
+    const tickets = new Set<string>();
+    for (let q = t - rule.span; q < t; q += rule.quarter) {
+      for (const slot of data.get(q)!.slots) if (slot.item) tickets.add(slot.item);
+    }
+    history.push({
+      at: t,
+      tokens: w.tokens,
+      responses: w.responses,
+      sessions: w.totals.size,
+      tickets: tickets.size,
+    });
+  }
+  const quarters: Evidence['quarters'] = [];
+  for (let t = at - rule.span; t < at; t += rule.quarter)
+    quarters.push({
+      at: t,
+      slots: data
+        .get(t)!
+        .slots.map(({ session_id, ...slot }) => ({ session_code: session_id, ...slot })),
+    });
+  return { at, sample: { ...sample, limits: Array.from(sample.limits) }, quarters, history };
+}
+type Finding = Evidence & { verdict: Verdict };
+function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor) {
+  const sql = r.db.sqlite;
+  const end = boundary(Date.parse(pass.at));
+  const coverage = Math.ceil(Date.parse(pass.coverage_start_at!) / rule.quarter) * rule.quarter;
+  const first = Math.max(coverage + rule.span, (p.through ?? coverage) + rule.quarter);
+  if (first > end || !Number.isFinite(first)) return;
+  const data = buckets(r, Math.max(coverage, first - rule.lookback - rule.span), end);
+  // Historical windows overlap across evaluations. Measure each once per pass.
+  const cache = new Map<number, Window | null>();
+  function read(t: number) {
+    if (!cache.has(t)) cache.set(t, measure(data, t));
+    return cache.get(t) ?? null;
+  }
+  const steps: { at: number; sample: Sample }[] = [];
+  const findings: Finding[] = [];
+  for (let at = first; at <= end; at += rule.quarter) {
+    const sample = compare(read, at);
+    if (
+      sample.status === 'ready' &&
+      (sample.tokens > rule.high * sample.busy ||
+        sample.sessions.length ||
+        Array.from(sample.limits.values()).some((l) => l && l.rise > rule.high * l.busy))
+    ) {
+      const input = evidence(data, at, sample, read);
+      const verdict = decide(input);
+      // Stop before this boundary. A later pass must retry it first.
+      if ('status' in verdict) break;
+      sample.unexpected = verdict.unexpected;
+      input.sample.unexpected = sample.unexpected;
+      findings.push({ ...input, verdict });
+    }
+    steps.push({ at, sample });
+  }
+  if (!steps.length) return;
+  // DKT-584 uses older asks to enforce the daily cap. Only the latest
+  // stored spell can change or reopen during a chronological walk.
+  const rows = sql
+    .prepare(
+      "SELECT id,started_at,numbers_json,asks_json FROM notices WHERE check_name='usage' ORDER BY started_at",
+    )
+    .all() as Row[];
+  const history = rows.map((row) => JSON.parse(row.numbers_json) as Notice);
+  const state: State = { through: p.through, latest: history.pop(), history };
+  const next = checks.usage.advance(state, steps, end);
+  p.through = next.through;
+  const changed = [
+    ...(next.history ?? []).slice(history.length),
+    ...(next.latest ? [next.latest] : []),
+  ];
+  for (const n of changed) {
+    const old = rows.find((row) => row.started_at === iso(n.opened));
+    if (old?.numbers_json === JSON.stringify(n)) continue;
+    const prior: Finding[] = old
+      ? JSON.parse(
+          sql.prepare('SELECT findings_json FROM notices WHERE id=?').pluck().get(old.id) as string,
+        )
+      : [];
+    const all = prior.concat(findings.filter((f) => f.at >= n.opened && f.at <= n.last));
+    // A subsequent busy reading cannot erase an unexpected finding.
+    const latest = all.findLast((f) => f.verdict.unexpected === n.unexpected) ?? all.at(-1)!;
+    const standout = latest.sample.sessions[0];
+    const slot = latest.quarters
+      .flatMap((q) => q.slots)
+      .findLast((s) => s.session_code === standout && s.role !== null);
+    const role =
+      latest.verdict.reason === 'outside_your_tickets'
+        ? 'outside'
+        : (noticeRoleSchema.safeParse(slot?.role).data ?? null);
+    const again = old && n.asks.length > (JSON.parse(old.asks_json) as number[]).length;
+    sql
+      .prepare(
+        `INSERT INTO notices(id,check_name,kind,subject,started_at,last_seen_at,ended_at,last_told_level,numbers_json,findings_json,reason_code,asks_json,created_at,updated_at)
+ VALUES(@id,'usage',@kind,@subject,@start,@last,@end,@level,@numbers,@findings,@reason,@asks,@start,@now)
+ ON CONFLICT(id) DO UPDATE SET kind=@kind,subject=@subject,last_seen_at=@last,ended_at=@end,last_told_level=@level,numbers_json=@numbers,findings_json=@findings,reason_code=@reason,asks_json=@asks,updated_at=@now,version=version+1,
+ acknowledged_at=CASE WHEN @again THEN NULL ELSE acknowledged_at END,acknowledged_by=CASE WHEN @again THEN NULL ELSE acknowledged_by END`,
+      )
+      .run({
+        id: old?.id ?? 'usage-' + n.opened,
+        kind: n.unexpected ? 'unexpected' : 'expected',
+        subject: noticeSubject('usage', role),
+        start: iso(n.opened),
+        last: iso(n.last),
+        end: n.closed === null ? null : iso(n.closed),
+        level: n.lastTold ?? 0,
+        numbers: JSON.stringify(n),
+        findings: JSON.stringify(all),
+        reason: latest.verdict.reason,
+        asks: JSON.stringify(n.asks),
+        now: pass.at,
+        again: again ? 1 : 0,
+      });
+  }
+}
+
+// Capture the exact committed coverage before a later upload can replace it.
+// Only this small settings row crosses the event-loop boundary.
+function completedPass(r: ReadContext) {
+  const pass = setting<Pass>(r, 'usage_helper_pass');
+  if (pass && pass.at === setting<string>(r, 'usage_helper_seen_at')) return pass;
+  return undefined;
+}
+export function scheduleNotices(r: ReadContext) {
+  try {
+    const pass = completedPass(r);
+    if (!pass || pass.at !== r.now) return;
+    setImmediate(() => {
+      try {
+        runNotices(r, verdictFor, pass);
+      } catch {
+        // The transaction rolled back. Retry at the next complete reading.
+      }
+    });
+  } catch {
+    // Never turn a notice settings failure into a failed usage POST.
+  }
+}
+export function runNotices(r: ReadContext, decide = verdictFor, pass = completedPass(r)) {
+  if (!pass || !usageSetting(r.db).enabled) return;
+  const sql = r.db.sqlite;
+  sql
+    .transaction(() => {
+      const p = progress(r);
+      const last = p.gaps.at(-1);
+      if (last?.end === null) {
+        if (!unreadable(pass)) last.end = pass.at;
+      } else if (unreadable(pass)) p.gaps.push({ start: pass.at, end: null });
+      else if (p.seen && Date.parse(pass.at) - Date.parse(p.seen) >= stale)
+        p.gaps.push({ start: p.seen, end: pass.at });
+      p.seen = pass.at;
+      if (
+        !unreadable(pass) &&
+        pass.state === 'complete' &&
+        pass.coverage_start_at &&
+        pass.backlog_files === 0
+      )
+        walk(r, p, pass, decide);
+      sql
+        .prepare(
+          'INSERT INTO settings(key,value,created_at,updated_at) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE value<>excluded.value',
+        )
+        .run(key, JSON.stringify(p), r.now, r.now);
+    })
+    .immediate();
+}

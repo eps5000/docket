@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-601 adds only a machine-key helper for notice subjects. The wire contract is unchanged, with no schema or endpoint changes.",
+  "sources": ["notices/wording.ts"]
+}
