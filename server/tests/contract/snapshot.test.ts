@@ -3,7 +3,7 @@
  * official MCP client SDK against the in-process server:
  * - `initialize` returns the §2 instructions verbatim and advertises
  *   `tools` and `prompts` (each `listChanged: false`);
- * - `tools/list` has exactly the 60 §5 tools, in order, each with its §5
+ * - `tools/list` for docket-relay has all 60 §5 tools, in order, each with its §5
  *   description verbatim, its fields, defaults and limits, and the §3
  *   annotations;
  * - `prompts/list` has exactly the §5.11 `onboard` prompt, with its
@@ -47,7 +47,8 @@ const byName = (name: string) => tools.find((t) => t.name === name)!;
 
 beforeAll(async () => {
   h = await startHarness({ seed: false });
-  tools = (await h.a.listTools()).tools;
+  const relay = await h.connect({ name: 'docket-relay', version: '1.0.0' });
+  tools = (await relay.listTools()).tools;
   prompts = (await h.a.listPrompts()).prompts;
 });
 afterAll(async () => {
@@ -1017,10 +1018,13 @@ describe('text-only sessions (§3 Results)', () => {
     expect(await t.a.getPrompt(args)).toEqual(await other.getPrompt(args));
   });
 
-  it('lists the same 60 tools, in order, with the §5 descriptions verbatim', () => {
+  it('lists 59 ordinary tools in order with the §5 descriptions verbatim', () => {
+    const ordinary = specDescriptions().filter(
+      ([name]) => name !== 'record_question_relay_discard',
+    );
     expect(t.b.getServerVersion()?.name).toBe('docket');
-    expect(textTools.map((x) => x.name)).toEqual(specDescriptions().map(([name]) => name));
-    for (const [name, description] of specDescriptions()) {
+    expect(textTools.map((x) => x.name)).toEqual(ordinary.map(([name]) => name));
+    for (const [name, description] of ordinary) {
       expect(textTools.find((x) => x.name === name)!.description, name).toBe(description);
     }
   });
@@ -1038,7 +1042,7 @@ describe('text-only sessions (§3 Results)', () => {
   });
 
   it('is the structured tools/list without outputSchema, and nothing else', () => {
-    // The structured list itself is the reviewed file snapshot (above).
+    // The relay snapshot above also includes discard.
     expect(textTools).toEqual(structuredTools.map(({ outputSchema: _, ...rest }) => rest));
   });
 });
