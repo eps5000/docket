@@ -1,6 +1,6 @@
 ---
 name: docket-worker
-description: Work one Docket item end to end through the docket MCP server. Covers finding and claiming work, getting context, planning, recording progress and evidence, waiting the right way, and handing off or closing. Use whenever you're asked to work on a Docket item (an ID like RCP-14), pick up ready work, or resume work the owner sent back.
+description: Work one Docket item end to end via Docket MCP. Find and claim work, get context, plan, record progress and evidence, wait correctly, and hand off or close. Use whenever you're asked to work on a Docket item (an ID like RCP-14), pick up ready work, or resume work the owner sent back.
 ---
 
 # Working a Docket item
