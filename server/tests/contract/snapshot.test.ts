@@ -85,7 +85,7 @@ describe('initialize', () => {
 });
 
 describe('tools/list: names and descriptions (§5)', () => {
-  it('lists exactly 60 relay tools, in MCP_SPEC §5 order', () => {
+  it('lists exactly 60 tools, in MCP_SPEC §5 order', () => {
     expect(tools).toHaveLength(60);
     expect(tools.map((t) => t.name)).toEqual(specDescriptions().map(([name]) => name));
   });
