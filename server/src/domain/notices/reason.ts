@@ -17,7 +17,7 @@ function comparison(sessions: number, tickets: number, responses: number, tokens
   };
 }
 
-function explain({ quarters, history, sample }: Evidence) {
+function explain({ at, quarters, history, sample }: Evidence) {
   const slots = quarters.flatMap((q) => q.slots);
   const sessions = new Set(slots.map((s) => s.session_code)).size;
   const tickets = new Set(slots.flatMap((s) => (s.item === null ? [] : [s.item]))).size;
@@ -60,7 +60,19 @@ function explain({ quarters, history, sample }: Evidence) {
     return 'not_clear';
   }
   const cause = reason();
-  return { unexpected: cause !== 'more_work', reason: cause, current, usual, parts };
+  // Aligned with sample.limits. A null reading remains unavailable there.
+  const projections = sample.limits.map(([, reading]) => {
+    if (
+      !reading ||
+      reading.percent === undefined ||
+      reading.reset === undefined ||
+      reading.rise <= 0
+    )
+      return null;
+    const full = at + Math.ceil(((100 - reading.percent) * rule.span) / reading.rise);
+    return full < reading.reset ? full : null;
+  });
+  return { unexpected: cause !== 'more_work', reason: cause, current, usual, parts, projections };
 }
 
 // Keep the runner's injected decider contract narrow for alternative checks.
