@@ -116,7 +116,7 @@ it('F5 leaves the first undecided boundary walkable with byte-identical eventual
       d.row<{ value: string }>("SELECT value FROM settings WHERE key='usage_notice_progress'")
         .value,
     ).through;
-  runNotices(d.read());
+  runNotices(d.read(), () => reason.UNAVAILABLE);
   expect(list()).toEqual([]);
   expect(d.rows('SELECT * FROM notices')).toEqual([]);
   expect(cursor()).toBe(now - 6 * rule.quarter);
@@ -191,7 +191,10 @@ it('reports unreadable growth immediately and retains the ended gap', async () =
   d.clock.advance(minutes(5));
   await upload();
   await tick();
-  expect(list()).toMatchObject([{ kind: 'missing', ended_at: d.read().now }]);
+  expect(list()).toMatchObject([
+    { kind: 'missing', ended_at: d.read().now },
+    { kind: 'expected', reason: 'more_work', ended_at: null },
+  ]);
 });
 it('serializes the whole notice identically under reversed input and ignores open quarters', async () => {
   const result = () => {
@@ -268,7 +271,10 @@ it('retains the previous finished reading when uploads complete back to back', a
   d.clock.advance(minutes(5));
   await upload();
   await tick();
-  expect(list()).toMatchObject([{ kind: 'missing', started_at: start, ended_at: d.read().now }]);
+  expect(list()).toMatchObject([
+    { kind: 'missing', started_at: start, ended_at: d.read().now },
+    { kind: 'expected', reason: 'more_work', ended_at: null },
+  ]);
 });
 it('keeps historical ticket and token baselines after source rows disappear', () => {
   fixture();
