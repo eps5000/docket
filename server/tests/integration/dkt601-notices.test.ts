@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { sessionCode } from '../../src/domain/usage-ingest/session.js';
+import * as ids from '../../src/domain/ids.js';
 import * as reason from '../../src/domain/notices/reason.js';
 import { startDomain, type Domain, minutes } from '../us1-helpers.js';
 import { listNotices, runNotices } from '../../src/domain/notices/service.js';
@@ -43,41 +45,49 @@ function fixture(reverse = false) {
 const list = () => listNotices(d.read(OWNER_ACTOR), { scope: 'all', limit: 50 }).notices;
 const expected = () => ({ unexpected: false, reason: 'more_work' }) as const;
 
-// Exercise real writes in a transaction that rolls back so random run IDs never
-// enter the next observation. Compare the complete read models before writing.
+// Roll back both completed write envelopes. Deterministic IDs preserve all
+// fields, including cross-references, warnings and service-generated text.
 function effects() {
   const r = d.read(d.agent('codex'));
   const s = d.services;
-  const reads = {
-    queue: s.workerMachines.workers(r, 'RCP'),
-    digest: s.digest.get(r, { project: 'RCP' }),
-    needs: s.views.needsYou(d.read(OWNER_ACTOR), { scope: 'all' }),
-  };
+  const actor = r.actor;
+  let serial = 0;
+  const generator = vi
+    .spyOn(ids, 'newId')
+    .mockImplementation((prefix) => prefix + '_' + String(++serial).padStart(26, '0'));
+  const write = d.server.runtime.write;
   const rollback = new Error('rollback');
-  let writes;
+  let bytes: string | undefined;
   try {
-    d.write(d.agent('codex'), (w) => {
-      const lead = s.runs.claim(w, { id: 'RCP-17', agent_label: 'worker' });
-      const child = s.runs.startRun(w, {
-        id: 'RCP-17',
-        agent_label: 'helper',
-        parent_run_id: lead.run_id,
-      });
-      const { run_id, ...budget } = s.taskBudget.observe(r, lead.run_id);
-      writes = {
-        claimed: !!lead.run_id,
-        started: !!child.run_id,
-        budget,
-        matched: run_id === lead.run_id,
-        stops: s.taskBudget.stopFromUsage(w),
-      };
+    d.sql.transaction(() => {
+      const queue = s.workerMachines.workers(r, 'RCP');
+      const digest = s.digest.get(r, { project: 'RCP' });
+      const needs = s.views.needsYou(d.read(OWNER_ACTOR), { scope: 'all' });
+      const claimArgs = { id: 'RCP-17', agent_label: 'worker' };
+      const claim = write.run({ actor, operation: 'claim_lead', args: claimArgs }, (w) =>
+        s.runs.claim(w, claimArgs),
+      );
+      const runId = claim.result.run_id;
+      const startArgs = { id: 'RCP-17', agent_label: 'helper', parent_run_id: runId };
+      const start = write.run({ actor, operation: 'start_run', args: startArgs }, (w) =>
+        s.runs.startRun(w, startArgs),
+      );
+      const budget = s.taskBudget.observe(r, runId);
+      const stops = write.run({ actor: d.read().actor, operation: 'budget', args: {} }, (w) =>
+        s.taskBudget.stopFromUsage(w),
+      );
+      expect(start.result.run_id).toBeTruthy();
+      expect(budget.run_id).toBe(runId);
+      bytes = JSON.stringify({ queue, digest, needs, claim, start, budget, stops });
       throw rollback;
-    });
+    })();
   } catch (e) {
     if (e !== rollback) throw e;
+  } finally {
+    generator.mockRestore();
   }
-  expect(writes).toMatchObject({ claimed: true, started: true, matched: true });
-  return { reads, writes };
+  if (!bytes) throw Error('Missing parity observation');
+  return bytes;
 }
 it.each(['expected', 'unexpected', 'missing'] as const)('FR-034 isolates %s notices', (kind) => {
   const set = fixture();
@@ -397,10 +407,16 @@ it.each(['placed', 'outside'])(
       .map((s) => s.session_id);
     for (const response of replies) {
       const wire = JSON.stringify(await response.json());
-      for (const id of [...raw, code]) expect(wire.includes(id)).toBe(false);
+      for (const id of [...raw, ...raw.map(sessionCode), code])
+        expect(wire.includes(id)).toBe(false);
     }
     expect(n.role).toBe(placement === 'placed' ? 'coordinator' : 'outside');
+    expect(n.subject).toBe('usage:' + n.role);
+    expect(d.rows('SELECT * FROM notice_sessions')).toEqual([]);
     const stored = JSON.stringify(d.rows('SELECT * FROM notices'));
+    expect(stored).toContain(placement === 'placed' ? sessionCode('alpha') : code);
+    expect(stored).not.toContain('session_id');
+    expect(stored).toContain('session_code');
     for (const id of raw) expect(stored.includes(id)).toBe(false);
   },
 );

@@ -1,14 +1,17 @@
 import {
   ToolError,
   USAGE_HELPER_STALE_MS as stale,
-  type RouteBody,
   NOTICE_ACTION_WORDS,
   noticeReasonSchema,
+  noticeRoleSchema,
+  noticeSubject,
+  NOTICE_ROLES,
   type NoticeRecord,
   type RouteQuery,
 } from '@docket/shared';
 import type { ReadContext, WriteContext } from '../contracts.js';
 import type { notices } from '../../db/schema.js';
+import { sessionCode } from '../usage-ingest/session.js';
 import { usageSetting } from '../usage.js';
 import { readUsageSlots } from '../usage-slots.js';
 import { checks, type Notice, type Quarter, type State } from './index.js';
@@ -62,7 +65,7 @@ function missing(r: ReadContext): NoticeRecord[] {
     kind: 'missing',
     state: 'miss',
     reason: 'not_clear',
-    subject: 'usage',
+    subject: noticeSubject('usage', null),
     role: null,
     started_at: start,
     last_seen_at: end ?? start,
@@ -79,14 +82,18 @@ function missing(r: ReadContext): NoticeRecord[] {
 function record(row: Row): NoticeRecord {
   const reason = noticeReasonSchema.parse(row.reason_code);
   const outside = reason === 'outside_your_tickets';
+  // Reconstruct from the vocabulary even when reading legacy or invalid subjects.
+  const role = outside
+    ? 'outside'
+    : (NOTICE_ROLES.find((role) => noticeSubject('usage', role) === row.subject) ?? null);
   return {
     id: row.id,
     version: row.version,
     check: 'usage',
     kind: row.kind,
     reason,
-    role: outside ? 'outside' : null,
-    subject: row.subject,
+    role,
+    subject: noticeSubject('usage', role),
     state: outside
       ? 'outside'
       : reason === 'limit_faster_than_work'
@@ -139,7 +146,14 @@ export function answer(
 ) {
   const notice = readNotice(w, id);
   if (notice.kind === 'missing') return absent();
-  w.checkVersion('notices', id, version);
+  // The generic checkVersion conflict includes the full internal evidence row.
+  try {
+    w.checkVersion('notices', id, version);
+  } catch (error) {
+    if (error instanceof ToolError && error.code === 'conflict')
+      throw new ToolError('conflict', error.message, { current: notice });
+    throw error;
+  }
   const ack = action === 'acknowledge';
   const inverse = w.update(
     'notices',
@@ -174,11 +188,21 @@ type Slot = Quarter['slots'][number] &
 type Bucket = { slots: Slot[]; limits: Map<string, { percent: number; reset: number }> };
 function buckets(r: ReadContext, start: number, end: number) {
   const data = new Map<number, Bucket>();
-  for (let t = start; t < end; t += rule.quarter) data.set(t, { slots: [], limits: new Map() });
+  // A completed scan alone does not prove idle time. Only an actual
+  // usage observation establishes a quarter, even for a zero count.
+  function observe(at: string) {
+    const t = Date.parse(at);
+    let bucket = data.get(t);
+    if (!bucket) {
+      bucket = { slots: [], limits: new Map() };
+      data.set(t, bucket);
+    }
+    return bucket.slots;
+  }
   const range = [iso(start), iso(end)];
   for (const s of readUsageSlots(r.db, range[0]!, range[1]!)) {
-    data.get(Date.parse(s.quarter_start))?.slots.push({
-      session_id: s.session_id,
+    observe(s.quarter_start).push({
+      session_id: sessionCode(s.session_id),
       project: s.project_key,
       item: s.item_id,
       role: s.role,
@@ -206,8 +230,8 @@ function buckets(r: ReadContext, start: number, end: number) {
     tokens: number;
   })[];
   for (const s of outside)
-    data.get(Date.parse(s.quarter_start))?.slots.push({
-      session_id: 'outside:' + s.session_code,
+    observe(s.quarter_start).push({
+      session_id: s.session_code,
       project: null,
       item: null,
       role: 'outside',
@@ -246,7 +270,7 @@ type Ready = Extract<Sample, { status: 'ready' }>;
 export type Evidence = {
   at: number;
   sample: Omit<Ready, 'limits'> & { limits: [string, { rise: number; busy: number } | null][] };
-  quarters: { at: number; slots: Slot[] }[];
+  quarters: { at: number; slots: (Omit<Slot, 'session_id'> & { session_code: string })[] }[];
   history: { at: number; tokens: number; responses: number; sessions: number; tickets: number }[];
 };
 function evidence(
@@ -273,7 +297,12 @@ function evidence(
   }
   const quarters: Evidence['quarters'] = [];
   for (let t = at - rule.span; t < at; t += rule.quarter)
-    quarters.push({ at: t, slots: data.get(t)!.slots });
+    quarters.push({
+      at: t,
+      slots: data
+        .get(t)!
+        .slots.map(({ session_id, ...slot }) => ({ session_code: session_id, ...slot })),
+    });
   return { at, sample: { ...sample, limits: Array.from(sample.limits) }, quarters, history };
 }
 type Finding = Evidence & { verdict: Verdict };
@@ -337,6 +366,14 @@ function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor
     const all = prior.concat(findings.filter((f) => f.at >= n.opened && f.at <= n.last));
     // A subsequent busy reading cannot erase an unexpected finding.
     const latest = all.findLast((f) => f.verdict.unexpected === n.unexpected) ?? all.at(-1)!;
+    const standout = latest.sample.sessions[0];
+    const slot = latest.quarters
+      .flatMap((q) => q.slots)
+      .findLast((s) => s.session_code === standout && s.role !== null);
+    const role =
+      latest.verdict.reason === 'outside_your_tickets'
+        ? 'outside'
+        : (noticeRoleSchema.safeParse(slot?.role).data ?? null);
     const again = old && n.asks.length > (JSON.parse(old.asks_json) as number[]).length;
     sql
       .prepare(
@@ -348,7 +385,7 @@ function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor
       .run({
         id: old?.id ?? 'usage-' + n.opened,
         kind: n.unexpected ? 'unexpected' : 'expected',
-        subject: n.sessions[0] ?? n.limits[0] ?? 'usage',
+        subject: noticeSubject('usage', role),
         start: iso(n.opened),
         last: iso(n.last),
         end: n.closed === null ? null : iso(n.closed),
@@ -363,26 +400,30 @@ function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor
   }
 }
 
-// Keep each completion's own counters. A newer POST can overwrite the helper
-// setting before the event loop starts this callback.
-export function runNotices(
-  r: ReadContext,
-  decide = verdictFor,
-  run?: RouteBody<'usageSync.post'>['run'],
-) {
-  if (!usageSetting(r.db).enabled) return;
-  const latest = setting<Pass>(r, 'usage_helper_pass');
-  const seen = setting<string>(r, 'usage_helper_seen_at');
-  if (!latest || !seen || (!run && latest.at !== seen) || (run && r.now > seen)) return;
-  const pass: Pass = run
-    ? {
-        at: r.now,
-        coverage_start_at: latest.coverage_start_at,
-        state: run.coverage_complete ? 'complete' : 'partial',
-        backlog_files: run.backlog_files ?? null,
-        provider_scan: run.provider_scan ?? null,
+// Capture the exact committed coverage before a later upload can replace it.
+// Only this small settings row crosses the event-loop boundary.
+function completedPass(r: ReadContext) {
+  const pass = setting<Pass>(r, 'usage_helper_pass');
+  if (pass && pass.at === setting<string>(r, 'usage_helper_seen_at')) return pass;
+  return undefined;
+}
+export function scheduleNotices(r: ReadContext) {
+  try {
+    const pass = completedPass(r);
+    if (!pass || pass.at !== r.now) return;
+    setImmediate(() => {
+      try {
+        runNotices(r, verdictFor, pass);
+      } catch {
+        // The transaction rolled back. Retry at the next complete reading.
       }
-    : latest;
+    });
+  } catch {
+    // Never turn a notice settings failure into a failed usage POST.
+  }
+}
+export function runNotices(r: ReadContext, decide = verdictFor, pass = completedPass(r)) {
+  if (!pass || !usageSetting(r.db).enabled) return;
   const sql = r.db.sqlite;
   sql
     .transaction(() => {

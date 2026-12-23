@@ -1,3 +1,5 @@
+import type { NoticeCheck, NoticeRole } from './index.js';
+
 /** Approved DKT-539 prototype wording, shared by every notice surface. */
 export const NOTICE_STATES = [
   'busy',
@@ -202,4 +204,9 @@ export function planLimitWords(
     value: `${input.percent}% used`,
     detail: `resets ${input.reset} · read ${input.read}`,
   };
+}
+
+/** Machine key only. Visible labels belong to the shared notice copy. */
+export function noticeSubject(check: NoticeCheck, role: NoticeRole | null): string {
+  return role === null ? check : check + ':' + role;
 }
