@@ -1,16 +1,26 @@
-/** Owner notice routes. DKT-599 establishes the contract before storage lands. */
 import type { Env, Hono } from 'hono';
-import { ToolError } from '@docket/shared';
 import { defineRoute, type RouteDeps } from '../define.js';
-
-const absent = (): never => {
-  throw new ToolError('not_found', 'Notice not found.');
-};
+import { answer, listNotices, readNotice } from '../../domain/notices/service.js';
 
 export function noticesRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
-  defineRoute(api, 'notices.list', deps, () => ({ notices: [], next_cursor: null }));
-  defineRoute(api, 'notices.read', deps, absent);
-  defineRoute(api, 'notices.acknowledge', deps, absent);
-  defineRoute(api, 'notices.undo', deps, absent);
-  defineRoute(api, 'notices.useful', deps, absent);
+  defineRoute(api, 'notices.list', deps, ({ read, query }) => listNotices(read, query));
+  defineRoute(api, 'notices.read', deps, ({ read, params }) => ({
+    notice: readNotice(read, params.id),
+  }));
+  for (const action of ['acknowledge', 'undo', 'useful'] as const) {
+    defineRoute(api, `notices.${action}`, deps, ({ mutate, body, params }) => {
+      const { result, mutation_id } = mutate(
+        (w) =>
+          answer(
+            w,
+            params.id,
+            body.expected_version,
+            action,
+            'useful' in body ? body.useful : undefined,
+          ),
+        body.idempotency_key,
+      );
+      return { mutation_id, ...result };
+    });
+  }
 }

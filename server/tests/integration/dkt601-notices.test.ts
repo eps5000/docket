@@ -80,10 +80,11 @@ function effects() {
   return { reads, writes };
 }
 it.each(['expected', 'unexpected', 'missing'] as const)('FR-034 isolates %s notices', (kind) => {
-  fixture();
+  const set = fixture();
   expect(list()).toEqual([]);
   const before = effects();
-  if (kind === 'missing') d.clock.advance(minutes(20));
+  if (kind === 'missing')
+    set('usage_helper_seen_at', new Date(d.clock.now().getTime() - minutes(20)).toISOString());
   else
     runNotices(
       d.read(),
@@ -164,18 +165,27 @@ it('serializes the whole notice identically under reversed input and ignores ope
     runNotices(d.read(), expected);
     const rows = d.rows('SELECT * FROM notices');
     expect(rows).toHaveLength(1);
-    return JSON.stringify(rows);
+    return JSON.stringify([
+      rows,
+      d.rows("SELECT * FROM settings WHERE key='usage_notice_progress'"),
+    ]);
   };
   fixture();
   const first = result();
   await d.cleanup();
   fixture(true);
   d.sql
-    .prepare('UPDATE usage_slots SET fresh_input=999999 WHERE quarter_start>=?')
-    .run(d.read().now);
+    .prepare(
+      "INSERT INTO usage_slots(id,project_key,session_id,quarter_start,provider,responses,fresh_input,created_at,updated_at) VALUES('open','RCP','gamma',?,'codex',10,999999,?,?)",
+    )
+    .run(d.read().now, d.read().now, d.read().now);
   expect(result()).toBe(first);
 });
-it('keeps ambiguous windows unavailable', () => {
+it('keeps ambiguous windows unavailable', async () => {
+  fixture();
+  runNotices(d.read(), expected);
+  expect(list()).toHaveLength(1);
+  await d.cleanup();
   fixture();
   d.sql.prepare("UPDATE usage_slots SET ambiguous_output=1 WHERE session_id='beta'").run();
   runNotices(d.read(), expected);
