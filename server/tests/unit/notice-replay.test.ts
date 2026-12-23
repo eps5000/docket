@@ -12,7 +12,9 @@ function series(file: string) {
   const csv = gunzipSync(
     readFileSync(
       new URL(
-        '../fixtures/usage-replay/' + (file === 'union' ? 'turns' : file) + '.csv.gz',
+        file === 'notice-subject'
+          ? '../fixtures/notice-replay/notice-subject.csv.gz'
+          : '../fixtures/usage-replay/turns.csv.gz',
         import.meta.url,
       ),
     ),
