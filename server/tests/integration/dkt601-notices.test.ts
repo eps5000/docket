@@ -213,3 +213,71 @@ it('lists and reads decided notices, guards versions, records answers and undoes
   ).toBe(200);
   expect(list()).toMatchObject([{ acknowledged_by: null, acknowledged_at: null, useful: false }]);
 });
+it('owner activity does not move the observed time or silently replace an acknowledgement', async () => {
+  fixture();
+  runNotices(d.read(), expected);
+  const initial = list()[0]!;
+  d.clock.advance(minutes(3));
+  const path = 'notices/' + initial.id + '/acknowledge';
+  const ack = await post(path, { expected_version: initial.version, idempotency_key: 'ack-1' });
+  expect(ack.status).toBe(200);
+  const replay = await post(path, { expected_version: initial.version, idempotency_key: 'ack-1' });
+  expect(await replay.json()).toEqual(await ack.json());
+  expect(list()[0]).toMatchObject({
+    observed_at: initial.observed_at,
+    acknowledged_at: d.read().now,
+  });
+});
+it('retains the previous finished reading when uploads complete back to back', async () => {
+  fixture();
+  const start = d.read().now;
+  await upload(false, 0);
+  d.clock.advance(minutes(5));
+  await upload();
+  await tick();
+  expect(list()).toMatchObject([{ kind: 'missing', started_at: start, ended_at: d.read().now }]);
+});
+it('keeps historical ticket and token baselines after source rows disappear', () => {
+  fixture();
+  runNotices(d.read(), expected);
+  d.sql.exec('DELETE FROM usage_slots');
+  const { findings_json } = d.row<{ findings_json: string }>('SELECT findings_json FROM notices');
+  const findings = JSON.parse(findings_json);
+  expect(findings).toHaveLength(6);
+  expect(findings[0]).toMatchObject({
+    sample: { unexpected: false, busy: 1200, p99: 1200, typical: 1200 },
+  });
+  expect(findings[0].history[0]).toMatchObject({
+    sessions: 1,
+    responses: 120,
+    tokens: 1200,
+    tickets: 0,
+  });
+  expect(findings[0].quarters[0].slots[0]).toMatchObject({
+    confident_tokens: 100,
+    ambiguous_tokens: 0,
+    responses: 10,
+    ambiguous_responses: 0,
+    fresh_input: 100,
+    cached_input: 0,
+    output: 0,
+    cache_write: 0,
+  });
+});
+it('walks past a finished gap, keeps history and paginates together with the latest missing line', async () => {
+  fixture();
+  runNotices(d.read(), expected);
+  d.clock.advance(minutes(19));
+  expect(list()).toHaveLength(1);
+  d.clock.advance(minutes(1));
+  const query = { scope: 'all', limit: 1 } as const;
+  const page = listNotices(d.read(), query);
+  expect(page.notices[0]?.kind).toBe('missing');
+  expect(page.next_cursor).not.toBeNull();
+  expect(listNotices(d.read(), { ...query, cursor: page.next_cursor! }).notices[0]?.kind).toBe(
+    'expected',
+  );
+  await upload();
+  await tick();
+  expect(list().find((n) => n.kind === 'missing')?.ended_at).toBe(d.read().now);
+});
