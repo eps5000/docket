@@ -1,3 +1,4 @@
+import { NoticeLines, useOverviewNotices } from './NoticeLines';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
@@ -91,6 +92,7 @@ export function Overview() {
   });
   const workspaces = useWorkspaces().data?.rows ?? NO_WORKSPACES;
   const noProjects = useNoProjects();
+  const usage = useOverviewNotices(scope, !noProjects);
 
   // `#needs-you` and `#problems`: the target renders after its data, so scroll once it's there.
   const loaded = needs.data !== undefined;
@@ -108,7 +110,9 @@ export function Overview() {
     <div className="overview">
       <div className="ov-head">
         <div className="withhelp wh-h1">
-          <h1>Overview</h1>
+          <h1 id="overview-heading" tabIndex={-1}>
+            Overview
+          </h1>
           <HelpLink anchor="needs-you.page" />
           {/* Only actions the owner owes drive the badge and tab title. */}
           {count > 0 && (
@@ -146,6 +150,7 @@ export function Overview() {
         needs={needs.data}
         window={metrics.data?.window ?? window}
       />
+      <NoticeLines key={scope} scope={scope} notices={usage.notices} />
       <OwnerStepsAhead batch={metrics.data?.owner_steps_ahead} />
       {needs.data?.next_to_start !== undefined && (
         <NextToStartRow next={needs.data.next_to_start} />
@@ -180,6 +185,7 @@ export function Overview() {
         <div className="ov-main">
           <NeedsYouSection data={needs.data} workspaces={workspaces} />
           <HealthCard
+            usage={usage}
             data={needs.data}
             lastBackupAt={metrics.data?.last_backup_at}
             metricsLoaded={metrics.data !== undefined}
