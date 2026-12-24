@@ -650,3 +650,22 @@ test('DKT-687: a box put aside queues the same want once in a row, and keeps the
   queueRefused(queue, { ...park });
   assert.deepEqual(queue, [park, run, park]);
 });
+
+test('a Docket limit ends the box interrupted without requeue or a later wake', () => {
+  const r = claimed({
+    create: 'refused_capacity',
+    seen: 'absent',
+    absentSince: NOW - 3 * MIN,
+    seenAt: NOW,
+    reserved: false,
+    deletedAccepted: true,
+  });
+  const stopped = go(r, { type: 'want', want: 'end', by: 'docket', reason: 'investigator_limit' });
+  assert.equal(stopped.action?.kind, 'end_dispatch');
+  assert.equal(stopped.action.body.outcome, 'interrupted');
+  assert.equal(stopped.action.body.reason, 'investigator_limit');
+  assert.equal(
+    go(stopped.record, { type: 'want', want: 'run', by: 'docket', reason: 'Wake' }).record.want,
+    'end',
+  );
+});

@@ -1,3 +1,6 @@
+import { runNotices } from '../../src/domain/notices/service.js';
+import { requestedBrief } from '../../src/domain/requested-workers.js';
+import { endRequestedChildrenForItem } from '../../src/domain/run-children.js';
 import { insertProject } from '../helpers.js';
 import { setImmediate as tick } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -195,4 +198,116 @@ it('fails closed on absent usage after grace and preserves serialized results ac
   await d.cleanup();
   vi.restoreAllMocks();
   expect(await scenario(true)).toBe(first);
+});
+it('retries admission after failure, keeps one pending and waits 24 hours from session start across bugs', async () => {
+  setup();
+  notice('a');
+  notice('b', true);
+  d.sql.exec('UPDATE worker_settings SET held=1');
+  await pass();
+  expect(read().bug_id).toBeTruthy();
+  expect(workers()).toHaveLength(0);
+  d.sql.exec('UPDATE worker_settings SET held=0');
+  await pass();
+  expect(workers()).toHaveLength(1);
+  const first = workers()[0]!;
+  const advance = async (ms: number) => {
+    d.clock.advance(ms);
+    const now = d.read().now;
+    d.sql
+      .prepare("UPDATE settings SET value=? WHERE key='usage_helper_seen_at'")
+      .run(JSON.stringify(now));
+    d.sql
+      .prepare("UPDATE settings SET value=json_set(value,'$.at',?) WHERE key='usage_helper_pass'")
+      .run(now);
+    await pass();
+  };
+  await advance(86400000);
+  expect(workers()).toHaveLength(1);
+  bind(first.id);
+  d.sql.prepare("UPDATE runs SET state='finished' WHERE id=?").run(first.run_id);
+  d.sql.prepare("UPDATE dispatches SET state='ended' WHERE id=?").run(first.id);
+  await advance(86399999);
+  expect(workers()).toHaveLength(1);
+  expect(read().investigation_state).toBe('done');
+  await advance(1);
+  expect(workers()).toHaveLength(2);
+  expect(read('b').investigation_state).toBe('pending');
+});
+
+it('never stops a dispatch with no authentic request even if the names and timing match', async () => {
+  const worker = await request();
+  bind(worker.id);
+  usage('alpha', 1000000);
+  sweep();
+  d.clock.advance(600000);
+  d.sql.exec(
+    "UPDATE events SET data=json_remove(data,'$.investigator') WHERE json_type(data,'$.investigator') IS NOT NULL",
+  );
+  expect(
+    d.write(SYSTEM_ACTOR, (w) => investigations.stopInvestigator(w, worker.id, worker.run_id)),
+  ).toBe(false);
+  expect(workers()).toMatchObject([{ state: 'working' }]);
+});
+it('releases the queued slot on closure and gives the request a producer-free privacy brief', async () => {
+  const worker = await request();
+  const bug = read().bug_id!;
+  const brief = requestedBrief(
+    d.server.runtime.db,
+    { item_id: bug, run_id: worker.run_id, role: 'investigator', requested_by: 'docket' },
+    { path: 'sample', base_ref: 'origin/main' },
+  );
+  expect.soft(brief).not.toMatch(/producer|coordinator/i);
+  expect.soft(brief).toMatch(/unplaced/);
+  d.sql.prepare("UPDATE items SET status='canceled' WHERE id=?").run(bug);
+  d.write(SYSTEM_ACTOR, (w) =>
+    endRequestedChildrenForItem(w, { id: bug, project_key: 'RCP' }, 'canceled'),
+  );
+  expect(workers()).toMatchObject([{ state: 'ended' }]);
+  await pass();
+  expect(workers()).toHaveLength(2);
+  expect(read('b').investigation_state).toBe('pending');
+});
+it('leaves out only authenticated investigator usage before comparing and storing evidence', async () => {
+  const worker = await request();
+  bind(worker.id);
+  const now = d.clock.now().getTime();
+  const iso = (q: number) => new Date(now - q * 900000).toISOString();
+  const insert = d.sql.prepare(
+    "INSERT INTO usage_slots(id,project_key,session_id,quarter_start,provider,responses,fresh_input,created_at,updated_at) VALUES(?,'RCP',?,?,'codex',10,?,?,?)",
+  );
+  for (let i = 1; i <= 224; i++) insert.run('base' + i, 'base', iso(i), 100, iso(i), iso(i));
+  for (let i = 1; i <= 12; i++) insert.run('extra' + i, 'alpha', iso(i), 100000, iso(i), iso(i));
+  const check = () => {
+    const seen: unknown[] = [];
+    d.sql.exec('SAVEPOINT comparison;DELETE FROM notices;');
+    try {
+      runNotices(
+        d.read(),
+        (input) => {
+          seen.push(input);
+          return { unexpected: false, reason: 'more_work' };
+        },
+        {
+          state: 'complete',
+          at: iso(0),
+          coverage_start_at: iso(224),
+          backlog_files: 0,
+          provider_scan: [],
+        },
+      );
+      return { seen, rows: d.rows('SELECT findings_json FROM notices') };
+    } finally {
+      d.sql.exec('ROLLBACK TO comparison;RELEASE comparison;');
+    }
+  };
+  expect(check()).toEqual({ seen: [], rows: [] });
+  d.sql.exec(
+    "UPDATE usage_slots SET session_id='other',role='investigator' WHERE session_id='alpha'",
+  );
+  const normal = check();
+  expect(normal.seen.length).toBeGreaterThan(0);
+  expect(normal.rows.length).toBeGreaterThan(0);
+  insert.run('extra', 'alpha', iso(1), 9000000, iso(1), iso(1));
+  expect(check()).toEqual(normal);
 });
