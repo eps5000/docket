@@ -3,19 +3,21 @@
  *
  * - **Opt-in:** off until the owner turns it on (Needs you callout or the
  *   Settings switch). The choice lives in `localStorage` (`docket.notifications`).
- * - **What notifies:** only new for-you events on the live stream
+ * - **What notifies:** new for-you events on the live stream
  *   (`for_you: true`: a packet submitted, a question asked, an onboarding
- *   ready for review (decision 31; UI_SPEC §6.7d)). Nothing else.
+ *   ready for review (decision 31; UI_SPEC §6.7d)) and unexpected usage still running.
  * - **One tab per browser:** the tab holding the Web Locks lock
  *   `docket-notifications` notifies; the others stay quiet. Seqs already
  *   notified are recorded in `localStorage` (`docket.notified`), so a seq never
  *   notifies twice in this browser, and a burst notifies once per item.
  * - **Already pending:** the stream starts at the current end on page load,
  *   so items that were already for you never notify.
- * - **Privacy:** generated here from the stream and `GET /api/needs-you`.
+ * - **Privacy:** generated here from notice reads, the stream and `GET /api/needs-you`.
  *   Nothing leaves the machine.
  */
 import type { ForYouRow, NeedsYouResponse, OnboardingSession } from '@docket/shared';
+import { NOTICE_KIND_WORDS, overviewNoticeWords, type NoticeRecord } from '@docket/shared';
+import { apiClient } from '../app/queryClient';
 import type { StreamChange } from './api';
 import { paths } from './paths';
 import { readJson, readString, STORAGE_KEYS, writeJson, writeString } from './persistence';
@@ -51,8 +53,11 @@ export function onPrefChange(fn: () => void): () => void {
 }
 
 export function permission(): Permission {
-  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
-  return window.Notification.permission as Permission;
+  try {
+    return window.Notification?.permission ?? 'unsupported';
+  } catch {
+    return 'unsupported';
+  }
 }
 
 /** The Settings status line (UI_SPEC §6.7). */
@@ -88,7 +93,7 @@ export function turnOff(): void {
 export interface NotificationText {
   title: string;
   body: string;
-  /** Where a click goes: the packet, or the item's question. */
+  /** Where a click goes in this tab. */
   path: string;
   /** One OS notification per item and kind. */
   tag: string;
@@ -144,6 +149,26 @@ export function markNotified(seq: number): void {
   writeJson(STORAGE_KEYS.notified, [...seen, seq].slice(-NOTIFIED_KEEP));
 }
 
+const markerPrefix = 'docket.notice.';
+
+function noticeNotification(notice: NoticeRecord, tag: string): NotificationText {
+  // Only the heading crosses the desktop boundary. Exclude ticket, bug
+  // and subject identifiers even from the wording inputs.
+  const safe = {
+    ...notice,
+    id: '',
+    subject: '',
+    bug_id: null,
+    numbers: notice.numbers && { ...notice.numbers, ticket: undefined },
+  };
+  return {
+    title: NOTICE_KIND_WORDS.unexpected,
+    body: overviewNoticeWords(safe, 'all').title,
+    tag,
+    path: paths.overview(),
+  };
+}
+
 // ---- The notifier ----
 
 export interface NotifierDeps {
@@ -155,11 +180,14 @@ export interface NotifierDeps {
 }
 
 /**
- * Turns for-you stream changes into desktop notifications, in the one tab
+ * Turns usage notices and for-you stream changes into desktop notifications, in the one tab
  * that claimed the job. `start()` claims (Web Locks, held until `stop()`).
  */
 export class Notifier {
   private claimed = false;
+  private stopped = false;
+  private timer?: number;
+  private pending = Promise.resolve();
   private release: (() => void) | null = null;
   private readonly recent = new Map<string, number>();
   private readonly deps: NotifierDeps;
@@ -172,16 +200,24 @@ export class Notifier {
     return this.claimed;
   }
 
+  private claim(): void {
+    this.claimed = true;
+    void this.refresh();
+    this.timer = window.setInterval(() => void this.refresh(), 60_000);
+  }
+
   start(): void {
+    this.stopped = false;
     const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
     if (!locks) {
       // No Web Locks: every tab notifies, and the seq record still dedupes.
-      this.claimed = true;
+      this.claim();
       return;
     }
     void locks
       .request('docket-notifications', { mode: 'exclusive' }, () => {
-        this.claimed = true;
+        if (this.stopped) return;
+        this.claim();
         return new Promise<void>((resolve) => {
           this.release = resolve;
         });
@@ -190,12 +226,83 @@ export class Notifier {
   }
 
   stop(): void {
+    this.stopped = true;
+    window.clearInterval(this.timer);
     this.claimed = false;
     this.release?.();
     this.release = null;
   }
 
+  private enabled(): boolean {
+    return this.claimed && readPref() === 'on' && permission() === 'granted';
+  }
+
+  // The stream and the minute tick can overlap. Never decide from an event
+  // payload or an earlier list snapshot, even when a change arrives late.
+  private refresh(): Promise<void> {
+    if (!this.enabled()) return Promise.resolve();
+    this.pending = this.pending
+      .then(async () => {
+        if (!this.enabled()) return;
+        const ids = new Set<string>();
+        let cursor: string | undefined;
+        // Like Overview, only gaps can precede the newest usage spell.
+        do {
+          const page = await apiClient['notices.list']({
+            query: { scope: 'all', limit: 5, cursor },
+          });
+          const spell = page.notices.find((n) => n.kind !== 'missing');
+          if (
+            spell?.kind === 'unexpected' &&
+            spell.ended_at === null &&
+            spell.acknowledged_at === null
+          )
+            ids.add(spell.id);
+          cursor = spell ? undefined : (page.next_cursor ?? undefined);
+        } while (cursor && this.enabled());
+
+        // Include previously sent spells even after they leave the first page.
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith(markerPrefix)) ids.add(key.slice(markerPrefix.length));
+        }
+        for (const id of ids) {
+          if (!this.enabled()) return;
+          await this.checkNotice(id);
+        }
+      })
+      .catch(() => {
+        // Unavailable data or browser storage is not a notification.
+      });
+    return this.pending;
+  }
+
+  private async checkNotice(id: string): Promise<void> {
+    const { notice } = await apiClient['notices.read']({ params: { id } });
+    if (!this.enabled() || notice.id !== id) return;
+    const tag = markerPrefix + id;
+    if (notice.ended_at || notice.acknowledged_at) {
+      localStorage.removeItem(tag);
+      return;
+    }
+    if (
+      notice.kind !== 'unexpected' ||
+      notice.ended_at !== null ||
+      notice.acknowledged_at !== null ||
+      notice.state === 'grew' ||
+      notice.numbers?.prior_at ||
+      localStorage.getItem(tag) !== null
+    )
+      return;
+    const text = noticeNotification(notice, tag);
+    localStorage.setItem(tag, '1');
+    if (!this.show(text)) localStorage.removeItem(tag);
+  }
+
   async handle(change: StreamChange): Promise<NotificationText | null> {
+    if (change.type === 'notice.raised' || change.type === 'notice.updated') {
+      await this.refresh();
+      return null;
+    }
     if (!change.for_you || !this.claimed) return null;
     const onboarding = change.type === 'onboarding.finished';
     if (change.type !== 'packet.submitted' && change.type !== 'question.asked' && !onboarding) {
@@ -243,6 +350,10 @@ export class Notifier {
     const last = this.recent.get(key);
     if (last !== undefined && now - last < BURST_MS) return null;
     this.recent.set(key, now);
+    return this.show(text);
+  }
+
+  private show(text: NotificationText): NotificationText | null {
     try {
       const n = new window.Notification(text.title, { body: text.body, tag: text.tag });
       n.onclick = () => {

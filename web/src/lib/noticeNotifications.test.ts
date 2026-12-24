@@ -155,3 +155,42 @@ it('stays silent without permission or fresh data and rechecks opt-in after read
   expect(sent).toHaveLength(0);
   expect(Desktop.requestPermission).not.toHaveBeenCalled();
 });
+
+it('ignores late lock grants and reads after the claiming tab stops', async () => {
+  const grants: (() => void)[] = [];
+  vi.stubGlobal('navigator', {
+    locks: {
+      request: (_key: string, _options: unknown, grant: () => void) => {
+        grants.push(grant);
+        return Promise.resolve();
+      },
+    },
+  });
+  const first = start();
+  const second = start();
+  first.stop();
+  grants[0]!();
+  expect(first.isClaimed).toBe(false);
+  read.mockImplementationOnce(() => {
+    second.stop();
+    return { notice: open };
+  });
+  grants[1]!();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(sent).toHaveLength(0);
+});
+
+it('silently ignores unsupported notifications and unavailable permission', async () => {
+  vi.stubGlobal('Notification', undefined);
+  const tab = start();
+  await tab.handle(raised);
+  vi.stubGlobal('Notification', {
+    get permission() {
+      throw new Error('unavailable');
+    },
+  });
+  await tab.handle(updated);
+  expect(list).not.toHaveBeenCalled();
+  expect(sent).toHaveLength(0);
+});
