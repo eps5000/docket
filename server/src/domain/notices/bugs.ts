@@ -51,7 +51,13 @@ function candidate(f: Finding) {
   const role = noticeRoleSchema.safeParse(unique(placed.map((s) => s.role))).data;
   if (!ticket && !role) return;
   const key = JSON.stringify([project, reason, ticket ? 'ticket' : 'role', ticket ?? role]);
-  const codes = [...new Set(placed.map((s) => s.session_code))].sort();
+  const roles = new Map<string, (string | null)[]>();
+  for (const s of placed) {
+    const values = roles.get(s.session_code) ?? [];
+    values.push(s.role);
+    roles.set(s.session_code, values);
+  }
+  const codes = [...roles.keys()].sort();
   if (codes.some((c) => !/^[a-f0-9]{64}$/.test(c))) return;
   const tokens = placed.reduce((n, s) => n + s.confident_tokens, 0);
   let steps = placed.reduce((n, s) => n + s.responses, 0);
@@ -88,9 +94,7 @@ function candidate(f: Finding) {
   if (!Number.isSafeInteger(tokens) || tokens < 0 || !Number.isSafeInteger(steps) || steps < 0)
     return;
   const sessions = codes.map((code) => {
-    const word = noticeRoleSchema.safeParse(
-      unique(placed.filter((s) => s.session_code === code).map((s) => s.role)),
-    ).data;
+    const word = noticeRoleSchema.safeParse(unique(roles.get(code)!)).data;
     return word ? 'Session (' + word + '): ' + code : 'Session: ' + code;
   });
   const text = ['Tokens: ' + tokens, 'Steps: ' + steps, ...sessions, ...details].join('\n');
@@ -98,15 +102,18 @@ function candidate(f: Finding) {
 }
 
 type Bug = { id: string; status: string; created_at: string; cause: string };
+function closed(bug: Bug) {
+  return bug.status === 'done' || bug.status === 'canceled';
+}
 function file(w: WriteContext, services: Services) {
   const sql = w.db.sqlite;
   const pending = sql
     .prepare(
-      `SELECT id,reason_code,findings_json FROM notices
+      `SELECT id,reason_code,updated_at,findings_json FROM notices
  WHERE check_name='usage' AND kind='unexpected' AND bug_item_id IS NULL
  ORDER BY started_at,id`,
     )
-    .all() as { id: string; reason_code: string; findings_json: string }[];
+    .all() as { id: string; reason_code: string; updated_at: string; findings_json: string }[];
   if (!pending.length) return;
   // The originating finding retains the key even if the notice grows or
   // the owner edits the bug. Repeat notices never consume another slot.
@@ -118,17 +125,30 @@ function file(w: WriteContext, services: Services) {
     )
     .all() as Bug[];
   const today = day.format(new Date(w.now));
-  let remaining = 2 - bugs.filter((b) => day.format(new Date(b.created_at)) === today).length;
-  const latest = new Map(bugs.map((b) => [b.cause, b]));
+  const created = new Map<string, number>();
+  const latest = new Map<string, Bug>();
+  for (const bug of bugs) {
+    const date = day.format(new Date(bug.created_at));
+    created.set(date, (created.get(date) ?? 0) + 1);
+    const prior = latest.get(bug.cause);
+    // A reopened predecessor takes precedence over a closed successor.
+    if (!prior || closed(prior) || !closed(bug)) latest.set(bug.cause, bug);
+  }
+  let remaining = 2 - (created.get(today) ?? 0);
   for (const row of pending) {
+    // Overflow stays on the notice. A new observation can qualify again,
+    // but midnight alone must not drain a backlog into the Inbox.
+    const observed = day.format(new Date(row.updated_at));
+    if (observed !== today && (created.get(observed) ?? 0) >= 2) continue;
     const findings = JSON.parse(row.findings_json) as Finding[];
-    const f = findings.findLast((entry) => entry.verdict.unexpected);
-    if (!f || f.verdict.reason !== row.reason_code) continue;
+    const f = findings.findLast((entry) => entry?.verdict?.unexpected);
+    if (!f?.sample?.sessions || !Array.isArray(f.quarters) || f.verdict.reason !== row.reason_code)
+      continue;
     const c = candidate(f);
     if (!c) continue;
     const old = latest.get(c.key);
     let id: string;
-    if (old && old.status !== 'done' && old.status !== 'canceled') {
+    if (old && !closed(old)) {
       id = old.id;
       services.evidence.addNote(w, { id, text: c.text });
     } else {
