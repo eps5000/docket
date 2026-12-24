@@ -123,7 +123,10 @@ for (const mode of ['failed', 'absent', 'no attempt'] as const) {
       // Distinguish the start of the request from its completion.
       await page.clock.setFixedTime(new Date('2026-12-20T06:43:00Z'));
       if (mode === 'failed')
-        return route.fulfill({ status: 400, json: { code: 'validation', message: 'Unavailable' } });
+        return route.fulfill({
+          status: 400,
+          json: { error: { code: 'validation', message: 'Unavailable' } },
+        });
       return route.fulfill({
         json: {
           notices: [],
