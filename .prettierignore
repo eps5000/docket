@@ -4,6 +4,7 @@ design/
 specs/
 server/tests/fixtures/onboarding/specs-repo/.specify/
 .claude/
+.codex/
 README.md
 
 pnpm-lock.yaml
@@ -18,3 +19,8 @@ web/src/styles/tokens.css
 
 # Generated test snapshots; compared byte for byte.
 **/__snapshots__/
+
+# Installed Docket agent files; served verbatim, must stay byte-identical to their manifests.
+AGENTS.md
+CLAUDE.md
+.mcp.json
