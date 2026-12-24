@@ -40,7 +40,7 @@ export function checkoutOf(workspace: string | null): Checkout {
 /** The one brief of a requested worker: at its request, for its runner and at the bind. */
 export function requestedBrief(
   db: Db,
-  worker: Omit<Requested, 'project_key'>,
+  worker: Omit<Requested, 'project_key'> & { requested_by?: string },
   workspace: Checkout & { path: string },
 ): string {
   const { role, item_id, run_id } = worker;
@@ -50,6 +50,7 @@ export function requestedBrief(
   const one = (sql: string) => db.sqlite.prepare(sql).pluck().get(item.id) as string | undefined;
   const all = (sql: string, id: string) => db.sqlite.prepare(sql).pluck().all(id) as string[];
   return composeWorkerBrief({
+    requested_by: worker.requested_by,
     role,
     item,
     workspace,

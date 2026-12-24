@@ -1236,7 +1236,12 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     const brief = requested
       ? requestedBrief(
           w.db,
-          { item_id: item.id, role: input.dispatch!, run_id: runId },
+          {
+            item_id: item.id,
+            role: input.dispatch!,
+            run_id: runId,
+            requested_by: parent ? 'producer' : 'docket',
+          },
           workerWorkspace!,
         )
       : undefined;
