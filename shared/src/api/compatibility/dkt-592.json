@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "Optional numeric evidence and check health extend owner notice reads. Existing consumers can ignore both and owner write inputs are unchanged.",
+  "sources": ["api/notices.ts", "notices/wording.ts"]
+}
