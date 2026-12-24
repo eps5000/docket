@@ -126,15 +126,62 @@ function projected(r: ReadContext, notice: NoticeRecord): NoticeRecord {
     .prepare('SELECT findings_json,asks_json FROM notices WHERE id=?')
     .get(notice.id) as Row;
   const all = JSON.parse(row.findings_json) as Finding[];
-  if (!all.length) return notice;
-  const f = displayedFinding(all, notice.kind === 'unexpected');
-  const { sample } = f;
-  const verdict = verdictFor(f) as ReturnType<typeof verdictFor> &
+  // Filing-only snapshots can identify a bug without carrying runner evidence.
+  // Never reconstruct their missing measurements from today's usage rows.
+  if (
+    !Array.isArray(all) ||
+    !all.length ||
+    all.some(
+      (entry) =>
+        !entry?.verdict ||
+        !Array.isArray(entry.sample?.sessions) ||
+        !Array.isArray(entry.quarters) ||
+        entry.quarters.some((q) => !Array.isArray(q?.slots)),
+    )
+  )
+    return notice;
+  const { at, sample, quarters, history, session_checks } = displayedFinding(
+    all,
+    notice.kind === 'unexpected',
+  );
+  if (
+    !Number.isFinite(at) ||
+    sample.status !== 'ready' ||
+    ![sample.tokens, sample.typical, sample.busy, sample.p99, sample.workingHours].every(
+      Number.isFinite,
+    ) ||
+    !Array.isArray(sample.limits) ||
+    sample.limits.some(
+      (pair) =>
+        !Array.isArray(pair) ||
+        typeof pair[0] !== 'string' ||
+        (pair[1] !== null && ![pair[1]?.rise, pair[1]?.busy].every(Number.isFinite)),
+    ) ||
+    !Array.isArray(history) ||
+    history.some(
+      (h) => !h || ![h.at, h.tokens, h.responses, h.sessions, h.tickets].every(Number.isFinite),
+    ) ||
+    quarters.some((q) =>
+      q.slots.some(
+        (slot) =>
+          !slot || !Number.isFinite(slot.responses) || !Number.isFinite(slot.confident_tokens),
+      ),
+    ) ||
+    (session_checks !== undefined && !Array.isArray(session_checks))
+  )
+    return notice;
+
+  // Select the exact contract the runner captured, independent of any
+  // additional fields stored alongside it by the filing workflow.
+  const captured: Evidence = { at, sample, quarters, history };
+  if (session_checks !== undefined) captured.session_checks = session_checks;
+  const verdict = verdictFor(captured) as ReturnType<typeof verdictFor> &
     Partial<{
       current: { tickets: number };
       usual: { tickets: number };
       parts: NonNullable<NoticeNumbers['parts']>;
     }>;
+  if ('status' in verdict) return notice;
   const numbers: NoticeNumbers = {};
   if (sample.typical > 0) numbers.amount = sample.tokens / sample.typical;
   if (verdict.current && verdict.usual && verdict.parts) {
@@ -147,9 +194,9 @@ function projected(r: ReadContext, notice: NoticeRecord): NoticeRecord {
     };
   }
   const standout = sample.sessions[0];
-  const check = f.session_checks?.find((c) => c.session_code === standout);
+  const check = session_checks?.find((c) => c.session_code === standout);
   if (standout && sample.tokens > 0) {
-    const tokens = f.quarters
+    const tokens = quarters
       .flatMap((q) => q.slots)
       .reduce((sum, s) => sum + (s.session_code === standout ? s.confident_tokens : 0), 0);
     numbers.share = Math.round((100 * tokens) / sample.tokens);
