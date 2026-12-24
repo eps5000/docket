@@ -223,7 +223,8 @@ it('skips missing, expected, outside, ambiguous and unconfirmed causes', async (
     ].entries())
       notice(d, 'p' + i, [slot], 'same_call_repeated', list);
     await race(d);
-    expect(bugs(d)).toEqual([]);
+    expect(bugs(d)).toMatchObject([{ title: 'Unexpected usage - Not clear' }]);
+    expect(d.services.notices.read(d.read(), 'c').bug_id).toBe(bugs(d)[0]!.id);
     expect(d.services.notices.read(d.read(), 'd').reason).toBe('not_clear');
     expect(
       d.services.notices

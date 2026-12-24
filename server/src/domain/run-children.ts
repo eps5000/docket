@@ -4,7 +4,7 @@
  * orphans. The active-state predicate makes replay harmless.
  */
 import { settleBoxStart } from './provider-health.js';
-import { claimedRunSql, endRequestedRun } from './requested-workers.js';
+import { requestedSql, claimedRunSql, endRequestedRun } from './requested-workers.js';
 import type { WriteContext } from './write.js';
 
 type Parent = { id: string; is_lead: number; state: string; end_reason: string | null };
@@ -26,7 +26,7 @@ const ACTIVE_STATES = "('open', 'needs_input', 'parked')";
 export function endQueuedDispatchForRun(w: WriteContext, runId: string, reason: string): void {
   const rows = w.db.sqlite
     .prepare(
-      `SELECT d.* FROM dispatches d WHERE d.run_id = ? AND d.requested_by = 'producer'
+      `SELECT d.* FROM dispatches d WHERE d.run_id = ? AND ${requestedSql('d')}
        AND d.state NOT IN ('ended','lost') AND ${claimedRunSql('d')} IS NULL`,
     )
     .all(runId) as (Parameters<typeof settleBoxStart>[1] & {
@@ -80,7 +80,7 @@ export function endRequestedChildrenForItem(
     .prepare(
       `SELECT DISTINCT r.id AS run_id, d.role FROM runs r JOIN dispatches d ON d.run_id = r.id
        WHERE r.item_id = ? AND r.is_lead = 0 AND r.state IN ${ACTIVE_STATES}
-         AND d.requested_by = 'producer' AND d.state = 'queued' ORDER BY r.created_at, r.id`,
+         AND ${requestedSql('d')} AND d.state = 'queued' ORDER BY r.created_at, r.id`,
     )
     .all(item.id) as { run_id: string; role: string }[];
   for (const child of children) {
@@ -89,7 +89,7 @@ export function endRequestedChildrenForItem(
   }
   const orphans = w.db.sqlite
     .prepare(
-      "SELECT run_id FROM dispatches WHERE item_id = ? AND requested_by = 'producer' AND state = 'queued' AND run_id IS NOT NULL",
+      `SELECT run_id FROM dispatches d WHERE item_id = ? AND ${requestedSql('d')} AND state = 'queued' AND run_id IS NOT NULL`,
     )
     .all(item.id) as { run_id: string }[];
   for (const orphan of orphans) endQueuedDispatchForRun(w, orphan.run_id, reason);

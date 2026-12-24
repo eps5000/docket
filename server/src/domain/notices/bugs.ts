@@ -1,6 +1,7 @@
 import { noticeRoleSchema } from '@docket/shared';
 import type { ReadContext, Services, WriteContext } from '../contracts.js';
 import { SYSTEM_ACTOR, WritePath } from '../write.js';
+import { scheduleInvestigation } from './investigate.js';
 import { numericCounts, patternFor } from './patterns.js';
 import type { Verdict } from './reason.js';
 import { OWNER_ZONE } from './rule.js';
@@ -47,13 +48,14 @@ function scopeFor(f: Finding) {
   );
   const ticket = unique(placed.map((s) => s.item));
   const role = noticeRoleSchema.safeParse(unique(placed.map((s) => s.role))).data;
-  if (!ticket && !role) return null;
+  const wide = !primary && f.verdict.reason === 'not_clear';
+  if (!wide && !ticket && !role) return null;
   if (placed.some((s) => s.ambiguous_tokens > 0 || (s.ambiguous_responses ?? 0) > 0)) return null;
   const key = JSON.stringify([
     project,
     f.verdict.reason,
-    ticket ? 'ticket' : 'role',
-    ticket ?? role,
+    wide ? 'project' : ticket ? 'ticket' : 'role',
+    wide ? 'project-wide' : (ticket ?? role),
   ]);
   return { project, primary, placed, key };
 }
@@ -68,7 +70,7 @@ export function noticeCause(f: Finding) {
 
 function candidate(f: Finding) {
   const { reason } = f.verdict;
-  if (reason === 'not_clear' || reason === 'outside_your_tickets' || reason === 'more_work') return;
+  if (reason === 'outside_your_tickets' || reason === 'more_work') return;
   const scope = scopeFor(f);
   if (!scope) return null;
   const { project, primary, placed, key } = scope;
@@ -84,7 +86,8 @@ function candidate(f: Finding) {
   let steps = placed.reduce((n, s) => n + s.responses, 0);
   let label: string;
   const details: string[] = [];
-  if (
+  if (reason === 'not_clear' && !primary) label = 'Not clear';
+  else if (
     reason === 'more_steps' ||
     reason === 'longer_conversations' ||
     reason === 'limit_faster_than_work'
@@ -95,8 +98,9 @@ function candidate(f: Finding) {
     if (!primary) return;
     const check = f.session_checks?.find((c) => c.session_code === primary);
     const counts = numericCounts(check);
-    if (!counts || patternFor(check) !== reason) return;
+    if (!check?.done_at || !counts || patternFor(check) !== reason) return;
     label = {
+      not_clear: 'Not clear',
       very_long_conversation: 'Very long conversation',
       same_call_repeated: 'Same call repeated',
       very_large_outputs: 'Very large outputs',
@@ -114,10 +118,14 @@ function candidate(f: Finding) {
   }
   if (!Number.isSafeInteger(tokens) || tokens < 0 || !Number.isSafeInteger(steps) || steps < 0)
     return;
-  const sessions = codes.map((code) => {
-    const word = noticeRoleSchema.safeParse(unique(roles.get(code)!)).data;
-    return word ? 'Session (' + word + '): ' + code : 'Session: ' + code;
-  });
+  // An unclear project-wide rise has no individual session to name.
+  const sessions =
+    reason === 'not_clear' && !primary
+      ? []
+      : codes.map((code) => {
+          const word = noticeRoleSchema.safeParse(unique(roles.get(code)!)).data;
+          return word ? 'Session (' + word + '): ' + code : 'Session: ' + code;
+        });
   const text = ['Tokens: ' + tokens, 'Steps: ' + steps, ...sessions, ...details].join('\n');
   return { project, key, title: 'Unexpected usage - ' + label, text };
 }
@@ -176,6 +184,7 @@ function file(w: WriteContext, services: Services) {
       continue;
     const c = candidate(f);
     if (c === null) {
+      if (row.reason_code === 'not_clear') continue;
       // The verdict describes the rise. A mixed scope cannot identify its
       // cause for the owner. Keep the underlying evidence for later readings.
       w.update('notices', row.id, { reason_code: 'not_clear' });
@@ -239,6 +248,9 @@ export function scheduleBugs(r: ReadContext, services: Services) {
         { actor: SYSTEM_ACTOR, operation: 'notice.bugs', args: {} },
         (w) => file(w, services),
       );
+      // Only this callback knows the filing transaction committed. A sibling
+      // immediate in the notice binding would also run after a rollback.
+      scheduleInvestigation(r, services);
     } catch {
       // Leave the notice intact for the next pass. Never log evidence.
     }

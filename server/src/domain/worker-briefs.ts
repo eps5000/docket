@@ -10,6 +10,7 @@ interface BriefContext {
   agent_label?: string;
   /** DKT-531: the child run of a requested worker; its folder is detached at a commit. */
   run_id?: string;
+  requested_by?: string;
 }
 
 export type WorkerBriefInput = BriefContext &
@@ -37,6 +38,7 @@ const roleName: Record<WorkerRole, string> = {
  */
 export function composeWorkerBrief(input: WorkerBriefInput): string {
   const { role, item, workspace, agent_label } = input;
+  const investigator = role === 'investigator' && input.requested_by === 'docket';
   const lines = [
     `# ${roleName[role]} brief for ${item.id}`,
     `Item: ${item.id} — ${item.title} (${item.type}). Read its current get_context before acting.`,
@@ -50,7 +52,11 @@ export function composeWorkerBrief(input: WorkerBriefInput): string {
           `Claim label: ${agent_label}. The runner uses it for claim_lead or start_run; keep the returned run_id on Docket calls.`,
         ]),
     `Follow: ${role === 'planner' ? 'docket-planner' : 'docket-worker'} for this run, subject to the role boundary below.`,
-    'Wait: If you need the coordinator before continuing, park_run with a reason and waiting_on { orchestrator: true }; do not end silently.',
+    ...(investigator
+      ? []
+      : [
+          'Wait: If you need the coordinator before continuing, park_run with a reason and waiting_on { orchestrator: true }; do not end silently.',
+        ]),
   ];
 
   switch (role) {
@@ -112,6 +118,14 @@ export function composeWorkerBrief(input: WorkerBriefInput): string {
       );
       break;
     case 'investigator':
+      if (investigator) {
+        lines.push(
+          'Boundary: Investigate unexpected usage read-only. Do not change the code or the bug status.',
+          'Report: Record the evidence and triage recommendation in a note on this bug. Use only counts, session codes and conclusions. Never include message text, commands, file names, paths or folder names of unplaced sessions.',
+          'Finish: Finish this run after recording what you found, even if the cause remains unclear.',
+        );
+        break;
+      }
       lines.push(
         'Boundary: Read-only investigation. Reproduce the bug, collect red evidence and recommend triage to the producer. Do not fix, ready, reprioritize or close the item.',
         'Report: Put reproduction steps, observed result and evidence in a Docket note on this item and send the triage recommendation to the producer.',

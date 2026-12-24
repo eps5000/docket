@@ -7,6 +7,7 @@ import { hostCapabilityPath } from '../docket.mjs';
 import { bridgeServerForAgent } from '../bridge.mjs';
 import { RepositoryError } from '../worktree.mjs';
 import { allowsKind, readOnlyMode } from '../permissions.mjs';
+import { requestedWorker, limitStop } from './ssh.mjs';
 import { createMachineReport, createMachines, workerPermission } from './machines.mjs';
 import { createWorkerState } from './state.mjs';
 import { createBoxLoop } from './box-loop.mjs';
@@ -21,7 +22,7 @@ const require = createRequire(import.meta.url);
 const safeId = /^dp_[A-Za-z0-9_]+$/;
 const readOnlyRoles = new Set(['reviewer', 'verifier', 'investigator']);
 /** DKT-531: a producer's request, whose run exists before its worker does. */
-const requested = (entry) => entry.dispatch?.requested_by === 'producer';
+const requested = (entry) => requestedWorker(entry.dispatch);
 /** Whether a worker holds the run: a requested one only once Docket bound it to its session. */
 const claimed = (entry) => Boolean(entry.runId && (!requested(entry) || entry.bound));
 const clockDefault = { now: () => Date.now() };
@@ -981,7 +982,8 @@ export function createDispatchLoop(options) {
   async function stopped(entry) {
     const reason = entry.stopReason;
     entry.stopRequested = false;
-    if (!claimed(entry) || entry.stopBeforeBind) return end(entry, 'interrupted', reason);
+    if (limitStop(entry.dispatch, reason) || !claimed(entry) || entry.stopBeforeBind)
+      return end(entry, 'interrupted', reason);
     // Before the teardown yields: a wake or message read pending from before the stop is over.
     entry.stopDone = true;
     entry.status = 'parked';

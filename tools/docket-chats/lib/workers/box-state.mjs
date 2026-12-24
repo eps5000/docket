@@ -97,9 +97,11 @@ function interrupt(r) {
   r.agent = 'interrupted';
   r.interruptedSinceStarting = true;
 }
+const limitEnd = (r) => r.by === 'docket' && r.reason === 'investigator_limit';
 const requeuePossible = (r) =>
   r.run === 'none' &&
   ['refused_capacity', 'unclear'].includes(r.create) &&
+  !limitEnd(r) &&
   r.by !== 'owner' &&
   r.by !== 'ticket' &&
   !r.launch;
@@ -304,7 +306,13 @@ function settlement(r, now) {
       return { kind: 'requeue_dispatch', body };
     }
     const stoppedBy = ['owner', 'ticket'].includes(r.by);
-    const outcome = r.finished ? 'ended' : stoppedBy ? 'interrupted' : 'failed';
+    const outcome = limitEnd(r)
+      ? 'interrupted'
+      : r.finished
+        ? 'ended'
+        : stoppedBy
+          ? 'interrupted'
+          : 'failed';
     const releaseFailure =
       r.releaseRefusals >= 3 &&
       (r.run === 'parked' || r.run === 'parking' || (r.run === 'held' && !r.runBound));
@@ -618,7 +626,8 @@ export function decideBox(record, event, now) {
     const replacement =
       r.want === 'end' &&
       (event.want === 'end' || (event.want === 'park' && event.by === 'owner')) &&
-      (event.by === 'owner' || event.by === 'ticket') &&
+      (event.by === 'owner' || event.by === 'ticket' || limitEnd(event)) &&
+      !limitEnd(r) &&
       r.by !== 'owner' &&
       r.by !== 'ticket' &&
       !r.ended &&

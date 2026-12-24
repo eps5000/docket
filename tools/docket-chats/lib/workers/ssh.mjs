@@ -10,6 +10,10 @@ import { execGit, missingCommit, ORIGIN_LACKS, unfetchedCommit } from '../worktr
 import { renameHeld } from './held-rename.mjs';
 import { createGateway } from './gateway.mjs';
 
+export const docketInvestigator = (d) => d?.requested_by === 'docket' && d.role === 'investigator';
+export const requestedWorker = (d) => d?.requested_by === 'producer' || docketInvestigator(d);
+export const limitStop = (d, reason) => docketInvestigator(d) && reason === 'investigator_limit';
+
 const here = dirname(fileURLToPath(import.meta.url));
 const safeAlias = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const safeId = /^dp_[A-Za-z0-9_]+$/;
@@ -605,7 +609,7 @@ export function createSshAdapter(settings) {
       const { workDir, path: remotePath } = placement(machine);
       const gitTimeoutMs = config.gitTimeoutMs || 600_000;
       const branch = workspace?.branch_hint?.replace('<owner>', config.workerBranchOwner || '');
-      const requested = dispatch.requested_by === 'producer';
+      const requested = requestedWorker(dispatch);
       const commit = requested ? workspace?.commit : undefined;
       const repository = workspace?.repository;
       const repositoryName =

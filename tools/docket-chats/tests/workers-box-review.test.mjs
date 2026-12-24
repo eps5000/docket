@@ -1,7 +1,8 @@
+import { requestedWorker } from '../lib/workers/ssh.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { decideBox, newBoxRecord } from '../lib/workers/box-state.mjs';
-import { queueRefused } from '../lib/workers/box-loop.mjs';
+import { boxStop, queueRefused } from '../lib/workers/box-loop.mjs';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
 const MIN = 60_000;
@@ -649,4 +650,71 @@ test('DKT-687: a box put aside queues the same want once in a row, and keeps the
   queueRefused(queue, run);
   queueRefused(queue, { ...park });
   assert.deepEqual(queue, [park, run, park]);
+});
+
+test('a Docket limit ends the box interrupted without requeue or a later wake', () => {
+  const r = claimed({
+    create: 'refused_capacity',
+    seen: 'absent',
+    absentSince: NOW - 3 * MIN,
+    seenAt: NOW,
+    reserved: false,
+    deletedAccepted: true,
+  });
+  const stopped = go(r, { type: 'want', want: 'end', by: 'docket', reason: 'investigator_limit' });
+  assert.equal(stopped.action?.kind, 'end_dispatch');
+  assert.equal(stopped.action.body.outcome, 'interrupted');
+  assert.equal(stopped.action.body.reason, 'investigator_limit');
+  assert.equal(
+    go(stopped.record, { type: 'want', want: 'run', by: 'docket', reason: 'Wake' }).record.want,
+    'end',
+  );
+});
+
+test('the box adapter translates only the Docket investigator limit to a terminal stop', () => {
+  const limit = 'investigator_limit';
+  const owner = 'Stopped by the owner';
+  for (const requested_by of ['producer', 'docket', 'owner']) {
+    const roles = ['implementer', 'takeover', 'planner', 'verifier', 'reviewer', 'investigator'];
+    // 1eaa8084: only producer requests used the precreated-run path.
+    assert.equal(
+      roles.map((role) => Number(requestedWorker({ requested_by, role }))).join(''),
+      { producer: '111111', docket: '000001', owner: '000000' }[requested_by],
+    );
+    for (const role of roles)
+      for (const reason of [owner, limit]) {
+        const event = boxStop({ requested_by, role }, reason);
+        const terminal = requested_by === 'docket' && role === 'investigator' && reason === limit;
+        assert.deepEqual(event, {
+          type: 'want',
+          want: terminal ? 'end' : 'park',
+          by: terminal ? 'docket' : 'owner',
+          reason,
+        });
+        const worker = claimed({
+          create: 'done',
+          prepare: 'done',
+          seen: 'present',
+          run: 'held',
+          runBound: true,
+          launch: 'launch-1',
+          agent: 'running',
+          acceptedState: 'working',
+        });
+        const stopped = go(worker, event);
+        assert.equal(stopped.record.want, terminal ? 'end' : 'park');
+        const wake = go(stopped.record, {
+          type: 'want',
+          want: 'run',
+          by: 'docket',
+          reason: 'Wake',
+        });
+        assert.equal(wake.record.want, terminal ? 'end' : 'run');
+        if (terminal) {
+          assert.equal(wake.record.by, 'docket');
+          assert.notEqual(wake.action?.kind, 'launch');
+          assert.notEqual(wake.action?.kind, 'requeue_dispatch');
+        }
+      }
+  }
 });

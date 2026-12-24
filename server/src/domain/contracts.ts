@@ -380,6 +380,7 @@ export interface RunsService {
    * document version (`brief-<run_id>.md`) unless a `brief_document_version_id`
    * is given.
    */
+  requestInvestigator(w: WriteContext, bugId: string): void;
   startRun(w: WriteContext, input: In<'start_run'>, resumeToken?: string): Out<'start_run'>;
   /** Rebind an unexpired same run using its rotating credential or old session proof. */
   recoverSession(

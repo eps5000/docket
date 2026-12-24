@@ -3,7 +3,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { BOX_INSTANCE, boxName, createBoxCommands } from './boxes.mjs';
 import { maskText, openBoxStore } from './box-record.mjs';
 import { createBoxSweep } from './box-sweep.mjs';
-import { placement } from './ssh.mjs';
+import { placement, requestedWorker, limitStop } from './ssh.mjs';
 
 // Carries out what the decision core (box-state.mjs) asks for, and decides nothing itself. Every
 // event is saved before its action is called; tries and pauses are the core's. What happens at each
@@ -25,7 +25,7 @@ const AGAIN = 30_000;
 const SKIP_FOR = 30 * MINUTE;
 /** G41: the pauses before a wake is tried again on a run that stayed parked, as on This PC. */
 const wakePause = (tries) => Math.min(2 ** (tries - 1), 15) * MINUTE;
-const requested = (entry) => entry.dispatch?.requested_by === 'producer';
+const requested = (entry) => requestedWorker(entry.dispatch);
 const REPORTS = {
   report_starting: 'state',
   report_parked: 'state',
@@ -63,6 +63,16 @@ export function endUsage(box, read) {
 export function boxSettingProblem(machine) {
   const missing = ['target', 'work_dir'].filter((key) => !machine.config?.[key]);
   if (missing.length) return `${machine.name} has no ${missing.join(' and no ')}`;
+}
+
+export function boxStop(dispatch, reason) {
+  const terminal = limitStop(dispatch, reason);
+  return {
+    type: 'want',
+    want: terminal ? 'end' : 'park',
+    by: terminal ? 'docket' : 'owner',
+    reason: reason || 'Stopped by the owner',
+  };
 }
 
 export function createBoxLoop({ options, adapter, clock, state, host }) {
@@ -742,12 +752,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       Object.assign(entry.box, { wake: null, wakeTries: 0, wakeAt: 0 });
       persist(entry);
       // The owner's stop parks a worker that has a run; without one the core ends it.
-      await post(entry, {
-        type: 'want',
-        want: 'park',
-        by: 'owner',
-        reason: reason || 'Stopped by the owner',
-      });
+      await post(entry, boxStop(entry.dispatch, reason));
       // DKT-527: then the push turn ends at once; its own park would come first otherwise.
       entry.pushTurn?.stop.abort();
       entry.halt?.(); // A start under way is cut short; a run that exists is parked.
