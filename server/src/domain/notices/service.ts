@@ -7,11 +7,14 @@ import {
   noticeSubject,
   NOTICE_ROLES,
   type NoticeRecord,
+  type NoticeHealth,
+  type NoticeNumbers,
   type RouteQuery,
 } from '@docket/shared';
 import type { ReadContext, WriteContext } from '../contracts.js';
 import type { notices } from '../../db/schema.js';
 import { sessionCode } from '../usage-ingest/session.js';
+import { latestUsageLimits } from '../usage-limits.js';
 import { usageSetting } from '../usage.js';
 import { readUsageSlots } from '../usage-slots.js';
 import { checks, type Notice, type Quarter, type State } from './index.js';
@@ -115,7 +118,119 @@ function record(row: Row): NoticeRecord {
 function absent(): never {
   throw new ToolError('not_found', 'Notice not found.');
 }
+// Only measured scalars cross this boundary. Never spread findings or slots.
+function projected(r: ReadContext, notice: NoticeRecord): NoticeRecord {
+  if (notice.kind === 'missing') return notice;
+  const row = r.db.sqlite
+    .prepare('SELECT findings_json,asks_json FROM notices WHERE id=?')
+    .get(notice.id) as Row;
+  const all = JSON.parse(row.findings_json) as Finding[];
+  if (!all.length) return notice;
+  const f = displayedFinding(all, notice.kind === 'unexpected');
+  const { sample } = f;
+  const verdict = verdictFor(f) as ReturnType<typeof verdictFor> &
+    Partial<{
+      current: { tickets: number };
+      usual: { tickets: number };
+      parts: NonNullable<NoticeNumbers['parts']>;
+    }>;
+  const numbers: NoticeNumbers = {};
+  if (sample.typical > 0) numbers.amount = sample.tokens / sample.typical;
+  if (verdict.current && verdict.usual && verdict.parts) {
+    numbers.tickets = verdict.current.tickets;
+    numbers.usual_tickets = verdict.usual.tickets;
+    numbers.parts = {
+      sessions: verdict.parts.sessions,
+      steps: verdict.parts.steps,
+      context: verdict.parts.context,
+    };
+  }
+  const standout = sample.sessions[0];
+  const check = f.session_checks?.find((c) => c.session_code === standout);
+  if (standout && sample.tokens > 0) {
+    const tokens = f.quarters
+      .flatMap((q) => q.slots)
+      .reduce((sum, s) => sum + (s.session_code === standout ? s.confident_tokens : 0), 0);
+    numbers.share = Math.round((100 * tokens) / sample.tokens);
+    numbers.context_tokens = numericCounts(check)?.largest_context_tokens;
+  }
+  const limit = sample.limits.find(([, l]) => l && l.rise > rule.high * l.busy);
+  if (limit && limit[1]) {
+    const [client, , minutes] = limit[0].split(':');
+    if (client === 'codex' || client === 'claude-code') {
+      numbers.provider = client;
+      numbers.window_minutes = Number(minutes);
+      numbers.rise = limit[1].rise;
+      numbers.usual = limit[1].busy;
+      numbers.percent = limit[1].percent;
+      if (limit[1].reset) numbers.reset_at = iso(limit[1].reset);
+    }
+  }
+  let state = notice.state;
+  if (state === 'look')
+    numbers.pending = check?.done_at === null && notice.ended_at === null ? 1 : 0;
+  if (notice.bug_id && notice.reason === 'very_long_conversation' && numbers.context_tokens) {
+    state =
+      sample.tokens > rule.high * sample.busy &&
+      numbers.tickets !== undefined &&
+      numbers.tickets > (numbers.usual_tickets ?? Infinity)
+        ? 'both'
+        : 'bug';
+  }
+  const asks = JSON.parse(row.asks_json) as number[];
+  if (state === 'busy' && asks.length > 1 && !notice.acknowledged_at) {
+    const answer = r.db.sqlite
+      .prepare(
+        "SELECT at,json_extract(data,'$.action') AS action FROM events WHERE type='project.updated' AND at>=? AND json_extract(data,'$.notice_id')=? AND json_extract(data,'$.action') IN ('acknowledge','undo') ORDER BY seq DESC LIMIT 1",
+      )
+      .get(notice.started_at, notice.id) as { at: string; action: string } | undefined;
+    if (answer?.action === 'acknowledge' && Date.parse(answer.at) < asks.at(-1)!) {
+      const prior = all.findLast((entry) => entry.at <= Date.parse(answer.at))?.sample;
+      if (prior && prior.typical > 0) {
+        state = 'grew';
+        numbers.prior_at = answer.at;
+        numbers.prior_amount = prior.tokens / prior.typical;
+      }
+    }
+  }
+  return { ...notice, state, numbers };
+}
+function noticeHealth(r: ReadContext, all: NoticeRecord[]): NoticeHealth {
+  const p = progress(r);
+  const pass = setting<Pass>(r, 'usage_helper_pass');
+  const base = {
+    checked_at: p.through ? iso(p.through) : null,
+    attempted_at: pass?.at ?? p.seen ?? null,
+  };
+  const gap = all.find((n) => n.kind === 'missing' && !n.ended_at);
+  if (gap) return { ...base, state: 'miss', attempted_at: gap.started_at };
+  if (
+    !p.through ||
+    !pass ||
+    pass.state !== 'complete' ||
+    pass.backlog_files !== 0 ||
+    p.through < boundary(Date.parse(pass.at))
+  )
+    return { ...base, state: 'unknown' };
+  const start = Math.max(
+    p.through - rule.lookback - rule.span,
+    Date.parse(pass.coverage_start_at ?? ''),
+  );
+  if (!Number.isFinite(start)) return { ...base, state: 'unknown' };
+  const data = buckets(r, start, p.through);
+  const sample = compare((t) => measure(data, t), p.through);
+  if (sample.status === 'unavailable') return { ...base, state: 'unknown' };
+  if (sample.status === 'learning') return { ...base, state: 'learn', seen: sample.workingHours };
+  if (all.some((n) => !n.ended_at && n.acknowledged_at)) return { ...base, state: 'run' };
+  const missingLimit = latestUsageLimits(r, true).limits.find((l) => l.percent_used === null);
+  return missingLimit
+    ? { ...base, state: 'part', provider: missingLimit.client }
+    : { ...base, state: 'ok' };
+}
 export function readNotice(r: ReadContext, id: string) {
+  return projected(r, storedNotice(r, id));
+}
+function storedNotice(r: ReadContext, id: string) {
   if (!usageSetting(r.db).enabled) return absent();
   if (id.startsWith('gap-')) return missing(r).find((n) => n.id === id) ?? absent();
   const row = r.db.sqlite
@@ -124,7 +239,12 @@ export function readNotice(r: ReadContext, id: string) {
   return row ? record(row) : absent();
 }
 export function listNotices(r: ReadContext, q: RouteQuery<'notices.list'>) {
-  if (!usageSetting(r.db).enabled) return { notices: [], next_cursor: null };
+  if (!usageSetting(r.db).enabled)
+    return {
+      notices: [],
+      next_cursor: null,
+      health: { state: 'off', checked_at: null, attempted_at: null } as const,
+    };
   const rows = r.db.sqlite
     .prepare(
       `SELECT ${columns} FROM notices WHERE check_name='usage' AND (?='all' OR project_key IS NULL OR project_key=?)`,
@@ -136,7 +256,11 @@ export function listNotices(r: ReadContext, q: RouteQuery<'notices.list'>) {
   const start = q.cursor ? all.findIndex((n) => n.id === q.cursor) + 1 : 0;
   if (q.cursor && !start) return absent();
   const notices = all.slice(start, start + q.limit);
-  return { notices, next_cursor: start + q.limit < all.length ? notices.at(-1)!.id : null };
+  return {
+    notices: notices.map((n) => projected(r, n)),
+    health: noticeHealth(r, all),
+    next_cursor: start + q.limit < all.length ? notices.at(-1)!.id : null,
+  };
 }
 export function answer(
   w: WriteContext,
@@ -145,7 +269,7 @@ export function answer(
   action: 'acknowledge' | 'undo' | 'useful',
   useful?: boolean,
 ) {
-  const notice = readNotice(w, id);
+  const notice = storedNotice(w, id);
   if (notice.kind === 'missing') return absent();
   // The generic checkVersion conflict includes the full internal evidence row.
   try {
@@ -175,7 +299,7 @@ export function answer(
     data: { notice_id: id, action, useful },
     inverse: ack ? [inverse] : null,
   });
-  return { notice: readNotice(w, id) };
+  return { notice: storedNotice(w, id) };
 }
 
 type Counts = { fresh_input: number; cached_input: number; cache_write: number; output: number };

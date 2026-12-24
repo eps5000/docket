@@ -1,3 +1,4 @@
+import { UsageHealth, type useOverviewNotices } from './NoticeLines';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { needsYouProblemActor, type NeedsYouResponse, type WorkspaceRow } from '@docket/shared';
@@ -49,11 +50,13 @@ function BackupLine({
  * handled overlaps).
  */
 export function HealthCard({
+  usage,
   data,
   lastBackupAt,
   metricsLoaded,
   workspaces,
 }: {
+  usage?: ReturnType<typeof useOverviewNotices>;
   data: NeedsYouResponse;
   lastBackupAt: string | null | undefined;
   metricsLoaded: boolean;
@@ -69,6 +72,15 @@ export function HealthCard({
     <Card data-card="health" className="ov-health">
       <CardHeader title="Health" />
       <ul className="ov-hlist">
+        {usage?.loaded && (
+          <Line
+            tone={
+              usage.health?.state === 'ok' ? 'ok' : usage.health?.state === 'miss' ? 'warn' : 'info'
+            }
+          >
+            <UsageHealth health={usage.health} now={usage.now} />
+          </Line>
+        )}
         <Line tone={mine > 0 ? 'warn' : 'ok'}>
           {mine > 0 ? (
             <Link to={data.owner_actions ? '#needs-you' : '#problems'}>

@@ -1,4 +1,13 @@
-import { expect, expectAxeClean, test, unlock, useSeededContainer } from './fixtures';
+import { join } from 'node:path';
+import {
+  THEMES,
+  setTheme,
+  expect,
+  expectAxeClean,
+  test,
+  unlock,
+  useSeededContainer,
+} from './fixtures';
 useSeededContainer();
 test.use({ timezoneId: 'UTC', viewport: { width: 1440, height: 900 } });
 test.beforeEach(async ({ page }) => {
@@ -29,7 +38,7 @@ const cases = {
 const read = '2026-12-20T05:30:00.000Z';
 function fixture(state: keyof typeof cases) {
   return {
-    id: 'usage-1',
+    id: state === 'miss' ? 'gap-1' : 'usage-1',
     check: 'usage',
     version: 7,
     kind:
@@ -47,6 +56,7 @@ function fixture(state: keyof typeof cases) {
     useful: null,
     bug_id: ['bug', 'both', 'again', 'unclear'].includes(state) ? 'RCP-9540' : null,
     numbers: {
+      pending: state === 'look' ? 1 : 0,
       amount: state === 'both' ? 4 : state === 'grew' ? 5 : 3,
       tickets: state === 'both' ? 25 : 16,
       usual_tickets: 6,
@@ -147,11 +157,25 @@ test('acknowledge and undo leave owner attention alone', async ({ page }) => {
       .innerText(),
   ];
   const before = await attention();
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    await test
+      .info()
+      .attach('overview-' + theme, {
+        body: await page.screenshot({
+          path: process.env.DOCKET_E2E_SCREENSHOTS
+            ? join(process.env.DOCKET_E2E_SCREENSHOTS, 'dkt592-' + theme + '.png')
+            : undefined,
+        }),
+        contentType: 'image/png',
+      });
+  }
   await expectAxeClean(page, 'Overview notices');
   const ack = lines.first().getByRole('button', { name: 'Acknowledge' });
   await ack.focus();
   await page.keyboard.press('Enter');
   await expect(lines).toHaveCount(1);
+  await expect(page.locator('.ov-health')).toContainText('One notice is still running');
   await expect(page.getByText('Notice acknowledged.', { exact: false })).toBeVisible();
   expect(await attention()).toEqual(before);
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
