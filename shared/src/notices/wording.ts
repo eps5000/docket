@@ -1,3 +1,4 @@
+import type { NoticeRecord, NoticeHealth } from '../api/notices.js';
 import type { NoticeCheck, NoticeRole } from './index.js';
 
 /** Approved DKT-539 prototype wording, shared by every notice surface. */
@@ -45,15 +46,19 @@ export interface NoticeWordsInput {
 const oneSession = 'One session is using far more than usual.';
 
 /** Text only: the caller renders the bug ID as a link after escaping it. */
-export function noticeWords(
+export function noticeWords(state: NoticeState, n: NoticeWordsInput) {
+  return renderNotice(state, n);
+}
+
+function renderNotice(
   state: NoticeState,
-  n: NoticeWordsInput,
+  n: Partial<NoticeWordsInput>,
 ): { title: string; detail: string } {
   switch (state) {
     case 'busy':
       return {
         title: 'Busier than usual.',
-        detail: `Agents used about ${n.amount} times the typical amount in the last 3 hours, because ${n.tickets} tickets are being worked on instead of about ${n.usualTickets}. Nothing looks wrong.`,
+        detail: `Agents used about ${n.amount} times the typical amount in the last 3 hours, because ${n.tickets} ${n.tickets === 1 ? 'ticket is' : 'tickets are'} being worked on instead of about ${n.usualTickets}. Nothing looks wrong.`,
       };
     case 'grew':
       return {
@@ -73,7 +78,7 @@ export function noticeWords(
     case 'both':
       return {
         title: oneSession,
-        detail: `${n.session} used ${n.share}% of everything in the last 3 hours, because each step re-reads a conversation of about ${n.contextTokens} tokens. Docket filed ${n.bug} for you to triage. It’s also busy: about ${n.combinedAmount} times the typical amount, with ${n.laterTickets} tickets being worked on instead of about ${n.usualTickets}.`,
+        detail: `${n.session} used ${n.share}% of everything in the last 3 hours, because each step re-reads a conversation of about ${n.contextTokens} tokens. Docket filed ${n.bug} for you to triage. It’s also busy: about ${n.combinedAmount} times the typical amount, with ${n.laterTickets} ${n.laterTickets === 1 ? 'ticket' : 'tickets'} being worked on instead of about ${n.usualTickets}.`,
       };
     case 'again':
       return {
@@ -254,6 +259,116 @@ export function patternWords(cause: PatternCause): string {
     many_failures_in_a_row: 'Failures in a row',
     many_helpers_started: 'Helpers started',
   }[cause];
+}
+
+function clock(at: string) {
+  return new Date(at)
+    .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+    .toLowerCase();
+}
+function providerName(provider: 'claude-code' | 'codex') {
+  return provider === 'codex' ? 'Codex' : 'Claude';
+}
+export function overviewHealthWords(h: NoticeHealth | undefined, now: number, started = now) {
+  const unavailable =
+    'Usage check unavailable · ' + clock(h?.attempted_at ?? new Date(started).toISOString());
+  if (!h) return unavailable;
+  if (h.state === 'off') return healthWords('off', {});
+  if (h.state === 'learn' && h.seen !== undefined) return healthWords('learn', { seen: h.seen });
+  if (h.state === 'miss' && h.attempted_at)
+    return healthWords('miss', { readTime: clock(h.attempted_at) });
+  if (h.checked_at) {
+    const minutes = Math.floor((now - Date.parse(h.checked_at)) / 60000);
+    const age = minutes + ' min';
+    if (minutes >= 0) {
+      if (h.state === 'ok' || h.state === 'run') return healthWords(h.state, { age });
+      if (h.state === 'part' && h.provider)
+        return healthWords('part', { age, provider: providerName(h.provider) });
+    }
+  }
+  return unavailable;
+}
+
+export function overviewNoticeWords(record: NoticeRecord, scope: string) {
+  const { state, role, bug_id, reason, numbers: n } = record;
+  const fallback = { title: 'Usage was unusual.', detail: 'Not clear' };
+  if (state === 'miss') return renderNotice(state, { readTime: clock(record.started_at) });
+  if (!n) return fallback;
+  const amount = n.amount === undefined ? undefined : Math.round(n.amount * 10) / 10;
+  const session = role ? 'The ' + role : undefined;
+  const ticket = n.ticket !== undefined && scope !== 'all' ? scope + '-' + n.ticket : session;
+  const { share } = n;
+  // The verdict measures session growth. Several sessions may share one ticket.
+  const increased =
+    n.tickets !== undefined && n.usual_tickets !== undefined && n.tickets > n.usual_tickets;
+  if (state === 'busy' && amount !== undefined && increased)
+    return renderNotice(state, { amount, tickets: n.tickets, usualTickets: n.usual_tickets });
+  if (state === 'grew' && amount !== undefined && n.prior_amount !== undefined && n.prior_at)
+    return renderNotice(state, {
+      laterAmount: amount,
+      acknowledgedAt: clock(n.prior_at),
+      acknowledgedAmount: Math.round(n.prior_amount * 10) / 10,
+    });
+  if (
+    state === 'limit' &&
+    n.provider &&
+    n.window_minutes &&
+    n.rise !== undefined &&
+    n.usual !== undefined
+  ) {
+    const m = n.window_minutes;
+    return renderNotice(state, {
+      limitWindow: m === 10080 ? 'weekly' : m % 60 === 0 ? m / 60 + '-hour' : m + '-minute',
+      provider: providerName(n.provider),
+      limitPoints: n.rise,
+      usualPoints: n.usual,
+    });
+  }
+  if (share !== undefined) {
+    if (state === 'outside') return renderNotice(state, { outsideShare: share });
+    if (state === 'look' && session && n.pending === 1)
+      return renderNotice(state, { session, share });
+    if (state === 'again' && session && bug_id)
+      return renderNotice(state, { session, bug: bug_id, repeatInterval: 'this week' });
+    if ((state === 'bug' || state === 'both') && session && bug_id && n.context_tokens) {
+      const fields = {
+        session,
+        share,
+        bug: bug_id,
+        contextTokens: n.context_tokens.toLocaleString('en-US'),
+      };
+      if (state === 'both' && amount !== undefined && increased)
+        return renderNotice(state, {
+          ...fields,
+          combinedAmount: amount,
+          laterTickets: n.tickets,
+          usualTickets: n.usual_tickets,
+        });
+      return renderNotice('bug', fields);
+    }
+    if (state === 'agent' && ticket && n.agent_used !== undefined && n.agent_limit)
+      return renderNotice(state, {
+        ticket,
+        agentShare: share,
+        agentTokensUsed: n.agent_used / 1e6 + 'M',
+        agentTokenLimit: n.agent_limit / 1e6 + 'M',
+      });
+    if (state === 'unclear' && ticket && bug_id)
+      return renderNotice(state, { ticket, agentShare: share, bug: bug_id });
+    return {
+      title: 'One session used ' + share + '% of everything in the last 3 hours.',
+      detail: '',
+    };
+  }
+  if (
+    n.parts &&
+    (reason === 'more_steps' ||
+      reason === 'longer_conversations' ||
+      reason === 'not_clear' ||
+      reason === 'more_work')
+  )
+    return { title: 'Usage rose.', detail: riseWords(reason, n.parts).detail };
+  return fallback;
 }
 
 /** Older servers omit the state. Absence says nothing about triage. */
