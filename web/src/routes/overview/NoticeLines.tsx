@@ -9,13 +9,13 @@ import {
   type NoticeRecord,
   type NoticeHealth,
 } from '@docket/shared';
-import { Button, Callout, Chip, ErrorState } from '../../components/kit';
+import { Button, Callout, Chip, ErrorState, Icon } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
 
 export function useOverviewNotices(scope: string, enabled: boolean) {
-  const query = { scope, limit: 50 };
+  const query = { scope, limit: 5 };
   const result = useQuery({
     queryKey: [...queryKeys.notices(query), 'overview'],
     enabled,
@@ -25,8 +25,16 @@ export function useOverviewNotices(scope: string, enabled: boolean) {
       const active = (n: NoticeRecord) => !n.ended_at && !n.acknowledged_at;
       const notices = first.notices.filter(active);
       let page = first;
-      while (page.next_cursor && notices.length < 2) {
+      // Spells are newest first and cannot overlap. Only gaps can
+      // precede the newest spell, and Health tells us about an open gap.
+      let sawSpell = first.notices.some((n) => n.kind !== 'missing');
+      while (
+        page.next_cursor &&
+        (!sawSpell ||
+          (first.health?.state === 'miss' && !notices.some((n) => n.kind === 'missing')))
+      ) {
         page = await apiClient['notices.list']({ query: { ...query, cursor: page.next_cursor } });
+        sawSpell ||= page.notices.some((n) => n.kind !== 'missing');
         notices.push(...page.notices.filter(active));
       }
       return { notices, health: first.health };
@@ -100,6 +108,11 @@ export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope
         return (
           <section key={n.id} data-notice={n.state} aria-label={kind + ' · ' + title}>
             <Callout className="ov-notice" tone={n.kind === 'expected' ? 'info' : 'warn'}>
+              <Icon
+                name={
+                  n.kind === 'missing' ? 'question' : n.kind === 'unexpected' ? 'warning' : 'clock'
+                }
+              />
               <p>
                 <Chip
                   kind={n.kind === 'missing' ? 'neutral' : n.kind === 'expected' ? 'info' : 'warn'}

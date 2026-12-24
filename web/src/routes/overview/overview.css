@@ -724,6 +724,7 @@
   flex-wrap: wrap;
 }
 .tl .ov-notice p {
+  color: var(--ink);
   flex: 1 1 430px;
   margin: 0;
   font-size: 13px;
@@ -732,4 +733,9 @@
 .tl .ov-notice a,
 .tl .ov-hl a {
   text-decoration: underline;
+}
+.tl [data-notice='miss'] .ov-notice {
+  background: var(--panel-2);
+  border: 1px dashed var(--ctl);
+  color: var(--ink);
 }

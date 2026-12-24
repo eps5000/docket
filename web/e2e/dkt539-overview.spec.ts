@@ -128,7 +128,7 @@ test('acknowledge and undo leave owner attention alone', async ({ page }) => {
       return route.fulfill({
         json: {
           notices: [fixture('miss'), notice()],
-          health: health(version === 8 ? 'run' : 'ok'),
+          health: health(version === 8 ? 'run' : 'miss'),
           next_cursor: null,
         },
       });
@@ -159,16 +159,14 @@ test('acknowledge and undo leave owner attention alone', async ({ page }) => {
   const before = await attention();
   for (const theme of THEMES) {
     await setTheme(page, theme);
-    await test
-      .info()
-      .attach('overview-' + theme, {
-        body: await page.screenshot({
-          path: process.env.DOCKET_E2E_SCREENSHOTS
-            ? join(process.env.DOCKET_E2E_SCREENSHOTS, 'dkt592-' + theme + '.png')
-            : undefined,
-        }),
-        contentType: 'image/png',
-      });
+    await test.info().attach('overview-' + theme, {
+      body: await page.screenshot({
+        path: process.env.DOCKET_E2E_SCREENSHOTS
+          ? join(process.env.DOCKET_E2E_SCREENSHOTS, 'dkt592-' + theme + '.png')
+          : undefined,
+      }),
+      contentType: 'image/png',
+    });
   }
   await expectAxeClean(page, 'Overview notices');
   const ack = lines.first().getByRole('button', { name: 'Acknowledge' });
