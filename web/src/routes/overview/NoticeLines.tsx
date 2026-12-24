@@ -14,19 +14,29 @@ import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
 
+// The query can outlive the component that started it. Associate the time
+// with the cached error without replacing ApiError or retaining old failures.
+const failureStarts = new WeakMap<Error, number>();
+
+async function readPage(query: { scope: string; limit: number; cursor?: string }) {
+  const started = Date.now();
+  try {
+    const page = await apiClient['notices.list']({ query });
+    return { page, started };
+  } catch (error) {
+    if (error instanceof Error) failureStarts.set(error, started);
+    throw error;
+  }
+}
+
 export function useOverviewNotices(scope: string, enabled: boolean) {
   const query = { scope, limit: 5 };
-  const [attempt, setAttempt] = useState<number>();
   const result = useQuery({
     queryKey: [...queryKeys.notices(query), 'overview'],
     enabled,
     refetchInterval: 60000,
     queryFn: async () => {
-      // A failed response may arrive in a different minute. Record the
-      // actual list start on each attempt, including automatic retries.
-      const started = Date.now();
-      setAttempt(started);
-      const first = await apiClient['notices.list']({ query });
+      const { page: first, started } = await readPage(query);
       const active = (n: NoticeRecord) => !n.ended_at && !n.acknowledged_at;
       const notices = first.notices.filter(active);
       let page = first;
@@ -38,7 +48,7 @@ export function useOverviewNotices(scope: string, enabled: boolean) {
         (!sawSpell ||
           (first.health?.state === 'miss' && !notices.some((n) => n.kind === 'missing')))
       ) {
-        page = await apiClient['notices.list']({ query: { ...query, cursor: page.next_cursor } });
+        page = (await readPage({ ...query, cursor: page.next_cursor })).page;
         sawSpell ||= page.notices.some((n) => n.kind !== 'missing');
         notices.push(...page.notices.filter(active));
       }
@@ -46,8 +56,9 @@ export function useOverviewNotices(scope: string, enabled: boolean) {
     },
   });
   const health = result.isError ? undefined : result.data?.health;
-  // Successful reads keep their own start time across cache remounts.
-  const started = result.isError ? attempt : result.data?.started;
+  const started = result.isError
+    ? (failureStarts.get(result.error) ?? result.errorUpdatedAt)
+    : result.data?.started;
   return {
     notices: result.data?.notices ?? [],
     health,
