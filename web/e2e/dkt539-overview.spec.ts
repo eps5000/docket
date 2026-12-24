@@ -105,7 +105,7 @@ for (const [state, words] of Object.entries({
   learn: 'Learning your usual usage: 31 of 48 working hours seen',
   off: 'Usage isn’t tracked. Turn it on in Settings',
   part: 'Usage checked 2 min ago. Claude’s plan limit isn’t available',
-  unknown: 'Usage check unavailable',
+  unknown: 'Usage check unavailable · 5:30 am',
 })) {
   test('Health ' + state, async ({ page }) => {
     await page.route('**/api/notices?*', (route) =>
@@ -114,6 +114,31 @@ for (const [state, words] of Object.entries({
     await page.goto('/');
     await expect(page.locator('.ov-health')).toContainText(words);
     await expect(page.locator('[data-notice]')).toHaveCount(0);
+  });
+}
+for (const mode of ['failed', 'absent', 'no attempt'] as const) {
+  test('Health list attempt time when ' + mode, async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-20T06:42:00Z'));
+    await page.route('**/api/notices?*', async (route) => {
+      // Distinguish the start of the request from its completion.
+      await page.clock.setFixedTime(new Date('2026-12-20T06:43:00Z'));
+      if (mode === 'failed')
+        return route.fulfill({ status: 400, json: { code: 'validation', message: 'Unavailable' } });
+      return route.fulfill({
+        json: {
+          notices: [],
+          next_cursor: null,
+          health:
+            mode === 'absent'
+              ? undefined
+              : { state: 'unknown', checked_at: null, attempted_at: null },
+        },
+      });
+    });
+    await page.goto('/');
+    await expect(
+      page.locator('.ov-health .ov-hl span').filter({ hasText: 'Usage check unavailable' }),
+    ).toHaveText('Usage check unavailable · 6:42 am');
   });
 }
 test('acknowledge and undo leave owner attention alone', async ({ page }) => {
