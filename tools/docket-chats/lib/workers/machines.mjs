@@ -6,7 +6,7 @@ import { createWorktree, execGit, RepositoryError } from '../worktree.mjs';
 import { startAgent } from '../acp-client.mjs';
 import { allowsPermission } from '../permissions.mjs';
 import { createBridge } from '../bridge.mjs';
-import { createSshAdapter } from './ssh.mjs';
+import { requestedWorker, createSshAdapter } from './ssh.mjs';
 import { createBoxCommands } from './boxes.mjs';
 
 const safeBranch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
@@ -61,7 +61,7 @@ export function createMachines(config) {
           scope: 'worker',
           item_id: dispatch.item_id,
           project_key: dispatch.project_key,
-          requested: dispatch.requested_by === 'producer',
+          requested: requestedWorker(dispatch),
         });
         return {
           mcpServer: bridge.mcpServer,
@@ -88,7 +88,7 @@ export function createMachines(config) {
           scope: 'worker',
         };
         // DKT-531: detached at its commit, in a folder of its own, so the ticket's branch stays free.
-        if (dispatch.requested_by === 'producer') {
+        if (requestedWorker(dispatch)) {
           if (workspace.commit && !/^[a-f0-9]{40}$/.test(workspace.commit))
             throw new Error('Worker commit is invalid');
           return checkedClone({ ...source, folder: dispatch.id, commit: workspace.commit });
@@ -172,7 +172,7 @@ export function createMachines(config) {
       },
       /** Never with force, and only the folder that prepare made for this very dispatch. */
       async cleanup({ dispatch, workspace }) {
-        if (dispatch.requested_by !== 'producer') return 'kept';
+        if (!requestedWorker(dispatch)) return 'kept';
         const cwd = resolve(config.workersFolder, dispatch.id);
         if (!existsSync(cwd)) return 'none';
         const known = ['--not', '--remotes', ...(workspace.commit ? [workspace.commit] : [])];

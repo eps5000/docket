@@ -14,9 +14,17 @@ import type { RunRow } from './model.js';
 import { composeWorkerBrief, type WorkerBriefInput } from './worker-briefs.js';
 import type { WriteContext } from './write.js';
 
+export function isRequested(d: { requested_by: string; role: string }) {
+  return (
+    d.requested_by === 'producer' || (d.requested_by === 'docket' && d.role === 'investigator')
+  );
+}
+export const requestedSql = (d: string) =>
+  `(${d}.requested_by='producer' OR (${d}.requested_by='docket' AND ${d}.role='investigator'))`;
+
 /** A dispatch's run, or NULL for a requested worker whose session was never opened. */
 export const claimedRunSql = (dispatch: string) =>
-  `(CASE WHEN ${dispatch}.requested_by = 'producer' AND NOT EXISTS (
+  `(CASE WHEN ${requestedSql(dispatch)} AND NOT EXISTS (
      SELECT 1 FROM worker_sessions opened
      WHERE opened.dispatch_id = ${dispatch}.id AND opened.acp_session_id IS NOT NULL)
    THEN NULL ELSE ${dispatch}.run_id END)`;
@@ -85,7 +93,7 @@ export function clearWaitingDeadlines(db: Db): void {
   db.sqlite
     .prepare(
       `UPDATE runs SET restart_deadline_at = NULL WHERE restart_deadline_at IS NOT NULL AND id IN
-         (SELECT run_id FROM dispatches WHERE requested_by = 'producer' AND state = 'queued')`,
+         (SELECT run_id FROM dispatches d WHERE ${requestedSql('d')} AND state = 'queued')`,
     )
     .run();
 }
@@ -94,7 +102,7 @@ export function runnerCalled(
   w: WriteContext,
   worker: Requested & { id: string; requested_by: string; claimed_run_id: string | null },
 ): void {
-  if (worker.requested_by !== 'producer' || worker.claimed_run_id) return;
+  if (!isRequested(worker) || worker.claimed_run_id) return;
   const { changes } = w.db.sqlite
     .prepare(
       `UPDATE runs SET restart_deadline_at = NULL WHERE id = ? AND restart_deadline_at IS NOT NULL
@@ -116,7 +124,7 @@ export function runnerCalled(
 export function assertRequestBound(db: Db, runId: string): void {
   const waiting = db.sqlite
     .prepare(
-      `SELECT 1 FROM dispatches d WHERE d.run_id = ? AND d.requested_by = 'producer'
+      `SELECT 1 FROM dispatches d WHERE d.run_id = ? AND ${requestedSql('d')}
        AND d.state NOT IN ('ended','lost') AND ${claimedRunSql('d')} IS NULL`,
     )
     .get(runId);

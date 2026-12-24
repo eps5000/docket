@@ -1186,7 +1186,159 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     return parts.join(', ');
   }
 
+  function admit(w: WriteContext, item: ItemRow, role: NonNullable<In<'start_run'>['dispatch']>) {
+    const state = dispatchState(w.db, deps.config, w.now);
+    state.tickets = [
+      {
+        id: item.id,
+        project: item.project_key,
+        epic: item.type === 'Epic' ? item.id : item.epic_id,
+        title: item.title,
+        role: role,
+        priority: item.priority,
+        unlocks: 0,
+        created_at: item.created_at,
+        parts: [],
+      },
+    ];
+    const plan = planDispatch(state);
+    const requested = plan.starts[0];
+    if (!requested)
+      throw new ToolError(
+        'conflict',
+        `Worker request waits: ${plan.waits[0]?.reason ?? 'no free slot'}. Retry when admission clears.`,
+      );
+    return requested;
+  }
+  function createRun(
+    w: WriteContext,
+    item: ItemRow,
+    input: Omit<In<'start_run'>, 'parent_run_id'>,
+    parent: RunRow | null,
+    requested: ReturnType<typeof admit> | undefined,
+    triage: boolean,
+    resumeToken?: string,
+  ) {
+    const project = requested
+      ? (w.db.sqlite
+          .prepare('SELECT main_branch FROM projects WHERE key = ?')
+          .get(item.project_key) as { main_branch: string } | undefined)
+      : undefined;
+    const workerWorkspace = requested
+      ? {
+          path: input.workspace?.path ?? 'assigned by runner',
+          branch: input.workspace?.branch ?? 'assigned by runner',
+          base_ref: input.workspace?.base_ref ?? `origin/${project?.main_branch ?? 'main'}`,
+          ...(input.head_sha ? { head_sha: input.head_sha } : {}),
+        }
+      : undefined;
+    const runId = newId('run', ms(w.now));
+    const brief = requested
+      ? requestedBrief(
+          w.db,
+          { item_id: item.id, role: input.dispatch!, run_id: runId },
+          workerWorkspace!,
+        )
+      : undefined;
+    const recovery = recoveryColumns(
+      w,
+      item,
+      requested
+        ? {
+            ...input,
+            workspace: workerWorkspace,
+            brief,
+          }
+        : input,
+    );
+    const label = input.agent_label ?? null;
+    const columns = recovery(runId);
+    w.insert('runs', {
+      id: runId,
+      item_id: item.id,
+      parent_run_id: parent?.id ?? null,
+      client: w.actor.client ?? w.actor.kind,
+      label,
+      session_id: w.actor.session_id ?? null,
+      resume_token_digest: resumeToken ? runResumeDigest(runId, resumeToken) : null,
+      is_lead: false,
+      state: 'open',
+      last_signal_at: w.now,
+      last_signal_kind: 'report',
+      lease_expires_at: null,
+      ...columns,
+      ...(triage ? { external: JSON.stringify({ docket_triage: true }) } : {}),
+    });
+    w.event({
+      type: 'run.started',
+      summary: !parent
+        ? `Docket requested an investigator on ${item.id}`
+        : `Child run ${label ?? runId} started under ${parent.label ?? parent.id}`,
+      item_id: item.id,
+      project_key: item.project_key,
+      data: {
+        run_id: runId,
+        parent_run_id: parent?.id ?? null,
+        // What a restart asks for again (DKT-686).
+        ...(workerWorkspace ? { request: checkoutOf(JSON.stringify(workerWorkspace)) } : {}),
+      },
+      objects: [{ kind: 'run', id: runId }],
+    });
+    if (requested) {
+      const dispatchId = newId('dp', ms(w.now));
+      w.insert('dispatches', {
+        id: dispatchId,
+        project_key: item.project_key,
+        item_id: item.id,
+        role: requested.role,
+        run_id: runId,
+        machine_id: requested.machine_id,
+        box_name: null,
+        agent: requested.agent,
+        model: null,
+        state: 'queued',
+        reason: requested.reason,
+        brief_document_version_id: columns.brief_document_version_id,
+        requested_by: parent ? 'producer' : 'docket',
+        restarts: 0,
+        created_at: w.now,
+        ended_at: null,
+        end_reason: null,
+        version: 1,
+      });
+      w.event({
+        type: 'worker.updated',
+        summary: `Requested ${requested.role} worker queued`,
+        item_id: item.id,
+        project_key: item.project_key,
+        objects: [{ kind: 'dispatch', id: dispatchId }],
+        data: {
+          ...(!parent ? { investigator: { run_id: runId, dispatch_id: dispatchId } } : {}),
+          dispatch: { id: dispatchId, item_id: item.id, role: requested.role, state: 'queued' },
+        },
+      });
+    }
+    return { run_id: runId };
+  }
   return {
+    requestInvestigator(w, bugId) {
+      const item = requireItem(w.db, bugId);
+      if (
+        w.actor.kind !== 'system' ||
+        item.type !== 'Bug' ||
+        item.archived_at ||
+        ['done', 'canceled'].includes(item.status)
+      )
+        throw new ToolError('forbidden', 'Only Docket can request an investigator on an open bug.');
+      createRun(
+        w,
+        item,
+        { id: bugId, dispatch: 'investigator' },
+        null,
+        admit(w, item, 'investigator'),
+        false,
+      );
+    },
     recoverSession(
       w,
       input: In<'recover_run_session'>,
@@ -1873,27 +2025,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
             'conflict',
             `${input.dispatch} worker already has open dispatch ${duplicate.id} on ${item.id}.`,
           );
-        const state = dispatchState(w.db, deps.config, w.now);
-        state.tickets = [
-          {
-            id: item.id,
-            project: item.project_key,
-            epic: item.type === 'Epic' ? item.id : item.epic_id,
-            title: item.title,
-            role: input.dispatch,
-            priority: item.priority,
-            unlocks: 0,
-            created_at: item.created_at,
-            parts: [],
-          },
-        ];
-        const plan = planDispatch(state);
-        requested = plan.starts[0];
-        if (!requested)
-          throw new ToolError(
-            'conflict',
-            `Worker request waits: ${plan.waits[0]?.reason ?? 'no free slot'}. Retry when admission clears.`,
-          );
+        requested = admit(w, item, input.dispatch);
       }
       if (taskHandoffOf(input.external) && parent.session_id === w.actor.session_id)
         throw new ToolError(
@@ -1903,103 +2035,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (taskHandoffOf(input.external)) assertTaskSlot(w, item.id);
       // Decision 53: an open run may carry on; a parked one starts nothing new while paused.
       if (parent.state === 'parked') assertNotPaused(w.db, item.project_key);
-      const project = requested
-        ? (w.db.sqlite
-            .prepare('SELECT main_branch FROM projects WHERE key = ?')
-            .get(item.project_key) as { main_branch: string } | undefined)
-        : undefined;
-      const workerWorkspace = requested
-        ? {
-            path: input.workspace?.path ?? 'assigned by runner',
-            branch: input.workspace?.branch ?? 'assigned by runner',
-            base_ref: input.workspace?.base_ref ?? `origin/${project?.main_branch ?? 'main'}`,
-            ...(input.head_sha ? { head_sha: input.head_sha } : {}),
-          }
-        : undefined;
-      const runId = newId('run', ms(w.now));
-      const brief = requested
-        ? requestedBrief(
-            w.db,
-            { item_id: item.id, role: input.dispatch!, run_id: runId },
-            workerWorkspace!,
-          )
-        : undefined;
-      const recovery = recoveryColumns(
-        w,
-        item,
-        requested
-          ? {
-              ...input,
-              workspace: workerWorkspace,
-              brief,
-            }
-          : input,
-      );
-      const label = input.agent_label ?? null;
-      const columns = recovery(runId);
-      w.insert('runs', {
-        id: runId,
-        item_id: item.id,
-        parent_run_id: parent.id,
-        client: w.actor.client ?? w.actor.kind,
-        label,
-        session_id: w.actor.session_id ?? null,
-        resume_token_digest: resumeToken ? runResumeDigest(runId, resumeToken) : null,
-        is_lead: false,
-        state: 'open',
-        last_signal_at: w.now,
-        last_signal_kind: 'report',
-        lease_expires_at: null,
-        ...columns,
-        ...(triage ? { external: JSON.stringify({ docket_triage: true }) } : {}),
-      });
-      w.event({
-        type: 'run.started',
-        summary: `Child run ${label ?? runId} started under ${parent.label ?? parent.id}`,
-        item_id: item.id,
-        project_key: item.project_key,
-        data: {
-          run_id: runId,
-          parent_run_id: parent.id,
-          // What a restart asks for again (DKT-686).
-          ...(workerWorkspace ? { request: checkoutOf(JSON.stringify(workerWorkspace)) } : {}),
-        },
-        objects: [{ kind: 'run', id: runId }],
-      });
-      if (requested) {
-        const dispatchId = newId('dp', ms(w.now));
-        w.insert('dispatches', {
-          id: dispatchId,
-          project_key: item.project_key,
-          item_id: item.id,
-          role: requested.role,
-          run_id: runId,
-          machine_id: requested.machine_id,
-          box_name: null,
-          agent: requested.agent,
-          model: null,
-          state: 'queued',
-          reason: requested.reason,
-          brief_document_version_id: columns.brief_document_version_id,
-          requested_by: 'producer',
-          restarts: 0,
-          created_at: w.now,
-          ended_at: null,
-          end_reason: null,
-          version: 1,
-        });
-        w.event({
-          type: 'worker.updated',
-          summary: `Requested ${requested.role} worker queued`,
-          item_id: item.id,
-          project_key: item.project_key,
-          objects: [{ kind: 'dispatch', id: dispatchId }],
-          data: {
-            dispatch: { id: dispatchId, item_id: item.id, role: requested.role, state: 'queued' },
-          },
-        });
-      }
-      return { run_id: runId };
+      return createRun(w, item, input, parent, requested, triage, resumeToken);
     },
 
     heartbeat(r, input) {

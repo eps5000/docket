@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-597 adds an optional investigation state to notice reads and a triage wording helper. Older clients ignore the field and newer clients treat omission as unknown.",
+  "sources": ["api/notices.ts", "notices/wording.ts"]
+}

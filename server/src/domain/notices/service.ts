@@ -17,13 +17,14 @@ import { readUsageSlots } from '../usage-slots.js';
 import { checks, type Notice, type Quarter, type State } from './index.js';
 import { rule, measure, compare, type Window, type Sample } from './rule.js';
 import { numericCounts, type SessionCheck } from './patterns.js';
+import { investigatorSessions } from './investigate.js';
 import { noticeCause, scheduleBugs } from './bugs.js';
 import { verdictFor, type Verdict } from './reason.js';
 
 type Row = typeof notices.$inferSelect;
 // History pages never load the potentially large per-quarter evidence.
 const columns = `id, version, kind, reason_code, subject, started_at, last_seen_at,
- ended_at, bug_item_id, acknowledged_by, acknowledged_at, useful`;
+ ended_at, investigation_state, bug_item_id, acknowledged_by, acknowledged_at, useful`;
 const iso = (at: number) => new Date(at).toISOString();
 const boundary = (at: number) => Math.floor(at / rule.quarter) * rule.quarter;
 
@@ -108,6 +109,7 @@ function record(row: Row): NoticeRecord {
     observed_at: row.last_seen_at,
     ended_at: row.ended_at,
     bug_id: row.bug_item_id,
+    investigation_state: row.investigation_state as NoticeRecord['investigation_state'],
     acknowledged_by: row.acknowledged_by,
     acknowledged_at: row.acknowledged_at,
     useful: row.useful === null ? null : Boolean(row.useful),
@@ -202,7 +204,9 @@ function buckets(r: ReadContext, start: number, end: number) {
     return bucket.slots;
   }
   const range = [iso(start), iso(end)];
+  const excluded = investigatorSessions(r.db);
   for (const s of readUsageSlots(r.db, range[0]!, range[1]!)) {
+    if (excluded.has(s.session_id)) continue;
     observe(s.quarter_start).push({
       session_id: sessionCode(s.session_id),
       project: s.project_key,

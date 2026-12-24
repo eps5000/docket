@@ -1,3 +1,4 @@
+import { insertProject } from '../helpers.js';
 import { setImmediate as tick } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startDomain, type Domain } from '../us1-helpers.js';
@@ -11,7 +12,8 @@ afterEach(async () => {
   await d.cleanup();
 });
 function setup(workers = true) {
-  d = startDomain({ autoEstimate: false });
+  d = startDomain({ seed: false, autoEstimate: false });
+  insertProject(d.server.runtime.db, 'RCP');
   const at = d.read().now;
   for (const [key, value] of Object.entries({
     usage_source: { enabled: true },

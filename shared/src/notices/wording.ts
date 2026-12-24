@@ -255,3 +255,9 @@ export function patternWords(cause: PatternCause): string {
     many_helpers_started: 'Helpers started',
   }[cause];
 }
+
+/** Older servers omit the state. Absence says nothing about triage. */
+export function triageWords(n: { bug_id: string | null; investigation_state?: string }) {
+  if (n.bug_id && n.investigation_state === 'not_needed')
+    return `Docket filed ${n.bug_id} for you to triage.`;
+}

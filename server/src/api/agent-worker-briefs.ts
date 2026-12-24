@@ -6,7 +6,12 @@ import { z } from 'zod';
 import type { Hono } from 'hono';
 import { ToolError } from '@docket/shared';
 import { composeWorkerBrief, type WorkerRole } from '../domain/worker-briefs.js';
-import { checkoutOf, claimedRunSql, requestedBrief } from '../domain/requested-workers.js';
+import {
+  isRequested,
+  checkoutOf,
+  claimedRunSql,
+  requestedBrief,
+} from '../domain/requested-workers.js';
 import type { Runtime } from '../runtime.js';
 import { errorResponse } from './app.js';
 import { errorBody } from './guards.js';
@@ -99,7 +104,7 @@ export function agentWorkerBriefRoutes(app: Hono, runtime: Runtime): void {
             .get(row.run_id) as RunRow | undefined)
         : undefined;
       // Until the bind the stored brief is the request's placeholder, without a folder.
-      if (row.requested_by === 'producer' && !row.claimed_run_id)
+      if (isRequested(row) && !row.claimed_run_id)
         return c.json({
           brief: requestedBrief(runtime.db, row, {
             path: parsed.data.workspace_path,

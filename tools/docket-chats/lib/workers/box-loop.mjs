@@ -1,3 +1,4 @@
+import { requestedWorker, limitStop } from './ssh.mjs';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { BOX_INSTANCE, boxName, createBoxCommands } from './boxes.mjs';
@@ -25,7 +26,7 @@ const AGAIN = 30_000;
 const SKIP_FOR = 30 * MINUTE;
 /** G41: the pauses before a wake is tried again on a run that stayed parked, as on This PC. */
 const wakePause = (tries) => Math.min(2 ** (tries - 1), 15) * MINUTE;
-const requested = (entry) => entry.dispatch?.requested_by === 'producer';
+const requested = (entry) => requestedWorker(entry.dispatch);
 const REPORTS = {
   report_starting: 'state',
   report_parked: 'state',
@@ -744,8 +745,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       // The owner's stop parks a worker that has a run; without one the core ends it.
       await post(entry, {
         type: 'want',
-        want: 'park',
-        by: 'owner',
+        want: limitStop(entry.dispatch, reason) ? 'end' : 'park',
+        by: limitStop(entry.dispatch, reason) ? 'docket' : 'owner',
         reason: reason || 'Stopped by the owner',
       });
       // DKT-527: then the push turn ends at once; its own park would come first otherwise.

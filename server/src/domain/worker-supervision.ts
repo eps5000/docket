@@ -1,7 +1,12 @@
 /** DKT-413: one deterministic supervision pass over stored runner observations. */
 import type { Config } from '../config.js';
 import { settleBoxStart } from './provider-health.js';
-import { claimedRunSql, endRequestedRun, restartRequestedRun } from './requested-workers.js';
+import {
+  isRequested,
+  claimedRunSql,
+  endRequestedRun,
+  restartRequestedRun,
+} from './requested-workers.js';
 import { releaseLostWorkerLead } from './runs.js';
 import type { WriteContext } from './write.js';
 import { OWNER_STOPPED } from './owner-stop.js';
@@ -90,7 +95,7 @@ export function superviseWorkers(
   const lost: string[] = [];
   const stalled: string[] = [];
   for (const worker of rows) {
-    const requested = worker.requested_by === 'producer';
+    const requested = isRequested(worker);
     // The run may park after /end observed its still-open state. It retains its
     // lead, while the finished process must stop occupying a dispatch slot.
     if (worker.state === 'ending' && worker.end_outcome !== null && worker.run_state === 'parked') {
@@ -204,7 +209,10 @@ export function superviseWorkers(
       });
       if (requested) {
         // The lost dispatch is closed first: a ticket has one open worker for each role.
-        const again = release ? restartRequestedRun(w, config, worker) : null;
+        const again =
+          release && worker.requested_by === 'producer'
+            ? restartRequestedRun(w, config, worker)
+            : null;
         endRequestedRun(w, worker, evidence, { restartedRunId: again });
       }
       if (state === 'lost') lost.push(worker.id);
