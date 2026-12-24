@@ -1070,6 +1070,30 @@ Matching by the ticket key in a branch name isn't built: the collector doesn't r
 
 **Later source and routes.** The current helper's pass will carry optional limit readings, anonymous outside totals and one requested session check; old helper and old server shapes remain valid. The session check reads one log at low priority, no more than once an hour, and keeps tool names and counts only, with repeat-call hashes dropped from memory. After the final upload of a pass, closed quarters are checked in order; old spells are marked found later. Owner-only routes list/read notices, acknowledge/undo and mark usefulness; the existing sync settings response can request one check and the next upload can answer it. A missing-data line is computed from the last finished pass and enters history when its gap ends. All visible words come from `shared/src/notices` (DKT-599), not from this storage ticket. An unexplained notice may later request one bounded investigator through Docket's existing dispatcher; no new agent connection is created here.
 
+<a id="dkt539-session-patterns"></a>
+
+#### Session patterns (DKT-602)
+
+For each open unexpected usage notice, the runner requests one count per distinct ticket-linked standout, keyed by notice and SHA-256 session code. Anonymous outside sessions are ineligible. A reply updates only findings that recorded that pending request, even in the same quarter, without advancing the lifecycle or changing asks or acknowledgements. The first standout in the rule's sorted order determines the subject and explanation. No check, an unavailable check or no match gives “Not clear”. Legacy findings without a checks field remain unchanged. The notice keeps their outside attribution while the same anonymous standout continues.
+
+Use the DKT-585 counts. Steps count responses. Peak context is the largest input token count for one response, including cache reads and writes once. Repetitions count the most frequent identical tool and input pair across the session. Output size is the largest individual tool result in UTF-8 bytes. Failures count the longest uninterrupted streak of failed tool results. Helpers count calls to the four helper-start tools recognised by the reader. Only the host compares inputs. The finding stores six numbers for a successful check, never tool arguments, results or names.
+
+**Calibration.** Select distinct client and session pairs with placed `usage_turns` from 2026-11-27 00:00 UTC inclusive to 2026-12-14 00:00 UTC exclusive. Of 805 sessions, 483 had logs only on devboxes, beyond the live host reader's reach. Among 322 reachable logs, 90 failed the same zero-context step rule that makes a live check unavailable. The resulting 232 ordinary sessions match the host-reachable population for which a check can succeed. Count each entire log using `counter()` in [usage-session.mjs](../tools/docket-sync/sources/usage-session.mjs) at 4a1cebac. The offline extraction skips an unfinished final line and omits live file-placement and byte-anchor proofs.
+
+For Codex count token events with last usage, adding cached and cache-write input only when totals report them separately. For Claude deduplicate assistant usage by message ID, sum input, cache reads and creation, and deduplicate tool calls by block ID. Compare SHA-256 digests of JSON-serialized tool name and input pairs in memory. Measure strings directly and JSON-serialize other results. An explicit error counts for either provider. Codex also counts a false success flag or a reported nonzero exit code. A success resets the streak. Helper tools are Agent, Task, spawn_agent and functions.spawn_agent.
+
+**Limits in first-match order.** Require strictly more than the largest observed value for each metric. This conservative rule leaves all baseline sessions unmatched by construction. It does not estimate a future false-positive rate. Step count (maximum 734) is descriptive. A long sequence of short steps alone cannot establish long context.
+
+| Pattern | Metric | Ordinary maximum |
+|---|---|---:|
+| Very long conversation | Peak input tokens | 858,094 |
+| Same call repeated | Identical calls | 39 |
+| Very large outputs | Single result bytes | 397,124 |
+| Failures in a row | Consecutive failures | 13 |
+| Helpers started | Helper calls | 14 |
+
+[Replay data](../server/tests/fixtures/notice-replay/session-counts.csv) retains only steps and the five columns above, sorted numerically by tuple. [Tests](../server/tests/unit/notice-patterns.test.ts) reproduce the maxima. A separate log-derived coordinator quarter on 13 December at 07:30 UTC reached 964,912 input tokens, above the first limit. Only that peak is used for the held-out comparison. This tests detection independently of placement. No live check is requested for an unplaced coordinator.
+
 ### 5.35 The host collector and an optional GitHub connection (decision 49; B62)
 
 Off by default. Docket starts and works fully with no GitHub access, stores no GitHub token, makes no outbound call for this, and adds no gate.
