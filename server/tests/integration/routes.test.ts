@@ -1221,7 +1221,11 @@ describe('DKT-599 empty notice storage contract', () => {
     const auth = { session: await unlock() };
     const list = await send('notices.list', VALID['notices.list'], auth);
     expect(list.status).toBe(200);
-    expect(await list.json()).toEqual({ notices: [], next_cursor: null });
+    expect(await list.json()).toEqual({
+      notices: [],
+      next_cursor: null,
+      health: { state: 'off', attempted_at: null, checked_at: null },
+    });
     for (const id of [
       'notices.read',
       'notices.acknowledge',
@@ -1233,7 +1237,11 @@ describe('DKT-599 empty notice storage contract', () => {
       expect((await errorOf(response)).code).toBe('not_found');
     }
     const again = await send('notices.list', VALID['notices.list'], auth);
-    expect(await again.json()).toEqual({ notices: [], next_cursor: null });
+    expect(await again.json()).toEqual({
+      notices: [],
+      next_cursor: null,
+      health: { state: 'off', attempted_at: null, checked_at: null },
+    });
   });
 });
 
