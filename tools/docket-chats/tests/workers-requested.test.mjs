@@ -157,7 +157,10 @@ function runner(t, role = 'reviewer', requested_by = 'producer') {
     role,
     requested_by,
     agent: 'fake',
-    run_id: requested_by === 'producer' ? 'run_child' : null,
+    run_id:
+      requested_by === 'producer' || (requested_by === 'docket' && role === 'investigator')
+        ? 'run_child'
+        : null,
   });
   const docket = { offered: true, claim: 200, ends: 0 };
   const folder = world.at('workers', 'dp_loop');
@@ -226,7 +229,12 @@ test('the role decides what a worker may do, on this PC and where the machine ch
     });
     await loop.dispatchOnce().catch(() => {});
     await loop.close();
-    const root = at('workers', requested_by === 'producer' ? 'dp_loop' : 'DKT-1');
+    const root = at(
+      'workers',
+      requested_by === 'producer' || (requested_by === 'docket' && role === 'investigator')
+        ? 'dp_loop'
+        : 'DKT-1',
+    );
     const kinds = ['read', 'execute', 'edit', 'delete', 'move'];
     const allowed = (path, cwd, options) =>
       kinds.filter((kind) => policy({ toolCall: { kind, locations: [{ path }] } }, cwd, options));
@@ -237,6 +245,7 @@ test('the role decides what a worker may do, on this PC and where the machine ch
   };
   for (const role of ['reviewer', 'verifier', 'investigator'])
     assert.equal(await asked(role, 'producer'), 'read execute');
+  assert.equal(await asked('investigator', 'docket'), 'read execute');
   assert.equal(await asked('planner', 'producer'), 'read execute edit delete move');
   assert.equal(await asked('implementer', 'docket'), 'read execute edit delete move');
   const modes = { availableModes: [{ id: 'read-only', name: 'Read only' }] };
