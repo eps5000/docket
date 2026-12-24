@@ -16,11 +16,16 @@ import { paths } from '../../lib/paths';
 
 export function useOverviewNotices(scope: string, enabled: boolean) {
   const query = { scope, limit: 5 };
+  const [attempt, setAttempt] = useState<number>();
   const result = useQuery({
     queryKey: [...queryKeys.notices(query), 'overview'],
     enabled,
     refetchInterval: 60000,
     queryFn: async () => {
+      // A failed response may arrive in a different minute. Record the
+      // actual list start on each attempt, including automatic retries.
+      const started = Date.now();
+      setAttempt(started);
       const first = await apiClient['notices.list']({ query });
       const active = (n: NoticeRecord) => !n.ended_at && !n.acknowledged_at;
       const notices = first.notices.filter(active);
@@ -37,26 +42,30 @@ export function useOverviewNotices(scope: string, enabled: boolean) {
         sawSpell ||= page.notices.some((n) => n.kind !== 'missing');
         notices.push(...page.notices.filter(active));
       }
-      return { notices, health: first.health };
+      return { notices, health: first.health, started };
     },
   });
-  const health: NoticeHealth | undefined = result.isError
-    ? {
-        state: 'unknown',
-        checked_at: null,
-        attempted_at: new Date(result.errorUpdatedAt).toISOString(),
-      }
-    : result.data?.health;
+  const health = result.isError ? undefined : result.data?.health;
+  // Successful reads keep their own start time across cache remounts.
+  const started = result.isError ? attempt : result.data?.started;
   return {
     notices: result.data?.notices ?? [],
     health,
+    started,
     now: result.dataUpdatedAt,
-    loaded: !result.isPending,
   };
 }
 
-export function UsageHealth({ health, now }: { health?: NoticeHealth; now: number }) {
-  const text = overviewHealthWords(health, now);
+export function UsageHealth({
+  health,
+  now,
+  started,
+}: {
+  health?: NoticeHealth;
+  now: number;
+  started: number;
+}) {
+  const text = overviewHealthWords(health, now, started);
   if (health?.state !== 'off') return <>{text}</>;
   const split = text.indexOf('. ') + 2;
   return (

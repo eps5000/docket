@@ -58,7 +58,7 @@ function renderNotice(
     case 'busy':
       return {
         title: 'Busier than usual.',
-        detail: `Agents used about ${n.amount} times the typical amount in the last 3 hours, because ${n.tickets} tickets are being worked on instead of about ${n.usualTickets}. Nothing looks wrong.`,
+        detail: `Agents used about ${n.amount} times the typical amount in the last 3 hours, because ${n.tickets} ${n.tickets === 1 ? 'ticket is' : 'tickets are'} being worked on instead of about ${n.usualTickets}. Nothing looks wrong.`,
       };
     case 'grew':
       return {
@@ -78,7 +78,7 @@ function renderNotice(
     case 'both':
       return {
         title: oneSession,
-        detail: `${n.session} used ${n.share}% of everything in the last 3 hours, because each step re-reads a conversation of about ${n.contextTokens} tokens. Docket filed ${n.bug} for you to triage. It’s also busy: about ${n.combinedAmount} times the typical amount, with ${n.laterTickets} tickets being worked on instead of about ${n.usualTickets}.`,
+        detail: `${n.session} used ${n.share}% of everything in the last 3 hours, because each step re-reads a conversation of about ${n.contextTokens} tokens. Docket filed ${n.bug} for you to triage. It’s also busy: about ${n.combinedAmount} times the typical amount, with ${n.laterTickets} ${n.laterTickets === 1 ? 'ticket' : 'tickets'} being worked on instead of about ${n.usualTickets}.`,
       };
     case 'again':
       return {
@@ -269,8 +269,9 @@ function clock(at: string) {
 function providerName(provider: 'claude-code' | 'codex') {
   return provider === 'codex' ? 'Codex' : 'Claude';
 }
-export function overviewHealthWords(h: NoticeHealth | undefined, now: number) {
-  const unavailable = 'Usage check unavailable';
+export function overviewHealthWords(h: NoticeHealth | undefined, now: number, started = now) {
+  const unavailable =
+    'Usage check unavailable · ' + clock(h?.attempted_at ?? new Date(started).toISOString());
   if (!h) return unavailable;
   if (h.state === 'off') return healthWords('off', {});
   if (h.state === 'learn' && h.seen !== undefined) return healthWords('learn', { seen: h.seen });
@@ -285,7 +286,7 @@ export function overviewHealthWords(h: NoticeHealth | undefined, now: number) {
         return healthWords('part', { age, provider: providerName(h.provider) });
     }
   }
-  return h.attempted_at ? unavailable + ' · ' + clock(h.attempted_at) : unavailable;
+  return unavailable;
 }
 
 export function overviewNoticeWords(record: NoticeRecord, scope: string) {
@@ -297,12 +298,10 @@ export function overviewNoticeWords(record: NoticeRecord, scope: string) {
   const session = role ? 'The ' + role : undefined;
   const ticket = n.ticket !== undefined && scope !== 'all' ? scope + '-' + n.ticket : session;
   const { share } = n;
-  if (
-    state === 'busy' &&
-    amount !== undefined &&
-    n.tickets !== undefined &&
-    n.usual_tickets !== undefined
-  )
+  // The verdict measures session growth. Several sessions may share one ticket.
+  const increased =
+    n.tickets !== undefined && n.usual_tickets !== undefined && n.tickets > n.usual_tickets;
+  if (state === 'busy' && amount !== undefined && increased)
     return renderNotice(state, { amount, tickets: n.tickets, usualTickets: n.usual_tickets });
   if (state === 'grew' && amount !== undefined && n.prior_amount !== undefined && n.prior_at)
     return renderNotice(state, {
@@ -338,12 +337,7 @@ export function overviewNoticeWords(record: NoticeRecord, scope: string) {
         bug: bug_id,
         contextTokens: n.context_tokens.toLocaleString('en-US'),
       };
-      if (
-        state === 'both' &&
-        amount !== undefined &&
-        n.tickets !== undefined &&
-        n.usual_tickets !== undefined
-      )
+      if (state === 'both' && amount !== undefined && increased)
         return renderNotice(state, {
           ...fields,
           combinedAmount: amount,

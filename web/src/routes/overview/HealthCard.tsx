@@ -72,13 +72,13 @@ export function HealthCard({
     <Card data-card="health" className="ov-health">
       <CardHeader title="Health" />
       <ul className="ov-hlist">
-        {usage?.loaded && (
+        {usage?.started !== undefined && (
           <Line
             tone={
               usage.health?.state === 'ok' ? 'ok' : usage.health?.state === 'miss' ? 'warn' : 'info'
             }
           >
-            <UsageHealth health={usage.health} now={usage.now} />
+            <UsageHealth health={usage.health} now={usage.now} started={usage.started} />
           </Line>
         )}
         <Line tone={mine > 0 ? 'warn' : 'ok'}>
