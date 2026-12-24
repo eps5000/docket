@@ -1,3 +1,4 @@
+import { overviewNoticeWords } from '@docket/shared';
 import { afterEach, expect, it, vi } from 'vitest';
 import { sessionCode } from '../../src/domain/usage-ingest/session.js';
 import * as ids from '../../src/domain/ids.js';
@@ -44,6 +45,34 @@ function fixture(reverse = false) {
 }
 const list = () => listNotices(d.read(OWNER_ACTOR), { scope: 'all', limit: 50 }).notices;
 const expected = () => ({ unexpected: false, reason: 'more_work' }) as const;
+
+it.each([
+  [0, 0],
+  [1, 1],
+  [1, 0],
+  [0, 1],
+] as const)('projects a session rise with %i current and %i typical tickets', (current, usual) => {
+  fixture();
+  const cutoff = new Date(d.clock.now().getTime() - rule.span).toISOString();
+  d.sql
+    .prepare('UPDATE usage_slots SET item_id=CASE WHEN quarter_start>=? THEN ? ELSE ? END')
+    .run(cutoff, current ? 'RCP-17' : null, usual ? 'RCP-17' : null);
+  runNotices(d.read(), reason.verdictFor);
+  const notice = list()[0]!;
+  expect(notice).toMatchObject({
+    state: 'busy',
+    reason: 'more_work',
+    numbers: { tickets: current, usual_tickets: usual, amount: 2 },
+  });
+  const copy = overviewNoticeWords(notice, 'RCP');
+  if (current > usual)
+    expect(copy.detail).toContain('because 1 ticket is being worked on instead of about 0.');
+  else
+    expect(copy).toEqual({
+      title: 'Usage rose.',
+      detail: 'More sessions were working. That explains all of the rise.',
+    });
+});
 
 // Roll back both completed write envelopes. Deterministic IDs preserve all
 // fields, including cross-references, warnings and service-generated text.
@@ -440,6 +469,13 @@ it.each(['placed', 'outside'])(
       await post(path + '/useful', { expected_version: n.version + 2, useful: true }),
     ];
     expect(replies.map((r) => r.status)).toEqual([200, 200, 200, 409, 200, 200]);
+    expect(await replies[0]!.clone().json()).toMatchObject({
+      health: { checked_at: expect.any(String) },
+      notices: [{ numbers: { share: expect.any(Number) } }],
+    });
+    expect(await replies[1]!.clone().json()).toMatchObject({
+      notice: { numbers: { share: expect.any(Number) } },
+    });
     const raw = d
       .rows<{ session_id: string }>('SELECT DISTINCT session_id FROM usage_slots')
       .map((s) => s.session_id);

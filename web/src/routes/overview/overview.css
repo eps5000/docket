@@ -715,3 +715,27 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.tl .ov-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  flex-wrap: wrap;
+}
+.tl .ov-notice p {
+  color: var(--ink);
+  flex: 1 1 430px;
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tl .ov-notice a,
+.tl .ov-hl a {
+  text-decoration: underline;
+}
+.tl [data-notice='miss'] .ov-notice {
+  background: var(--panel-2);
+  border: 1px dashed var(--ctl);
+  color: var(--ink);
+}
