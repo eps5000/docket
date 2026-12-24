@@ -115,8 +115,6 @@ it.each([
   { kind: 'missing' },
   { ended_at: 'now' },
   { acknowledged_at: 'now' },
-  { numbers: { prior_at: 'then' } },
-  { state: 'grew' },
 ])('rejects stale list candidates on fresh read %j', async (fields) => {
   read.mockResolvedValue({ notice: { ...open, ...fields } });
   await start().handle(updated);
@@ -124,16 +122,38 @@ it.each([
   expect(sent).toHaveLength(0);
 });
 
-it('keeps a marker through failed reads and removes it on confirmed end', async () => {
+it.each([{ acknowledged_at: 'now' }, { ended_at: 'now' }])(
+  'never repeats after reversal of %j, whether or not polled',
+  async (fields) => {
+    const states = [];
+    for (const observe of [true, false]) {
+      localStorage.clear();
+      writePref('on');
+      read.mockResolvedValue({ notice: open });
+      const tab = start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toHaveLength(1);
+      read.mockResolvedValue({ notice: { ...open, ...fields } });
+      if (observe) await vi.advanceTimersByTimeAsync(60000);
+      read.mockResolvedValue({ notice: open });
+      await vi.advanceTimersByTimeAsync(60000);
+      await tab.handle(updated);
+      tab.stop();
+      expect(sent.splice(0)).toHaveLength(1);
+      states.push(JSON.stringify(localStorage));
+    }
+    expect(states[0]).toEqual(states[1]);
+  },
+);
+
+it('uses current acknowledgement, never historical growth wording, on a first send', async () => {
+  read.mockResolvedValue({ notice: { ...open, acknowledged_at: 'then' } });
   const tab = start();
-  await tab.handle(raised);
-  const key = sent[0]!.options.tag!;
-  read.mockRejectedValueOnce(new Error('offline'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sent).toHaveLength(0);
+  read.mockResolvedValue({ notice: { ...open, numbers: { ...open.numbers, prior_at: 'then' } } });
   await tab.handle(updated);
-  expect(localStorage.getItem(key)).toBeTruthy();
-  read.mockResolvedValue({ notice: { ...open, ended_at: 'now' } });
-  await tab.handle(updated);
-  expect(localStorage.getItem(key)).toBeNull();
+  await vi.advanceTimersByTimeAsync(60000);
   expect(sent).toHaveLength(1);
 });
 
