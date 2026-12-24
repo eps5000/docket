@@ -16,6 +16,7 @@ import { usageSetting } from '../usage.js';
 import { readUsageSlots } from '../usage-slots.js';
 import { checks, type Notice, type Quarter, type State } from './index.js';
 import { rule, measure, compare, type Window, type Sample } from './rule.js';
+import { numericCounts, type SessionCheck } from './patterns.js';
 import { verdictFor, type Verdict } from './reason.js';
 
 type Row = typeof notices.$inferSelect;
@@ -268,6 +269,7 @@ function buckets(r: ReadContext, start: number, end: number) {
 }
 type Ready = Extract<Sample, { status: 'ready' }>;
 export type Evidence = {
+  session_checks?: SessionCheck[];
   at: number;
   sample: Omit<Ready, 'limits'> & {
     limits: [string, { rise: number; busy: number; percent?: number; reset?: number } | null][];
@@ -325,9 +327,110 @@ function evidence(
     ]);
   }
   limits.sort(([a], [b]) => order(a, b));
-  return { at, sample: { ...sample, limits }, quarters, history };
+  return { at, sample: { ...sample, limits }, quarters, history, session_checks: [] };
 }
 type Finding = Evidence & { verdict: Verdict };
+type StoredCheck = Pick<SessionCheck, 'session_code' | 'asked_at' | 'done_at'> & {
+  counts_json: string;
+};
+
+function checksFor(r: ReadContext, id: string) {
+  const rows = r.db.sqlite
+    .prepare(
+      'SELECT session_code,asked_at,done_at,counts_json FROM notice_sessions WHERE notice_id=? ORDER BY session_code',
+    )
+    .all(id) as StoredCheck[];
+  return rows.map(({ counts_json, ...row }): SessionCheck => {
+    const { session_code, asked_at, done_at } = row;
+    if (done_at === null) return { session_code, asked_at, done_at };
+    const counts = numericCounts(JSON.parse(counts_json));
+    return counts
+      ? { session_code, asked_at, done_at, ...counts }
+      : { session_code, asked_at, done_at };
+  });
+}
+
+function enrich(f: Finding, rows: SessionCheck[], decide: typeof verdictFor) {
+  const checks = rows.filter(
+    (row) =>
+      f.sample.sessions.includes(row.session_code) &&
+      placedProject(f, row.session_code) !== undefined,
+  );
+  if (JSON.stringify(f.session_checks) === JSON.stringify(checks)) return false;
+  f.session_checks = checks;
+  const verdict = decide(f);
+  if (!('status' in verdict)) f.verdict = verdict;
+  return true;
+}
+
+function placedProject(f: Finding, code: string) {
+  return f.quarters
+    .flatMap((q) => q.slots)
+    .flatMap((s) =>
+      s.session_code === code && s.item !== null && s.project !== null && s.role !== 'outside'
+        ? [s.project]
+        : [],
+    )
+    .sort()[0];
+}
+
+// DKT-585 can finish a request between closed quarters, even on the pass
+// that closes the notice. Refresh before advancing, without replaying asks.
+function refreshSessions(r: ReadContext, at: string, decide: typeof verdictFor) {
+  const sql = r.db.sqlite;
+  const open = sql
+    .prepare(
+      "SELECT id,findings_json FROM notices WHERE check_name='usage' AND kind='unexpected' AND ended_at IS NULL",
+    )
+    .all() as Pick<Row, 'id' | 'findings_json'>[];
+  for (const row of open) {
+    const rows = checksFor(r, row.id);
+    if (!rows.length) continue;
+    const all = JSON.parse(row.findings_json) as Finding[];
+    let changed = false;
+    for (const f of all) if (f.sample.sessions.length && enrich(f, rows, decide)) changed = true;
+    if (!changed) continue;
+    const latest = all.findLast((f) => f.verdict.unexpected) ?? all.at(-1)!;
+    sql
+      .prepare(
+        'UPDATE notices SET findings_json=?,reason_code=?,updated_at=?,version=version+1 WHERE id=?',
+      )
+      .run(JSON.stringify(all), latest.verdict.reason, at, row.id);
+  }
+}
+
+function prepareSessions(
+  r: ReadContext,
+  id: string,
+  all: Finding[],
+  at: string,
+  decide: typeof verdictFor,
+) {
+  const rows = checksFor(r, id);
+  const pending = new Map<string, string>();
+  for (const f of all) {
+    if (!f.verdict.unexpected) continue;
+    for (const code of f.sample.sessions) {
+      if (rows.some((row) => row.session_code === code)) continue;
+      const project = placedProject(f, code);
+      if (project && (!pending.has(code) || project < pending.get(code)!))
+        pending.set(code, project);
+    }
+  }
+  for (const session_code of pending.keys())
+    rows.push({ session_code, asked_at: at, done_at: null });
+  rows.sort((a, b) => order(a.session_code, b.session_code));
+  for (const f of all) if (f.sample.sessions.length) enrich(f, rows, decide);
+  // The parent must exist before its requests. Both writes share the runner transaction.
+  return () => {
+    const insert = r.db.sqlite
+      .prepare(`INSERT INTO notice_sessions(id,notice_id,project_key,session_code,asked_at,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?)`);
+    for (const [code, project] of [...pending].sort(([a], [b]) => order(a, b)))
+      insert.run(id + '-' + code, id, project, code, at, at, at);
+  };
+}
+
 function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor) {
   const sql = r.db.sqlite;
   const end = boundary(Date.parse(pass.at));
@@ -386,6 +489,9 @@ function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor
         )
       : [];
     const all = prior.concat(findings.filter((f) => f.at >= n.opened && f.at <= n.last));
+    const id = old?.id ?? 'usage-' + n.opened;
+    const saveRequests =
+      n.unexpected && n.closed === null ? prepareSessions(r, id, all, pass.at, decide) : undefined;
     // A subsequent busy reading cannot erase an unexpected finding.
     const latest = all.findLast((f) => f.verdict.unexpected === n.unexpected) ?? all.at(-1)!;
     const standout = latest.sample.sessions[0];
@@ -405,7 +511,7 @@ function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor
  acknowledged_at=CASE WHEN @again THEN NULL ELSE acknowledged_at END,acknowledged_by=CASE WHEN @again THEN NULL ELSE acknowledged_by END`,
       )
       .run({
-        id: old?.id ?? 'usage-' + n.opened,
+        id,
         kind: n.unexpected ? 'unexpected' : 'expected',
         subject: noticeSubject('usage', role),
         start: iso(n.opened),
@@ -419,6 +525,7 @@ function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor
         now: pass.at,
         again: again ? 1 : 0,
       });
+    saveRequests?.();
   }
 }
 
@@ -450,6 +557,7 @@ export function runNotices(r: ReadContext, decide = verdictFor, pass = completed
   sql
     .transaction(() => {
       const p = progress(r);
+      refreshSessions(r, pass.at, decide);
       const last = p.gaps.at(-1);
       if (last?.end === null) {
         if (!unreadable(pass)) last.end = pass.at;
