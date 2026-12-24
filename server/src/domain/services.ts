@@ -211,7 +211,12 @@ export function createServices(
     updater: createUpdaterService(full),
     epicPlanning: createEpicPlanningService(full),
     usage: withUsageSlots(createUsageService(full)),
-    notices: { list: listNotices, read: readNotice, answer, schedule: scheduleNotices },
+    notices: {
+      list: listNotices,
+      read: readNotice,
+      answer,
+      schedule: (r) => scheduleNotices(r, services),
+    },
     delivery: createDeliveryService(full),
     estimateTrends: createEstimateTrendsService(),
     roadmap: createRoadmapService(full),
