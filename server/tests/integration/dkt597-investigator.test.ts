@@ -1,3 +1,4 @@
+import { sessionCode } from '../../src/domain/usage-ingest/session.js';
 import { runNotices } from '../../src/domain/notices/service.js';
 import { requestedBrief } from '../../src/domain/requested-workers.js';
 import { endRequestedChildrenForItem } from '../../src/domain/run-children.js';
@@ -309,5 +310,40 @@ it('leaves out only authenticated investigator usage before comparing and storin
   expect(normal.seen.length).toBeGreaterThan(0);
   expect(normal.rows.length).toBeGreaterThan(0);
   insert.run('extra', 'alpha', iso(1), 9000000, iso(1), iso(1));
+  d.sql
+    .prepare(
+      "INSERT INTO usage_outside(id,session_code,quarter_start,provider,responses,fresh_input,created_at,updated_at) VALUES('outside',?,?,'codex',10,9000000,?,?)",
+    )
+    .run(sessionCode('alpha'), iso(2), iso(2), iso(2));
   expect(check()).toEqual(normal);
 });
+it('requires an eligible notice even at the internal service boundary', async () => {
+  setup();
+  notice('a');
+  d.sql.exec('UPDATE worker_settings SET held=1');
+  await pass();
+  const bug = read().bug_id!;
+  d.sql.exec("UPDATE worker_settings SET held=0; UPDATE notices SET reason_code='more_steps'");
+  d.fails(SYSTEM_ACTOR, (w, s) => s.runs.requestInvestigator(w, bug), 'forbidden');
+  expect(workers()).toHaveLength(0);
+});
+it.each(['stale', 'ambiguous', 'unreadable'])(
+  'bounds %s usage even without uploads',
+  async (kind) => {
+    const worker = await request();
+    bind(worker.id);
+    usage('alpha', 123);
+    d.clock.advance(300000);
+    if (kind === 'ambiguous')
+      d.sql.prepare('UPDATE usage_slots SET ambiguous_responses=1,updated_at=?').run(d.read().now);
+    if (kind === 'unreadable') d.sql.exec('ALTER TABLE usage_slots RENAME TO unreadable_slots');
+    sweep();
+    expect(messages()).toHaveLength(1);
+    d.clock.advance(599999);
+    sweep();
+    expect(workers()).toMatchObject([{ state: 'working' }]);
+    d.clock.advance(1);
+    sweep();
+    expect(workers()).toMatchObject([{ state: 'ending' }]);
+  },
+);
