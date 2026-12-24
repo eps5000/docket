@@ -46,6 +46,21 @@ function fixture(reverse = false) {
 const list = () => listNotices(d.read(OWNER_ACTOR), { scope: 'all', limit: 50 }).notices;
 const expected = () => ({ unexpected: false, reason: 'more_work' }) as const;
 
+it('projects exactly the evidence the runner assembled for the same stored rows', () => {
+  fixture();
+  const decide = vi.spyOn(reason, 'verdictFor');
+  runNotices(d.read(), decide);
+  const assembled = decide.mock.calls.at(-1)![0];
+  expect(assembled.history.length).toBeGreaterThanOrEqual(rule.minHours);
+  decide.mockClear();
+  const [notice] = list();
+  expect(notice?.numbers?.amount).toBe(2);
+  expect(decide.mock.calls).toStrictEqual([[assembled]]);
+  decide.mockClear();
+  d.services.notices.read(d.read(OWNER_ACTOR), notice!.id);
+  expect(decide.mock.calls).toStrictEqual([[assembled]]);
+});
+
 it.each([
   [0, 0],
   [1, 1],
