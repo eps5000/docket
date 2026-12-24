@@ -1,10 +1,9 @@
-import { requestedWorker, limitStop } from './ssh.mjs';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { BOX_INSTANCE, boxName, createBoxCommands } from './boxes.mjs';
 import { maskText, openBoxStore } from './box-record.mjs';
 import { createBoxSweep } from './box-sweep.mjs';
-import { placement } from './ssh.mjs';
+import { placement, requestedWorker, limitStop } from './ssh.mjs';
 
 // Carries out what the decision core (box-state.mjs) asks for, and decides nothing itself. Every
 // event is saved before its action is called; tries and pauses are the core's. What happens at each
@@ -64,6 +63,16 @@ export function endUsage(box, read) {
 export function boxSettingProblem(machine) {
   const missing = ['target', 'work_dir'].filter((key) => !machine.config?.[key]);
   if (missing.length) return `${machine.name} has no ${missing.join(' and no ')}`;
+}
+
+export function boxStop(dispatch, reason) {
+  const terminal = limitStop(dispatch, reason);
+  return {
+    type: 'want',
+    want: terminal ? 'end' : 'park',
+    by: terminal ? 'docket' : 'owner',
+    reason: reason || 'Stopped by the owner',
+  };
 }
 
 export function createBoxLoop({ options, adapter, clock, state, host }) {
@@ -743,12 +752,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       Object.assign(entry.box, { wake: null, wakeTries: 0, wakeAt: 0 });
       persist(entry);
       // The owner's stop parks a worker that has a run; without one the core ends it.
-      await post(entry, {
-        type: 'want',
-        want: limitStop(entry.dispatch, reason) ? 'end' : 'park',
-        by: limitStop(entry.dispatch, reason) ? 'docket' : 'owner',
-        reason: reason || 'Stopped by the owner',
-      });
+      await post(entry, boxStop(entry.dispatch, reason));
       // DKT-527: then the push turn ends at once; its own park would come first otherwise.
       entry.pushTurn?.stop.abort();
       entry.halt?.(); // A start under way is cut short; a run that exists is parked.

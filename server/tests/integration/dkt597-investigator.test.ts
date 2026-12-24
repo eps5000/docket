@@ -1,6 +1,6 @@
 import { sessionCode } from '../../src/domain/usage-ingest/session.js';
 import { runNotices } from '../../src/domain/notices/service.js';
-import { requestedBrief } from '../../src/domain/requested-workers.js';
+import { requestedBrief, isRequested, requestedSql } from '../../src/domain/requested-workers.js';
 import { endRequestedChildrenForItem } from '../../src/domain/run-children.js';
 import { insertProject } from '../helpers.js';
 import { setImmediate as tick } from 'node:timers/promises';
@@ -259,7 +259,11 @@ it('releases the queued slot on closure and gives the request a producer-free pr
     { path: 'sample', base_ref: 'origin/main' },
   );
   expect.soft(brief).not.toMatch(/producer|coordinator/i);
-  expect.soft(brief).toMatch(/unplaced/);
+  expect
+    .soft(brief)
+    .toContain(
+      'Never include message text, commands, file names, paths or folder names of unplaced sessions.',
+    );
   d.sql.prepare("UPDATE items SET status='canceled' WHERE id=?").run(bug);
   d.write(SYSTEM_ACTOR, (w) =>
     endRequestedChildrenForItem(w, { id: bug, project_key: 'RCP' }, 'canceled'),
@@ -395,4 +399,110 @@ it('requires a persisted system stop for the poll instruction and preserves it o
   expect(workers()).toMatchObject([
     { state: 'ended', end_outcome: 'interrupted', end_reason: 'investigator_limit' },
   ]);
+});
+it('a pending request alone prevents a second start with both machine and project capacity remaining', async () => {
+  setup();
+  d.sql.exec('UPDATE worker_settings SET total_workers=4; UPDATE worker_machines SET slots=4');
+  notice('a');
+  notice('b', true);
+  await pass();
+  expect(workers()).toHaveLength(1);
+  expect(read('b').investigation_state).toBe('not_needed');
+  // Control: occupy the same slot with a different role. Admission now succeeds.
+  d.sql.exec("UPDATE dispatches SET role='verifier'");
+  await pass();
+  expect(workers()).toMatchObject([{ item_id: read('b').bug_id }]);
+});
+it('does not launch even a previously eligible request after a filing rollback and retries after commit', async () => {
+  setup();
+  d.sql.exec('UPDATE worker_settings SET held=1');
+  notice('a');
+  await pass();
+  expect(read().bug_id).toBeTruthy();
+  d.sql.exec(
+    "UPDATE worker_settings SET held=0; CREATE TRIGGER reject_filing BEFORE INSERT ON items WHEN NEW.type='Bug' BEGIN SELECT RAISE(ABORT,'fixture'); END",
+  );
+  notice('b', true);
+  await pass();
+  expect(read('b').bug_id).toBeNull();
+  expect(workers()).toEqual([]);
+  d.sql.exec('DROP TRIGGER reject_filing');
+  await pass();
+  expect(read('b').bug_id).toBeTruthy();
+  expect(workers()).toMatchObject([{ item_id: read().bug_id }]);
+});
+it('preserves whole unclear bug, repeat note and link bytes through the filing cap and closure', async () => {
+  async function scenario(reverse: boolean) {
+    setup(false);
+    let n = 0;
+    vi.spyOn(ids, 'newId').mockImplementation(
+      (prefix) => prefix + '_' + String(++n).padStart(26, '0'),
+    );
+    const batch = ['a', 'b', 'c', 'd', 'e'];
+    for (const id of reverse ? batch.reverse() : batch) {
+      notice(id, id !== 'a' && id !== 'b');
+      if (id === 'e')
+        d.sql
+          .prepare(
+            "UPDATE notices SET findings_json=json_set(findings_json,'$[0].quarters[0].slots[0].item','RCP-99') WHERE id=?",
+          )
+          .run(id);
+    }
+    const bugs = () =>
+      d.rows<{ description_md: string }>("SELECT * FROM items WHERE type='Bug' ORDER BY id");
+    const notes = () => d.rows("SELECT * FROM events WHERE type='note.added' ORDER BY seq");
+    await pass();
+    expect(bugs()).toHaveLength(2);
+    expect(read().bug_id).toBe(read('b').bug_id);
+    expect(read('c').bug_id).toBe(read('d').bug_id);
+    expect(read('e').bug_id).toBeNull();
+    expect(notes()).toHaveLength(2);
+    expect.soft(bugs()[0]!.description_md).toBe('Tokens: 100\nSteps: 1');
+    expect(bugs()[1]!.description_md).toContain('Session (planner): ' + 'a'.repeat(64));
+    expect.soft(JSON.stringify(notes()[0])).not.toContain('Session (');
+    const old = read().bug_id;
+    d.sql.prepare("UPDATE items SET status='done' WHERE id=?").run(old);
+    d.clock.advance(86400000);
+    const at = d.read().now;
+    d.sql
+      .prepare("UPDATE settings SET value=? WHERE key='usage_helper_seen_at'")
+      .run(JSON.stringify(at));
+    d.sql
+      .prepare("UPDATE settings SET value=json_set(value,'$.at',?) WHERE key='usage_helper_pass'")
+      .run(at);
+    notice('f');
+    notice('g');
+    await pass();
+    expect(bugs()).toHaveLength(3);
+    expect(read('f').bug_id).not.toBe(old);
+    expect(read('g').bug_id).toBe(read('f').bug_id);
+    expect(notes()).toHaveLength(3);
+    const links = d.rows('SELECT * FROM links ORDER BY id');
+    expect(links).toMatchObject([{ from_id: read('f').bug_id, to_id: old, type: 'relates' }]);
+    return JSON.stringify([
+      bugs(),
+      notes(),
+      links,
+      d.rows('SELECT id,bug_item_id FROM notices ORDER BY id'),
+    ]);
+  }
+  const bytes = await scenario(false);
+  await d.cleanup();
+  vi.restoreAllMocks();
+  expect(await scenario(true)).toBe(bytes);
+});
+it('preserves the 1eaa8084 requester truth table outside the Docket investigator in SQL and TypeScript', () => {
+  setup(false);
+  const query = d.sql
+    .prepare(`SELECT ${requestedSql('d')} FROM (SELECT ? requested_by,? role) d`)
+    .pluck();
+  const roles = ['implementer', 'takeover', 'planner', 'verifier', 'reviewer', 'investigator'];
+  for (const requested_by of ['producer', 'owner', 'docket']) {
+    const baseline =
+      requested_by === 'producer' ? '111111' : requested_by === 'owner' ? '000000' : '000001';
+    expect(roles.map((role) => Number(isRequested({ role, requested_by }))).join('')).toBe(
+      baseline,
+    );
+    expect(roles.map((role) => query.get(requested_by, role)).join('')).toBe(baseline);
+  }
 });
