@@ -269,10 +269,15 @@ function buckets(r: ReadContext, start: number, end: number) {
 type Ready = Extract<Sample, { status: 'ready' }>;
 export type Evidence = {
   at: number;
-  sample: Omit<Ready, 'limits'> & { limits: [string, { rise: number; busy: number } | null][] };
+  sample: Omit<Ready, 'limits'> & {
+    limits: [string, { rise: number; busy: number; percent?: number; reset?: number } | null][];
+  };
   quarters: { at: number; slots: (Omit<Slot, 'session_id'> & { session_code: string })[] }[];
   history: { at: number; tokens: number; responses: number; sessions: number; tickets: number }[];
 };
+function order(a: string, b: string) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 function evidence(
   data: Map<number, Bucket>,
   at: number,
@@ -303,7 +308,24 @@ function evidence(
         .get(t)!
         .slots.map(({ session_id, ...slot }) => ({ session_code: session_id, ...slot })),
     });
-  return { at, sample: { ...sample, limits: Array.from(sample.limits) }, quarters, history };
+  // Canonicalize once at capture. Buckets are chronological, history newest
+  // first. The complete fixed-shape slot breaks ties across project rows.
+  for (const { slots } of quarters)
+    slots.sort(
+      (a, b) =>
+        order(a.session_code, b.session_code) || order(JSON.stringify(a), JSON.stringify(b)),
+    );
+  const latest = data.get(at - rule.quarter)?.limits;
+  const limits: Evidence['sample']['limits'] = [];
+  for (const [key, rise] of sample.limits) {
+    const point = latest?.get(key);
+    limits.push([
+      key,
+      rise && point ? { ...rise, percent: point.percent, reset: point.reset } : null,
+    ]);
+  }
+  limits.sort(([a], [b]) => order(a, b));
+  return { at, sample: { ...sample, limits }, quarters, history };
 }
 type Finding = Evidence & { verdict: Verdict };
 function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor) {
