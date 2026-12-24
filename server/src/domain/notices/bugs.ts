@@ -6,7 +6,7 @@ import type { Verdict } from './reason.js';
 import { OWNER_ZONE } from './rule.js';
 import type { Evidence } from './service.js';
 
-type Finding = Evidence & { verdict: Verdict; bug_cause?: string };
+type Finding = Evidence & { verdict: Verdict; received_at?: string; bug_cause?: string };
 type Slot = Evidence['quarters'][number]['slots'][number];
 const day = new Intl.DateTimeFormat('en-CA', { timeZone: OWNER_ZONE });
 const aggregate = {
@@ -33,13 +33,11 @@ function projectFor(slots: Slot[], primary: string | undefined) {
   return projects[0];
 }
 
-function candidate(f: Finding) {
-  const { reason } = f.verdict;
-  if (reason === 'not_clear' || reason === 'outside_your_tickets' || reason === 'more_work') return;
+function scopeFor(f: Finding) {
   const primary = f.sample.sessions[0];
   const slots = f.quarters.flatMap((q) => q.slots);
   const project = projectFor(slots, primary);
-  if (!project) return;
+  if (!project) return null;
   const placed = slots.filter(
     (s) =>
       s.project === project &&
@@ -49,8 +47,31 @@ function candidate(f: Finding) {
   );
   const ticket = unique(placed.map((s) => s.item));
   const role = noticeRoleSchema.safeParse(unique(placed.map((s) => s.role))).data;
-  if (!ticket && !role) return;
-  const key = JSON.stringify([project, reason, ticket ? 'ticket' : 'role', ticket ?? role]);
+  if (!ticket && !role) return null;
+  if (placed.some((s) => s.ambiguous_tokens > 0 || (s.ambiguous_responses ?? 0) > 0)) return null;
+  const key = JSON.stringify([
+    project,
+    f.verdict.reason,
+    ticket ? 'ticket' : 'role',
+    ticket ?? role,
+  ]);
+  return { project, primary, placed, key };
+}
+
+// The usage comparison remains intact. Only the owner-facing reason
+// depends on whether its evidence resolves to one filing scope.
+export function noticeCause(f: Finding) {
+  const { reason, unexpected } = f.verdict;
+  if (!unexpected || reason === 'not_clear' || reason === 'outside_your_tickets') return reason;
+  return scopeFor(f) ? reason : 'not_clear';
+}
+
+function candidate(f: Finding) {
+  const { reason } = f.verdict;
+  if (reason === 'not_clear' || reason === 'outside_your_tickets' || reason === 'more_work') return;
+  const scope = scopeFor(f);
+  if (!scope) return null;
+  const { project, primary, placed, key } = scope;
   const roles = new Map<string, (string | null)[]>();
   for (const s of placed) {
     const values = roles.get(s.session_code) ?? [];
@@ -98,22 +119,31 @@ function candidate(f: Finding) {
     return word ? 'Session (' + word + '): ' + code : 'Session: ' + code;
   });
   const text = ['Tokens: ' + tokens, 'Steps: ' + steps, ...sessions, ...details].join('\n');
-  return { project, key, title: 'Unexpected usage — ' + label, text };
+  return { project, key, title: 'Unexpected usage - ' + label, text };
 }
 
 type Bug = { id: string; status: string; created_at: string; cause: string };
 function closed(bug: Bug) {
   return bug.status === 'done' || bug.status === 'canceled';
 }
+// Receipt belongs to the evidence, never to the mutable notice. Before
+// receipt stamps, the last observed boundary is the available fallback.
+function observationDay(f: Finding, lastSeen: string) {
+  const primary = f.sample.sessions[0];
+  const done = primary && f.session_checks?.find((c) => c.session_code === primary)?.done_at;
+  const received = f.received_at ? Date.parse(f.received_at) : (f.at ?? Date.parse(lastSeen));
+  return day.format(done ? Math.max(received, Date.parse(done)) : received);
+}
+
 function file(w: WriteContext, services: Services) {
   const sql = w.db.sqlite;
   const pending = sql
     .prepare(
-      `SELECT id,reason_code,updated_at,findings_json FROM notices
+      `SELECT id,reason_code,last_seen_at,findings_json FROM notices
  WHERE check_name='usage' AND kind='unexpected' AND bug_item_id IS NULL
  ORDER BY started_at,id`,
     )
-    .all() as { id: string; reason_code: string; updated_at: string; findings_json: string }[];
+    .all() as { id: string; reason_code: string; last_seen_at: string; findings_json: string }[];
   if (!pending.length) return;
   // The originating finding retains the key even if the notice grows or
   // the owner edits the bug. Repeat notices never consume another slot.
@@ -135,16 +165,27 @@ function file(w: WriteContext, services: Services) {
     if (!prior || closed(prior) || !closed(bug)) latest.set(bug.cause, bug);
   }
   let remaining = 2 - (created.get(today) ?? 0);
+  const attach = sql.prepare(
+    'UPDATE notices SET bug_item_id=?,findings_json=?,version=version+1,updated_at=? WHERE id=?',
+  );
+  const deferred: { key: string; text: string; id: string; findings_json: string }[] = [];
   for (const row of pending) {
-    // Overflow stays on the notice. A new observation can qualify again,
-    // but midnight alone must not drain a backlog into the Inbox.
-    const observed = day.format(new Date(row.updated_at));
-    if (observed !== today && (created.get(observed) ?? 0) >= 2) continue;
     const findings = JSON.parse(row.findings_json) as Finding[];
     const f = findings.findLast((entry) => entry?.verdict?.unexpected);
     if (!f?.sample?.sessions || !Array.isArray(f.quarters) || f.verdict.reason !== row.reason_code)
       continue;
     const c = candidate(f);
+    if (c === null) {
+      // The verdict describes the rise. A mixed scope cannot identify its
+      // cause for the owner. Keep the underlying evidence for later readings.
+      w.update('notices', row.id, { reason_code: 'not_clear' });
+      w.event({
+        type: 'project.updated',
+        summary: 'Usage cause not clear',
+        data: { notice_id: row.id },
+      });
+      continue;
+    }
     if (!c) continue;
     const old = latest.get(c.key);
     let id: string;
@@ -153,6 +194,11 @@ function file(w: WriteContext, services: Services) {
       services.evidence.addNote(w, { id, text: c.text });
     } else {
       if (remaining <= 0) continue;
+      const observed = observationDay(f, row.last_seen_at);
+      if (observed !== today && (created.get(observed) ?? 0) >= 2) {
+        deferred.push({ key: c.key, text: c.text, id: row.id, findings_json: row.findings_json });
+        continue;
+      }
       const bug = services.items.create(w, {
         project: c.project,
         type: 'Bug',
@@ -172,11 +218,15 @@ function file(w: WriteContext, services: Services) {
       latest.set(c.key, { id, cause: c.key, status: bug.status, created_at: w.now });
       remaining--;
     }
-    sql
-      .prepare(
-        'UPDATE notices SET bug_item_id=?,findings_json=?,version=version+1,updated_at=? WHERE id=?',
-      )
-      .run(id, JSON.stringify(findings), w.now, row.id);
+    attach.run(id, JSON.stringify(findings), w.now, row.id);
+  }
+  // An earlier capped observation can precede the fresh observation
+  // that opens its bug in this same batch. No extra upload is needed.
+  for (const row of deferred) {
+    const bug = latest.get(row.key);
+    if (!bug || closed(bug)) continue;
+    services.evidence.addNote(w, { id: bug.id, text: row.text });
+    attach.run(bug.id, row.findings_json, w.now, row.id);
   }
 }
 
