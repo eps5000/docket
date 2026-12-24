@@ -118,10 +118,14 @@ function candidate(f: Finding) {
   }
   if (!Number.isSafeInteger(tokens) || tokens < 0 || !Number.isSafeInteger(steps) || steps < 0)
     return;
-  const sessions = codes.map((code) => {
-    const word = noticeRoleSchema.safeParse(unique(roles.get(code)!)).data;
-    return word ? 'Session (' + word + '): ' + code : 'Session: ' + code;
-  });
+  // An unclear project-wide rise has no individual session to name.
+  const sessions =
+    reason === 'not_clear' && !primary
+      ? []
+      : codes.map((code) => {
+          const word = noticeRoleSchema.safeParse(unique(roles.get(code)!)).data;
+          return word ? 'Session (' + word + '): ' + code : 'Session: ' + code;
+        });
   const text = ['Tokens: ' + tokens, 'Steps: ' + steps, ...sessions, ...details].join('\n');
   return { project, key, title: 'Unexpected usage - ' + label, text };
 }
@@ -244,6 +248,8 @@ export function scheduleBugs(r: ReadContext, services: Services) {
         { actor: SYSTEM_ACTOR, operation: 'notice.bugs', args: {} },
         (w) => file(w, services),
       );
+      // Only this callback knows the filing transaction committed. A sibling
+      // immediate in the notice binding would also run after a rollback.
       scheduleInvestigation(r, services);
     } catch {
       // Leave the notice intact for the next pass. Never log evidence.

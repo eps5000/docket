@@ -121,7 +121,7 @@ export function composeWorkerBrief(input: WorkerBriefInput): string {
       if (investigator) {
         lines.push(
           'Boundary: Investigate unexpected usage read-only. Do not change the code or the bug status.',
-          'Report: Record the evidence and triage recommendation in a note on this bug. Use only counts, session codes and conclusions. Never include message text, commands, file names or paths of unplaced sessions.',
+          'Report: Record the evidence and triage recommendation in a note on this bug. Use only counts, session codes and conclusions. Never include message text, commands, file names, paths or folder names of unplaced sessions.',
           'Finish: Finish this run after recording what you found, even if the cause remains unclear.',
         );
         break;
