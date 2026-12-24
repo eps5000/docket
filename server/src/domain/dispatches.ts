@@ -12,6 +12,8 @@ import type { Config } from '../config.js';
 import type { WriteContext } from './write.js';
 import {
   isRequested,
+  INVESTIGATOR_LIMIT,
+  stoppedAtLimit,
   requestedSql,
   bindRequestedRun,
   claimedRunSql,
@@ -1083,8 +1085,9 @@ export const dispatchesService = {
     // An end isn't a sign that the worker goes on.
     const before = claimed(read(w), id, token);
     // The first end that its runner reported stays. An owner's stop is no failure (DKT-687).
+    const limited = stoppedAtLimit(w.db, before);
     const outcome =
-      before.end_outcome ?? (before.stopped_by_owner_at ? 'interrupted' : input.outcome);
+      before.end_outcome ?? (limited || before.stopped_by_owner_at ? 'interrupted' : input.outcome);
     const endedAt = laterOrNow(input.observed_at, w.now);
     const run = before.claimed_run_id
       ? (w.db.sqlite.prepare('SELECT state FROM runs WHERE id = ?').get(before.claimed_run_id) as
@@ -1132,9 +1135,10 @@ export const dispatchesService = {
         end_reason: outcome,
         usage_json: usage,
       });
-    const endReason =
-      (before.end_outcome && before.end_reason) ||
-      (before.stopped_by_owner_at ? OWNER_STOPPED : w.maskAgentText(input.reason));
+    const endReason = limited
+      ? INVESTIGATOR_LIMIT
+      : (before.end_outcome && before.end_reason) ||
+        (before.stopped_by_owner_at ? OWNER_STOPPED : w.maskAgentText(input.reason));
     w.update('dispatches', id, {
       state: needsGrace ? 'ending' : 'ended',
       end_reason: endReason,
@@ -1266,30 +1270,20 @@ export const dispatchesService = {
           if (before.runner_id !== input.runner_id)
             throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
           runnerCalled(w, before);
-          if (
-            before.requested_by === 'docket' &&
-            before.role === 'investigator' &&
-            before.end_reason === 'investigator_limit' &&
-            (before.end_outcome === null || observation.process_state === 'alive')
-          ) {
-            instructions.push({
-              action: 'stop',
-              dispatch_id: before.id,
-              reason: 'investigator_limit',
-            });
-            const until = new Date(Date.parse(w.now) + LEASE_MS).toISOString();
-            if (before.end_outcome === null)
-              w.update('dispatches', before.id, { lease_until: until });
-            return { dispatch_id: before.id, accepted: true, lease_until: until };
-          }
+          const limited = stoppedAtLimit(w.db, before);
           // DKT-687: the runner hears the owner's stop at each heartbeat while the dispatch is open
           // (a saved wake of its own ends on it), and after /end while the process lives.
           const stopNow = () =>
-            instructions.push({ action: 'stop', dispatch_id: before.id, reason: OWNER_STOPPED });
+            instructions.push({
+              action: 'stop',
+              dispatch_id: before.id,
+              reason: limited ? INVESTIGATOR_LIMIT : OWNER_STOPPED,
+            });
           // /end is terminal evidence. A late host heartbeat cannot revive its
           // process observation, restart loss grace, or renew its claim.
           if (before.end_outcome !== null) {
-            if (before.stopped_by_owner_at && observation.process_state === 'alive') stopNow();
+            if ((limited || before.stopped_by_owner_at) && observation.process_state === 'alive')
+              stopNow();
             return { dispatch_id: before.id, accepted: true, lease_until: before.lease_until };
           }
           let stopLifted = false;
@@ -1469,7 +1463,7 @@ export const dispatchesService = {
               }
             }
           }
-          if (before.stopped_by_owner_at && !stopLifted) stopNow();
+          if (limited || (before.stopped_by_owner_at && !stopLifted)) stopNow();
           // DKT-700: a parked run can't resume while its project is paused, so a box isn't made for it.
           const paused = projectPause(w.db, before.project_key) ? { paused: true } : {};
           return { dispatch_id: before.id, accepted: true, lease_until: until, ...paused };

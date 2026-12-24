@@ -19,6 +19,31 @@ export function isRequested(d: { requested_by: string; role: string }) {
     d.requested_by === 'producer' || (d.requested_by === 'docket' && d.role === 'investigator')
   );
 }
+// Runner-supplied end text alone must never authorize a stop.
+export const INVESTIGATOR_LIMIT = 'investigator_limit';
+export function stoppedAtLimit(
+  db: Db,
+  d: {
+    id: string;
+    item_id: string;
+    run_id: string | null;
+    requested_by: string;
+    role: string;
+    end_reason: string | null;
+  },
+) {
+  return (
+    d.requested_by === 'docket' &&
+    d.role === 'investigator' &&
+    d.end_reason === INVESTIGATOR_LIMIT &&
+    !!db.sqlite
+      .prepare(
+        `SELECT 1 FROM events WHERE item_id=? AND actor_kind='system' AND type='worker.updated'
+ AND json_extract(data,'$.investigator_stop')=? AND json_extract(data,'$.run_id')=?`,
+      )
+      .get(d.item_id, d.id, d.run_id)
+  );
+}
 export const requestedSql = (d: string) =>
   `(${d}.requested_by='producer' OR (${d}.requested_by='docket' AND ${d}.role='investigator'))`;
 

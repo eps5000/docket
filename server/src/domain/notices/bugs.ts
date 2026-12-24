@@ -180,6 +180,7 @@ function file(w: WriteContext, services: Services) {
       continue;
     const c = candidate(f);
     if (c === null) {
+      if (row.reason_code === 'not_clear') continue;
       // The verdict describes the rise. A mixed scope cannot identify its
       // cause for the owner. Keep the underlying evidence for later readings.
       w.update('notices', row.id, { reason_code: 'not_clear' });

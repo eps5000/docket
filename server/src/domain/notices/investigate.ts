@@ -3,7 +3,7 @@ import type { Db } from '../../db/client.js';
 import type { ReadContext, Services, WriteContext } from '../contracts.js';
 import { SYSTEM_ACTOR, WritePath } from '../write.js';
 import { dispatchesService } from '../dispatches.js';
-import { endRequestedRun } from '../requested-workers.js';
+import { INVESTIGATOR_LIMIT, endRequestedRun } from '../requested-workers.js';
 
 const DAY = 24 * 60 * 60_000;
 const WRITE_DOWN_MS = 10 * 60_000;
@@ -186,7 +186,7 @@ export function stopInvestigator(w: WriteContext, id: string, runId: string) {
     !(Date.parse(w.now) - Date.parse(worker.asked) >= WRITE_DOWN_MS)
   )
     return false;
-  const reason = 'investigator_limit';
+  const reason = INVESTIGATOR_LIMIT;
   endRequestedRun(w, { ...worker, role: 'investigator' }, reason);
   w.update('dispatches', id, { state: 'ending', end_reason: reason, reason });
   w.event({

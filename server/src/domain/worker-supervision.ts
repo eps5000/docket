@@ -3,6 +3,8 @@ import type { Config } from '../config.js';
 import { settleBoxStart } from './provider-health.js';
 import {
   isRequested,
+  stoppedAtLimit,
+  INVESTIGATOR_LIMIT,
   claimedRunSql,
   endRequestedRun,
   restartRequestedRun,
@@ -139,10 +141,12 @@ export function superviseWorkers(
       // Park deliberately closes a worker process without releasing its run.
       if (worker.state === 'parked' || worker.run_state === 'parked') continue;
       // DKT-687: the owner stopped it, so it isn't lost: it ends and nothing starts it again.
-      if (worker.stopped_by_owner_at) {
+      const limited = stoppedAtLimit(w.db, worker);
+      if (worker.stopped_by_owner_at || limited) {
+        const reason = limited ? INVESTIGATOR_LIMIT : OWNER_STOPPED;
         w.update('dispatches', worker.id, {
           state: 'ended',
-          reason: OWNER_STOPPED,
+          reason,
           end_outcome: worker.end_outcome ?? 'interrupted',
           end_reason: worker.end_reason ?? OWNER_STOPPED,
           ended_at: w.now,
@@ -151,13 +155,13 @@ export function superviseWorkers(
         });
         w.event({
           type: 'worker.updated',
-          summary: `Worker ended on ${worker.item_id}: ${OWNER_STOPPED}`,
+          summary: `Worker ended on ${worker.item_id}: ${reason}`,
           item_id: worker.item_id,
           project_key: worker.project_key,
           objects: [{ kind: 'dispatch', id: worker.id }],
           data: { dispatch: { id: worker.id, state: 'ended' } },
         });
-        if (requested) endRequestedRun(w, worker, OWNER_STOPPED);
+        if (requested) endRequestedRun(w, worker, reason);
         continue;
       }
       // A later Docket signal is live evidence. The runner must resolve its
