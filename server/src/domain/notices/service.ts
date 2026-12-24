@@ -9,7 +9,7 @@ import {
   type NoticeRecord,
   type RouteQuery,
 } from '@docket/shared';
-import type { ReadContext, WriteContext } from '../contracts.js';
+import type { ReadContext, Services, WriteContext } from '../contracts.js';
 import type { notices } from '../../db/schema.js';
 import { sessionCode } from '../usage-ingest/session.js';
 import { usageSetting } from '../usage.js';
@@ -17,6 +17,7 @@ import { readUsageSlots } from '../usage-slots.js';
 import { checks, type Notice, type Quarter, type State } from './index.js';
 import { rule, measure, compare, type Window, type Sample } from './rule.js';
 import { numericCounts, type SessionCheck } from './patterns.js';
+import { scheduleBugs } from './bugs.js';
 import { verdictFor, type Verdict } from './reason.js';
 
 type Row = typeof notices.$inferSelect;
@@ -573,13 +574,14 @@ function completedPass(r: ReadContext) {
   if (pass && pass.at === setting<string>(r, 'usage_helper_seen_at')) return pass;
   return undefined;
 }
-export function scheduleNotices(r: ReadContext) {
+export function scheduleNotices(r: ReadContext, services?: Services) {
   try {
     const pass = completedPass(r);
     if (!pass || pass.at !== r.now) return;
     setImmediate(() => {
       try {
         runNotices(r, verdictFor, pass);
+        if (services && usageSetting(r.db).enabled) scheduleBugs(r, services);
       } catch {
         // The transaction rolled back. Retry at the next complete reading.
       }
