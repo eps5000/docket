@@ -19,7 +19,13 @@ const ordinary = {
 };
 const long = { ...ordinary, steps: 100000, largest_context_tokens: 1000000 };
 const spike = 'sun';
-async function replay(names: string[], reverse = false, placed = true, unavailable = false) {
+async function replay(
+  names: string[],
+  reverse = false,
+  placed = true,
+  unavailable = false,
+  upgrade = false,
+) {
   const d = startDomain();
   try {
     const now = d.clock.now().getTime();
@@ -77,6 +83,25 @@ async function replay(names: string[], reverse = false, placed = true, unavailab
         numbers_json: string;
         started_at: string;
       }>('SELECT * FROM notices');
+    let original: string | undefined;
+    if (upgrade) {
+      runNotices(r, verdictFor, {
+        state: 'complete',
+        at: iso(1),
+        coverage_start_at: iso(224),
+        backlog_files: 0,
+        provider_scan: [{ logs_grew: 1, usage_lines: 1 }],
+      });
+      const legacy = (JSON.parse(notice().findings_json) as Evidence[])[0]!;
+      delete legacy.session_checks;
+      const verdict = verdictFor(legacy);
+      if ('status' in verdict) throw Error('missing legacy evidence');
+      original = JSON.stringify({ ...legacy, verdict });
+      d.sql.prepare('DELETE FROM notice_sessions').run();
+      d.sql
+        .prepare('UPDATE notices SET findings_json=?,reason_code=?')
+        .run('[' + original + ']', verdict.reason);
+    }
     runNotices(r);
     const before = notice();
     expect(Date.parse(before.started_at) - Date.parse(iso(2))).toBeLessThanOrEqual(rule.span);
@@ -108,6 +133,15 @@ async function replay(names: string[], reverse = false, placed = true, unavailab
         runNotices(r);
         expect(sessionRequest(r.db)).toBeNull();
       }
+    if (original) {
+      for (let i = 0; i < 3; i++) {
+        runNotices(r);
+        expect.soft(JSON.stringify(findings()[0])).toBe(original);
+        expect
+          .soft(notice().reason_code)
+          .toBe(placed ? 'very_long_conversation' : 'outside_your_tickets');
+      }
+    }
     const after = notice();
     if (placed)
       expect(findings().at(-1)).toMatchObject({
@@ -186,4 +220,11 @@ it('names each measured cause and leaves ordinary counts unclear', async () => {
     };
     expect.soft(verdictFor(input)).toMatchObject({ unexpected: true, reason });
   }
+});
+
+it('preserves legacy outside finding bytes and displayed attribution across later passes', async () => {
+  await replay([spike], false, false, false, true);
+});
+it('applies a new reply only to the requesting finding after an upgrade', async () => {
+  await replay([spike], false, true, false, true);
 });
