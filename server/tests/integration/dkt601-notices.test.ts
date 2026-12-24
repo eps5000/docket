@@ -116,7 +116,7 @@ it('F5 leaves the first undecided boundary walkable with byte-identical eventual
       d.row<{ value: string }>("SELECT value FROM settings WHERE key='usage_notice_progress'")
         .value,
     ).through;
-  runNotices(d.read());
+  runNotices(d.read(), () => reason.UNAVAILABLE);
   expect(list()).toEqual([]);
   expect(d.rows('SELECT * FROM notices')).toEqual([]);
   expect(cursor()).toBe(now - 6 * rule.quarter);
@@ -191,11 +191,46 @@ it('reports unreadable growth immediately and retains the ended gap', async () =
   d.clock.advance(minutes(5));
   await upload();
   await tick();
-  expect(list()).toMatchObject([{ kind: 'missing', ended_at: d.read().now }]);
+  expect(list()).toMatchObject([
+    { kind: 'missing', ended_at: d.read().now },
+    { kind: 'expected', reason: 'more_work', ended_at: null },
+  ]);
 });
 it('serializes the whole notice identically under reversed input and ignores open quarters', async () => {
-  const result = () => {
-    runNotices(d.read(), expected);
+  const result = (reverse = false) => {
+    const now = d.clock.now().getTime();
+    const reset = now + 7 * 86400000;
+    const insert = d.sql.prepare(`INSERT INTO usage_limit_readings
+    (id,provider,account_number,window_minutes,reset_at,percentage_used,source,read_at,quarter_start,created_at,updated_at)
+    VALUES(?,'codex',?,10080,?,?,'log',?,?,?,?)`);
+    for (const account of reverse ? [2, 1] : [1, 2]) {
+      for (let i = 1; i <= 224; i++) {
+        const at = new Date(now - i * rule.quarter).toISOString();
+        insert.run(
+          account + '-' + i,
+          account,
+          new Date(reset).toISOString(),
+          i > 13 ? 30 : 39 - (i - 1) * 0.75,
+          at,
+          at,
+          at,
+          at,
+        );
+      }
+    }
+    runNotices(d.read());
+    const findings = JSON.parse(
+      d.row<{ findings_json: string }>('SELECT findings_json FROM notices').findings_json,
+    );
+    expect(findings.at(-1)).toMatchObject({
+      sample: {
+        limits: [
+          ['codex:1:10080', { percent: 39, reset, rise: 9 }],
+          ['codex:2:10080', { percent: 39, reset, rise: 9 }],
+        ],
+      },
+      verdict: { reason: 'more_work', projections: [now + 73200000, now + 73200000] },
+    });
     const rows = d.rows('SELECT * FROM notices');
     expect(rows).toHaveLength(1);
     return JSON.stringify([
@@ -212,7 +247,7 @@ it('serializes the whole notice identically under reversed input and ignores ope
       "INSERT INTO usage_slots(id,project_key,session_id,quarter_start,provider,responses,fresh_input,created_at,updated_at) VALUES('open','RCP','gamma',?,'codex',10,999999,?,?)",
     )
     .run(d.read().now, d.read().now, d.read().now);
-  expect(result()).toBe(first);
+  expect(result(true)).toBe(first);
 });
 it('keeps ambiguous windows unavailable', async () => {
   fixture();
@@ -268,7 +303,10 @@ it('retains the previous finished reading when uploads complete back to back', a
   d.clock.advance(minutes(5));
   await upload();
   await tick();
-  expect(list()).toMatchObject([{ kind: 'missing', started_at: start, ended_at: d.read().now }]);
+  expect(list()).toMatchObject([
+    { kind: 'missing', started_at: start, ended_at: d.read().now },
+    { kind: 'expected', reason: 'more_work', ended_at: null },
+  ]);
 });
 it('keeps historical ticket and token baselines after source rows disappear', () => {
   fixture();
