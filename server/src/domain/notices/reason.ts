@@ -1,5 +1,6 @@
 import type { Evidence } from './service.js';
 import type { NoticeReason } from '@docket/shared';
+import { patternFor } from './patterns.js';
 import { rule } from './rule.js';
 
 export interface Verdict {
@@ -17,7 +18,7 @@ function comparison(sessions: number, tickets: number, responses: number, tokens
   };
 }
 
-function explain({ at, quarters, history, sample }: Evidence) {
+function explain({ at, quarters, history, sample, session_checks }: Evidence) {
   const slots = quarters.flatMap((q) => q.slots);
   const sessions = new Set(slots.map((s) => s.session_code)).size;
   const tickets = new Set(slots.flatMap((s) => (s.item === null ? [] : [s.item]))).size;
@@ -44,6 +45,12 @@ function explain({ at, quarters, history, sample }: Evidence) {
   function reason(): NoticeReason {
     if (sample.sessions.length) {
       const standout = slots.filter((s) => s.session_code === sample.sessions[0]);
+      if (session_checks !== undefined) {
+        if (!standout.some((s) => s.item !== null && s.project !== null && s.role !== 'outside'))
+          return 'not_clear';
+        return patternFor(session_checks.find((c) => c.session_code === sample.sessions[0]));
+      }
+      // Older evidence recorded outside attribution without session checks.
       return standout.length && standout.every((s) => s.role === 'outside')
         ? 'outside_your_tickets'
         : 'not_clear';
