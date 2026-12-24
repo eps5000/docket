@@ -144,6 +144,33 @@ for (const mode of ['failed', 'absent', 'no attempt'] as const) {
     ).toHaveText('Usage check unavailable · 6:42 am');
   });
 }
+test('Health survives a remount while the notice list is in flight', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-20T06:42:00Z'));
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let requests = 0;
+  await page.route('**/api/notices?*', async (route) => {
+    requests++;
+    await held;
+    await route.fulfill({
+      status: 400,
+      json: { error: { code: 'validation', message: 'Unavailable' } },
+    });
+  });
+  await page.goto('/');
+  await expect.poll(() => requests).toBe(1);
+  const nav = page.getByRole('navigation', { name: 'Primary' });
+  await nav.getByRole('link', { name: 'Roadmap', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Roadmap' })).toBeVisible();
+  await page.clock.setFixedTime(new Date('2026-12-20T06:43:00Z'));
+  await nav.getByRole('link', { name: /^Overview/ }).click();
+  await expect(page.locator('.ov-health')).toBeVisible();
+  release();
+  await expect(page.locator('.ov-health')).toContainText('Usage check unavailable · 6:42 am');
+  expect(requests).toBe(1);
+});
 test('acknowledge and undo leave owner attention alone', async ({ page }) => {
   let version = 7;
   await page.route('**/api/notices**', async (route) => {
