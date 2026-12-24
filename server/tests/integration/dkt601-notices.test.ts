@@ -440,6 +440,13 @@ it.each(['placed', 'outside'])(
       await post(path + '/useful', { expected_version: n.version + 2, useful: true }),
     ];
     expect(replies.map((r) => r.status)).toEqual([200, 200, 200, 409, 200, 200]);
+    expect(await replies[0]!.clone().json()).toMatchObject({
+      health: { checked_at: expect.any(String) },
+      notices: [{ numbers: { share: expect.any(Number) } }],
+    });
+    expect(await replies[1]!.clone().json()).toMatchObject({
+      notice: { numbers: { share: expect.any(Number) } },
+    });
     const raw = d
       .rows<{ session_id: string }>('SELECT DISTINCT session_id FROM usage_slots')
       .map((s) => s.session_id);
