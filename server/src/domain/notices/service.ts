@@ -9,7 +9,7 @@ import {
   type NoticeRecord,
   type RouteQuery,
 } from '@docket/shared';
-import type { ReadContext, WriteContext } from '../contracts.js';
+import type { ReadContext, Services, WriteContext } from '../contracts.js';
 import type { notices } from '../../db/schema.js';
 import { sessionCode } from '../usage-ingest/session.js';
 import { usageSetting } from '../usage.js';
@@ -17,6 +17,7 @@ import { readUsageSlots } from '../usage-slots.js';
 import { checks, type Notice, type Quarter, type State } from './index.js';
 import { rule, measure, compare, type Window, type Sample } from './rule.js';
 import { numericCounts, type SessionCheck } from './patterns.js';
+import { noticeCause, scheduleBugs } from './bugs.js';
 import { verdictFor, type Verdict } from './reason.js';
 
 type Row = typeof notices.$inferSelect;
@@ -329,7 +330,7 @@ function evidence(
   limits.sort(([a], [b]) => order(a, b));
   return { at, sample: { ...sample, limits }, quarters, history, session_checks: [] };
 }
-type Finding = Evidence & { verdict: Verdict };
+type Finding = Evidence & { verdict: Verdict; received_at?: string };
 type StoredCheck = Pick<SessionCheck, 'session_code' | 'asked_at' | 'done_at'> & {
   counts_json: string;
 };
@@ -420,7 +421,7 @@ function refreshSessions(r: ReadContext, at: string, decide: typeof verdictFor) 
       .prepare(
         'UPDATE notices SET findings_json=?,reason_code=?,updated_at=?,version=version+1 WHERE id=?',
       )
-      .run(JSON.stringify(all), latest.verdict.reason, at, row.id);
+      .run(JSON.stringify(all), noticeCause(latest), at, row.id);
   }
 }
 
@@ -494,7 +495,7 @@ function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor
       if ('status' in verdict) break;
       sample.unexpected = verdict.unexpected;
       input.sample.unexpected = sample.unexpected;
-      findings.push({ ...input, verdict });
+      findings.push({ ...input, verdict, received_at: pass.at });
     }
     steps.push({ at, sample });
   }
@@ -557,7 +558,7 @@ function walk(r: ReadContext, p: Progress, pass: Pass, decide: typeof verdictFor
         level: n.lastTold ?? 0,
         numbers: JSON.stringify(n),
         findings: JSON.stringify(all),
-        reason: latest.verdict.reason,
+        reason: noticeCause(latest),
         asks: JSON.stringify(n.asks),
         now: pass.at,
         again: again ? 1 : 0,
@@ -573,13 +574,14 @@ function completedPass(r: ReadContext) {
   if (pass && pass.at === setting<string>(r, 'usage_helper_seen_at')) return pass;
   return undefined;
 }
-export function scheduleNotices(r: ReadContext) {
+export function scheduleNotices(r: ReadContext, services?: Services) {
   try {
     const pass = completedPass(r);
     if (!pass || pass.at !== r.now) return;
     setImmediate(() => {
       try {
         runNotices(r, verdictFor, pass);
+        if (services && usageSetting(r.db).enabled) scheduleBugs(r, services);
       } catch {
         // The transaction rolled back. Retry at the next complete reading.
       }
