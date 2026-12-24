@@ -347,3 +347,52 @@ it.each(['stale', 'ambiguous', 'unreadable'])(
     expect(workers()).toMatchObject([{ state: 'ending' }]);
   },
 );
+it('does not rewrite unplaced unclear evidence on replay', async () => {
+  setup(false);
+  notice('a', true);
+  d.sql.exec(
+    "UPDATE notices SET findings_json=json_set(findings_json,'$[0].quarters[0].slots[0].item',NULL)",
+  );
+  const before = read();
+  await pass();
+  expect(read()).toEqual(before);
+});
+it('requires a persisted system stop for the poll instruction and preserves it over a racing end', async () => {
+  const worker = await request();
+  bind(worker.id);
+  const token = 'fake';
+  d.sql
+    .prepare(
+      "UPDATE dispatches SET lease_token_hash=?,runner_id='test',lease_until=?,end_reason='investigator_limit' WHERE id=?",
+    )
+    .run(sessionCode(token), new Date(d.clock.now().getTime() + 3600000).toISOString(), worker.id);
+  const heartbeat = () =>
+    d.write(SYSTEM_ACTOR, (w, s) =>
+      s.dispatches.heartbeat(w, {
+        runner_id: 'test',
+        machines: [{ id: 'wm_test', state: 'working', facts: {} }],
+        workers: [
+          {
+            dispatch_id: worker.id,
+            lease_token: token,
+            process_state: 'alive',
+            turn_state: 'running',
+          },
+        ],
+      }),
+    );
+  expect.soft(heartbeat().instructions).toEqual([]);
+  usage('alpha', 1000000);
+  sweep();
+  d.clock.advance(600000);
+  sweep();
+  expect(heartbeat().instructions).toMatchObject([
+    { action: 'stop', reason: 'investigator_limit' },
+  ]);
+  d.write(SYSTEM_ACTOR, (w, s) =>
+    s.dispatches.end(w, worker.id, token, { outcome: 'failed', reason: 'Turn ended' }),
+  );
+  expect(workers()).toMatchObject([
+    { state: 'ended', end_outcome: 'interrupted', end_reason: 'investigator_limit' },
+  ]);
+});
