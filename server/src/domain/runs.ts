@@ -47,6 +47,7 @@ import {
   type ServiceDeps,
 } from './contracts.js';
 import { newId } from './ids.js';
+import { eligibleBug } from './notices/investigate.js';
 import { dispatchState, planDispatch } from './dispatcher.js';
 import {
   assertRequestBound,
@@ -1328,12 +1329,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
   return {
     requestInvestigator(w, bugId) {
       const item = requireItem(w.db, bugId);
-      if (
-        w.actor.kind !== 'system' ||
-        item.type !== 'Bug' ||
-        item.archived_at ||
-        ['done', 'canceled'].includes(item.status)
-      )
+      if (w.actor.kind !== 'system' || eligibleBug(w) !== bugId)
         throw new ToolError('forbidden', 'Only Docket can request an investigator on an open bug.');
       createRun(
         w,

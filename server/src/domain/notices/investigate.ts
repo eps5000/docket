@@ -1,15 +1,16 @@
+import type { usage_slots } from '../../db/schema.js';
 import type { Db } from '../../db/client.js';
 import type { ReadContext, Services, WriteContext } from '../contracts.js';
 import { SYSTEM_ACTOR, WritePath } from '../write.js';
 import { dispatchesService } from '../dispatches.js';
 import { endRequestedRun } from '../requested-workers.js';
 
-const DAY = 86400000;
-const WRITE_DOWN_MS = 600000;
+const DAY = 24 * 60 * 60_000;
+const WRITE_DOWN_MS = 10 * 60_000;
 // The usage source runs every five minutes. No new reading for a full
 // upload cycle is unavailable, even if a previous total was below budget.
-const UPLOAD_CYCLE_MS = 300000;
-const LIMIT = 1000000;
+const UPLOAD_CYCLE_MS = 5 * 60_000;
+const LIMIT = 1_000_000;
 const REQUEST = `e.type='worker.updated' AND e.actor_kind='system' AND e.item_id=d.item_id
  AND json_extract(e.data,'$.investigator.dispatch_id')=d.id
  AND json_extract(e.data,'$.investigator.run_id')=d.run_id`;
@@ -21,7 +22,9 @@ export function investigatorSessions(db: Db) {
       `SELECT s.acp_session_id,s.mcp_session_id FROM dispatches d JOIN worker_sessions s ON s.dispatch_id=d.id WHERE ${OWN}`,
     )
     .all() as { acp_session_id: string | null; mcp_session_id: string | null }[];
-  return new Set(rows.flatMap((s) => [s.acp_session_id, s.mcp_session_id]));
+  return new Set(
+    rows.flatMap((s) => [s.acp_session_id, s.mcp_session_id]).filter((id): id is string => !!id),
+  );
 }
 
 type Worker = {
@@ -84,6 +87,29 @@ function sync(w: WriteContext) {
   return workers;
 }
 
+// Global rolling window. The same predicate protects the internal run entry point.
+export function eligibleBug(w: WriteContext) {
+  const candidate = w.db.sqlite
+    .prepare(
+      `SELECT i.id FROM notices n JOIN items i ON i.id=n.bug_item_id
+ JOIN worker_settings s ON s.project_key=i.project_key AND s.started_by='docket'
+ WHERE n.kind='unexpected' AND n.reason_code='not_clear' AND n.investigation_state='not_needed'
+ AND NOT EXISTS(SELECT 1 FROM events e WHERE e.item_id=i.id AND e.actor_kind='system' AND e.type='worker.updated' AND json_extract(e.data,'$.investigator.dispatch_id') IS NOT NULL)
+ AND i.type='Bug' AND i.status NOT IN ('done','canceled') AND i.archived_at IS NULL
+ ORDER BY n.started_at,n.id LIMIT 1`,
+    )
+    .pluck()
+    .get() as string | undefined;
+  if (!candidate) return;
+  const busy = w.db.sqlite
+    .prepare(
+      `SELECT 1 FROM dispatches d WHERE d.role='investigator'
+ AND (d.state NOT IN ('ended','lost') OR EXISTS(SELECT 1 FROM worker_sessions s WHERE s.dispatch_id=d.id AND s.acp_session_id IS NOT NULL AND s.started_at>?)) LIMIT 1`,
+    )
+    .get(new Date(Date.parse(w.now) - DAY).toISOString());
+  return busy ? undefined : candidate;
+}
+
 export function scheduleInvestigation(r: ReadContext, services: Services) {
   setImmediate(() => {
     try {
@@ -91,24 +117,8 @@ export function scheduleInvestigation(r: ReadContext, services: Services) {
         { actor: SYSTEM_ACTOR, operation: 'notice.investigate', args: {} },
         (w) => {
           sync(w);
-          const candidate = w.db.sqlite
-            .prepare(
-              `SELECT i.id FROM notices n JOIN items i ON i.id=n.bug_item_id
- JOIN worker_settings s ON s.project_key=i.project_key AND s.started_by='docket'
- WHERE n.kind='unexpected' AND n.reason_code='not_clear' AND n.investigation_state='not_needed'
- AND i.type='Bug' AND i.status NOT IN ('done','canceled') AND i.archived_at IS NULL
- ORDER BY n.started_at,n.id LIMIT 1`,
-            )
-            .pluck()
-            .get() as string | undefined;
+          const candidate = eligibleBug(w);
           if (!candidate) return;
-          const busy = w.db.sqlite
-            .prepare(
-              `SELECT 1 FROM dispatches d WHERE d.role='investigator'
- AND (d.state NOT IN ('ended','lost') OR EXISTS(SELECT 1 FROM worker_sessions s WHERE s.dispatch_id=d.id AND s.started_at>?)) LIMIT 1`,
-            )
-            .get(new Date(Date.parse(w.now) - DAY).toISOString());
-          if (busy) return;
           services.runs.requestInvestigator(w, candidate);
           sync(w);
         },
@@ -128,29 +138,43 @@ function active(worker: Worker) {
   );
 }
 function reading(w: WriteContext, worker: Worker) {
-  const rows = w.db.sqlite
-    .prepare(
-      `SELECT u.fresh_input,u.cached_input,u.cache_write,u.output,u.ambiguous_fresh_input,u.ambiguous_cached_input,u.ambiguous_cache_write,u.ambiguous_output,u.ambiguous_responses,u.updated_at
- FROM usage_slots u WHERE EXISTS(SELECT 1 FROM worker_sessions s WHERE s.dispatch_id=? AND u.session_id IN (s.acp_session_id,s.mcp_session_id))`,
-    )
-    .all(worker.id) as (Record<string, number> & { updated_at: string })[];
-  let tokens = 0,
-    last = 0;
-  for (const row of rows) {
-    const { updated_at, ...metrics } = row;
-    if (
-      Object.entries(metrics).some(
-        ([key, value]) =>
-          !Number.isSafeInteger(value) || value < 0 || (key.startsWith('ambiguous') && value > 0),
+  try {
+    const rows = w.db.sqlite
+      .prepare(
+        `SELECT u.fresh_input,u.cached_input,u.cache_write,u.output,u.ambiguous_fresh_input,u.ambiguous_cached_input,u.ambiguous_cache_write,u.ambiguous_output,u.ambiguous_responses,u.updated_at
+ FROM usage_slots u WHERE u.session_id IN (
+ SELECT acp_session_id FROM worker_sessions WHERE dispatch_id=@id
+ UNION SELECT mcp_session_id FROM worker_sessions WHERE dispatch_id=@id)`,
       )
-    )
-      return null;
-    tokens += row.fresh_input! + row.cached_input! + row.cache_write! + row.output!;
-    last = Math.max(last, Date.parse(updated_at));
+      .all({ id: worker.id }) as (Pick<
+      typeof usage_slots.$inferSelect,
+      'fresh_input' | 'cached_input' | 'cache_write' | 'output' | 'updated_at'
+    > &
+      Record<string, unknown>)[];
+    let tokens = 0,
+      last = 0;
+    for (const row of rows) {
+      const { updated_at, ...metrics } = row;
+      if (
+        Object.entries(metrics).some(
+          ([key, value]) =>
+            typeof value !== 'number' ||
+            !Number.isSafeInteger(value) ||
+            value < 0 ||
+            (key.startsWith('ambiguous') && value > 0),
+        )
+      )
+        return null;
+      tokens += row.fresh_input + row.cached_input + row.cache_write + row.output;
+      last = Math.max(last, Date.parse(updated_at));
+    }
+    return Number.isSafeInteger(tokens) && last && Date.parse(w.now) - last < UPLOAD_CYCLE_MS
+      ? tokens
+      : null;
+  } catch {
+    // A failed read follows the same grace period as a missing observation.
+    return null;
   }
-  return Number.isSafeInteger(tokens) && last && Date.parse(w.now) - last < UPLOAD_CYCLE_MS
-    ? tokens
-    : null;
 }
 export function stopInvestigator(w: WriteContext, id: string, runId: string) {
   if (w.actor.kind !== 'system') return false;

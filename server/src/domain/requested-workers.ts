@@ -418,7 +418,7 @@ export function endRequestedRun(
 export function requestedRole(db: Db, runId: string): string | undefined {
   return db.sqlite
     .prepare(
-      "SELECT role FROM dispatches WHERE run_id = ? AND requested_by = 'producer' ORDER BY created_at DESC, id DESC LIMIT 1",
+      `SELECT role FROM dispatches d WHERE run_id = ? AND ${requestedSql('d')} ORDER BY created_at DESC, id DESC LIMIT 1`,
     )
     .pluck()
     .get(runId) as string | undefined;

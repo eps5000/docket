@@ -235,7 +235,9 @@ function buckets(r: ReadContext, start: number, end: number) {
     responses: number;
     tokens: number;
   })[];
-  for (const s of outside)
+  const excludedCodes = new Set([...excluded].map(sessionCode));
+  for (const s of outside) {
+    if (excludedCodes.has(s.session_code)) continue;
     observe(s.quarter_start).push({
       session_id: s.session_code,
       project: null,
@@ -251,6 +253,7 @@ function buckets(r: ReadContext, start: number, end: number) {
       ambiguous_tokens: 0,
       ambiguous_responses: 0,
     });
+  }
   const limits = sql
     .prepare(
       `SELECT quarter_start,provider,account_number,window_minutes,percentage_used,reset_at FROM usage_limit_readings WHERE quarter_start>=? AND quarter_start<? ORDER BY quarter_start,provider,account_number,window_minutes`,
