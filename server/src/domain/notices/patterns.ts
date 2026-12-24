@@ -31,6 +31,12 @@ export function numericCounts(value: unknown): Counts | undefined {
 export function patternFor(check: SessionCheck | undefined): NoticeReason {
   const counts = check?.done_at ? numericCounts(check) : undefined;
   if (!counts) return 'not_clear';
-  // No cause until the measured limits are applied.
+  // Strict maxima across the 232 host-readable sessions in BUILD_SPEC §5.34.1.
+  // Context wins on overlap. A high step count alone says nothing about input size.
+  if (counts.largest_context_tokens > 858_094) return 'very_long_conversation';
+  if (counts.most_repeated_call_count > 39) return 'same_call_repeated';
+  if (counts.largest_output_bytes > 397_124) return 'very_large_outputs';
+  if (counts.errors > 13) return 'many_failures_in_a_row';
+  if (counts.helpers_started > 14) return 'many_helpers_started';
   return 'not_clear';
 }
