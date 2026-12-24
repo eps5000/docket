@@ -244,7 +244,6 @@ export class Notifier {
     this.pending = this.pending
       .then(async () => {
         if (!this.enabled()) return;
-        const ids = new Set<string>();
         let cursor: string | undefined;
         // Like Overview, only gaps can precede the newest usage spell.
         do {
@@ -252,23 +251,20 @@ export class Notifier {
             query: { scope: 'all', limit: 5, cursor },
           });
           const spell = page.notices.find((n) => n.kind !== 'missing');
-          if (
-            spell?.kind === 'unexpected' &&
-            spell.ended_at === null &&
-            spell.acknowledged_at === null
-          )
-            ids.add(spell.id);
-          cursor = spell ? undefined : (page.next_cursor ?? undefined);
+          if (spell) {
+            if (
+              spell.kind === 'unexpected' &&
+              spell.ended_at === null &&
+              spell.acknowledged_at === null &&
+              this.enabled() &&
+              localStorage.getItem(markerPrefix + spell.id) === null
+            ) {
+              await this.checkNotice(spell.id);
+            }
+            return;
+          }
+          cursor = page.next_cursor ?? undefined;
         } while (cursor && this.enabled());
-
-        // Include previously sent spells even after they leave the first page.
-        for (const key of Object.keys(localStorage)) {
-          if (key.startsWith(markerPrefix)) ids.add(key.slice(markerPrefix.length));
-        }
-        for (const id of ids) {
-          if (!this.enabled()) return;
-          await this.checkNotice(id);
-        }
       })
       .catch(() => {
         // Unavailable data or browser storage is not a notification.
@@ -280,16 +276,13 @@ export class Notifier {
     const { notice } = await apiClient['notices.read']({ params: { id } });
     if (!this.enabled() || notice.id !== id) return;
     const tag = markerPrefix + id;
-    if (notice.ended_at || notice.acknowledged_at) {
-      localStorage.removeItem(tag);
-      return;
-    }
+    // Undo and reopening can restore this same ID. Never expire a send.
+    // A renewed ask clears acknowledgement, so only current fields gate
+    // the first send. Check the marker again after the asynchronous read.
     if (
       notice.kind !== 'unexpected' ||
       notice.ended_at !== null ||
       notice.acknowledged_at !== null ||
-      notice.state === 'grew' ||
-      notice.numbers?.prior_at ||
       localStorage.getItem(tag) !== null
     )
       return;

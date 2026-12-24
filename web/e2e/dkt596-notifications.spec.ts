@@ -150,7 +150,9 @@ test('unexpected usage opens Overview without changing owner attention', async (
   await expect(page.locator('[data-notice]')).toBeVisible();
   await unchanged();
   expect(await recordedNotifications(page)).toHaveLength(0);
-  notice = { ...running, id: 'usage-2' };
+  // This time the acknowledgement and renewed ask both happened between
+  // reads. This browser sees only the server's cleared current record.
+  notice = { ...running, id: 'usage-2', version: 2 };
   const previous = reads;
   await stream('notice.raised');
   await expect.poll(() => recordedNotifications(page)).toHaveLength(1);
@@ -159,6 +161,17 @@ test('unexpected usage opens Overview without changing owner attention', async (
   notice = { ...notice, version: 3, numbers: { share: 35 } };
   await stream('notice.updated');
   await expect(page.locator('[data-notice]')).toContainText('35%');
+  await unchanged();
+  expect(await recordedNotifications(page)).toHaveLength(1);
+
+  notice = { ...notice, acknowledged_at: at };
+  await stream('notice.updated');
+  await expect(page.locator('[data-notice]')).toHaveCount(0);
+  await unchanged();
+  expect(await recordedNotifications(page)).toHaveLength(1);
+  notice = { ...notice, acknowledged_at: null };
+  await stream('notice.updated');
+  await expect(page.locator('[data-notice]')).toBeVisible();
   await unchanged();
   expect(await recordedNotifications(page)).toHaveLength(1);
 });
