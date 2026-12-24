@@ -88,6 +88,8 @@ function setup() {
 it('files only checked primary counts once as Docket and exposes the bug on the notice', async () => {
   const d = setup();
   try {
+    const needs = () => d.services.views.needsYou(d.read(), { scope: 'all' });
+    const before = needs();
     notice(d, 'a', [slot, { ...slot, session_code: 'b'.repeat(64) }], 'same_call_repeated', [
       counts,
     ]);
@@ -109,6 +111,8 @@ Helpers started: 2`,
       },
     ]);
     const id = bugs(d)[0]!.id;
+    expect(d.services.notices.read(d.read(), 'a').bug_id).toBe(id);
+    expect(needs()).toEqual(before);
     expect(
       d.row("SELECT actor_kind FROM events WHERE item_id=? AND type='item.created'", id),
     ).toEqual({ actor_kind: 'system' });
@@ -173,7 +177,9 @@ it('serializes the last Chicago slot, still notes repeats and resets at local mi
     d.clock.advance(1000);
     notice(d, 'e', [{ ...slot, item: 'RCP-20' }]);
     await race(d);
-    expect(bugs(d).length).toBeGreaterThan(2);
+    expect(bugs(d)).toHaveLength(3);
+    expect(d.services.notices.read(d.read(), 'c').bug_id).toBeNull();
+    expect(d.services.notices.read(d.read(), 'e').bug_id).toBeTruthy();
   } finally {
     await d.cleanup();
   }
@@ -205,11 +211,15 @@ it('commits the pass before filing and isolates a failed filing for retry', asyn
     d.sql.exec(
       "CREATE TRIGGER reject_bug BEFORE INSERT ON items BEGIN SELECT RAISE(ABORT,'failure'); END",
     );
+    const create = vi.spyOn(d.server.runtime.services.items, 'create');
     schedule(d);
     await tick();
+    expect(create).not.toHaveBeenCalled();
     expect(d.row("SELECT key FROM settings WHERE key='usage_notice_progress'")).toBeTruthy();
     await tick();
     expect(bugs(d)).toEqual([]);
+    expect(create).toHaveBeenCalledOnce();
+    create.mockRestore();
     d.sql.exec('DROP TRIGGER reject_bug');
     await race(d);
     expect(bugs(d)).toHaveLength(1);
