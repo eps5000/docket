@@ -99,7 +99,7 @@ it('files only checked primary counts once as Docket and exposes the bug on the 
         project_key: 'RCP',
         type: 'Bug',
         status: 'inbox',
-        title: 'Unexpected usage — Same call repeated',
+        title: 'Unexpected usage - Same call repeated',
         description_md: `Tokens: 120
 Steps: 90
 Session (coordinator): ${code}
@@ -175,11 +175,35 @@ it('serializes the last Chicago slot, still notes repeats and resets at local mi
     expect(JSON.stringify(notes(d))).toContain('222');
     expect(d.row("SELECT bug_item_id FROM notices WHERE id='c'")).toEqual({ bug_item_id: null });
     d.clock.advance(1000);
+    d.write(d.read().actor, (w, s) => s.notices.answer(w, 'c', undefined, 'useful', true));
     notice(d, 'e', [{ ...slot, item: 'RCP-20' }]);
     await race(d);
     expect(bugs(d)).toHaveLength(3);
     expect(d.services.notices.read(d.read(), 'c').bug_id).toBeNull();
     expect(d.services.notices.read(d.read(), 'e').bug_id).toBeTruthy();
+  } finally {
+    await d.cleanup();
+  }
+});
+it('attaches a capped observation once its cause has an open bug on a later day', async () => {
+  const d = setup();
+  try {
+    notice(d, 'a');
+    notice(d, 'b', [{ ...slot, item: 'RCP-18' }]);
+    notice(d, 'c', [{ ...slot, item: 'RCP-19', confident_tokens: 333 }]);
+    await race(d);
+    expect(d.services.notices.read(d.read(), 'c').bug_id).toBeNull();
+    d.clock.advance(1000);
+    notice(d, 'e', [{ ...slot, item: 'RCP-19' }]);
+    schedule(d);
+    await tick();
+    await tick();
+    expect(bugs(d)).toHaveLength(3);
+    expect(notes(d)).toHaveLength(1);
+    expect(JSON.stringify(notes(d))).toContain('333');
+    expect(d.services.notices.read(d.read(), 'c').bug_id).toBe(
+      d.services.notices.read(d.read(), 'e').bug_id,
+    );
   } finally {
     await d.cleanup();
   }
@@ -200,6 +224,12 @@ it('skips missing, expected, outside, ambiguous and unconfirmed causes', async (
       notice(d, 'p' + i, [slot], 'same_call_repeated', list);
     await race(d);
     expect(bugs(d)).toEqual([]);
+    expect(d.services.notices.read(d.read(), 'd').reason).toBe('not_clear');
+    expect(
+      d.services.notices
+        .list(d.read(), { scope: 'all', limit: 50 })
+        .notices.find((n) => n.id === 'd')?.reason,
+    ).toBe('not_clear');
   } finally {
     await d.cleanup();
   }
