@@ -49,7 +49,7 @@ async function replay(names: string[], reverse = false, placed = true, unavailab
         'RCP-17',
         'ticket',
         'coordinator',
-        'base',
+        'base' + i,
         iso(i),
         100,
         iso(i),
@@ -63,7 +63,7 @@ async function replay(names: string[], reverse = false, placed = true, unavailab
         placed ? 'coordinator' : 'outside',
         name,
         iso(2),
-        9999,
+        200,
         iso(2),
         iso(2),
       );
@@ -80,7 +80,10 @@ async function replay(names: string[], reverse = false, placed = true, unavailab
     runNotices(r);
     const before = notice();
     expect(Date.parse(before.started_at) - Date.parse(iso(2))).toBeLessThanOrEqual(rule.span);
+    expect(Date.parse(before.started_at)).toBeGreaterThan(Date.parse(iso(2)));
     const findings = () => JSON.parse(notice().findings_json) as Evidence[];
+    const { tokens, busy } = findings().at(-1)!.sample;
+    expect(tokens).toBeLessThan(rule.high * busy);
     if (!placed) {
       expect(d.rows('SELECT * FROM notice_sessions')).toEqual([]);
     }
@@ -97,12 +100,22 @@ async function replay(names: string[], reverse = false, placed = true, unavailab
           checked_at: iso(0),
           ...(unavailable
             ? { unavailable: true as const }
-            : { ...long, tools: [{ name: 'exampleTool', count: 2 }] }),
+            : {
+                ...(name === spike ? long : ordinary),
+                tools: [{ name: 'exampleTool', count: 2 }],
+              }),
         });
         runNotices(r);
         expect(sessionRequest(r.db)).toBeNull();
       }
     const after = notice();
+    if (placed)
+      expect(findings().at(-1)).toMatchObject({
+        session_checks: names
+          .map(sessionCode)
+          .sort()
+          .map((session_code) => ({ session_code, asked_at: iso(0), done_at: iso(0) })),
+      });
     expect(after.asks_json).toBe(before.asks_json);
     expect(after.numbers_json).toBe(before.numbers_json);
     expect(after.findings_json).not.toContain('exampleTool');
