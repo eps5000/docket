@@ -370,3 +370,9 @@ export function overviewNoticeWords(record: NoticeRecord, scope: string) {
     return { title: 'Usage rose.', detail: riseWords(reason, n.parts).detail };
   return fallback;
 }
+
+/** Older servers omit the state. Absence says nothing about triage. */
+export function triageWords(n: { bug_id: string | null; investigation_state?: string }) {
+  if (n.bug_id && n.investigation_state === 'not_needed')
+    return `Docket filed ${n.bug_id} for you to triage.`;
+}

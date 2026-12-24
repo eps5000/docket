@@ -240,6 +240,7 @@ describe('the service stubs', () => {
       'claim',
       'release',
       'startRun',
+      'requestInvestigator',
       'recoverSession',
       'heartbeat',
       'finish',
