@@ -62,17 +62,19 @@ test('unexpected usage opens Overview without changing owner attention', async (
   await expect(page).toHaveTitle(before[0]);
   for (const theme of THEMES) {
     await setTheme(page, theme);
-    await expectAxeClean(page, 'Settings ' + theme);
-    await test
-      .info()
-      .attach('settings-' + theme, {
-        body: await page.screenshot({
-          path: process.env.DOCKET_E2E_SCREENSHOTS
-            ? join(process.env.DOCKET_E2E_SCREENSHOTS, 'dkt596-' + theme + '.png')
-            : undefined,
-        }),
-        contentType: 'image/png',
-      });
+    const card = page.locator('[data-card="this-browser"]');
+    await card.scrollIntoViewIfNeeded();
+    await expect(card).toBeInViewport({ ratio: 1 });
+    const results = await expectAxeClean(page, 'Settings', { themes: [theme] });
+    expect(results[0]?.violations).toBe(0);
+    await test.info().attach('settings-' + theme, {
+      body: await page.screenshot({
+        path: process.env.DOCKET_E2E_SCREENSHOTS
+          ? join(process.env.DOCKET_E2E_SCREENSHOTS, 'dkt596-' + theme + '.png')
+          : undefined,
+      }),
+      contentType: 'image/png',
+    });
   }
   await clickNotification(page, 0);
   await expect(page.locator('[data-notice]')).toBeVisible();
