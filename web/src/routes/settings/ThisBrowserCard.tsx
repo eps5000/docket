@@ -31,12 +31,15 @@ export function ThisBrowserCard() {
             checked={enabled}
             aria-checked={enabled}
             disabled={perm === 'denied' || perm === 'unsupported'}
-            aria-describedby={`${switchId}-status`}
+            aria-describedby={`${switchId}-status ${switchId}-events`}
             onChange={(e) => (e.target.checked ? void on() : off())}
           />
         </div>
         <div className="src" id={`${switchId}-status`} data-notify-status="">
           {statusLine(pref, perm, host)}
+        </div>
+        <div className="src" id={`${switchId}-events`}>
+          Questions, review requests and unexpected usage that's still running.
         </div>
         {enabled && (
           <div className="row wrap" style={{ marginTop: 8 }}>
