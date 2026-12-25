@@ -106,7 +106,26 @@ export const estimateTrendsQuery = input({
   start: z.iso.datetime(),
   end: z.iso.datetime(),
 });
+const reading = z.number().nonnegative().nullable();
+const efficiency = z.object({
+  project: projectKey,
+  verdict: z.enum(['better', 'same', 'worse', 'insufficient']),
+  change: z.number().nullable(),
+  weeks: z.array(
+    z.object({
+      week: z.string(),
+      finished: z.number().int().nonnegative(),
+      tokens: reading,
+      usd: reading,
+      steps: reading,
+      context: reading,
+      outside: reading,
+    }),
+  ),
+});
+export type UsageEfficiency = z.infer<typeof efficiency>;
 export const estimateTrendsResponse = jsonResponse({
+  efficiency: z.array(efficiency).optional(),
   project: z.union([projectKey, z.literal('all')]).nullable(),
   start: z.string(),
   end: z.string(),
