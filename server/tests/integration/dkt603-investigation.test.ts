@@ -86,13 +86,13 @@ const workers = () =>
   d.rows<{ id: string; run_id: string }>(
     "SELECT * FROM dispatches WHERE role='investigator' ORDER BY id",
   );
-async function request(reverse = false) {
+async function request(reverse = false, primary = false) {
   setup();
   let n = 0;
   vi.spyOn(ids, 'newId').mockImplementation(
     (prefix) => prefix + '_' + String(++n).padStart(26, '0'),
   );
-  for (const id of reverse ? ['b', 'a'] : ['a', 'b']) notice(id, id === 'b');
+  for (const id of reverse ? ['b', 'a'] : ['a', 'b']) notice(id, primary ? id === 'a' : id === 'b');
   await pass();
   expect(workers()).toMatchObject([
     { requested_by: 'docket', item_id: read().bug_id, state: 'queued' },
@@ -239,4 +239,29 @@ it('does not invent an investigator without a matching Docket request', async ()
   expect(read()).toMatchObject({
     investigation: { status: 'unavailable', used: null, answer: null },
   });
+});
+it('uses only the filed ticket number for measured standouts in the linked bug project', async () => {
+  const { id } = await request(false, true);
+  bind(id);
+  sweep();
+  const cause = d.row<{ key: string }>(
+    "SELECT json_extract(findings_json,'$[0].bug_cause') AS key FROM notices WHERE id='a'",
+  );
+  expect(JSON.parse(cause.key)).toEqual(['RCP', 'not_clear', 'ticket', 'RCP-17']);
+  const { withInvestigation } = await import('../../src/domain/notices/agent-answer.js');
+  const measured = () => withInvestigation(d.read(), { ...read(), numbers: { share: 22 } }).numbers;
+  expect(measured()).toEqual({ share: 22, ticket: 17 });
+  for (const key of [
+    ['ABC', 'not_clear', 'ticket', 'ABC-17'],
+    ['RCP', 'not_clear', 'ticket', 'ABC-17'],
+    ['RCP', 'not_clear', 'role', 'planner'],
+    null,
+  ]) {
+    d.sql
+      .prepare(
+        "UPDATE notices SET findings_json=json_set(findings_json,'$[0].bug_cause',?) WHERE id='a'",
+      )
+      .run(key ? JSON.stringify(key) : null);
+    expect(measured()).toEqual({ share: 22 });
+  }
 });
