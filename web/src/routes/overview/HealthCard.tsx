@@ -1,7 +1,12 @@
 import { UsageHealth, type useOverviewNotices } from './NoticeLines';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { needsYouProblemActor, type NeedsYouResponse, type WorkspaceRow } from '@docket/shared';
+import {
+  NOTICE_PAGE,
+  needsYouProblemActor,
+  type NeedsYouResponse,
+  type WorkspaceRow,
+} from '@docket/shared';
 import { Card, CardHeader } from '../../components/kit';
 import { formatAgo, plural } from '../../lib/format';
 import { paths } from '../../lib/paths';
@@ -14,12 +19,26 @@ const NO_PROBLEMS: NeedsYouResponse['problems'] = [];
 
 const MARKS: Record<AtRiskTone, string> = { ok: '✓', info: '?', warn: '!' };
 
-function Line({ tone, children }: { tone: AtRiskTone; children: ReactNode }) {
+function Line({
+  tone,
+  children,
+  after,
+}: {
+  tone: AtRiskTone;
+  children: ReactNode;
+  after?: ReactNode;
+}) {
   return (
     <li className={`ov-hl ${tone}`} data-health={tone}>
       {/* The mark and the words carry the state; colour only repeats it. */}
       <i aria-hidden="true">{MARKS[tone]}</i>
-      <span>{children}</span>
+      {after ? (
+        <div>
+          <span>{children}</span> · {after}
+        </div>
+      ) : (
+        <span>{children}</span>
+      )}
     </li>
   );
 }
@@ -74,6 +93,9 @@ export function HealthCard({
       <ul className="ov-hlist">
         {usage?.started !== undefined && (
           <Line
+            after={
+              usage.health?.state !== 'off' && <Link to={paths.notices()}>{NOTICE_PAGE.title}</Link>
+            }
             tone={
               usage.health?.state === 'ok' ? 'ok' : usage.health?.state === 'miss' ? 'warn' : 'info'
             }

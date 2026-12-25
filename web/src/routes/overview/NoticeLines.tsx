@@ -87,7 +87,7 @@ export function UsageHealth({
   );
 }
 type Answer = { notice: NoticeRecord; action: 'acknowledge' | 'undo' | boolean };
-function answer({ notice, action }: Answer) {
+export function answer({ notice, action }: Answer) {
   const params = { id: notice.id };
   const body = { expected_version: notice.version, idempotency_key: crypto.randomUUID() };
   return typeof action === 'boolean'
@@ -95,11 +95,15 @@ function answer({ notice, action }: Answer) {
     : apiClient[action === 'undo' ? 'notices.undo' : 'notices.acknowledge']({ params, body });
 }
 
+export function canAcknowledge(n: NoticeRecord) {
+  return (
+    n.kind !== 'missing' && n.state !== 'agent' && !(n.state === 'look' && n.numbers?.pending === 1)
+  );
+}
 export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope: string }) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const [undo, setUndo] = useState<NoticeRecord>();
-  const [details, setDetails] = useState<string>();
   const mutation = useMutation({
     mutationFn: answer,
     onSuccess: ({ notice }, { action }) => {
@@ -124,7 +128,6 @@ export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope
         const { title, detail } = overviewNoticeWords(n, scope);
         const [before, after] = n.bug_id ? detail.split(n.bug_id) : [detail];
         const kind = NOTICE_KIND_WORDS[n.kind];
-        const expanded = details === n.id;
         return (
           <section key={n.id} data-notice={n.state} aria-label={kind + ' · ' + title}>
             <Callout className="ov-notice" tone={n.kind === 'expected' ? 'info' : 'warn'}>
@@ -154,15 +157,8 @@ export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope
                   </Button>
                 ) : (
                   <>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-expanded={expanded}
-                      onClick={() => setDetails(expanded ? undefined : n.id)}
-                    >
-                      {words.details}
-                    </Button>
-                    {n.state !== 'agent' && !(n.state === 'look' && n.numbers?.pending === 1) && (
+                    <Link to={paths.notices(n.id)}>{words.details}</Link>
+                    {canAcknowledge(n) && (
                       <Button
                         size="sm"
                         aria-disabled={mutation.isPending}
@@ -175,22 +171,6 @@ export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope
                 )}
               </div>
             </Callout>
-            {expanded && (
-              <div className="row" role="group" aria-label={words.usefulPrompt}>
-                {words.usefulPrompt}
-                {[true, false].map((value) => (
-                  <Button
-                    key={String(value)}
-                    size="sm"
-                    aria-pressed={n.useful === value}
-                    aria-disabled={mutation.isPending}
-                    onClick={() => send(n, value)}
-                  >
-                    {value ? words.useful : words.notUseful}
-                  </Button>
-                ))}
-              </div>
-            )}
           </section>
         );
       })}
