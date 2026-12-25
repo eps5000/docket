@@ -154,6 +154,26 @@ function HistoryRow({
       </div>
       {mutation.isError && <ErrorState error={mutation.error} />}
       {expanded && (loading ? <p role="status">{w.loading}</p> : <NoticeDetail n={n} />)}
+      {expanded && !loading && n.kind !== 'missing' && (
+        <div className="row" role="group" aria-label={actions.usefulPrompt}>
+          {actions.usefulPrompt}
+          {[true, false].map((useful) => (
+            <Button
+              key={String(useful)}
+              size="sm"
+              variant={n.useful === useful ? 'primary' : 'default'}
+              aria-pressed={n.useful === useful}
+              aria-disabled={mutation.isPending}
+              onClick={() => {
+                if (!mutation.isPending && n.useful !== useful)
+                  mutation.mutate({ notice: n, action: useful });
+              }}
+            >
+              {useful ? actions.useful : actions.notUseful}
+            </Button>
+          ))}
+        </div>
+      )}
     </Card>
   );
 }

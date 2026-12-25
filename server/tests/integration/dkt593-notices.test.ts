@@ -66,3 +66,41 @@ it('only the individual read adds numeric evidence, stable across slot insertion
   await d.cleanup();
   expect(await snapshot(true)).toBe(first);
 });
+
+it('changing feedback is versioned, independent across notices and leaves the rest of each notice unchanged', async () => {
+  async function replay(reverse: boolean) {
+    fixture(reverse);
+    runNotices(d.read(), verdictFor);
+    d.sql.exec(
+      "INSERT INTO notices(id,check_name,kind,subject,started_at,last_seen_at,ended_at,reason_code,created_at,updated_at) SELECT 'second',check_name,kind,subject,started_at,last_seen_at,last_seen_at,reason_code,created_at,updated_at FROM notices",
+    );
+    const rows = () => d.rows<{ id: string; version: number }>('SELECT * FROM notices ORDER BY id');
+    const before = rows();
+    for (const { id, version } of reverse ? [...before].reverse() : before) {
+      const save = async (expected_version: number, useful: boolean) =>
+        (
+          await d.server.request('/api/notices/' + id + '/useful', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ expected_version, useful }),
+          })
+        ).status;
+      expect(await save(version, id === 'second')).toBe(200);
+      expect(await save(version, id !== 'second')).toBe(409);
+      expect(await save(version + 1, id !== 'second')).toBe(200);
+    }
+    const after = rows();
+    expect(after).toEqual(
+      before.map((row) => ({
+        ...row,
+        version: row.version + 2,
+        useful: Number(row.id !== 'second'),
+        updated_at: d.read().now,
+      })),
+    );
+    return JSON.stringify(after);
+  }
+  const first = await replay(false);
+  await d.cleanup();
+  expect(await replay(true)).toBe(first);
+});
