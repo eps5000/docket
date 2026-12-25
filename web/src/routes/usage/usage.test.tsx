@@ -78,6 +78,15 @@ const summary = (over: Partial<UsageSummaryResponse> = {}): UsageSummaryResponse
     tokens: tokens({ fresh_input: 2000, cached_input: 0, cache_write: 0, output: 0 }),
   }),
   linked_pct: 72,
+  shares: {
+    state: 'ready',
+    tokens: bucket().tokens,
+    rows: [
+      { key: 'tickets', pct: 72 },
+      { key: 'producer', pct: 19 },
+      { key: 'outside', pct: 9 },
+    ],
+  },
   models: [],
   top_tickets: { count: 0, rows: [] },
   ...over,
@@ -252,22 +261,25 @@ describe('with the source off', () => {
 });
 
 describe('with the source on', () => {
-  it('shows the window on Overview with linked, overhead and not linked', async () => {
+  it('shows the window on Overview with ticket, role and outside shares', async () => {
     withApp(<UsageCard scope="all" window="7d" />, summary());
     const split = await waitFor(() => {
       const el = document.querySelector('[data-usage-split]');
       if (!el) throw new Error('not yet');
       return el;
     });
-    expect(split.textContent).toContain('72% linked to tickets');
-    expect(split.textContent).toContain('1K project overhead');
-    expect(split.textContent).toContain('2K not linked to a ticket');
+    expect(split.textContent).toContain('72% Tickets');
+    expect(split.textContent).toContain('19% Producer');
+    expect(split.textContent).toContain('9% Outside tickets');
     expect(document.body.textContent).toContain('API-equivalent estimate');
   });
 
   it('says so when the window is empty', async () => {
-    withApp(<UsageCard scope="all" window="7d" />, summary({ total: none, linked_pct: null }));
-    expect(await screen.findByText('No token use recorded in this window.')).toBeTruthy();
+    withApp(
+      <UsageCard scope="all" window="7d" />,
+      summary({ total: none, linked_pct: null, shares: { state: 'empty' } }),
+    );
+    expect(await screen.findByText('No tokens recorded')).toBeTruthy();
   });
 
   it('shows a ticket by kind, model and session', async () => {

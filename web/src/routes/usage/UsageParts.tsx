@@ -1,5 +1,10 @@
 import type { ReactNode } from 'react';
-import type { UsageCost, UsageTokens } from '@docket/shared';
+import {
+  USAGE_SHARE_WORDS as words,
+  type UsageSummaryResponse,
+  type UsageCost,
+  type UsageTokens,
+} from '@docket/shared';
 import {
   allTokens,
   costCell,
@@ -104,5 +109,34 @@ export function TokenTable({
         </tbody>
       </table>
     </div>
+  );
+}
+
+export function UsageBreakdown({ data }: { data: UsageSummaryResponse }) {
+  const { shares } = data;
+  return (
+    <>
+      {shares?.state === 'ready' ? (
+        <>
+          <p className="src">{words.quarter}</p>
+          <TokenKinds tokens={shares.tokens} />
+          <ul className="usage-split" data-usage-split>
+            {shares.rows.map((row) => (
+              <li key={row.key}>
+                <b>{row.pct}%</b> {words.labels[row.key]}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="src">{shares?.state === 'empty' ? words.empty : words.unavailable}</p>
+      )}
+      {data.total.turns > 0 && (
+        <>
+          <p className="src">{words.estimate}</p>
+          <CostLine cost={data.total.cost} asOf={data.prices_as_of} />
+        </>
+      )}
+    </>
   );
 }
