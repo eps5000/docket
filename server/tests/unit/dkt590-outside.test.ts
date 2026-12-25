@@ -363,9 +363,14 @@ it('V3 #6–7 old anonymous 10 cannot raise current placed 5, and a smaller obse
   onTestFinished,
 }) => {
   const { d, upload, combined } = setup(onTestFinished);
+  const historical = [{ responses: 2, fresh: 6, cached: 14, writes: 4, output: 10 }];
   upload([], [total(first, 2)]);
+  expect(combined()).toEqual(historical);
   upload([placed(1)]);
+  expect(combined()).toEqual(historical);
+  expect(d.rows('SELECT output FROM usage_turns')).toEqual([{ output: 5 }]);
   upload([], [total(first, 1)]);
+  expect(combined()).toEqual(historical);
   expect(combined()).toMatchObject([{ output: 10 }]);
   const row = d.row<{ value: string }>(
     "SELECT value FROM settings WHERE key GLOB 'usage_ambiguous:*'",
@@ -440,10 +445,25 @@ it('v3.1 serializes the entire outside ledger and its projections identically fo
   onTestFinished,
 }) => {
   function replay(order: string) {
-    const { d, upload } = setup(onTestFinished);
+    const { d, upload, combined } = setup(onTestFinished);
+    let snapshot = false,
+      correction = false;
     for (const step of order) {
       if (step === 'P') upload([placed(1)], [total(first, 2), total(second, 1)]);
       else upload([{ ...placed(1), output: 15 }], []);
+      snapshot ||= step === 'P';
+      correction ||= step === 'Q';
+      const n = snapshot ? 3 : 1;
+      expect(combined()).toEqual([
+        {
+          responses: n,
+          fresh: 3 * n,
+          cached: 7 * n,
+          writes: 2 * n,
+          output: (correction ? 15 : 10) + (snapshot ? 5 : 0),
+        },
+      ]);
+      expect(d.rows('SELECT output FROM usage_turns')).toEqual([{ output: correction ? 15 : 5 }]);
     }
     return JSON.stringify([
       d.rows("SELECT * FROM settings WHERE key GLOB 'usage_*' ORDER BY key"),

@@ -38,6 +38,7 @@ import { join } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { collectLimits } from './usage-limits.mjs';
 import {
+  registry,
   attempt,
   collectOutside,
   sanitizeFiles,
@@ -85,8 +86,14 @@ const STAT_BATCH = 2_048;
 
 const shortHash = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
-const normalizeWorkspace = (value) => canonicalize(value, { display: true });
-export const registeredWorktrees = (reply, rows) => canonicalize(rows, { reply }).worktrees;
+// Display compatibility only. Never pass this spelling to admission.
+function normalizeWorkspace(value) {
+  const raw = value.trim();
+  const form = canonicalize(raw, 'win32') ?? canonicalize(raw, 'posix');
+  if (!form) return null;
+  return form.root === '/' ? '/' + form.parts.join('/') : [form.root, ...form.parts].join('/');
+}
+export const registeredWorktrees = (reply, rows) => registry(rows, { reply }).worktrees;
 
 async function listOrcaWorktrees() {
   const exe = orcaExecutable();
@@ -357,7 +364,7 @@ export async function collect(ctx, options = {}) {
     settings.orca_worktrees === true && settings.workspaces.length
       ? (options.orcaReply ?? (await listOrcaWorktrees()))
       : null;
-  const known = canonicalize(settings.workspaces, { reply, log });
+  const known = registry(settings.workspaces, { reply, log });
   const acceptsExtras = Object.hasOwn(settings, 'session_check');
   const outside = acceptsExtras ? collectOutside(known.generation) : null;
   known.outside = outside;
@@ -450,7 +457,7 @@ export async function collect(ctx, options = {}) {
       if (!entry || entry.i !== inode || info.size < Math.max(entry.o, entry.s ?? 0)) {
         entry = { o: 0, i: inode };
       } else if (
-        entry.pathVersion !== 3 ||
+        entry.pathVersion !== 4 ||
         becameKnown(entry, known) ||
         (outside && entry.o > 0 && !outside.bound(entry, id))
       ) {
@@ -612,7 +619,7 @@ export async function collect(ctx, options = {}) {
       else delete entry.receipt;
       delete entry.placed;
       delete entry.anchor;
-      entry.pathVersion = 3;
+      entry.pathVersion = 4;
       files[id] = entry;
       if (entry.o >= size) {
         pending.delete(id);

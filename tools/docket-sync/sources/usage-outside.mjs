@@ -1,15 +1,149 @@
-import { canonicalize } from '../lib/usage-paths.mjs';
+import { canonicalize, compare, readings, isWithin } from '../lib/usage-paths.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { extendAnchor } from './usage-session.mjs';
 
 export const sessionCode = (id) => createHash('sha256').update(id).digest('hex');
 const hash = (value) => sessionCode(JSON.stringify(value));
+const digest = (value) =>
+  createHash('sha256')
+    .update(JSON.stringify(['placement-820', value]))
+    .digest('hex');
+const item = /^([a-z][a-z0-9]*-\d+)(?:-|$)/i;
+const repository = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const display = ({ root, parts }) => root + (root === '/' ? '' : '/') + parts.join('/');
+
+function worktrees(reply, registered, reject) {
+  const rows = reply?.result?.worktrees;
+  if (
+    reply?.ok !== true ||
+    reply.result?.truncated !== false ||
+    !Array.isArray(rows) ||
+    rows.length > 5000 ||
+    reply.result?.hostScope?.omittedHostIds?.length
+  )
+    return [];
+  const seeds = new Set(),
+    validated = [];
+  for (const row of rows) {
+    const [id, embedded, extra] = typeof row?.id === 'string' ? row.id.split('::') : [];
+    if (!repository.test(id) || extra !== undefined) continue;
+
+    const raw = row.path;
+    if (!isWithin(raw, raw, undefined, embedded)) {
+      reject();
+      continue;
+    }
+    if (raw.length > 500) continue;
+    const [form] = readings(raw);
+    const text = display(form);
+    if (registered.has(text)) seeds.add(id);
+    validated.push({ id, token: { raw, form, text, embedded }, branch: row.branch });
+  }
+  return validated.flatMap(({ id, token, branch }) => {
+    if (!seeds.has(id) || (branch !== null && typeof branch !== 'string')) return [];
+    const ticket = item.exec(token.form.parts.at(-1))?.at(1)?.toUpperCase();
+    if (!ticket) return [];
+    if (branch) {
+      const name = branch.replace(/^refs\/heads\//, '');
+      if (
+        item
+          .exec(name.slice(name.indexOf('/') + 1))
+          ?.at(1)
+          ?.toUpperCase() !== ticket
+      )
+        return [];
+    }
+    return [token];
+  });
+}
+
+export function registry(rows, { reply, log } = {}) {
+  const registered = new Map(),
+    basis = new Set();
+  let ambiguous = false;
+  const reject = () => {
+    ambiguous = true;
+  };
+  for (const row of rows) {
+    const [form] = readings(row);
+    if (!form) {
+      reject();
+      basis.add('invalid');
+      continue;
+    }
+    const text = display(form);
+    basis.add(text);
+    registered.set(text, { raw: row, form, text });
+  }
+  const extra = worktrees(reply, registered, reject);
+  for (const token of extra) if (!registered.has(token.text)) registered.set(token.text, token);
+  if (ambiguous) log?.('usage_registration_ambiguous', {});
+  // Only the locked module decides containment. Ordering selects the
+  // deepest successful candidate, never a fallback interpretation.
+  const candidates = [...registered.values()].sort(
+    (a, b) => b.form.parts.length - a.form.parts.length,
+  );
+  const codes = new Map([...registered].map(([text, token]) => [digest(text), token]));
+  // Restoring an opaque code may locate a previously checked session.
+  // Only a successful containment check mints a renderable proof.
+  const authorized = new WeakMap();
+  const hints = new Map([...codes.keys()].map((key) => [key, Object.freeze({})]));
+  const hintCodes = new WeakMap([...hints].map(([key, hint]) => [hint, key]));
+  const proofs = new Set(codes.values());
+  const registeredToken = (t) => authorized.get(t) ?? t;
+  const code = (t) =>
+    hintCodes.get(t) ?? (proofs.has(registeredToken(t)) ? digest(registeredToken(t).text) : null);
+  const generation = digest([[...basis].sort(), [...codes.keys()].sort(), ambiguous]);
+  return {
+    generation,
+    inventory: (reader, orca) => digest([reader, generation, orca === true]),
+    ambiguous,
+    worktrees: extra.map((t) => t.text),
+    set: { has: (t) => !!code(t), size: codes.size },
+    hashes: new Set([...codes.keys()].map((c) => c.slice(0, 16))),
+    restore: (c) => hints.get(c),
+    code,
+    render(t) {
+      const root = authorized.get(t);
+      if (!root) throw Error('missing_placement');
+      return root.text;
+    },
+    admit(first, second) {
+      const cwd = first === undefined ? second : first;
+      const current = canonicalize(cwd, 'win32');
+      if (!current) return { invalid: !canonicalize(cwd, 'posix') };
+      if (first !== undefined && second !== undefined) {
+        const other = canonicalize(second, 'win32');
+        if (!other || compare(current, other)) return { invalid: true };
+      }
+      const registration = candidates.find((row) =>
+        'embedded' in row
+          ? isWithin(cwd, row.raw, undefined, row.embedded)
+          : isWithin(cwd, row.raw),
+      );
+      if (registration) {
+        const proof = Object.freeze({});
+        authorized.set(proof, registration);
+        return { proof };
+      }
+      // Digests schedule a fresh read on registration. They cannot place.
+      const ancestors = [];
+      for (let n = current.parts.length; n >= 0 && ancestors.length < 24; n--) {
+        const parent = display({ root: current.root, parts: current.parts.slice(0, n) });
+        ancestors.push(digest(parent).slice(0, 16));
+      }
+      return { ancestors };
+    },
+  };
+}
+
 const fields = ['fresh_input', 'cached_input', 'cache_write', 'output'];
 const quarter = 900_000;
 export function attempt(state, settings, time) {
   const prior = state?.inventory;
   const reader = prior?.reader ?? hash(randomUUID());
-  const generation = canonicalize(settings.workspaces).inventory(reader, settings.orca_worktrees);
+  const generation = registry(settings.workspaces).inventory(reader, settings.orca_worktrees);
   return {
     scope: 'inventory',
     reader,
@@ -174,7 +308,7 @@ const MAX_ANCESTORS = 24;
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MESSAGE_ID = /^[A-Za-z0-9_-]{1,120}$/;
 const MODEL = /^[A-Za-z0-9._:/[\]-]{1,100}$/;
-// Only the identity module can issue a proof for this inventory. Raw fields
+// Only the registry can issue a proof for this inventory. Raw fields
 // stop here. A missing field differs from a present but invalid one.
 function placement(line, entry, known, codex) {
   const first = line.cwd,
@@ -369,7 +503,7 @@ export function sessionIndex(previous, known, settings) {
   // the earlier complete prefix. Keep the stored proof and pin untouched.
   const indexed = { ...previous.files };
   for (const [id, entry] of Object.entries(indexed)) {
-    if (entry.pathVersion !== 3) {
+    if (entry.pathVersion !== 4) {
       indexed[id] = { ...entry, ws: null, proof: null, pin: null, workspaceCode: undefined };
     } else indexed[id] = { ...entry, ws: known.restore(entry.workspaceCode) };
   }

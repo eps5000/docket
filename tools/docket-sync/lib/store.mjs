@@ -72,8 +72,8 @@ function cursor(entry) {
   if (entry.needsBytes === true) out.needsBytes = true;
   if (typeof entry.sid === 'string') out.code = digest(entry.sid);
   else if (opaque(entry.code)) out.code = entry.code;
-  if (entry.pathVersion === 3) {
-    out.pathVersion = 3;
+  if (entry.pathVersion === 4) {
+    out.pathVersion = 4;
     if (opaque(entry.workspaceCode)) out.workspaceCode = entry.workspaceCode;
   }
   out.u = hashes(entry.u);

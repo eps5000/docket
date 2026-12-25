@@ -481,23 +481,33 @@ it.for(['placed first', 'outside first'] as const)(
     const placed = line(1, known);
     const outside = line(2);
     const rows = order === 'placed first' ? [placed, outside] : [outside, placed];
+    let placedSeen = false;
+    let outsideSeen = false;
     const upload = (r: Awaited<ReturnType<typeof pass>>) => {
-      for (let retry = 0; retry < 2; retry++)
+      placedSeen ||= r.records.length > 0;
+      outsideSeen ||= !!r.outside_totals?.length;
+      for (let retry = 0; retry < 2; retry++) {
         d.services.usage.ingest(d.read(), {
           records: r.records,
           outside_totals: r.outside_totals,
           run: { ok: true, interval_ms: 300000, coverage_complete: r.coverage_complete },
         });
-    };
-    const check = () => {
-      expect(d.rows('SELECT output FROM usage_outside')).toEqual([{ output: 5 }]);
-      expect(d.rows('SELECT output FROM usage_turns')).toEqual([{ output: 5 }]);
+        const amounts = { fresh_input: 3, cached_input: 7, cache_write: 2, output: 5 };
+        expect(
+          d.rows('SELECT fresh_input,cached_input,cache_write,output FROM usage_turns'),
+        ).toEqual(placedSeen ? [amounts] : []);
+        expect(
+          d.rows('SELECT responses,fresh_input,cached_input,cache_write,output FROM usage_outside'),
+        ).toEqual(outsideSeen ? [{ responses: 1, ...amounts }] : []);
+      }
     };
     const path = write(roots.claude, [rows[0]]);
     const first = await reader.collect(
       { settings: { enabled: true, workspaces: [known] }, state: undefined },
       { roots },
     );
+    expect(first.outside_totals).toBeUndefined();
+    expect(first.records).toHaveLength(order === 'placed first' ? 1 : 0);
     upload(first);
     appendFileSync(path, JSON.stringify(rows[1]) + '\n');
     for (const initial of [first.state, undefined]) {
@@ -508,7 +518,7 @@ it.for(['placed first', 'outside first'] as const)(
         upload(r);
         state = r.state;
         complete = r.coverage_complete;
-        if (complete) check();
+        if (complete) expect([placedSeen, outsideSeen]).toEqual([true, true]);
       }
       expect(complete).toBe(true);
     }
@@ -1029,6 +1039,9 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
         if (
           // Permit only the indexed data containers in this graph. An
           // arbitrary alias of a module or file handle gets no capability.
+          !(
+            identity && ['volume[0]', 'seed[i]', 'current.parts[i]'].includes(node.getText(tree))
+          ) &&
           ![
             'out',
             'parts',
@@ -1067,7 +1080,20 @@ it('keeps filesystem writer imports inside the reader state serializer', () => {
           throw Error('computed wire field');
       }
       if (!independent && file?.href !== projection) {
-        if ((ts.isIdentifier(node) || ts.isStringLiteral(node)) && raw.has(node.text))
+        if (
+          (ts.isIdentifier(node) || ts.isStringLiteral(node)) &&
+          raw.has(node.text) &&
+          !(
+            identity &&
+            ts.isIdentifier(node) &&
+            node.text === 'cwd' &&
+            ((ts.isParameter(node.parent) &&
+              ts.isFunctionDeclaration(node.parent.parent) &&
+              node.parent.parent.name?.text === 'isWithin' &&
+              node.parent.getText(tree) === 'cwd') ||
+              node.parent.getText(tree) === 'canonicalize(cwd, platform)')
+          )
+        )
           throw Error('wire identity ' + node.text);
         if (
           (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
@@ -1476,8 +1502,6 @@ it.for([
   [known, known + '/../hide'],
   [known, 'C:\\FIXTURE\\work/./..\\hide/'],
   [known, known + '-copy/'],
-  [known, known + '/../../../../fixture/work'],
-  [known, known + '/.. /hide'],
   [known, 'c:fixture/work'],
   [known, '\\\\?\\c:\\fixture\\work'],
   [known, known + '/bad\0part'],
@@ -1566,9 +1590,12 @@ it('v3.3 a previous cursor cannot restore pre-canonical placement authority', as
 });
 
 it('v3.3 only a live registry proof can render a canonical workspace', async () => {
-  const { canonicalize, compare, isWithin } = await helper('lib/usage-paths.mjs');
-  const a = canonicalize([known]);
-  const b = canonicalize([known]);
+  // DKT-820 covers Windows compare, POSIX root boundaries and tagged originals
+  // in dkt820-usage-paths.test.ts. The caller owns only registry authority.
+  const { canonicalize } = await helper('lib/usage-paths.mjs');
+  const { registry } = await helper('sources/usage-outside.mjs');
+  const a = registry([known]);
+  const b = registry([known]);
   const { proof } = a.admit(known + '/child');
   expect(a.render(proof)).toBe(known);
   for (const invalid of [
@@ -1577,13 +1604,96 @@ it('v3.3 only a live registry proof can render a canonical workspace', async () 
     structuredClone(proof),
     a.restore(a.code(proof)),
     b.admit(known).proof,
-    canonicalize(known),
+    canonicalize(known, 'win32'),
   ])
     expect(() => a.render(invalid)).toThrow();
-  expect(compare(canonicalize('C:/Fixture/Work/.'), canonicalize(known))).toBe(true);
-  expect(isWithin(canonicalize('/A/child'), canonicalize('/a'))).toBe(false);
-  const tagged = canonicalize(['/server/share'], {
-    provenance: (original: string) => ({ original, platform: 'posix' }),
-  });
-  expect(tagged.render(tagged.admit('/server/share/private').proof)).toBe('/server/share');
+});
+
+// DKT-820 note 261027 #1. A rewritten prefix must never authorize an append.
+it.for([
+  [known, 'c:/fixture/hide'],
+  ['C:/Fixture/WORK/.', 'C:/Fixture/HIDE'],
+])(
+  'uses fresh Codex cwd after a same-length skip-path rewrite and restart %s',
+  async ([registration, fresh]) => {
+    const path = write(roots.codex, contextPrefix());
+    await runnerPass(openStore(home), true, [registration!]);
+    const reopened = openStore(home);
+    const paths = await helper('lib/usage-paths.mjs');
+    const observe = vi.spyOn(paths, 'isWithin');
+    const before = readFileSync(path, 'utf8');
+    const after = before.replace(known, fresh!);
+    expect(after).not.toBe(before);
+    expect(after.length).toBe(before.length);
+    writeFileSync(path, after);
+    appendFileSync(path, JSON.stringify(count) + '\n');
+    const posts = await runnerPass(reopened, true, [registration!]);
+    const observed = observe.mock.calls;
+    observe.mockRestore();
+    expect(observed.length).toBeGreaterThan(0);
+    for (const args of observed) expect(args).toStrictEqual([fresh, registration]);
+    expect(posts).toMatchObject([{ records: [] }]);
+    expect(JSON.stringify([posts, logs])).not.toMatch(/hidden-codex|fixture/i);
+  },
+);
+
+// DKT-820 note 261027 #3. Include an explicitly missing fourth argument.
+it.for(['c:/fixture/hide', undefined, '', 'C:\\fixture\\WORK\\.'])(
+  'checks the original repo-ID seed %s',
+  async (embedded) => {
+    const repo = '11111111-1111-1111-1111-111111111111';
+    const child = 'c:/other/dkt-7-review';
+    const fresh = 'C:/other/./dkt-7-review/child';
+    const seed = embedded === undefined ? repo : repo + '::' + embedded;
+    const reply = {
+      ok: true,
+      result: {
+        truncated: false,
+        worktrees: [
+          { id: seed, path: known, branch: null },
+          { id: repo + '::' + child, path: child, branch: null },
+        ],
+      },
+    };
+    write(roots.claude, [line(1, fresh)]);
+    const paths = await helper('lib/usage-paths.mjs');
+    const check = vi.spyOn(paths, 'isWithin');
+    const posts = await runnerPass(openStore(home), true, [known], reply);
+    const calls = check.mock.calls;
+    check.mockRestore();
+    expect(calls.at(0)).toStrictEqual([known, known, undefined, embedded]);
+    if (embedded?.includes('WORK')) {
+      expect(calls).toContainEqual([fresh, child, undefined, child]);
+      expect(posts).toMatchObject([{ records: [{ workspace: child }] }]);
+    } else {
+      expect(posts).toMatchObject([{ records: [], outside_totals: [{ output: 5 }] }]);
+      expect(JSON.stringify(logs)).toContain('usage_registration_ambiguous');
+      expect(JSON.stringify([posts, logs])).not.toMatch(/hidden-claude|fixture|other/);
+    }
+  },
+);
+
+// Note 261027 #2's escaping parent remains in the denial matrix above.
+it.for(['/../../../../fixture/work', '/.. /hide'])(
+  'places Windows cwd normalized within the root %s',
+  async (suffix) => {
+    const cwd = known + suffix;
+    write(roots.claude, [line(1, cwd)]);
+    write(roots.codex, [...contextPrefix(), { type: 'turn_context', payload: { cwd } }, count]);
+    expect((await pass()).records).toMatchObject([{ workspace: known }, { workspace: known }]);
+  },
+);
+
+// Note 261027 #3 and #4, including exact matches.
+it.for([
+  ['/server/share', '/server/share/private'],
+  ['/work', '/work/private'],
+  ['/work', '/work'],
+])('counts untagged POSIX %s anonymously', async ([registration, cwd]) => {
+  write(roots.claude, [line(1, cwd)]);
+  const posts = await runnerPass(openStore(home), true, [registration!]);
+  expect(posts).toMatchObject([
+    { records: [], outside_totals: [{ session_code: sha('hidden-claude'), output: 5 }] },
+  ]);
+  expect(JSON.stringify([posts, logs])).not.toMatch(/hidden-claude|server\/share|\/work/);
 });
