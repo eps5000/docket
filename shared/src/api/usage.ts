@@ -136,6 +136,7 @@ export const usageQuery = input({
   day: z.string().refine(isCalendarDay, { error: 'Expected a real day as YYYY-MM-DD.' }).optional(),
 });
 
+export { USAGE_SHARE_WORDS } from '../notices/wording.js';
 export const usageShareKeys = ['tickets', ...NOTICE_ROLES] as const;
 const usageSharesSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('unavailable') }),

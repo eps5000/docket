@@ -414,3 +414,24 @@ export const efficiencyWords = {
           .filter(Boolean)
           .join(' '),
 } as const;
+
+// DKT-600 · Token use on Overview and the daily brief.
+export const USAGE_SHARE_WORDS = {
+  quarter: 'By quarter hour',
+  empty: 'No tokens recorded',
+  unavailable: 'Shares unavailable',
+  estimate: 'Estimated cost for placed work',
+  labels: {
+    tickets: 'Tickets',
+    producer: 'Producer',
+    reviewer: 'Reviewer',
+    verifier: 'Verifier',
+    orchestrator: 'Orchestrator',
+    implementer: 'Implementer',
+    investigator: 'Investigator',
+    planner: 'Planner',
+    advisor: 'Advisor',
+    coordinator: 'Coordinator',
+    outside: 'Outside tickets',
+  },
+} as const;
