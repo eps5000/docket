@@ -41,13 +41,17 @@ function fixture(reverse = false) {
   return set;
 }
 it('only the individual read adds numeric evidence, stable across slot insertion orders', async () => {
-  function snapshot(reverse: boolean) {
+  async function snapshot(reverse: boolean) {
     fixture(reverse);
     runNotices(d.read(), verdictFor);
     const r = d.read(OWNER_ACTOR);
     const row = listNotices(r, { scope: 'all', limit: 50 }).notices[0]!;
     expect(row).not.toHaveProperty('detail');
-    const notice = d.services.notices.read(r, row.id);
+    const url = '/api/notices/' + row.id;
+    expect(await (await d.server.request(url)).json()).toEqual({ notice: row });
+    const response = await d.server.request(url + '?detail=history');
+    expect(response.status).toBe(200);
+    const { notice } = (await response.json()) as { notice: object };
     expect(notice).toMatchObject({
       detail: {
         usage: expect.arrayContaining([[d.clock.now().getTime(), 2400, 1200]]),
@@ -58,7 +62,7 @@ it('only the individual read adds numeric evidence, stable across slot insertion
     expect(bytes).not.toMatch(/session_code|alpha|beta/);
     return bytes;
   }
-  const first = snapshot(false);
+  const first = await snapshot(false);
   await d.cleanup();
-  expect(snapshot(true)).toBe(first);
+  expect(await snapshot(true)).toBe(first);
 });
