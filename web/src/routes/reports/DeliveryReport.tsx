@@ -1,3 +1,4 @@
+import { NOTICE_PAGE as pageWords } from '@docket/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -94,7 +95,8 @@ export function DeliveryReport() {
   return (
     <main className="delivery-report" data-delivery-report>
       <p className="src">
-        <Link to={paths.overview()}>← Overview</Link>
+        <Link to={paths.overview()}>← Overview</Link> ·{' '}
+        <Link to={paths.notices()}>{pageWords.title}</Link>
       </p>
       <h1>Delivery report</h1>
       <form

@@ -165,7 +165,7 @@ function noticeNotification(notice: NoticeRecord, tag: string): NotificationText
     title: NOTICE_KIND_WORDS.unexpected,
     body: overviewNoticeWords(safe, 'all').title,
     tag,
-    path: paths.overview(),
+    path: paths.notices(notice.id),
   };
 }
 

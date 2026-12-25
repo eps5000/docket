@@ -75,7 +75,7 @@ it('checks on startup and each minute, then stops, without touching attention', 
   });
   sent[0]!.onclick?.();
   expect(window.focus).toHaveBeenCalled();
-  expect(navigate).toHaveBeenCalledWith('/');
+  expect(navigate).toHaveBeenCalledWith('/notices?notice=notice-1');
   expect(sent[0]!.close).toHaveBeenCalled();
   expect(fetchNeedsYou).not.toHaveBeenCalled();
   tab.stop();
