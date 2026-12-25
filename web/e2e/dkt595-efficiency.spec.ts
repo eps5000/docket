@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, expectAxeClean, setTheme, test, useSeededContainer } from './fixtures/index';
@@ -6,7 +7,7 @@ import type { EstimateTrendsResponse } from '@docket/shared';
 useSeededContainer();
 test('Delivery explains project usage and distinguishes unavailable readings', async ({
   ownerPage: page,
-}) => {
+}, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await page.getByRole('link', { name: 'Delivery report' }).click();
@@ -49,6 +50,15 @@ test('Delivery explains project usage and distinguishes unavailable readings', a
             context: null,
             outside: null,
           },
+          ...['2026-11-16', '2026-11-09', '2026-11-02'].map((week) => ({
+            week,
+            finished: 118,
+            tokens: 72100000,
+            usd: 18.07,
+            steps: 439,
+            context: 164000,
+            outside: 0.12,
+          })),
         ],
       },
     ];
@@ -58,27 +68,30 @@ test('Delivery explains project usage and distinguishes unavailable readings', a
   const table = page.getByRole('table', { name: 'Usage per finished ticket by week' });
   await expect(page.getByText('About the same', { exact: true }).first()).toBeVisible();
   await expect(table.getByText('73.5M tokens, about $18.41')).toBeVisible();
-  await expect(table.getByText('Not measured', { exact: true })).toHaveCount(3);
+  await expect(table.getByText('Not measured', { exact: true })).toHaveCount(6);
   await expect(table.getByText('Not counted then', { exact: true })).toHaveCount(1);
   await expect(table.getByText('15%')).toBeVisible();
   await expect(table.getByText('Not available').first()).toBeVisible();
+  await expect(table.locator('tbody tr')).toHaveCount(6);
+  const scans = await expectAxeClean(page, 'project usage');
+  expect(scans.map((scan) => scan.violations)).toEqual([0, 0]);
   for (const theme of ['light', 'dark'] as const) {
-    const scans = await expectAxeClean(page, 'project usage ' + theme);
-    expect(scans.map((scan) => scan.violations)).toEqual([0, 0]);
     await setTheme(page, theme);
     await expect(page.locator('body')).toHaveAttribute('data-theme', theme);
     expect(
       await table.evaluate(
         (el) =>
+          el.getBoundingClientRect().top >= 0 &&
+          el.getBoundingClientRect().left >= 0 &&
           el.getBoundingClientRect().right <= window.innerWidth &&
           el.getBoundingClientRect().bottom <= window.innerHeight &&
           el.scrollWidth <= el.parentElement!.clientWidth,
       ),
     ).toBe(true);
-    const dir = process.env.DOCKET_E2E_SCREENSHOTS;
-    if (dir) {
-      mkdirSync(dir, { recursive: true });
-      await page.screenshot({ path: join(dir, 'dkt595-' + theme + '.png') });
-    }
+    const dir = process.env.DOCKET_E2E_SCREENSHOTS || testInfo.outputDir;
+    mkdirSync(dir, { recursive: true });
+    const name = 'dkt595-' + theme + '.png';
+    const capture = await page.screenshot({ path: join(dir, name) });
+    console.log(name, createHash('sha256').update(capture).digest('hex'));
   }
 });

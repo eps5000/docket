@@ -173,7 +173,7 @@ it('replays the mapped project at list prices, including one-hour writes once', 
     .trim()
     .split('\n');
   const insert = d.sql.prepare(
-    "INSERT INTO usage_turns(key,project_key,link,client,session_id,at,workspace,model,fresh_input,cached_input,cache_write,output,cache_write_1h,received_at) VALUES(?,'XX','unlinked','codex',?,?,'sample',?,?,?,?,?,?,?)",
+    "INSERT INTO usage_turns(key,project_key,link,client,session_id,at,workspace,model,fresh_input,cached_input,cache_write,output,cache_write_1h,received_at) VALUES(?,'XX','unlinked','codex',?,?,'ws1',?,?,?,?,?,?,?)",
   );
   d.sql.transaction(() => {
     for (const [index, line] of rows.entries()) {
