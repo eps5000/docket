@@ -7,8 +7,9 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   appendFileSync,
   closeSync,
-  copyFileSync,
+  readdirSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -44,10 +45,125 @@ export const emptySource = () => ({
   records_sent: 0,
 });
 
+// Every reader cursor is reconstructed from a closed set of numeric and
+// opaque fields. The other sources own their state independently.
+const digest = (s) => createHash('sha256').update(s).digest('hex');
+const opaque = (s, n = 64) => typeof s === 'string' && s.length === n && /^[0-9a-f]+$/.test(s);
+const number = (v) => Number.isSafeInteger(v) && v >= 0;
+const hashes = (v) => (Array.isArray(v) ? v.filter((key) => opaque(key, 16)) : undefined);
+function proof(p) {
+  if (!p || !opaque(p.anchor) || !opaque(p.seal) || !number(p.size) || !/^\d+$/.test(p.inode))
+    return;
+  return {
+    inode: String(p.inode),
+    size: p.size,
+    anchor: p.anchor,
+    seal: p.seal,
+    placed: hashes(p.placed),
+  };
+}
+function cursor(entry) {
+  if (!isMap(entry) || !number(entry.o) || !/^\d+$/.test(entry.i)) return;
+  const out = { o: entry.o, i: String(entry.i) };
+  for (const field of ['s', 'x', 'replayUntil'])
+    if (number(entry[field])) out[field] = entry[field];
+  if (entry.attempts === 1) out.attempts = 1;
+  if (entry.ambiguous === true) out.ambiguous = true;
+  if (entry.needsBytes === true) out.needsBytes = true;
+  if (typeof entry.sid === 'string') out.code = digest(entry.sid);
+  else if (opaque(entry.code)) out.code = entry.code;
+  if (entry.pathVersion === 4) {
+    out.pathVersion = 4;
+    if (opaque(entry.workspaceCode)) out.workspaceCode = entry.workspaceCode;
+  }
+  out.u = hashes(entry.u);
+  if (typeof entry.revision === 'string' && /^[0-9.]+:[0-9.]+$/.test(entry.revision))
+    out.revision = entry.revision;
+  out.proof = proof(entry.proof);
+  const pin = entry.pin;
+  if (pin && number(pin.at) && number(pin.observedSize) && proof(pin.proof))
+    out.pin = { at: pin.at, observedSize: pin.observedSize, proof: proof(pin.proof) };
+  const r = entry.receipt;
+  if (
+    r &&
+    opaque(r.source, 16) &&
+    opaque(r.interpretation) &&
+    opaque(r.generation) &&
+    number(r.offset) &&
+    r.inode === out.i &&
+    (r.anchor === null || opaque(r.anchor)) &&
+    isMap(r.members) &&
+    Object.entries(r.members).every(
+      ([key, row]) =>
+        opaque(key, 96) && Array.isArray(row) && row.length === 7 && row.every(number),
+    )
+  ) {
+    out.receipt = {
+      source: r.source,
+      interpretation: r.interpretation,
+      inode: r.inode,
+      offset: r.offset,
+      anchor: r.anchor,
+      members: r.members,
+      due: Array.isArray(r.due)
+        ? r.due.filter((key) => opaque(key, 96) && Object.hasOwn(r.members, key))
+        : [],
+      generation: r.generation,
+      misses: number(r.misses) ? Math.min(r.misses, 2) : 0,
+    };
+  }
+  return out;
+}
+function usageState(state) {
+  const out = {};
+  if (state?.v === 1 && isMap(state.files)) {
+    out.v = 1;
+    out.files = {};
+    for (const [id, value] of Object.entries(state.files)) {
+      const clean = cursor(value);
+      if (opaque(id, 16) && clean) out.files[id] = clean;
+    }
+    for (const field of ['listed_ids', 'pending_new', 'waiting']) out[field] = hashes(state[field]);
+    for (const field of ['scan_after', 'urgent_after'])
+      if (opaque(state[field], 16)) out[field] = state[field];
+    if (['old', 'recent'].includes(state.next)) out.next = state.next;
+    if (opaque(state.session?.key) && number(state.session.at))
+      out.session = { key: state.session.key, at: state.session.at };
+  }
+  const f = state?.inventory;
+  if (f && opaque(f.generation) && opaque(f.reader) && number(f.attempt) && number(f.time))
+    out.inventory = {
+      scope: 'inventory',
+      reader: f.reader,
+      generation: f.generation,
+      attempt: f.attempt,
+      time: f.time,
+      outcome: f.outcome === 'resolved' ? 'resolved' : 'unresolved',
+    };
+  return out;
+}
+function serialize(state) {
+  if (!isMap(state)) throw Error('state_unavailable');
+  if (state.sources?.usage) {
+    const { usage, ...others } = state.sources;
+    const source = { ...emptySource(), state: usageState(usage.state) };
+    for (const name of ['next_at', 'failures', 'records_sent'])
+      if (number(usage[name])) source[name] = usage[name];
+    for (const name of ['last_success_at', 'last_attempt_at'])
+      if (typeof usage[name] === 'string' && Number.isFinite(Date.parse(usage[name])))
+        source[name] = new Date(usage[name]).toISOString();
+    if (typeof usage.last_error === 'string' && /^[a-z0-9_]{1,40}$/.test(usage.last_error))
+      source.last_error = usage.last_error;
+    state = { version: STATE_VERSION, sources: { ...others, usage: source } };
+  }
+  return JSON.stringify(state, (key, value) => (key === 'sid' ? undefined : value));
+}
+
 /** Writes beside the target and renames, so a crash leaves the old file or the new one. */
-function writeAtomic(path, text) {
-  const temp = `${path}.${process.pid}.tmp`;
-  const fd = openSync(temp, 'w', 0o600);
+function writeAtomic(path, state, immediate = false) {
+  const text = serialize(state);
+  const temp = `${path}.${randomBytes(12).toString('hex')}.tmp`;
+  const fd = openSync(temp, 'wx', 0o600);
   try {
     writeSync(fd, text);
     fsyncSync(fd);
@@ -60,7 +176,7 @@ function writeAtomic(path, text) {
       return;
     } catch (err) {
       // Windows: a virus scanner or reader can hold the target for a moment.
-      if (attempt >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) {
+      if (immediate || attempt >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) {
         rmSync(temp, { force: true });
         throw err;
       }
@@ -89,6 +205,7 @@ function parseState(text) {
 function readWithRetry(path) {
   for (let attempt = 0; ; attempt += 1) {
     try {
+      if (!lstatSync(path).isFile()) throw Error('state_unavailable');
       return readFileSync(path, 'utf8');
     } catch (err) {
       if (attempt >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
@@ -97,15 +214,29 @@ function readWithRetry(path) {
   }
 }
 
+// The state.json namespace is reserved by the reader. No content sniffing
+// can confer ownership. Each legacy sidecar is reduced once, including
+// invalid JSON and interrupted writes. A crash simply resumes the sweep.
+function scrubArtifacts(home) {
+  for (const file of readdirSync(home, { withFileTypes: true })) {
+    if (!file.name.startsWith('state.json.') || !file.isFile()) continue;
+    const path = join(home, file.name);
+    const text = readWithRetry(path);
+    if (!/^\{"damaged_bytes":\d+\}$/.test(text))
+      writeAtomic(path, { damaged_bytes: Buffer.byteLength(text) });
+  }
+}
+
 /**
  * Opens the state. A missing file is a first run. A file that can't be parsed
- * is kept as a copy and the sources start again: every record is idempotent,
+ * leaves a size-only diagnostic and the sources start again: every record is idempotent,
  * so that costs one full read and loses nothing. A file the OS won't let us
  * read is left alone: this throws `state_unavailable`.
  */
 export function openStore(home, now = Date.now) {
   mkdirSync(home, { recursive: true });
   const path = join(home, 'state.json');
+  scrubArtifacts(home);
   let state = emptyState();
   let text = null;
   try {
@@ -119,10 +250,12 @@ export function openStore(home, now = Date.now) {
   if (text !== null) {
     const parsed = parseState(text);
     if (parsed) {
-      state = parsed;
+      const clean = serialize(parsed);
+      if (clean !== text) writeAtomic(path, parsed);
+      state = parseState(clean);
     } else {
-      copyFileSync(path, `${path}.corrupt-${now()}`);
-      writeAtomic(path, JSON.stringify(state));
+      writeAtomic(`${path}.corrupt-${now()}`, { damaged_bytes: Buffer.byteLength(text) });
+      writeAtomic(path, state);
       recovered = true;
     }
   }
@@ -134,7 +267,7 @@ export function openStore(home, now = Date.now) {
       state.sources[name] ??= emptySource();
       return state.sources[name];
     },
-    save: () => writeAtomic(path, JSON.stringify(state)),
+    save: (options) => writeAtomic(path, state, options?.immediate === true),
   };
 }
 
@@ -308,16 +441,13 @@ export async function acquireLock(home, { onStop } = {}) {
   const instancePath = join(home, INSTANCE_FILE);
   if (token) {
     mkdirSync(home, { recursive: true });
-    writeAtomic(
-      instancePath,
-      JSON.stringify({
-        pid: process.pid,
-        started_ms: Math.round(Date.now() - process.uptime() * 1000),
-        exe: process.execPath,
-        script: process.argv[1],
-        stop_token: token,
-      }),
-    );
+    writeAtomic(instancePath, {
+      pid: process.pid,
+      started_ms: Math.round(Date.now() - process.uptime() * 1000),
+      exe: process.execPath,
+      script: process.argv[1],
+      stop_token: token,
+    });
   }
   return () =>
     new Promise((resolve) => {

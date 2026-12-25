@@ -59,6 +59,7 @@ import { ms, requireItem, type RunRow } from './model.js';
 import { OVERVIEW_WINDOW_MS } from './overview.js';
 import { endedAt, parseJson } from './recovery-model.js';
 import { latestUsageLimits } from './usage-limits.js';
+import { admitInventory } from './usage-ingest/outside.js';
 import { ingestUsageExtras } from './usage-ingest/index.js';
 import { sessionRequest } from './usage-ingest/session.js';
 
@@ -1001,6 +1002,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
       const out: UsageSyncResponse = { accepted: 0, changed: 0, ignored: 0 };
       // Checked here too: turning the source off stops storage even if a pass is in flight.
       if (!usageSetting(db).enabled) return { ...out, ignored: records.length };
+      const readerCoverage = admitInventory(db, body, r.now);
       const attribution = attributionOf(db);
       const quarters = quarterTouches();
       const enqueue = db.sqlite.prepare(
@@ -1115,7 +1117,9 @@ export function createUsageService(deps: ServiceDeps): UsageService {
           const previousPass = readSettingValue(db, PASS_KEY) as {
             coverage_start_at?: string | null;
           } | null;
-          const complete = run.ok && !run.partial && run.coverage_complete === true;
+          // Legacy pre-Radar uploads retain their task-usage contract.
+          const complete =
+            run.ok && !run.partial && run.coverage_complete === true && readerCoverage !== false;
           writeSettingValue(
             db,
             PASS_KEY,
