@@ -96,6 +96,17 @@ const SUMMARY: UsageSummaryResponse = {
   overhead: bucket(0.19, 3.6),
   unlinked: bucket(0.09, 1.64),
   linked_pct: 72,
+  ...{
+    shares: {
+      state: 'ready',
+      tokens: bucket(1, 18.64).tokens,
+      rows: [
+        { key: 'tickets', pct: 72 },
+        { key: 'producer', pct: 19 },
+        { key: 'outside', pct: 9 },
+      ],
+    },
+  },
   models: [],
   top_tickets: {
     count: 7,
@@ -266,7 +277,7 @@ test.describe.serial('the real source', () => {
       await expect(section).toContainText('A subscription plan may cost less.');
 
       await page.goto('/');
-      await expect(page.locator('[data-card="token-use"]')).toContainText('100% linked');
+      await expect(page.locator('[data-card="token-use"]')).toContainText('100% Tickets');
     } finally {
       if (runId) {
         await agent.call('finish_run', { run_id: runId, result: 'finished', summary: 'Done.' });
@@ -287,13 +298,14 @@ for (const size of SIZES) {
 
     await page.goto('/');
     const card = page.locator('[data-card="token-use"]');
-    await expect(card).toContainText('72% linked to tickets');
-    await expect(card).toContainText('not linked to a ticket');
+    await expect(card).toContainText('72% Tickets');
+    await expect(card).toContainText('9% Outside tickets');
     await noSideScroll(page);
     await expectAxeClean(page, `Overview token use: ${size.name}`);
 
     await page.goto('/brief');
     const cost = page.locator('[data-brief-section="cost"]');
+    await expect(cost).toContainText('19% Producer');
     await expect(cost).toContainText('API-equivalent estimate');
     await expect(cost.getByRole('link', { name: /STR-40/ })).toBeVisible();
     await noSideScroll(page);
@@ -324,6 +336,10 @@ test.describe('screenshots', () => {
   async function shoot(page: Page, name: string, size: (typeof SIZES)[number]) {
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
+      if (name === 'overview' || name === 'brief') {
+        await noSideScroll(page);
+        await expectAxeClean(page, name + ' ' + theme + ' ' + size.name);
+      }
       await page.screenshot({ path: join(out!, `b63-${name}-${size.name}-${theme}.png`) });
     }
   }

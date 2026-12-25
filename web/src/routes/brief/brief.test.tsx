@@ -370,6 +370,9 @@ describe('the sections', () => {
         tokens: { ...tokens, fresh_input: 0, cached_input: 0, cache_write: 0, output: 0 },
       },
       linked_pct: 100,
+      ...{
+        shares: { state: 'ready', tokens: bucket.tokens, rows: [{ key: 'tickets', pct: 100 }] },
+      },
       top_tickets: {
         count: 1,
         rows: [{ id: 'RCP-1', title: 'A ticket', project: 'RCP', status: 'done', tokens, cost }],
@@ -378,7 +381,7 @@ describe('the sections', () => {
     const card = await section('cost');
     expect(card.textContent).toContain('$2.50 API-equivalent estimate.');
     expect(card.textContent).toContain('A subscription plan may cost less.');
-    expect(card.textContent).toContain('100% linked to tickets');
+    expect(card.textContent).toContain('100% Tickets');
     expect(within(card).getByRole('link', { name: /RCP-1/ }).getAttribute('href')).toBe(
       '/items/RCP-1',
     );
@@ -389,7 +392,7 @@ describe('the sections', () => {
     );
   });
 
-  it('says so when the source is on and the day has no token use', async () => {
+  it('does not infer an empty day from absent shares', async () => {
     const none = { fresh_input: 0, cached_input: 0, cache_write: 0, output: 0 };
     show(empty(), quiet, '/brief', {
       enabled: true,
@@ -401,7 +404,7 @@ describe('the sections', () => {
         sessions: 0,
       },
     });
-    expect((await section('cost')).textContent).toContain('No token use recorded on Nov 23.');
+    expect((await section('cost')).textContent).toContain('Shares unavailable');
   });
 
   it('says a past day still shows what is stuck now', async () => {
