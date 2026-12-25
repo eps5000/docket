@@ -376,3 +376,41 @@ export function triageWords(n: { bug_id: string | null; investigation_state?: st
   if (n.bug_id && n.investigation_state === 'not_needed')
     return `Docket filed ${n.bug_id} for you to triage.`;
 }
+
+/** DKT-595, prototype report and trend variants. */
+export const efficiencyWords = {
+  title: 'Usage per finished ticket',
+  caption: 'Usage per finished ticket by week',
+  headers: [
+    'Week of',
+    'Usage per finished ticket',
+    'Finished tickets',
+    'Context re-read per step',
+    'Steps per ticket',
+    'Outside tickets',
+    'While waiting',
+  ],
+  better: 'Better',
+  worse: 'Worse',
+  same: 'About the same',
+  insufficient: 'Not enough data yet',
+  missing: 'Not available',
+  historical: 'Not counted then',
+  waiting: 'Not measured',
+  note: 'Counts every agent that worked for the project: implementers, producers, reviews and the coordinator. Dollars are an estimate at list prices; a subscription may cost less.',
+  amount: (tokens: string, usd: number | null) =>
+    usd === null
+      ? `${tokens} tokens · Dollars · Not available`
+      : `${tokens} tokens, about $${usd.toFixed(2)}`,
+  comparison: (change: number | null) =>
+    change === null
+      ? ''
+      : [
+          change === 0
+            ? ''
+            : `${change > 0 ? 'Up' : 'Down'} ${Number((Math.abs(change) * 100).toFixed(1))}% on the 4 weeks before.`,
+          Math.abs(change) < 0.25 ? 'Under 25% either way counts as the same.' : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+} as const;
