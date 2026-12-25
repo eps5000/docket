@@ -497,3 +497,42 @@ export const NOTICE_PAGE = {
   bytes: ' bytes',
   typicalLine: 'typical',
 } as const;
+
+// DKT-603 · Investigator progress, outcomes and measured use
+export const INVESTIGATION_WORDS = {
+  standout: 'One session is using far more than usual.',
+  status: {
+    pending: 'One agent is waiting to start.',
+    running: 'One agent is looking into it.',
+    done: 'One agent looked into it.',
+    stopped: 'The agent was stopped.',
+    lost: 'Docket lost contact with the agent.',
+    never_started: 'The agent never started.',
+    failed: 'The investigation failed.',
+    unavailable: 'Investigation status unavailable.',
+  },
+  answers: {
+    more_work: 'More work',
+    longer_conversations: 'Longer conversations',
+    more_steps: 'More steps',
+    very_long_conversation: 'Very long conversation',
+    same_call_repeated: 'Same call repeated',
+    very_large_outputs: 'Very large outputs',
+    many_failures_in_a_row: 'Many failures in a row',
+    many_helpers_started: 'Many helpers started',
+    outside_your_tickets: 'Outside your tickets',
+    limit_faster_than_work: 'Limit faster than the work',
+    not_clear: 'The cause still isn’t clear.',
+    empty: 'No usable answer was recorded.',
+    unavailable: 'The findings are on the bug. Cause unavailable.',
+  },
+  noAnswer: 'No answer was recorded.',
+  found: 'The agent found the cause. ',
+  noReading: 'Token use unavailable. The limit is ',
+  tokens: ' tokens.',
+  used: 'It has used ',
+  last: 'The last reading was ',
+  of: ' of its ',
+  triage: ' Docket filed ',
+  forTriage: ' for you to triage.',
+} as const;

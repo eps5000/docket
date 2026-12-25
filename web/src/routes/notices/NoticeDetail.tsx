@@ -1,9 +1,8 @@
-import {
-  NOTICE_PAGE as w,
-  overviewNoticeWords,
-  type NoticeEvidence,
-  type NoticeRecord,
-} from '@docket/shared';
+import { useQuery } from '@tanstack/react-query';
+import { apiClient } from '../../app/queryClient';
+import { queryKeys } from '../../lib/api';
+import { investigationWords } from './Investigation';
+import { NOTICE_PAGE as w, type NoticeEvidence, type NoticeRecord } from '@docket/shared';
 import { Link } from 'react-router';
 import { paths } from '../../lib/paths';
 import { NoticeChart, Table, number } from './NoticeChart';
@@ -146,13 +145,26 @@ function Session({ n, d }: { n: NoticeRecord; d?: NoticeEvidence }) {
   );
 }
 
+// The agent's note and usage uploads need not change the notice version.
+// Observe the page's existing history query while the detail is open.
+function InvestigationRefresh({ id }: { id: string }) {
+  useQuery({
+    queryKey: [...queryKeys.notice(id), 'history'],
+    queryFn: () => apiClient['notices.read']({ params: { id }, query: { detail: 'history' } }),
+    refetchOnMount: false,
+    refetchInterval: 60000,
+  });
+  return null;
+}
+
 export function NoticeDetail({ n }: { n: NoticeRecord & { detail?: NoticeEvidence } }) {
   const d = n.detail;
   const missing = n.kind === 'missing';
   const one = !!d?.session || n.numbers?.share !== undefined || n.state === 'outside';
-  const why = missing ? '' : overviewNoticeWords(n, 'all').detail;
+  const why = missing ? '' : investigationWords(n, 'all').detail;
   return (
     <div className="notice-detail">
+      {n.investigation && <InvestigationRefresh id={n.id} />}
       {one ? (
         <NoticeChart
           title={n.role === 'coordinator' ? w.coordinator : w.context}

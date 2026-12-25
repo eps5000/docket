@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { queryKeys } from '../../lib/api';
+import { QueryClientProvider, QueryClient } from '@tanstack/react-query';
 import { render, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, it, expect } from 'vitest';
@@ -34,9 +36,13 @@ function show(
   record = base,
 ) {
   const n = { ...record, investigation: { status, answer, used, limit: 1000000 } };
+  const client = new QueryClient();
+  client.setQueryData([...queryKeys.notice(n.id), 'history'], { notice: n });
   return render(
     <MemoryRouter>
-      <NoticeDetail n={n} />
+      <QueryClientProvider client={client}>
+        <NoticeDetail n={n} />
+      </QueryClientProvider>
     </MemoryRouter>,
   ).container.textContent;
 }
@@ -84,4 +90,17 @@ it('keeps answers independent of state and separates missing from empty', () => 
       </MemoryRouter>,
     ).container.textContent,
   ).toContain('Investigation status unavailable');
+});
+it('leaves non-bug markup byte unchanged without a query client', async () => {
+  const { ItemInvestigation } = await import('./Investigation');
+  for (const type of ['Epic', 'Implementation', 'Release']) {
+    const plain = render(<div>Sample</div>);
+    const guarded = render(
+      <div>
+        Sample
+        <ItemInvestigation item={{ type, id: 'RCP-7' }} />
+      </div>,
+    );
+    expect(guarded.container.innerHTML).toBe(plain.container.innerHTML);
+  }
 });

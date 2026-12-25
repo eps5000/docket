@@ -106,14 +106,50 @@ function tokens({ db, now }: ReadContext, id: string, live: boolean) {
   }
 }
 
+// Only the structured DKT-594 filing key can identify the placed ticket.
+// A repeat shares the originating bug, never a project inferred from UI scope.
+function placedTicket({ db }: ReadContext, bug: string) {
+  const rows = db.sqlite
+    .prepare(
+      `SELECT i.project_key project, json_extract(f.value,'$.bug_cause') cause
+ FROM items i JOIN notices n ON n.bug_item_id=i.id JOIN json_each(n.findings_json) f
+ WHERE i.id=? AND json_extract(f.value,'$.bug_cause') IS NOT NULL LIMIT 2`,
+    )
+    .all(bug) as { project: string; cause: string }[];
+  const row = rows[0];
+  if (!row || rows.length !== 1) return;
+  let key: unknown;
+  try {
+    key = JSON.parse(row.cause);
+  } catch {
+    return;
+  }
+  if (
+    !Array.isArray(key) ||
+    key.length !== 4 ||
+    key[0] !== row.project ||
+    key[1] !== 'not_clear' ||
+    key[2] !== 'ticket' ||
+    typeof key[3] !== 'string' ||
+    !bug.startsWith(row.project + '-')
+  )
+    return;
+  const number = Number(key[3].slice(row.project.length + 1));
+  if (Number.isSafeInteger(number) && number > 0 && key[3] === row.project + '-' + number)
+    return number;
+}
+
 export function withInvestigation(r: ReadContext, n: NoticeRecord): NoticeRecord {
   if (n.investigation_state === 'not_needed' || (!n.bug_id && !n.investigation_state)) return n;
   const worker = n.bug_id && request(r, n.bug_id);
   if (!worker || !n.bug_id)
     return { ...n, investigation: { status: 'unavailable', answer: null, used: null, limit } };
   const phase = status(n.investigation_state, worker);
+  const ticket = n.numbers?.share !== undefined ? placedTicket(r, n.bug_id) : undefined;
+
   return {
     ...n,
+    ...(ticket !== undefined ? { numbers: { ...n.numbers, ticket } } : {}),
     investigation: {
       status: phase,
       answer: answer(r, n.bug_id, worker.run_id),
