@@ -19,7 +19,7 @@ afterEach(async () => {
   await d.cleanup();
 });
 const summary = (scope = 'all') => d.services.usage.summary(d.read(), { scope, window: '7d' });
-const run = { ok: true, interval_ms: 300000 };
+const run = { ok: true, interval_ms: 300000, coverage_complete: true, backlog_files: 0 };
 const tokens = { fresh_input: 7, cached_input: 11, cache_write: 5, output: 2 };
 const outside = {
   ...tokens,
@@ -34,7 +34,8 @@ it('counts an anonymous reader remainder once across retries and only globally',
   expect(summary()).toMatchObject({
     shares: { state: 'ready', tokens, rows: [{ key: 'outside', pct: 100 }] },
   });
-  expect(summary('OV')).toMatchObject({ shares: { state: 'empty' } });
+  // Anonymous evidence is never assigned to OV and cannot certify an empty inventory.
+  expect(summary('OV')).toMatchObject({ shares: { state: 'unavailable' } });
 });
 it('counts a producer chat once even with its matching log and unrelated anonymous work', () => {
   d.sql
@@ -101,5 +102,69 @@ it('distinguishes absent, successful empty, ambiguous and unknown attribution', 
   d.sql.exec('UPDATE usage_slots SET ambiguous_output=1');
   expect(summary()).toMatchObject({ shares: { state: 'unavailable' } });
   d.sql.exec('UPDATE usage_slots SET ambiguous_output=0,role=NULL');
+  expect(summary()).toMatchObject({ shares: { state: 'unavailable' } });
+});
+
+const legacy = {
+  ...tokens,
+  key: 'turn3',
+  session_id: 's0004',
+  client: 'codex' as const,
+  workspace: 'ws01',
+  model: 'gpt-6-sol',
+  cache_write_1h: 0,
+  at,
+};
+it('waits for legacy turns to be backfilled on upgrade, including before the first cursor', () => {
+  d.services.usage.ingest(d.read(), { records: [legacy], run });
+  d.sql.exec("DELETE FROM usage_slots; DELETE FROM settings WHERE key='usage_slots_backfill_v1'");
+  expect(d.row('SELECT count(*) AS n FROM usage_turns')).toEqual({ n: 1 });
+  expect(summary()).toMatchObject({ shares: { state: 'unavailable' } });
+  expect(backfillUsageStep(d.read().db, at)).toBe(true);
+  expect(summary()).toMatchObject({ shares: { state: 'unavailable' } });
+  while (backfillUsageStep(d.read().db, at)) {
+    /* finish history */
+  }
+  expect(summary()).toMatchObject({
+    shares: { state: 'ready', tokens, rows: [{ key: 'coordinator', pct: 100 }] },
+  });
+});
+it('requires a completed history cursor even without legacy turns', () => {
+  d.services.usage.ingest(d.read(), { records: [], run });
+  d.sql.exec("DELETE FROM settings WHERE key='usage_slots_backfill_v1'");
+  expect(summary()).toMatchObject({ shares: { state: 'unavailable' } });
+});
+it('requires zero known backlog and complete inventory to confirm empty', () => {
+  // Finish real history outside the requested window so the reader pass is the only variable.
+  d.services.usage.ingest(d.read(), {
+    records: [{ ...legacy, at: '2026-11-01T00:00:00.000Z' }],
+    run,
+  });
+  while (backfillUsageStep(d.read().db, at)) {
+    /* finish history */
+  }
+  d.services.usage.ingest(d.read(), { records: [], run });
+  expect(summary()).toMatchObject({ shares: { state: 'empty' } });
+  d.services.usage.ingest(d.read(), { records: [], run: { ...run, backlog_files: 2 } });
+  expect(summary()).toMatchObject({ shares: { state: 'unavailable' } });
+  d.services.usage.ingest(d.read(), { records: [], run: { ...run, backlog_files: undefined } });
+  expect(summary()).toMatchObject({ shares: { state: 'unavailable' } });
+});
+it('cannot confirm empty from an unresolved anonymous inventory even with no backlog', () => {
+  d.services.usage.ingest(d.read(), {
+    records: [{ ...legacy, at: '2026-11-01T00:00:00.000Z' }],
+    run,
+  });
+  while (backfillUsageStep(d.read().db, at)) {
+    /* finish history */
+  }
+  d.services.usage.ingest(d.read(), { records: [], outside_totals: [], run });
+  expect(summary()).toMatchObject({ shares: { state: 'unavailable' } });
+});
+it('keeps a known backlog unavailable even if a turn arrived', () => {
+  d.services.usage.ingest(d.read(), { records: [legacy], run: { ...run, backlog_files: 1 } });
+  while (backfillUsageStep(d.read().db, at)) {
+    /* finish history */
+  }
   expect(summary()).toMatchObject({ shares: { state: 'unavailable' } });
 });
