@@ -78,16 +78,14 @@ const summary = (over: Partial<UsageSummaryResponse> = {}): UsageSummaryResponse
     tokens: tokens({ fresh_input: 2000, cached_input: 0, cache_write: 0, output: 0 }),
   }),
   linked_pct: 72,
-  ...{
-    shares: {
-      state: 'ready',
-      tokens: bucket().tokens,
-      rows: [
-        { key: 'tickets', pct: 72 },
-        { key: 'producer', pct: 19 },
-        { key: 'outside', pct: 9 },
-      ],
-    },
+  shares: {
+    state: 'ready',
+    tokens: bucket().tokens,
+    rows: [
+      { key: 'tickets', pct: 72 },
+      { key: 'producer', pct: 19 },
+      { key: 'outside', pct: 9 },
+    ],
   },
   models: [],
   top_tickets: { count: 0, rows: [] },
@@ -279,7 +277,7 @@ describe('with the source on', () => {
   it('says so when the window is empty', async () => {
     withApp(
       <UsageCard scope="all" window="7d" />,
-      summary({ total: none, linked_pct: null, ...{ shares: { state: 'empty' } } }),
+      summary({ total: none, linked_pct: null, shares: { state: 'empty' } }),
     );
     expect(await screen.findByText('No tokens recorded')).toBeTruthy();
   });

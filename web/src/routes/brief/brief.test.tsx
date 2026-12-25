@@ -370,9 +370,7 @@ describe('the sections', () => {
         tokens: { ...tokens, fresh_input: 0, cached_input: 0, cache_write: 0, output: 0 },
       },
       linked_pct: 100,
-      ...{
-        shares: { state: 'ready', tokens: bucket.tokens, rows: [{ key: 'tickets', pct: 100 }] },
-      },
+      shares: { state: 'ready', tokens: bucket.tokens, rows: [{ key: 'tickets', pct: 100 }] },
       top_tickets: {
         count: 1,
         rows: [{ id: 'RCP-1', title: 'A ticket', project: 'RCP', status: 'done', tokens, cost }],

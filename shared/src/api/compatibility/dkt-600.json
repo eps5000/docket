@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-600 adds optional usage shares. Older clients can ignore them and all previous fields retain their meaning.",
+  "sources": ["api/usage.ts"]
+}

@@ -58,6 +58,7 @@ import { localDay } from './forecast.js';
 import { ms, requireItem, type RunRow } from './model.js';
 import { OVERVIEW_WINDOW_MS } from './overview.js';
 import { endedAt, parseJson } from './recovery-model.js';
+import { readUsageShares } from './usage-shares.js';
 import { latestUsageLimits } from './usage-limits.js';
 import { admitInventory } from './usage-ingest/outside.js';
 import { ingestUsageExtras } from './usage-ingest/index.js';
@@ -798,6 +799,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
         linked: bucket('ticket'),
         overhead: bucket('overhead'),
         unlinked: bucket('unlinked'),
+        shares: readUsageShares(db, from, to, input.scope, r.now),
         linked_pct: total.all > 0 ? Math.round((linkedTokens / total.all) * 100) : null,
         models: modelRows(rows),
         top_tickets: { count: tickets.length, rows: tickets.slice(0, USAGE_TOP_ROWS) },

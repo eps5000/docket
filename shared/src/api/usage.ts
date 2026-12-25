@@ -10,6 +10,7 @@
  * below cannot carry conversation text or an unknown folder.
  * Shared contract file (tasks.md, Slice rules).
  */
+import { NOTICE_ROLES } from '../notices/index.js';
 import { z } from 'zod';
 import { itemId, projectKey } from '../mcp/common.js';
 import { statusSchema } from '../mcp/types.js';
@@ -135,6 +136,18 @@ export const usageQuery = input({
   day: z.string().refine(isCalendarDay, { error: 'Expected a real day as YYYY-MM-DD.' }).optional(),
 });
 
+export const usageShareKeys = ['tickets', ...NOTICE_ROLES] as const;
+const usageSharesSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('unavailable') }),
+  z.object({ state: z.literal('empty') }),
+  z.object({
+    state: z.literal('ready'),
+    tokens: usageTokensSchema,
+    rows: z.array(z.object({ key: z.enum(usageShareKeys), pct: count.max(100) })),
+  }),
+]);
+export type UsageShares = z.infer<typeof usageSharesSchema>;
+
 export const usageSummaryResponse = jsonResponse({
   ...usageMeta,
   /** The span is `(from, to]`. */
@@ -147,6 +160,8 @@ export const usageSummaryResponse = jsonResponse({
   overhead: usageBucketSchema,
   /** In a known workspace, but no single ticket matched. Never guessed. */
   unlinked: usageBucketSchema,
+  /** Quarter-hour attribution of observed usage, including anonymous totals in all scope. */
+  shares: usageSharesSchema.optional(),
   /** Whole percent of all tokens linked to a ticket; null with no tokens. */
   linked_pct: z.number().int().min(0).max(100).nullable(),
   models: z.array(usageModelRowSchema),

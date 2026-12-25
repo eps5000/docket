@@ -96,16 +96,14 @@ const SUMMARY: UsageSummaryResponse = {
   overhead: bucket(0.19, 3.6),
   unlinked: bucket(0.09, 1.64),
   linked_pct: 72,
-  ...{
-    shares: {
-      state: 'ready',
-      tokens: bucket(1, 18.64).tokens,
-      rows: [
-        { key: 'tickets', pct: 72 },
-        { key: 'producer', pct: 19 },
-        { key: 'outside', pct: 9 },
-      ],
-    },
+  shares: {
+    state: 'ready',
+    tokens: bucket(1, 18.64).tokens,
+    rows: [
+      { key: 'tickets', pct: 72 },
+      { key: 'producer', pct: 19 },
+      { key: 'outside', pct: 9 },
+    ],
   },
   models: [],
   top_tickets: {
