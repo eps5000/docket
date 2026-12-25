@@ -1,3 +1,4 @@
+import { NoticeDetail } from './NoticeDetail';
 import { useInfiniteQuery, useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { useEffect, useRef } from 'react';
@@ -45,9 +46,9 @@ export function Notices() {
     getNextPageParam: (p) => p.next_cursor,
   });
   const read = useQuery({
-    queryKey: queryKeys.notice(id),
+    queryKey: [...queryKeys.notice(id), 'history'],
     enabled: !!id,
-    queryFn: () => apiClient['notices.read']({ params: { id } }),
+    queryFn: () => apiClient['notices.read']({ params: { id }, query: { detail: 'history' } }),
   });
   const rows = new Map<string, NoticeRecord>();
   for (const page of list.data?.pages ?? [])
@@ -152,7 +153,7 @@ function HistoryRow({
         </span>
       </div>
       {mutation.isError && <ErrorState error={mutation.error} />}
-      {expanded && (loading ? <p role="status">{w.loading}</p> : <p>{words.detail}</p>)}
+      {expanded && (loading ? <p role="status">{w.loading}</p> : <NoticeDetail n={n} />)}
     </Card>
   );
 }

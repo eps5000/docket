@@ -46,7 +46,7 @@ function open() {
 }
 it('opens history, breaks the token line at a missing quarter and saves either answer at the displayed version', async () => {
   let notice = { ...base, version: 1, useful: null as boolean | null };
-  const detail = {
+  const detail: import('@docket/shared').NoticeEvidence = {
     usage: [
       [at, 0, 4],
       [at + 900000, 2, 4],

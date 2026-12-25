@@ -418,6 +418,10 @@ export const efficiencyWords = {
 // DKT-593 · Notices history and measured evidence
 export const NOTICE_PAGE = {
   title: 'Notices',
+  codex: 'Codex',
+  claude: 'Claude',
+  pace: 'At this pace',
+  coordinator: 'Coordinator: context re-read per step',
   back: '← Overview',
   unavailable: 'Unavailable',
   empty: 'No notices yet.',
@@ -474,7 +478,7 @@ export const NOTICE_PAGE = {
     'Same call repeated',
     'Very large outputs',
     'Failures in a row',
-    'Many helpers started',
+    'Helpers started',
   ],
   prior: 'Under ',
   percentile: ' for 99 in 100',

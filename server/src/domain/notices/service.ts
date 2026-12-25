@@ -17,6 +17,7 @@ import { sessionCode } from '../usage-ingest/session.js';
 import { latestUsageLimits } from '../usage-limits.js';
 import { usageSetting } from '../usage.js';
 import { readUsageSlots } from '../usage-slots.js';
+import { noticeEvidence } from './detail.js';
 import { checks, type Notice, type Quarter, type State } from './index.js';
 import { rule, measure, compare, type Window, type Sample } from './rule.js';
 import { numericCounts, type SessionCheck } from './patterns.js';
@@ -286,8 +287,21 @@ function noticeHealth(r: ReadContext, all: NoticeRecord[]): NoticeHealth {
     ? { ...base, state: 'part', provider: missingLimit.client }
     : { ...base, state: 'ok' };
 }
-export function readNotice(r: ReadContext, id: string) {
-  return projected(r, storedNotice(r, id));
+export function readNotice(r: ReadContext, id: string, history = false) {
+  const notice = projected(r, storedNotice(r, id));
+  if (!history || notice.kind === 'missing' || !notice.numbers) return notice;
+  const row = r.db.sqlite
+    .prepare('SELECT findings_json,asks_json FROM notices WHERE id=?')
+    .get(id) as Row;
+  const all = JSON.parse(row.findings_json) as Finding[];
+  return {
+    ...notice,
+    detail: noticeEvidence(
+      all,
+      displayedFinding(all, notice.kind === 'unexpected'),
+      JSON.parse(row.asks_json),
+    ),
+  };
 }
 function storedNotice(r: ReadContext, id: string) {
   if (!usageSetting(r.db).enabled) return absent();

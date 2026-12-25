@@ -116,7 +116,45 @@ export const noticesListResponse = jsonResponse({
   health: healthSchema.optional(),
   next_cursor: z.string().nullable(),
 });
-export const noticeReadResponse = jsonResponse({ notice: noticeRecordSchema });
+const value = z.number().finite().nonnegative();
+const point = z.tuple([value, value.nullable(), value.nullable()]);
+const comparison = z.tuple([value, value, value.nullable(), value.nullable()]);
+const detailSchema = z.object({
+  usage: z.array(point),
+  marks: z.array(value).optional(),
+  current: comparison.optional(),
+  typical: comparison.optional(),
+  leaders: z.array(z.tuple([z.string(), value, value.nullable()])).optional(),
+  limits: z
+    .array(
+      z.object({
+        provider,
+        account: value,
+        minutes: value,
+        series: z.array(point),
+        rise: value.nullable(),
+        busy: value.nullable(),
+        reset: value.nullable(),
+        full: value.nullable(),
+      }),
+    )
+    .optional(),
+  session: z
+    .object({
+      series: z.array(point),
+      tokens: value.nullable(),
+      steps: value.nullable(),
+      p99: value.nullable(),
+      checks: z.array(z.tuple([value, z.boolean()])).optional(),
+    })
+    .optional(),
+  earlier: z.array(point).optional(),
+});
+export type NoticeEvidence = z.infer<typeof detailSchema>;
+export const noticeReadResponse = jsonResponse({
+  notice: noticeRecordSchema.extend({ detail: detailSchema.optional() }),
+});
+
 export const noticeMutationBody = input({
   expected_version: expectedVersion,
   idempotency_key: z.string().optional(),
@@ -143,7 +181,7 @@ export const noticesRoutes = {
     path: '/api/notices/:id',
     group: 'notices',
     params: noticeParams,
-    query: noInput,
+    query: input({ detail: z.literal('history').optional() }),
     body: null,
     response: json(noticeReadResponse),
   }),

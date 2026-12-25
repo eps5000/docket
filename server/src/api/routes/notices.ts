@@ -5,8 +5,8 @@ export function noticesRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): voi
   defineRoute(api, 'notices.list', deps, ({ services, read, query }) =>
     services.notices.list(read, query),
   );
-  defineRoute(api, 'notices.read', deps, ({ services, read, params }) => ({
-    notice: services.notices.read(read, params.id),
+  defineRoute(api, 'notices.read', deps, ({ services, read, params, query }) => ({
+    notice: services.notices.read(read, params.id, query.detail === 'history'),
   }));
   for (const action of ['acknowledge', 'undo', 'useful'] as const) {
     defineRoute(api, `notices.${action}`, deps, ({ services, mutate, body, params }) => {
