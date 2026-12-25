@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { NoticeEvidence } from '@docket/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useRoutes } from 'react-router';
@@ -46,7 +47,7 @@ function open() {
 }
 it('opens history, breaks the token line at a missing quarter and saves either answer at the displayed version', async () => {
   let notice = { ...base, version: 1, useful: null as boolean | null };
-  const detail: import('@docket/shared').NoticeEvidence = {
+  const detail: NoticeEvidence = {
     usage: [
       [at, 0, 4],
       [at + 900000, 2, 4],
