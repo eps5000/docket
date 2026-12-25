@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, useRoutes } from 'react-router';
+import { afterEach, expect, it, vi } from 'vitest';
+import { shellRoutes } from '../../app/router';
+import { apiClient } from '../../app/queryClient';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+function Page() {
+  return useRoutes(shellRoutes.filter((r) => r.path === 'notices'));
+}
+const at = Date.parse('2026-12-12T18:00Z');
+const start = new Date(at).toISOString();
+const base = {
+  id: 'first',
+  check: 'usage',
+  state: 'busy',
+  kind: 'expected',
+  reason: 'more_work',
+  role: null,
+  subject: 'usage',
+  started_at: start,
+  observed_at: start,
+  last_seen_at: start,
+  ended_at: null,
+  version: 1,
+  acknowledged_at: null,
+  acknowledged_by: null,
+  bug_id: null,
+  useful: null,
+} as const;
+function open() {
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter initialEntries={['/notices']}>
+        <Page />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+it('opens history, breaks the token line at a missing quarter and saves either answer at the displayed version', async () => {
+  let notice = { ...base, version: 1, useful: null as boolean | null };
+  const detail = {
+    usage: [
+      [at, 0, 4],
+      [at + 900000, 2, 4],
+      [at + 2700000, 6, 4],
+      [at + 3600000, 8, 4],
+    ],
+  };
+  vi.spyOn(apiClient, 'notices.list').mockImplementation(async () => ({
+    notices: [notice],
+    next_cursor: null,
+  }));
+  vi.spyOn(apiClient, 'notices.read').mockImplementation(async () => ({
+    notice: { ...notice, detail },
+  }));
+  const save = vi.spyOn(apiClient, 'notices.useful').mockImplementation(async ({ body }) => {
+    notice = { ...notice, version: notice.version + 1, useful: body.useful };
+    return { notice } as Awaited<ReturnType<(typeof apiClient)['notices.useful']>>;
+  });
+  open();
+  fireEvent.click(await screen.findByRole('button', { expanded: false }));
+  const chart = await screen.findByRole('img', { name: 'Tokens used in the last 3 hours' });
+  expect(chart.querySelector('path')?.getAttribute('d')?.match(/M/g)).toHaveLength(2);
+  const table = screen.getByRole('table', {
+    name: 'Tokens used in the last 3 hours',
+    hidden: true,
+  });
+  expect(table.querySelectorAll('tbody tr')).toHaveLength(5);
+  expect(table.querySelector('tbody td')?.textContent).toBe('0');
+  expect(table.querySelectorAll('tbody tr')[2]?.textContent).toContain('Unavailable');
+  for (const [i, name] of ['Useful', 'Not useful'].entries()) {
+    fireEvent.click(screen.getByRole('button', { name }));
+    await waitFor(() => expect(screen.getByRole('button', { name, pressed: true })).toBeTruthy());
+    expect(save).toHaveBeenNthCalledWith(
+      i + 1,
+      expect.objectContaining({
+        params: { id: 'first' },
+        body: expect.objectContaining({ expected_version: i + 1, useful: i === 0 }),
+      }),
+    );
+  }
+});

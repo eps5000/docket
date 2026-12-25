@@ -1,0 +1,64 @@
+import { afterEach, expect, it } from 'vitest';
+import { startDomain, type Domain } from '../us1-helpers.js';
+import { listNotices, runNotices } from '../../src/domain/notices/service.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { rule } from '../../src/domain/notices/rule.js';
+import { verdictFor } from '../../src/domain/notices/reason.js';
+
+let d: Domain;
+afterEach(async () => d.cleanup());
+function fixture(reverse = false) {
+  d = startDomain();
+  const now = d.clock.now().getTime();
+  const iso = (i: number) => new Date(now - i * rule.quarter).toISOString();
+  const setting = d.sql.prepare(
+    'INSERT OR REPLACE INTO settings(key,value,created_at,updated_at) VALUES(?,?,?,?)',
+  );
+  const set = (key: string, value: unknown) =>
+    setting.run(key, JSON.stringify(value), iso(0), iso(0));
+  set('usage_source', { enabled: true });
+  set('usage_helper_seen_at', iso(0));
+  set('usage_helper_pass', {
+    state: 'complete',
+    coverage_start_at: iso(224),
+    at: iso(0),
+    backlog_files: 0,
+    provider_scan: [{ client: 'codex', logs_grew: 1, usage_lines: 1 }],
+  });
+  const slot = d.sql.prepare(
+    "INSERT INTO usage_slots(id,project_key,session_id,quarter_start,provider,responses,fresh_input,created_at,updated_at) VALUES(?,'RCP',?,?,'codex',10,100,?,?)",
+  );
+  const rows = Array.from({ length: 224 }, (_, i) => i + 1).flatMap((i) =>
+    (i <= 12 ? ['alpha', 'beta'] : ['alpha']).map((name) => [
+      name + i,
+      name,
+      iso(i),
+      iso(i),
+      iso(i),
+    ]),
+  );
+  for (const row of reverse ? rows.reverse() : rows) slot.run(...row);
+  return set;
+}
+it('only the individual read adds numeric evidence, stable across slot insertion orders', async () => {
+  function snapshot(reverse: boolean) {
+    fixture(reverse);
+    runNotices(d.read(), verdictFor);
+    const r = d.read(OWNER_ACTOR);
+    const row = listNotices(r, { scope: 'all', limit: 50 }).notices[0]!;
+    expect(row).not.toHaveProperty('detail');
+    const notice = d.services.notices.read(r, row.id);
+    expect(notice).toMatchObject({
+      detail: {
+        usage: expect.arrayContaining([[d.clock.now().getTime(), 2400, 1200]]),
+        current: [0, 2, 120, 10],
+      },
+    });
+    const bytes = JSON.stringify(Reflect.get(notice, 'detail'));
+    expect(bytes).not.toMatch(/session_code|alpha|beta/);
+    return bytes;
+  }
+  const first = snapshot(false);
+  await d.cleanup();
+  expect(snapshot(true)).toBe(first);
+});
