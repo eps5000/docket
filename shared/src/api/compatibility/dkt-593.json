@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "Additive wording and optional numeric evidence for the individual owner notice read. Existing lists, owner inputs and older readers remain compatible.",
+  "sources": ["api/notices.ts", "notices/wording.ts"]
+}

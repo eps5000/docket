@@ -37,6 +37,7 @@ export const paths = {
    * Agent files: the filter is the scope, and ranks stay global under it.
    */
   roadmap: (q: { project?: string } = {}) => withQuery('/roadmap', q),
+  notices: (notice?: string) => withQuery('/notices', { notice }),
   deliveryReport: () => '/reports/delivery',
   needsYou: () => '/',
   /** The list behind an Overview number that no Work filter can show. */

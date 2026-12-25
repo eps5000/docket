@@ -1,0 +1,29 @@
+.tl .notice-history {
+  max-width: 1150px;
+  margin: 0 auto;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.tl .notice-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 2.8fr) 1.2fr 1fr 0.7fr 1.2fr;
+  gap: 12px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.tl .notice-summary > .btn {
+  height: auto;
+  white-space: normal;
+  text-align: left;
+  justify-content: flex-start;
+  padding-block: 6px;
+}
+@media (max-width: 950px) {
+  .tl .notice-summary {
+    grid-template-columns: 1fr 1fr;
+  }
+  .tl .notice-summary > .btn {
+    grid-column: 1/-1;
+  }
+}

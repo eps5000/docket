@@ -1,3 +1,4 @@
+import { NOTICE_PAGE as pageWords } from '@docket/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -77,7 +78,12 @@ export function UsageHealth({
   started: number;
 }) {
   const text = overviewHealthWords(health, now, started);
-  if (health?.state !== 'off') return <>{text}</>;
+  if (health?.state !== 'off')
+    return (
+      <>
+        {text} · <Link to={paths.notices()}>{pageWords.title}</Link>
+      </>
+    );
   const split = text.indexOf('. ') + 2;
   return (
     <>
@@ -87,7 +93,7 @@ export function UsageHealth({
   );
 }
 type Answer = { notice: NoticeRecord; action: 'acknowledge' | 'undo' | boolean };
-function answer({ notice, action }: Answer) {
+export function answer({ notice, action }: Answer) {
   const params = { id: notice.id };
   const body = { expected_version: notice.version, idempotency_key: crypto.randomUUID() };
   return typeof action === 'boolean'
@@ -95,6 +101,11 @@ function answer({ notice, action }: Answer) {
     : apiClient[action === 'undo' ? 'notices.undo' : 'notices.acknowledge']({ params, body });
 }
 
+export function canAcknowledge(n: NoticeRecord) {
+  return (
+    n.kind !== 'missing' && n.state !== 'agent' && !(n.state === 'look' && n.numbers?.pending === 1)
+  );
+}
 export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope: string }) {
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -148,6 +159,7 @@ export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope
                 )}
               </p>
               <div className="row">
+                <Link to={paths.notices(n.id)}>{pageWords.title}</Link>
                 {n.kind === 'missing' ? (
                   <Button size="sm" onClick={() => navigate(paths.settings())}>
                     {words.fix}
@@ -162,7 +174,7 @@ export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope
                     >
                       {words.details}
                     </Button>
-                    {n.state !== 'agent' && !(n.state === 'look' && n.numbers?.pending === 1) && (
+                    {canAcknowledge(n) && (
                       <Button
                         size="sm"
                         aria-disabled={mutation.isPending}

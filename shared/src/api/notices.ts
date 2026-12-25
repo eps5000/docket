@@ -27,6 +27,7 @@ export {
   OVERVIEW_STATES,
   NOTICE_KIND_WORDS,
   NOTICE_ACTION_WORDS,
+  NOTICE_PAGE,
   noticeWords,
   triageWords,
   healthWords,

@@ -22,6 +22,7 @@ import { LabelPage } from '../routes/labels/LabelPage';
 import { NotFound } from '../routes/NotFound';
 import { Overview } from '../routes/overview/Overview';
 import { OverviewListPage } from '../routes/overview/OverviewListPage';
+import { Notices } from '../routes/notices/Notices';
 import { DeliveryReport } from '../routes/reports/DeliveryReport';
 import { ResourceRegister } from '../routes/resources/ResourceRegister';
 import { Roadmap } from '../routes/roadmap/Roadmap';
@@ -48,6 +49,7 @@ export const shellRoutes: RouteObject[] = [
   { index: true, element: <Overview /> },
   { path: 'overview', element: <Navigate replace to="/" /> },
   { path: 'overview/:metric', element: <OverviewListPage /> },
+  { path: 'notices', element: <Notices /> },
   { path: 'reports/delivery', element: <DeliveryReport /> },
   { path: 'brief', element: <Brief /> },
   // DKT-302: the global roadmap order (UI_SPEC §6.1f).
