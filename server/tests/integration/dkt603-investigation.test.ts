@@ -199,3 +199,44 @@ it.each([
   const query = { scope: 'all', limit: 5, bug_id: read().bug_id! };
   expect(d.services.notices.list(d.read(), query).notices).toEqual([read()]);
 });
+it('agrees with the sweep at each edge of the upload cycle', async () => {
+  const { id } = await request();
+  bind(id);
+  usage('alpha', 4);
+  sweep();
+  d.clock.advance(299999);
+  sweep();
+  expect(read()).toMatchObject({ investigation: { used: 4 } });
+  expect(messages()).toHaveLength(0);
+  d.clock.advance(1);
+  sweep();
+  expect(read()).toMatchObject({ investigation: { used: null } });
+  expect(messages()).toHaveLength(1);
+  d.sql.exec('ALTER TABLE usage_slots RENAME TO unreadable_slots');
+  expect(read()).toMatchObject({ investigation: { used: null } });
+});
+it('keeps the last observed overrun and only the latest attributed conclusion', async () => {
+  const { id, run_id } = await request();
+  bind(id);
+  usage('alpha', 1200000);
+  sweep();
+  note(run_id, 'not_clear');
+  note(run_id, 'limit faster than the work');
+  note('other', 'more_steps');
+  state('done');
+  d.clock.advance(600000);
+  const result = read();
+  expect(result).toMatchObject({
+    investigation: { status: 'done', used: 1200000, answer: 'limit_faster_than_work' },
+  });
+  expect(d.services.notices.read(d.read(), 'a', true)).toMatchObject(result);
+  for (const value of ['alpha', run_id, id, 'limit faster than the work', 'a'.repeat(64)])
+    expect(JSON.stringify(result)).not.toContain(value);
+});
+it('does not invent an investigator without a matching Docket request', async () => {
+  await request();
+  d.sql.exec("UPDATE dispatches SET requested_by='owner'");
+  expect(read()).toMatchObject({
+    investigation: { status: 'unavailable', used: null, answer: null },
+  });
+});
