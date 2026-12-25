@@ -1,183 +1,75 @@
-// Lexical identities only. Historic log directories need not exist. The
-// private vectors never travel in a cursor or across the network.
-import { createHash } from 'node:crypto';
-const vectors = new WeakMap();
-const digest = (value) =>
-  createHash('sha256')
-    .update(JSON.stringify(['placement-v3.3', value]))
-    .digest('hex');
-const item = /^([a-z][a-z0-9]*-\d+)(?:-|$)/i;
-const repository = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const key = (root, parts) => root + parts.join('/');
+// Lexical only. Never resolve against the collector's cwd or filesystem.
+import { posix, win32 } from 'node:path';
 
-function parse(value) {
-  if (
-    typeof value !== 'string' ||
-    !value ||
-    value.length > 4096 ||
-    value.trim() !== value ||
-    /[\x00-\x1f\x7f]/.test(value)
-  )
-    return null;
-  const drive = /^[a-z]:[\\/]/i.test(value);
-  if (!drive && (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')))
-    return null;
-  const root = drive ? value.slice(0, 2).toLowerCase() + '/' : '/';
-  const suffix = drive ? value.slice(3).replaceAll('\\', '/').toLowerCase() : value.slice(1);
-  const parts = [];
-  for (const part of suffix.split('/')) {
-    if (!part || part === '.') continue;
-    if (part === '..') {
-      if (!parts.length) return null;
-      parts.pop();
-    } else {
-      if (
-        drive &&
-        (/[<>:"|?*]|[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/.test(part))
-      )
-        return null;
-      parts.push(part);
-    }
+function form(platform, root, parts) {
+  return Object.freeze({ platform, root, parts: Object.freeze(parts) });
+}
+
+/** Parse an original observation on a specified platform. No default host. */
+export function canonicalize(raw, platform) {
+  if (typeof raw !== 'string' || raw.includes('\0') || !raw.isWellFormed()) return null;
+  if (platform === 'posix' && posix.isAbsolute(raw)) {
+    return form(platform, '/', posix.normalize(raw).split('/').filter(Boolean));
   }
-  const token = Object.freeze({});
-  vectors.set(token, { root, parts, text: key(root, parts), drive });
-  return token;
-}
+  if (platform !== 'win32' || !win32.isAbsolute(raw)) return null;
 
-export function compare(a, b) {
-  return vectors.has(a) && vectors.has(b) && vectors.get(a).text === vectors.get(b).text;
-}
-
-export function isWithin(child, parent) {
-  const a = vectors.get(child),
-    b = vectors.get(parent);
-  return !!a && !!b && a.root === b.root && b.parts.every((part, i) => a.parts[i] === part);
-}
-
-function worktrees(reply, registered, reject) {
-  const rows = reply?.result?.worktrees;
-  if (
-    reply?.ok !== true ||
-    reply.result?.truncated !== false ||
-    !Array.isArray(rows) ||
-    rows.length > 5000 ||
-    reply.result?.hostScope?.omittedHostIds?.length
-  )
-    return [];
-  const seeds = new Set(),
-    validated = [];
-  for (const row of rows) {
-    const [id, embedded, extra] = typeof row?.id === 'string' ? row.id.split('::') : [];
-    if (!repository.test(id) || extra !== undefined) continue;
-    const token = parse(row.path);
-    if (!compare(token, parse(embedded))) {
-      reject();
-      continue;
-    }
-    const v = vectors.get(token);
-    if (!v.drive || row.path.length > 500) continue;
-    if (registered.has(v.text)) seeds.add(id);
-    validated.push({ id, token, branch: row.branch });
+  const { root } = win32.parse(raw);
+  const volume = root
+    .split('\\')
+    .flatMap((part) => part.split('/'))
+    .filter(Boolean);
+  let identity;
+  if (volume.length === 1 && volume[0].endsWith(':')) {
+    identity = volume[0];
+  } else if (volume.length === 2) {
+    const [server, share] = volume;
+    if (['?', '.', '..'].includes(server) || ['.', '..'].includes(share)) return null;
+    identity = '//' + server + '/' + share;
+  } else {
+    // Root-relative paths depend on the current drive.
+    return null;
   }
-  return validated.flatMap(({ id, token, branch }) => {
-    if (!seeds.has(id) || (branch !== null && typeof branch !== 'string')) return [];
-    const ticket = item.exec(vectors.get(token).parts.at(-1))?.at(1)?.toUpperCase();
-    if (!ticket) return [];
-    if (branch) {
-      const name = branch.replace(/^refs\/heads\//, '');
-      if (
-        item
-          .exec(name.slice(name.indexOf('/') + 1))
-          ?.at(1)
-          ?.toUpperCase() !== ticket
-      )
-        return [];
-    }
-    return [token];
+  const normalized = win32.normalize(raw);
+  const tail = normalized.slice(win32.parse(normalized).root.length);
+  return form(platform, identity.toLowerCase(), tail.toLowerCase().split('\\').filter(Boolean));
+}
+
+/**
+ * Only a trusted tag supplies the original spelling. Legacy normalization
+ * can erase arbitrarily many literal POSIX trailing backslashes. For any cwd
+ * some sibling excludes it, even on an exact match. A collapsed UNC spelling
+ * also loses its volume. Only a fully qualified drive survives this boundary.
+ */
+export function readings(registration, provenance) {
+  if (provenance !== undefined) {
+    const original = canonicalize(registration, provenance);
+    return original ? [original] : [];
+  }
+  const windows = canonicalize(registration, 'win32');
+  return windows && !windows.root.startsWith('//') ? [windows] : [];
+}
+
+/** Locale-independent total order on canonical forms. */
+export function compare(left, right) {
+  const a = JSON.stringify([left.platform, left.root, left.parts]);
+  const b = JSON.stringify([right.platform, right.root, right.parts]);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Supply a fresh cwd on every call. For a repo-ID seed, pass its embedded
+ * path as argument four. An explicitly missing seed fails closed.
+ */
+export function isWithin(cwd, registration, provenance, embeddedPath) {
+  const roots = readings(registration, provenance);
+  if (!roots.length) return false;
+  if (arguments.length >= 4) {
+    const seed = readings(embeddedPath, provenance);
+    if (seed.length !== roots.length || roots.some((root, i) => compare(root, seed[i]) !== 0))
+      return false;
+  }
+  return roots.every(({ platform, root, parts }) => {
+    const current = canonicalize(cwd, platform);
+    return current?.root === root && parts.every((part, i) => current.parts[i] === part);
   });
-}
-
-function registry(rows, { reply, log, provenance }) {
-  const registered = new Map(),
-    basis = new Set();
-  let ambiguous = false;
-  const reject = () => {
-    ambiguous = true;
-  };
-  for (const row of rows) {
-    // The current settings contract supplies no provenance. DKT-819 can
-    // provide validated originals separately, never inferred from a row.
-    const source = provenance?.(row);
-    const original = source ? source.original : row;
-    const token = parse(original);
-    const v = vectors.get(token);
-    if (!v || (source && source.platform !== (v.drive ? 'windows' : 'posix'))) {
-      reject();
-      basis.add('invalid');
-      continue;
-    }
-    // Before upstream collapse, a second POSIX segment boundary could
-    // instead be a literal backslash or a UNC share. The latter's root
-    // alone contradicts a POSIX containment witness. Do not guess.
-    const uncertain = !source && !v.drive && original.slice(1).includes('/');
-    basis.add(JSON.stringify([source?.platform ?? 'unknown', uncertain, v.text]));
-    if (uncertain) {
-      reject();
-      continue;
-    }
-    registered.set(v.text, token);
-  }
-  const extra = worktrees(reply, registered, reject);
-  for (const token of extra) registered.set(vectors.get(token).text, token);
-  if (ambiguous) log?.('usage_registration_ambiguous', {});
-  const codes = new Map([...registered].map(([text, token]) => [digest(text), token]));
-  // Restoring an opaque code may locate a previously checked session.
-  // Only a successful containment check mints a renderable proof.
-  const authorized = new WeakMap();
-  const proofs = new Set(codes.values());
-  const registeredToken = (t) => authorized.get(t) ?? t;
-  const code = (t) =>
-    proofs.has(registeredToken(t)) ? digest(vectors.get(registeredToken(t)).text) : null;
-  const generation = digest([[...basis].sort(), [...codes.keys()].sort(), ambiguous]);
-  return {
-    generation,
-    inventory: (reader, orca) => digest([reader, generation, orca === true]),
-    ambiguous,
-    worktrees: extra.map((t) => vectors.get(t).text),
-    set: { has: (t) => proofs.has(registeredToken(t)), size: proofs.size },
-    hashes: new Set([...codes.keys()].map((c) => c.slice(0, 16))),
-    restore: (c) => codes.get(c),
-    code,
-    render(t) {
-      const root = authorized.get(t);
-      if (!root) throw Error('missing_placement');
-      return vectors.get(root).text;
-    },
-    admit(first, second) {
-      const token = parse(first === undefined ? second : first);
-      if (!token || (first !== undefined && second !== undefined && !compare(token, parse(second))))
-        return { invalid: true };
-      const { root, parts } = vectors.get(token);
-      const ancestors = [];
-      for (let n = parts.length; n >= 0; n--) {
-        const parent = key(root, parts.slice(0, n));
-        const registration = registered.get(parent);
-        if (registration && isWithin(token, registration)) {
-          const proof = Object.freeze({});
-          authorized.set(proof, registration);
-          return { proof };
-        }
-        if (ancestors.length < 24) ancestors.push(digest(parent).slice(0, 16));
-      }
-      return { ancestors };
-    },
-  };
-}
-
-export function canonicalize(value, options = {}) {
-  if (options.display) {
-    const token = typeof value === 'string' && parse(value.trim());
-    return token ? vectors.get(token).text.replace(/^([a-z]:)\/$/, '$1') : null;
-  }
-  return Array.isArray(value) ? registry(value, options) : parse(value);
 }

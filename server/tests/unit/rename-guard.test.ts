@@ -68,6 +68,16 @@ const FILES: Record<string, { lines: number; why: string }> = {
     lines: 1,
     why: 'prove the old data volume stays protected',
   },
+  // Installed Docket agent scripts (served verbatim by the server; they keep
+  // reading old manifests, markers and skill folders so pre-rename installs update).
+  '.claude/docket-check.sh': { lines: 4, why: 'installed script: old manifest, markers, folders' },
+  '.claude/docket-check.ps1': { lines: 4, why: 'installed script: old manifest, markers, folders' },
+  '.claude/docket-update.sh': { lines: 4, why: 'installed script: old manifest, markers, keys' },
+  '.claude/docket-update.ps1': { lines: 3, why: 'installed script: old manifest, markers, keys' },
+  '.codex/docket-check.sh': { lines: 4, why: 'installed script: old manifest, markers, folders' },
+  '.codex/docket-check.ps1': { lines: 4, why: 'installed script: old manifest, markers, folders' },
+  '.codex/docket-update.sh': { lines: 4, why: 'installed script: old manifest, markers, keys' },
+  '.codex/docket-update.ps1': { lines: 3, why: 'installed script: old manifest, markers, keys' },
   'docker/Dockerfile': { lines: 2, why: 'the health check reads TASKLITE_PORT' },
   'docker/compose.yaml': { lines: 3, why: 'the old volume, never touched' },
   'docker/.env.example': { lines: 4, why: 'documents the TASKLITE_* fallback' },

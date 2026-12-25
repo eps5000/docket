@@ -146,8 +146,9 @@ export const BEFORE_TEXT = 12_990;
  * keeping its required inputs lean. Measured 59-tool main: 17,178 structured /
  * 12,752 text-only; 60-tool head: 17,480 / 12,949. Caps rise only to the measured
  * totals from 17,180 / 12,765; see docs/decisions/DKT-806.md. */
-const STRUCTURED_BUDGET = 17_480;
-const TEXT_BUDGET = 12_949;
+/** DKT-816 restores ordinary client limits to the DKT-306 planning baseline. */
+const STRUCTURED_BUDGET = 17_130;
+const TEXT_BUDGET = 12_715;
 const ASK_OWNER_STRUCTURED_MAX = 529;
 /** DKT-254 T93, after DKT-206: project_override and proposal_id plus trimmed
  * copy move text 12,600 → 12,594 and structured 17,000 → 17,001. Caps unchanged. */
@@ -206,6 +207,26 @@ afterAll(async () => {
 });
 
 describe('tool definition budgets (decision 40)', () => {
+  it('lists discard only for the relay and retains all other tools in both modes', async () => {
+    const relay = await h.connect({ name: 'docket-relay', version: '1.0.0' });
+    const names = (await relay.listTools()).tools.map((tool) => tool.name);
+    const discard = 'record_question_relay_discard';
+    expect(names).toHaveLength(60);
+    expect(names).toContain(discard);
+    for (const tools of [structured, text, codex]) {
+      expect.soft(tools.map((tool) => tool.name)).toEqual(names.filter((name) => name !== discard));
+    }
+  });
+
+  it.each([
+    ['worker', 14_324],
+    ['planner', 13_990],
+    ['producer', 14_393],
+  ] as const)('keeps %s core within its DKT-306 UTF-8 byte baseline', (role, limit) => {
+    const path = new URL(`../../../skills/docket-${role}/SKILL.md`, import.meta.url);
+    expect(readFileSync(path).byteLength).toBeLessThanOrEqual(limit);
+  });
+
   it('repeats a complete controlled task-start inventory in both tool modes', () => {
     const workerSkill = readFileSync(
       fileURLToPath(new URL('../../../skills/docket-worker/SKILL.md', import.meta.url)),

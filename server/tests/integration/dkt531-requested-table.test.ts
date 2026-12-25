@@ -8,6 +8,8 @@ import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { sweepInvestigators } from '../../src/domain/notices/investigate.js';
 import { runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { mcpClientScript } from '../../src/domain/mcp-client-script.js';
 import { restartSweep, sweepOnce, waitCheckOnce } from '../../src/jobs/sweeper.js';
@@ -43,7 +45,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function world(role: (typeof ROLES)[number]) {
+async function world(role: (typeof ROLES)[number], docket = false) {
   const h: ContractHarness = await startHarness({
     seed: false,
     log: () => {},
@@ -102,7 +104,25 @@ async function world(role: (typeof ROLES)[number]) {
       dispatch: role,
       ...(role === 'reviewer' ? { head_sha: HEAD } : {}),
     });
-  const run = expectOk(await request()).structured.run_id as string;
+  if (docket) {
+    insertItem(db, { id: 'RCP-3', status: 'inbox' });
+    db.sqlite.exec("UPDATE items SET type='Bug' WHERE id='RCP-3'");
+    db.sqlite
+      .prepare(
+        "INSERT INTO notices(id,check_name,kind,subject,started_at,last_seen_at,reason_code,bug_item_id,created_at,updated_at) VALUES('sample','usage','unexpected','usage',?,?,'not_clear','RCP-3',?,?)",
+      )
+      .run(at, at, at, at);
+    server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'notice.investigate', args: {} },
+      (w) => server.runtime.services.runs.requestInvestigator(w, 'RCP-3'),
+    );
+  }
+  const run = docket
+    ? (db.sqlite
+        .prepare("SELECT run_id FROM dispatches WHERE item_id='RCP-3'")
+        .pluck()
+        .get() as string)
+    : (expectOk(await request()).structured.run_id as string);
   const dispatch = (
     db.sqlite.prepare('SELECT id FROM dispatches WHERE run_id=?').get(run) as { id: string }
   ).id;
@@ -503,4 +523,57 @@ it('stays open after a Docket restart through a long step, while its runner rene
   w.server.clock.advance(20 * 60_000);
   sweepOnce(w.server.runtime);
   expect(w.outcome()).toMatchObject({ run: 'interrupted', again: 0 });
+});
+
+it('DKT-597 binds the Docket investigator to its precreated run and ends it through runner heartbeat', async () => {
+  const w = await world('investigator', true);
+  await STEPS.working(w);
+  expect(w.outcome()).toMatchObject({
+    dispatch: 'working',
+    run: 'open',
+    leadCalls: [],
+    leadUntouched: true,
+    agentsAlive: 1,
+  });
+  const sql = w.db.sqlite;
+  expect(
+    sql.prepare("SELECT requested_by,run_id FROM dispatches WHERE item_id='RCP-3'").get(),
+  ).toEqual({ requested_by: 'docket', run_id: w.run });
+  expect(
+    sql.prepare('SELECT session_id,resume_token_digest FROM runs WHERE id=?').get(w.run),
+  ).toMatchObject({ session_id: expect.any(String), resume_token_digest: expect.any(String) });
+  const sweep = () =>
+    w.server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'notice.limit', args: {} },
+      sweepInvestigators,
+    );
+  w.server.clock.advance(300000);
+  sweep();
+  expect(
+    sql.prepare("SELECT count(*) FROM worker_messages WHERE [from]='docket'").pluck().get(),
+  ).toBe(1);
+  w.server.clock.advance(600000);
+  sweep();
+  await w.loop().heartbeat();
+  await vi.waitFor(() =>
+    expect(w.outcome()).toMatchObject({
+      dispatch: 'ended',
+      run: 'interrupted',
+      leadCalls: [],
+      leadUntouched: true,
+      agentsAlive: 0,
+      again: 0,
+    }),
+  );
+  expect(
+    sql
+      .prepare(
+        "SELECT end_reason,end_outcome,stopped_by_owner_at FROM dispatches WHERE item_id='RCP-3'",
+      )
+      .get(),
+  ).toEqual({
+    end_reason: 'investigator_limit',
+    end_outcome: 'interrupted',
+    stopped_by_owner_at: null,
+  });
 });

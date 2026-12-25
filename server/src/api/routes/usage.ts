@@ -36,6 +36,7 @@ export function usageSyncRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): v
     // owner-authenticated host collector, authors any resulting stop event.
     const { result: budget } = mutateSystem((w) => services.taskBudget.stopFromUsage(w));
     services.taskBudget.clearBudgetPending(read, budget.evaluated);
+    if (body.run.ok && !body.run.partial) services.notices.schedule(read);
     return result;
   });
 }

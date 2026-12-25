@@ -11,6 +11,10 @@ import type { ReadContext } from './contracts.js';
 import type { Config } from '../config.js';
 import type { WriteContext } from './write.js';
 import {
+  isRequested,
+  INVESTIGATOR_LIMIT,
+  stoppedAtLimit,
+  requestedSql,
   bindRequestedRun,
   claimedRunSql,
   endRequestedRun,
@@ -444,14 +448,15 @@ function workspace(r: ReadContext, row: Dispatch) {
     .get(row.project_key) as { main_branch: string };
   const git = projectGit(r.db, row.project_key);
   let branchHint = suggestedBranch(row.item_id, item.title);
-  const commit =
-    row.requested_by === 'producer' && row.run_id && requestedCheckout(r.db, row.run_id).head_sha;
+  const commit = isRequested(row) && row.run_id && requestedCheckout(r.db, row.run_id).head_sha;
   // DKT-738: the owner's Start of a run the stop parked goes on with that run's branch.
   const resumed =
-    row.requested_by === 'docket' && row.run_id ? resumedBranch(r.db, row.run_id) : null;
+    row.requested_by === 'docket' && !isRequested(row) && row.run_id
+      ? resumedBranch(r.db, row.run_id)
+      : null;
   if (resumed) branchHint = resumed;
   // A requested worker has a commit to check out, not a branch to go on with.
-  else if (row.restarts > 0 && row.requested_by !== 'producer') {
+  else if (row.restarts > 0 && !isRequested(row)) {
     const prior = r.db.sqlite
       .prepare(
         `SELECT run.workspace, CASE WHEN ${workerLossSql('previous', 'run')} THEN 1 ELSE 0 END AS was_loss
@@ -548,7 +553,7 @@ export const dispatchesService = {
     // An implementer's claim names its dispatch before /session binds the run (DKT-530).
     const runId =
       before.claimed_run_id ??
-      (before.requested_by === 'producer'
+      (isRequested(before)
         ? null
         : ((w.db.sqlite
             .prepare(
@@ -587,7 +592,7 @@ export const dispatchesService = {
       });
     }
     // Queued, or requested before its session opened (its child run had no agent yet): it ends now.
-    const requested = !runId && before.requested_by === 'producer';
+    const requested = !runId && isRequested(before);
     const ends = before.state === 'queued' || requested;
     w.update('dispatches', id, {
       stopped_by_owner_at: w.now,
@@ -616,10 +621,12 @@ export const dispatchesService = {
     w: WriteContext,
     itemId: string,
     text: string,
-    from: 'owner' | 'producer',
+    from: 'owner' | 'producer' | 'docket',
     dispatchId?: string,
     expectedVersion?: number,
   ) {
+    if (from === 'docket' && (w.actor.kind !== 'system' || !dispatchId))
+      throw new ToolError('forbidden', 'A Docket message requires a system dispatch.');
     const target = messageTarget(w, itemId, dispatchId);
     if (expectedVersion !== undefined && target.version !== expectedVersion)
       throw new ToolError('conflict', 'This worker changed since you read it. Read it and retry.');
@@ -635,7 +642,7 @@ export const dispatchesService = {
     });
     w.event({
       type: 'worker.updated',
-      summary: `${from === 'owner' ? 'Owner' : 'Producer'} queued a worker message`,
+      summary: `${from === 'owner' ? 'Owner' : from === 'docket' ? 'Docket' : 'Producer'} queued a worker message`,
       item_id: itemId,
       project_key: target.project_key,
       objects: [{ kind: 'dispatch', id: target.id }],
@@ -652,7 +659,7 @@ export const dispatchesService = {
       LEFT JOIN worker_settings s ON s.project_key = d.project_key
       LEFT JOIN items i ON i.id = d.item_id
       LEFT JOIN worker_epic_holds h ON h.item_id = CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END
-      WHERE d.state = 'queued' AND (? OR d.requested_by != 'producer') AND s.started_by = 'docket'
+      WHERE d.state = 'queued' AND (? OR NOT ${requestedSql('d')}) AND s.started_by = 'docket'
         AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
         AND (d.role != 'implementer' OR i.archived_at IS NULL AND (i.status = 'ready'
              OR d.run_id IS NOT NULL AND i.status = 'progress'))
@@ -708,7 +715,7 @@ export const dispatchesService = {
     machineId?: string,
   ) {
     const before = dispatch(read(w), id);
-    if (before.requested_by === 'producer' && !can?.bindsRuns)
+    if (isRequested(before) && !can?.bindsRuns)
       throw new ToolError('conflict', "This runner can't start requested workers. Update it.");
     const requestHash = hash(request);
     const token = leaseToken(hostKey, id, runner, request);
@@ -852,7 +859,7 @@ export const dispatchesService = {
     const item = w.db.sqlite
       .prepare('SELECT id, project_key, status, archived_at FROM items WHERE id = ?')
       .get(before.item_id) as ClosedItem;
-    const closed = before.requested_by === 'producer' && closedReason(item);
+    const closed = isRequested(before) && closedReason(item);
     // A request whose ticket closed doesn't go on.
     if (!closed) runnerCalled(w, before);
     const box = machine(read(w), before.machine_id);
@@ -1035,8 +1042,7 @@ export const dispatchesService = {
       return {
         session: { id: existing.id, dispatch_id: id, acp_session_id: existing.acp_session_id },
       };
-    if (before.requested_by === 'producer')
-      bindRequestedRun(w, host!.config, host!.live, before, input);
+    if (isRequested(before)) bindRequestedRun(w, host!.config, host!.live, before, input);
     else if (before.run_id && input.mcp_session_id) resumeOwnerStart(w, before, input, host?.live);
     if (existing)
       w.update('worker_sessions', existing.id, { ended_at: w.now, end_reason: 'replaced' });
@@ -1079,8 +1085,9 @@ export const dispatchesService = {
     // An end isn't a sign that the worker goes on.
     const before = claimed(read(w), id, token);
     // The first end that its runner reported stays. An owner's stop is no failure (DKT-687).
+    const limited = stoppedAtLimit(w.db, before);
     const outcome =
-      before.end_outcome ?? (before.stopped_by_owner_at ? 'interrupted' : input.outcome);
+      before.end_outcome ?? (limited || before.stopped_by_owner_at ? 'interrupted' : input.outcome);
     const endedAt = laterOrNow(input.observed_at, w.now);
     const run = before.claimed_run_id
       ? (w.db.sqlite.prepare('SELECT state FROM runs WHERE id = ?').get(before.claimed_run_id) as
@@ -1128,9 +1135,10 @@ export const dispatchesService = {
         end_reason: outcome,
         usage_json: usage,
       });
-    const endReason =
-      (before.end_outcome && before.end_reason) ||
-      (before.stopped_by_owner_at ? OWNER_STOPPED : w.maskAgentText(input.reason));
+    const endReason = limited
+      ? INVESTIGATOR_LIMIT
+      : (before.end_outcome && before.end_reason) ||
+        (before.stopped_by_owner_at ? OWNER_STOPPED : w.maskAgentText(input.reason));
     w.update('dispatches', id, {
       state: needsGrace ? 'ending' : 'ended',
       end_reason: endReason,
@@ -1156,8 +1164,7 @@ export const dispatchesService = {
     // Without a worker, or parked for one that is gone: nobody will work this run any more.
     // The owner's stop keeps a requested run parked for a message to wake.
     const kept = !!before.stopped_by_owner_at && run?.state === 'parked';
-    if (before.requested_by === 'producer' && !needsGrace && !kept)
-      endRequestedRun(w, before, endReason);
+    if (isRequested(before) && !needsGrace && !kept) endRequestedRun(w, before, endReason);
     return {
       dispatch: view(after),
       cleanup_state: after.box_name && after.box_state !== 'deleted' ? 'pending' : 'none',
@@ -1263,14 +1270,20 @@ export const dispatchesService = {
           if (before.runner_id !== input.runner_id)
             throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
           runnerCalled(w, before);
+          const limited = stoppedAtLimit(w.db, before);
           // DKT-687: the runner hears the owner's stop at each heartbeat while the dispatch is open
           // (a saved wake of its own ends on it), and after /end while the process lives.
           const stopNow = () =>
-            instructions.push({ action: 'stop', dispatch_id: before.id, reason: OWNER_STOPPED });
+            instructions.push({
+              action: 'stop',
+              dispatch_id: before.id,
+              reason: limited ? INVESTIGATOR_LIMIT : OWNER_STOPPED,
+            });
           // /end is terminal evidence. A late host heartbeat cannot revive its
           // process observation, restart loss grace, or renew its claim.
           if (before.end_outcome !== null) {
-            if (before.stopped_by_owner_at && observation.process_state === 'alive') stopNow();
+            if ((limited || before.stopped_by_owner_at) && observation.process_state === 'alive')
+              stopNow();
             return { dispatch_id: before.id, accepted: true, lease_until: before.lease_until };
           }
           let stopLifted = false;
@@ -1450,7 +1463,7 @@ export const dispatchesService = {
               }
             }
           }
-          if (before.stopped_by_owner_at && !stopLifted) stopNow();
+          if (limited || (before.stopped_by_owner_at && !stopLifted)) stopNow();
           // DKT-700: a parked run can't resume while its project is paused, so a box isn't made for it.
           const paused = projectPause(w.db, before.project_key) ? { paused: true } : {};
           return { dispatch_id: before.id, accepted: true, lease_until: until, ...paused };

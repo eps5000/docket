@@ -1,7 +1,14 @@
 /** DKT-413: one deterministic supervision pass over stored runner observations. */
 import type { Config } from '../config.js';
 import { settleBoxStart } from './provider-health.js';
-import { claimedRunSql, endRequestedRun, restartRequestedRun } from './requested-workers.js';
+import {
+  isRequested,
+  stoppedAtLimit,
+  INVESTIGATOR_LIMIT,
+  claimedRunSql,
+  endRequestedRun,
+  restartRequestedRun,
+} from './requested-workers.js';
 import { releaseLostWorkerLead } from './runs.js';
 import type { WriteContext } from './write.js';
 import { OWNER_STOPPED } from './owner-stop.js';
@@ -90,7 +97,7 @@ export function superviseWorkers(
   const lost: string[] = [];
   const stalled: string[] = [];
   for (const worker of rows) {
-    const requested = worker.requested_by === 'producer';
+    const requested = isRequested(worker);
     // The run may park after /end observed its still-open state. It retains its
     // lead, while the finished process must stop occupying a dispatch slot.
     if (worker.state === 'ending' && worker.end_outcome !== null && worker.run_state === 'parked') {
@@ -134,10 +141,12 @@ export function superviseWorkers(
       // Park deliberately closes a worker process without releasing its run.
       if (worker.state === 'parked' || worker.run_state === 'parked') continue;
       // DKT-687: the owner stopped it, so it isn't lost: it ends and nothing starts it again.
-      if (worker.stopped_by_owner_at) {
+      const limited = stoppedAtLimit(w.db, worker);
+      if (worker.stopped_by_owner_at || limited) {
+        const reason = limited ? INVESTIGATOR_LIMIT : OWNER_STOPPED;
         w.update('dispatches', worker.id, {
           state: 'ended',
-          reason: OWNER_STOPPED,
+          reason,
           end_outcome: worker.end_outcome ?? 'interrupted',
           end_reason: worker.end_reason ?? OWNER_STOPPED,
           ended_at: w.now,
@@ -146,13 +155,13 @@ export function superviseWorkers(
         });
         w.event({
           type: 'worker.updated',
-          summary: `Worker ended on ${worker.item_id}: ${OWNER_STOPPED}`,
+          summary: `Worker ended on ${worker.item_id}: ${reason}`,
           item_id: worker.item_id,
           project_key: worker.project_key,
           objects: [{ kind: 'dispatch', id: worker.id }],
           data: { dispatch: { id: worker.id, state: 'ended' } },
         });
-        if (requested) endRequestedRun(w, worker, OWNER_STOPPED);
+        if (requested) endRequestedRun(w, worker, reason);
         continue;
       }
       // A later Docket signal is live evidence. The runner must resolve its
@@ -204,7 +213,10 @@ export function superviseWorkers(
       });
       if (requested) {
         // The lost dispatch is closed first: a ticket has one open worker for each role.
-        const again = release ? restartRequestedRun(w, config, worker) : null;
+        const again =
+          release && worker.requested_by === 'producer'
+            ? restartRequestedRun(w, config, worker)
+            : null;
         endRequestedRun(w, worker, evidence, { restartedRunId: again });
       }
       if (state === 'lost') lost.push(worker.id);

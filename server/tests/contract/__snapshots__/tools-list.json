@@ -1462,7 +1462,7 @@
   },
   {
     "name": "link_items",
-    "description": "Link items: 'blocks' or 'relates'. Give a reason for relates; optional for blocks. satisfied_when: done, merged or verified. Calling again updates; cycles fail.",
+    "description": "Link as blocks or relates (reason required for relates). satisfied_when: done, merged or verified. Repeat to update. Cycles fail.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2444,7 +2444,7 @@
   },
   {
     "name": "finish_run",
-    "description": "End your run: 'finished', or 'failed' with an error; exit: complete, or partial with what's left. Hand off or close the item first. Details: docket-worker reference exit-reports.",
+    "description": "Hand off or close first. End run as 'finished' or 'failed' with error. Exit complete or partial with remaining work. See docket-worker exit-reports.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2907,7 +2907,7 @@
   },
   {
     "name": "set_plan",
-    "description": "Publish or revise your plan as one-line steps, with optional details and source. Patches: steps with an id update, others are added, remove lists what goes; mode 'replace' restates it.",
+    "description": "Plan one-line steps with optional details and source. Patch by id, omit id to add, list deletions in remove. Mode 'replace' rewrites the plan.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5399,7 +5399,7 @@
   },
   {
     "name": "get_agent_files",
-    "description": "Read the agent files (skills, references, AGENTS.md block) and Workflow notes a project uses, with version_id. Pass file for its text; propose changes from it, not your installed copy.",
+    "description": "List project skills, references, AGENTS.md block and Workflow notes with version_id. Pass file for text. Propose from that text, never a local copy.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5768,7 +5768,7 @@
   },
   {
     "name": "apply_batch",
-    "description": "Run up to 100 writes in order, each a tool and its arguments; a failure doesn't undo the others. \"$1\" is the ID operation 1 wrote. Pass idempotency_key. Details: docket-planner reference batch-writes.",
+    "description": "Run up to 100 tool writes in order with arguments. No rollback on failure. \"$1\" is the first write's ID. Pass idempotency_key. See docket-planner batch-writes.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5867,7 +5867,7 @@
   },
   {
     "name": "declare_shared_changes",
-    "description": "Replace shared declaration with typed parts or none: true. Append-only parts need a member and add. Required before Ready; design_impact pauses for owner. Details: docket-worker reference shared-parts.",
+    "description": "Replace shared parts before Ready (typed list or none: true). Append-only requires member and add. design_impact waits for owner. See docket-worker shared-parts.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -6238,7 +6238,7 @@
   },
   {
     "name": "propose_resolution",
-    "description": "Propose how to resolve a problem that needs the owner: split, rescope, reorder or other, with plan_md and reason. Pass problem (from get_context) or id. Details: docket-worker reference shared-parts.",
+    "description": "Ask the owner to split, rescope, reorder or resolve otherwise. Pass plan_md, reason and problem (get_context) or id. See docket-worker shared-parts.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -1,3 +1,4 @@
+import { sweepInvestigators } from '../domain/notices/investigate.js';
 /**
  * The sweeper (BUILD_SPEC §5.3, §5.4; tasks.md T072).
  *
@@ -613,6 +614,14 @@ export function startSweeper(
   const yieldToRequests = () => new Promise<void>((resolve) => setImmediate(resolve));
   const tick = () => {
     if (stopped || sweeping) return;
+    try {
+      runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'notice.limit', args: {} },
+        sweepInvestigators,
+      );
+    } catch {
+      runtime.log('Investigator check unavailable');
+    }
     // Each phase finishes its own read or write transaction, then gives health
     // probes and ordinary reads a turn before the next recovery phase.
     sweeping = (async () => {

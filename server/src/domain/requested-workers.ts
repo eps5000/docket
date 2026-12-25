@@ -14,9 +14,42 @@ import type { RunRow } from './model.js';
 import { composeWorkerBrief, type WorkerBriefInput } from './worker-briefs.js';
 import type { WriteContext } from './write.js';
 
+export function isRequested(d: { requested_by: string; role: string }) {
+  return (
+    d.requested_by === 'producer' || (d.requested_by === 'docket' && d.role === 'investigator')
+  );
+}
+// Runner-supplied end text alone must never authorize a stop.
+export const INVESTIGATOR_LIMIT = 'investigator_limit';
+export function stoppedAtLimit(
+  db: Db,
+  d: {
+    id: string;
+    item_id: string;
+    run_id: string | null;
+    requested_by: string;
+    role: string;
+    end_reason: string | null;
+  },
+) {
+  return (
+    d.requested_by === 'docket' &&
+    d.role === 'investigator' &&
+    d.end_reason === INVESTIGATOR_LIMIT &&
+    !!db.sqlite
+      .prepare(
+        `SELECT 1 FROM events WHERE item_id=? AND actor_kind='system' AND type='worker.updated'
+ AND json_extract(data,'$.investigator_stop')=? AND json_extract(data,'$.run_id')=?`,
+      )
+      .get(d.item_id, d.id, d.run_id)
+  );
+}
+export const requestedSql = (d: string) =>
+  `(${d}.requested_by='producer' OR (${d}.requested_by='docket' AND ${d}.role='investigator'))`;
+
 /** A dispatch's run, or NULL for a requested worker whose session was never opened. */
 export const claimedRunSql = (dispatch: string) =>
-  `(CASE WHEN ${dispatch}.requested_by = 'producer' AND NOT EXISTS (
+  `(CASE WHEN ${requestedSql(dispatch)} AND NOT EXISTS (
      SELECT 1 FROM worker_sessions opened
      WHERE opened.dispatch_id = ${dispatch}.id AND opened.acp_session_id IS NOT NULL)
    THEN NULL ELSE ${dispatch}.run_id END)`;
@@ -32,7 +65,7 @@ export function checkoutOf(workspace: string | null): Checkout {
 /** The one brief of a requested worker: at its request, for its runner and at the bind. */
 export function requestedBrief(
   db: Db,
-  worker: Omit<Requested, 'project_key'>,
+  worker: Omit<Requested, 'project_key'> & { requested_by?: string },
   workspace: Checkout & { path: string },
 ): string {
   const { role, item_id, run_id } = worker;
@@ -42,6 +75,7 @@ export function requestedBrief(
   const one = (sql: string) => db.sqlite.prepare(sql).pluck().get(item.id) as string | undefined;
   const all = (sql: string, id: string) => db.sqlite.prepare(sql).pluck().all(id) as string[];
   return composeWorkerBrief({
+    requested_by: worker.requested_by,
     role,
     item,
     workspace,
@@ -85,7 +119,7 @@ export function clearWaitingDeadlines(db: Db): void {
   db.sqlite
     .prepare(
       `UPDATE runs SET restart_deadline_at = NULL WHERE restart_deadline_at IS NOT NULL AND id IN
-         (SELECT run_id FROM dispatches WHERE requested_by = 'producer' AND state = 'queued')`,
+         (SELECT run_id FROM dispatches d WHERE ${requestedSql('d')} AND state = 'queued')`,
     )
     .run();
 }
@@ -94,7 +128,7 @@ export function runnerCalled(
   w: WriteContext,
   worker: Requested & { id: string; requested_by: string; claimed_run_id: string | null },
 ): void {
-  if (worker.requested_by !== 'producer' || worker.claimed_run_id) return;
+  if (!isRequested(worker) || worker.claimed_run_id) return;
   const { changes } = w.db.sqlite
     .prepare(
       `UPDATE runs SET restart_deadline_at = NULL WHERE id = ? AND restart_deadline_at IS NOT NULL
@@ -116,7 +150,7 @@ export function runnerCalled(
 export function assertRequestBound(db: Db, runId: string): void {
   const waiting = db.sqlite
     .prepare(
-      `SELECT 1 FROM dispatches d WHERE d.run_id = ? AND d.requested_by = 'producer'
+      `SELECT 1 FROM dispatches d WHERE d.run_id = ? AND ${requestedSql('d')}
        AND d.state NOT IN ('ended','lost') AND ${claimedRunSql('d')} IS NULL`,
     )
     .get(runId);
@@ -409,7 +443,7 @@ export function endRequestedRun(
 export function requestedRole(db: Db, runId: string): string | undefined {
   return db.sqlite
     .prepare(
-      "SELECT role FROM dispatches WHERE run_id = ? AND requested_by = 'producer' ORDER BY created_at DESC, id DESC LIMIT 1",
+      `SELECT role FROM dispatches d WHERE run_id = ? AND ${requestedSql('d')} ORDER BY created_at DESC, id DESC LIMIT 1`,
     )
     .pluck()
     .get(runId) as string | undefined;

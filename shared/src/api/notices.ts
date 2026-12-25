@@ -28,7 +28,10 @@ export {
   NOTICE_KIND_WORDS,
   NOTICE_ACTION_WORDS,
   noticeWords,
+  triageWords,
   healthWords,
+  overviewNoticeWords,
+  overviewHealthWords,
 } from '../notices/index.js';
 export type {
   NoticeCheck,
@@ -47,7 +50,40 @@ export const noticeReasonSchema = z.enum(NOTICE_REASONS);
 export const noticeRoleSchema = z.enum(NOTICE_ROLES);
 export const noticeStateSchema = z.enum(NOTICE_STATES);
 
+const provider = z.enum(['codex', 'claude-code']);
+const timestamp = z.string().datetime();
+const number = z.number().finite().nonnegative().optional();
+const noticeNumbers = z.object({
+  pending: z.union([z.literal(0), z.literal(1)]).optional(),
+  amount: number,
+  tickets: number,
+  usual_tickets: number,
+  share: number,
+  context_tokens: number,
+  prior_at: timestamp.optional(),
+  prior_amount: number,
+  ticket: number,
+  agent_used: number,
+  agent_limit: number,
+  provider: provider.optional(),
+  window_minutes: number,
+  rise: number,
+  usual: number,
+  percent: number,
+  reset_at: timestamp.optional(),
+  parts: z.object({ sessions: z.number(), steps: z.number(), context: z.number() }).optional(),
+});
+const healthSchema = z.object({
+  state: z.enum(['ok', 'run', 'learn', 'miss', 'part', 'off', 'unknown']),
+  checked_at: timestamp.nullable(),
+  attempted_at: timestamp.nullable(),
+  seen: number,
+  provider: provider.optional(),
+});
+export type NoticeHealth = z.infer<typeof healthSchema>;
+export type NoticeNumbers = z.infer<typeof noticeNumbers>;
 export const noticeRecordSchema = z.object({
+  numbers: noticeNumbers.optional(),
   id: z.string(),
   version: z.number().int().nonnegative(),
   check: noticeCheckSchema,
@@ -61,6 +97,7 @@ export const noticeRecordSchema = z.object({
   ended_at: z.string().nullable(),
   observed_at: z.string(),
   bug_id: z.string().nullable(),
+  investigation_state: z.enum(['not_needed', 'pending', 'running', 'done', 'failed']).optional(),
   acknowledged_by: z.string().nullable(),
   acknowledged_at: z.string().nullable(),
   useful: z.boolean().nullable(),
@@ -75,6 +112,7 @@ export const noticesListQuery = input({
 });
 export const noticesListResponse = jsonResponse({
   notices: z.array(noticeRecordSchema),
+  health: healthSchema.optional(),
   next_cursor: z.string().nullable(),
 });
 export const noticeReadResponse = jsonResponse({ notice: noticeRecordSchema });

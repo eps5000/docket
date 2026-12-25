@@ -153,6 +153,7 @@ import {
 } from '@docket/shared';
 import type { Config, SecretStore } from '../config.js';
 import type { UsageService } from './usage.js';
+import type { answer, listNotices, readNotice, scheduleNotices } from './notices/service.js';
 import type { createDeliveryService } from './delivery-metrics.js';
 import type { createEstimateTrendsService } from './estimate-trends.js';
 import type { createKnownService } from './workflow/known.js';
@@ -379,6 +380,7 @@ export interface RunsService {
    * document version (`brief-<run_id>.md`) unless a `brief_document_version_id`
    * is given.
    */
+  requestInvestigator(w: WriteContext, bugId: string): void;
   startRun(w: WriteContext, input: In<'start_run'>, resumeToken?: string): Out<'start_run'>;
   /** Rebind an unexpired same run using its rotating credential or old session proof. */
   recoverSession(
@@ -1509,6 +1511,12 @@ export interface Services {
   epicPlanning: EpicPlanningService;
   /** Decision 48 (B63): token use from the local agent logs (usage.ts). */
   usage: UsageService;
+  notices: {
+    list: typeof listNotices;
+    read: typeof readNotice;
+    answer: typeof answer;
+    schedule: typeof scheduleNotices;
+  };
   delivery: ReturnType<typeof createDeliveryService>;
   estimateTrends: ReturnType<typeof createEstimateTrendsService>;
   /** DKT-303: owner reorder and promote on the global roadmap (roadmap-write.ts). */

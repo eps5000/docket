@@ -3,7 +3,7 @@
  * proves nothing; the digest, tools, migrations, restarts and runs must match.
  */
 import { readGates } from './gates.mjs';
-import { mcpTools, must, waitReady } from './proc.mjs';
+import { verifyCatalog, must, waitReady } from './proc.mjs';
 
 /** Returns `{ holds, facts }`; `holds` empty means the new version is live and right. */
 export async function readback(
@@ -44,17 +44,13 @@ export async function readback(
     holds.push(`running image is not the digest (${cfgImage})`);
   if (status !== 'running' || restarts !== '0')
     holds.push(`container ${status} with ${restarts} restarts`);
-  let tools = [];
   try {
-    tools = await mcpTools(sys, cfg.url);
+    const catalog = await verifyCatalog(sys, cfg.url, expected, cfg.requiredTools);
+    facts.tools = catalog.tools;
+    facts.ordinary_tools = catalog.ordinary_tools.length;
   } catch (err) {
-    holds.push(`tools could not be read: ${err?.message ?? err}`);
+    holds.push('tools could not be read: ' + (err?.message ?? err));
   }
-  facts.tools = tools.length;
-  if (tools.length !== expected.tools)
-    holds.push(`tools ${tools.length}, expected ${expected.tools}`);
-  const missing = cfg.requiredTools.filter((t) => !tools.includes(t));
-  if (missing.length) holds.push(`required tools missing: ${missing.join(', ')}`);
   facts.migrations = gates.census.migrations;
   if (gates.census.migrations !== expected.migrations) {
     holds.push(`migrations ${gates.census.migrations}, expected ${expected.migrations}`);

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-591 adds pure helpers for rise attribution and limit exhaustion wording. Existing wire schemas, endpoints and client payloads are unchanged.",
+  "sources": ["notices/wording.ts"]
+}
