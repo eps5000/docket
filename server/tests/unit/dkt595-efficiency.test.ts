@@ -10,6 +10,11 @@ let d: Domain;
 let seq = 0;
 beforeEach(() => {
   d = startDomain({ seed: false, now: new Date(end) });
+  d.sql
+    .prepare(
+      "INSERT INTO settings(key,value,created_at,updated_at) VALUES('usage_helper_seen_at',?,?,?)",
+    )
+    .run(JSON.stringify(end), start, end);
   seq = 0;
   addProject(d, 'XX');
   d.sql
@@ -93,6 +98,27 @@ it.each([
   expect(JSON.stringify(section())).toBe(JSON.stringify(state));
   d.sql.prepare('DELETE FROM usage_slots WHERE quarter_start=?').run(dates[0]);
   expect(section()[0]?.verdict).toBe('insufficient');
+});
+it('excludes the partial week when uploads stop Wednesday and stay offline past Monday', () => {
+  for (const at of dates) {
+    finish(at, 3);
+    slot(at, 100, at);
+  }
+  expect(section()[0]?.verdict).toBe('same');
+  d.sql
+    .prepare("UPDATE settings SET value=? WHERE key='usage_helper_seen_at'")
+    .run(JSON.stringify('2026-12-02T18:00:00.000Z'));
+  const result = section()[0]!;
+  expect(result.verdict).toBe('insufficient');
+  expect(result.weeks[0]).toMatchObject({
+    finished: 3,
+    tokens: null,
+    usd: null,
+    context: null,
+    steps: null,
+    outside: null,
+  });
+  expect(result.weeks[1]?.tokens).toBe(100 / 3);
 });
 it('distinguishes observed zero, missing readings, ambiguity and unreadable weeks', () => {
   finish(monday, 1);

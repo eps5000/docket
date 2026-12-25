@@ -5,6 +5,7 @@ import {
   type UsageEfficiency,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { usageGaps } from './notices/service.js';
 import { OWNER_ZONE } from './notices/rule.js';
 import { readUsageSlots, HISTORY_KEY } from './usage-slots.js';
 
@@ -119,9 +120,21 @@ export function usageEfficiency(db: Db, now: string, project: string | null): Us
  FROM usage_turns WHERE at>=? AND at<? AND (? IS NULL OR project_key=?)
  GROUP BY project_key,model,tier ORDER BY project_key,model,tier`);
   const setting = sql.prepare('SELECT value FROM settings WHERE key=?').pluck();
-  const progress = JSON.parse(String(setting.get('usage_notice_progress') ?? '{}')) as {
-    gaps?: { start: string; end: string | null }[];
-  };
+  function readSetting<T>(key: string): T | undefined {
+    const value = setting.get(key);
+    return value ? JSON.parse(String(value)) : undefined;
+  }
+  const source = sql
+    .prepare("SELECT updated_at FROM settings WHERE key='usage_source'")
+    .pluck()
+    .get() as string;
+  const gaps = usageGaps(
+    readSetting('usage_notice_progress') ?? { gaps: [] },
+    readSetting('usage_helper_seen_at'),
+    readSetting('usage_helper_pass'),
+    source,
+    now,
+  );
   const history = setting.get(HISTORY_KEY);
   const rebuilding =
     history !== undefined && !(JSON.parse(String(history)) as { done?: boolean }).done;
@@ -132,8 +145,7 @@ export function usageEfficiency(db: Db, now: string, project: string | null): Us
       n: number;
     }[])
       totals(row.project_key)[i]!.finished = row.n;
-    if (rebuilding || progress.gaps?.some((g) => g.start < to && (!g.end || g.end > from)))
-      continue;
+    if (rebuilding || gaps.some((g) => g.start < to && (!g.end || g.end > from))) continue;
     const slots = readUsageSlots(db, from, to);
     if (!slots.length) continue;
     for (const s of slots) {
