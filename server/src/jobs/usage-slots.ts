@@ -10,6 +10,12 @@ import {
 
 type Cursor = HistoryCursor | { chat: number; page?: ChatPage } | { done: true };
 
+// A fresh database has no durable cursor. Reopening must prove history again.
+const observedEmpty = new WeakSet<Db>();
+export function observedEmptyUsageHistory(db: Db): boolean {
+  return observedEmpty.has(db);
+}
+
 /** Checkpoint up to 256 ordinary or archived responses per transaction.
  * New and late uploads use the same writer independently of this high-water mark. */
 export function backfillUsageStep(db: Db, now: string): boolean {
@@ -28,8 +34,10 @@ export function backfillUsageStep(db: Db, now: string): boolean {
         SELECT 1 FROM chat_turns WHERE cost_usd IS NOT NULL AND ended_at IS NOT NULL LIMIT 1`,
           )
           .get()
-      )
+      ) {
+        observedEmpty.add(db);
         return false;
+      }
       const cursor: Cursor = stored ? JSON.parse(stored) : { after: ['', '', '', ''] };
       if ('done' in cursor) return false;
       let next: Cursor;

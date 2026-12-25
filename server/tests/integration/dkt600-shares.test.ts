@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { openDb } from '../../src/db/client.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 import { backfillUsageStep } from '../../src/jobs/usage-slots.js';
@@ -29,6 +30,7 @@ const outside = {
   responses: 1,
 };
 it('counts an anonymous reader remainder once across retries and only globally', () => {
+  expect(backfillUsageStep(d.read().db, at)).toBe(false);
   for (let i = 0; i < 2; i++)
     d.services.usage.ingest(d.read(), { records: [], outside_totals: [outside], run });
   expect(summary()).toMatchObject({
@@ -81,6 +83,7 @@ it('counts a producer chat once even with its matching log and unrelated anonymo
   expect(summary('OV')).toMatchObject({ shares: { rows: [{ key: 'producer', pct: 100 }] } });
 });
 it('distinguishes absent, successful empty, ambiguous and unknown attribution', () => {
+  expect(backfillUsageStep(d.read().db, at)).toBe(false);
   expect(summary()).toMatchObject({ shares: { state: 'unavailable' } });
   d.services.usage.ingest(d.read(), { records: [], run });
   expect(summary()).toMatchObject({ shares: { state: 'empty' } });
@@ -129,9 +132,37 @@ it('waits for legacy turns to be backfilled on upgrade, including before the fir
     shares: { state: 'ready', tokens, rows: [{ key: 'coordinator', pct: 100 }] },
   });
 });
-it('requires a completed history cursor even without legacy turns', () => {
+it('waits for the first empty-history check without writing a completion marker', () => {
   d.services.usage.ingest(d.read(), { records: [], run });
-  d.sql.exec("DELETE FROM settings WHERE key='usage_slots_backfill_v1'");
+  expect(summary()).toMatchObject({ shares: { state: 'unavailable' } });
+  const changes = () => d.row('SELECT total_changes() AS n');
+  const before = changes();
+  expect(backfillUsageStep(d.read().db, at)).toBe(false);
+  expect(changes()).toEqual(before);
+  expect(summary()).toMatchObject({ shares: { state: 'empty' } });
+});
+it('does not carry empty-history proof across a reopen with legacy data', () => {
+  expect(backfillUsageStep(d.read().db, at)).toBe(false);
+  d.services.usage.ingest(d.read(), { records: [legacy], run });
+  expect(summary()).toMatchObject({ shares: { state: 'ready' } });
+  d.sql.exec('DELETE FROM usage_slots');
+  const db = openDb(d.read().db.path);
+  try {
+    const reopened = () =>
+      d.services.usage.summary({ ...d.read(), db }, { scope: 'all', window: '7d' });
+    expect(reopened()).toMatchObject({ shares: { state: 'unavailable' } });
+    while (backfillUsageStep(db, at)) {
+      /* finish history */
+    }
+    expect(reopened()).toMatchObject({ shares: { state: 'ready', tokens } });
+  } finally {
+    db.sqlite.close();
+  }
+});
+it('an incomplete cursor takes priority over an earlier empty-history check', () => {
+  expect(backfillUsageStep(d.read().db, at)).toBe(false);
+  d.services.usage.ingest(d.read(), { records: [legacy], run });
+  expect(backfillUsageStep(d.read().db, at)).toBe(true);
   expect(summary()).toMatchObject({ shares: { state: 'unavailable' } });
 });
 it('requires zero known backlog and complete inventory to confirm empty', () => {

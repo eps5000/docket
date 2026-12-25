@@ -1,5 +1,6 @@
 import { usageShareKeys, type UsageShares, type UsageTokens } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { observedEmptyUsageHistory } from '../jobs/usage-slots.js';
 import { usageGaps } from './notices/service.js';
 import { HISTORY_KEY, quarterStart, readUsageSlots } from './usage-slots.js';
 
@@ -69,7 +70,16 @@ export function readUsageShares(
   const seen = read<string>('usage_helper_seen_at');
   const pass = read<Parameters<typeof usageGaps>[2]>('usage_helper_pass');
   const history = read<{ done?: boolean }>(HISTORY_KEY);
-  if (!seen || !pass || pass.at !== seen || pass.state === 'failed' || (history && !history.done))
+  const historyComplete =
+    history === undefined ? observedEmptyUsageHistory(db) : history?.done === true;
+  if (
+    !historyComplete ||
+    !seen ||
+    !pass ||
+    pass.at !== seen ||
+    pass.state === 'failed' ||
+    (pass.backlog_files ?? 0) > 0
+  )
     return unavailable;
   const gaps = usageGaps(
     read<Parameters<typeof usageGaps>[0]>('usage_notice_progress') ?? { gaps: [] },
@@ -91,5 +101,9 @@ export function readUsageShares(
           )
           .all(start, end) as UsageTokens[])
       : [];
-  return usageShares(placed, outside);
+  const result = usageShares(placed, outside);
+  // Modern anonymous snapshots can contribute observed counts without proving inventory.
+  if (result.state === 'empty' && (pass.backlog_files !== 0 || pass.state !== 'complete'))
+    return unavailable;
+  return result;
 }
