@@ -1,3 +1,7 @@
+// Regenerate only in a detached b0911321 worktree with dependencies installed.
+// Copy this file there, then from server/ run:
+// pnpm exec vitest run tests/unit/dkt595-efficiency.test.ts -t 'pins populated' --update
+// Copy tests/fixtures/dkt595-base.txt back unchanged.
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -63,6 +67,22 @@ const dates = [
   '2026-11-23T06',
   '2026-11-30T06',
 ].map((s) => s + ':00:00.000Z');
+it('pins populated cost and weekly history from b0911321 byte for byte', async () => {
+  const turn = d.sql.prepare(`
+    INSERT INTO usage_turns(key,project_key,item_id,link,client,session_id,at,workspace,model,
+      fresh_input,cached_input,cache_write,output,received_at)
+    VALUES (?,'XX',?,'ticket','claude-code',?,?,'ws1','claude-sonnet-4-5',1000,200,0,?,?)`);
+  for (const at of dates) {
+    finish(at, 1);
+    turn.run('turn' + seq, 'XX-' + seq, 's' + seq, at, 1000 * seq, at);
+  }
+  const result = report();
+  expect(result.ticket_rows).toHaveLength(6);
+  for (const ticket of result.ticket_rows) expect(ticket.actuals.cost.usd).toBeGreaterThan(0);
+  const legacy = { ...result };
+  Reflect.deleteProperty(legacy, 'efficiency');
+  await expect(JSON.stringify(legacy)).toMatchFileSnapshot('../fixtures/dkt595-base.txt');
+});
 it.each([
   [75, 'better'],
   [76, 'same'],
@@ -70,7 +90,6 @@ it.each([
   [125, 'worse'],
 ] as const)('uses six complete Chicago weeks across DST at %i percent', (count, verdict) => {
   dates.forEach((at) => finish(at, 3));
-  const before = report();
   function seed(times: string[]) {
     for (const at of times) {
       const tokens = at >= dates[4]! ? count : 100;
@@ -90,9 +109,6 @@ it.each([
     outside: 0.5,
     usd: null,
   });
-  const legacy = (value: object) =>
-    JSON.stringify(value, (k, v: unknown) => (k === 'efficiency' ? undefined : v));
-  expect(legacy(report())).toBe(legacy(before));
   d.sql.exec('DELETE FROM usage_slots');
   seed([...dates].reverse());
   expect(JSON.stringify(section())).toBe(JSON.stringify(state));
