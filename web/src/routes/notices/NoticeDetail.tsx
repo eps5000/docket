@@ -68,7 +68,7 @@ function Busy({ d }: { d?: NoticeEvidence }) {
               <NoticeChart title={title} unit={w.used} points={l.series} marks={d.marks} />
               <Table
                 title={label}
-                columns={[w.limitName, w.now, w.window, w.typical, w.pace, w.reset]}
+                columns={[w.limitName, w.now, w.window, w.busy, w.pace, w.reset]}
                 rows={[
                   [
                     label,

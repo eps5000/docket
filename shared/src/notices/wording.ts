@@ -425,6 +425,7 @@ export const NOTICE_PAGE = {
   back: '← Overview',
   unavailable: 'Unavailable',
   empty: 'No notices yet.',
+  off: 'Notices are unavailable while usage tracking is off.',
   more: 'Load more',
   running: 'still running',
   unknown: 'Unknown',

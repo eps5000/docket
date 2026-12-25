@@ -50,11 +50,12 @@ export function Notices() {
     enabled: !!id,
     queryFn: () => apiClient['notices.read']({ params: { id }, query: { detail: 'history' } }),
   });
+  const off = list.data?.pages[0]?.health?.state === 'off';
   const rows = new Map<string, NoticeRecord>();
   for (const page of list.data?.pages ?? [])
     for (const n of page.notices) if (!rows.has(n.id)) rows.set(n.id, n);
   const selected = read.data?.notice;
-  if (selected?.id === id && selected.version >= (rows.get(id)?.version ?? 0))
+  if (!off && selected?.id === id && selected.version >= (rows.get(id)?.version ?? 0))
     rows.set(id, selected);
   const ordered = [...rows.values()].sort(
     (a, b) => b.started_at.localeCompare(a.started_at) || a.id.localeCompare(b.id),
@@ -66,7 +67,7 @@ export function Notices() {
       {list.isPending && <p role="status">{w.loading}</p>}
       {list.isError && <ErrorState error={list.error} />}
       {read.isError && <ErrorState error={read.error} />}
-      {list.isSuccess && !rows.size && <EmptyState text={w.empty} />}
+      {list.isSuccess && !rows.size && <EmptyState text={off ? w.off : w.empty} />}
       {ordered.map((n) => (
         <HistoryRow
           key={n.id}

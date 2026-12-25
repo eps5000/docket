@@ -1,4 +1,3 @@
-import { NOTICE_PAGE as pageWords } from '@docket/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -105,7 +104,6 @@ export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope
   const navigate = useNavigate();
   const client = useQueryClient();
   const [undo, setUndo] = useState<NoticeRecord>();
-  const [details, setDetails] = useState<string>();
   const mutation = useMutation({
     mutationFn: answer,
     onSuccess: ({ notice }, { action }) => {
@@ -130,7 +128,6 @@ export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope
         const { title, detail } = overviewNoticeWords(n, scope);
         const [before, after] = n.bug_id ? detail.split(n.bug_id) : [detail];
         const kind = NOTICE_KIND_WORDS[n.kind];
-        const expanded = details === n.id;
         return (
           <section key={n.id} data-notice={n.state} aria-label={kind + ' · ' + title}>
             <Callout className="ov-notice" tone={n.kind === 'expected' ? 'info' : 'warn'}>
@@ -154,21 +151,13 @@ export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope
                 )}
               </p>
               <div className="row">
-                <Link to={paths.notices(n.id)}>{pageWords.title}</Link>
                 {n.kind === 'missing' ? (
                   <Button size="sm" onClick={() => navigate(paths.settings())}>
                     {words.fix}
                   </Button>
                 ) : (
                   <>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-expanded={expanded}
-                      onClick={() => setDetails(expanded ? undefined : n.id)}
-                    >
-                      {words.details}
-                    </Button>
+                    <Link to={paths.notices(n.id)}>{words.details}</Link>
                     {canAcknowledge(n) && (
                       <Button
                         size="sm"
@@ -182,22 +171,6 @@ export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope
                 )}
               </div>
             </Callout>
-            {expanded && (
-              <div className="row" role="group" aria-label={words.usefulPrompt}>
-                {words.usefulPrompt}
-                {[true, false].map((value) => (
-                  <Button
-                    key={String(value)}
-                    size="sm"
-                    aria-pressed={n.useful === value}
-                    aria-disabled={mutation.isPending}
-                    onClick={() => send(n, value)}
-                  >
-                    {value ? words.useful : words.notUseful}
-                  </Button>
-                ))}
-              </div>
-            )}
           </section>
         );
       })}
