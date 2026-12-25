@@ -15,7 +15,7 @@ import {
 useSeededContainer();
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test('unexpected usage opens Overview without changing owner attention', async ({
+test('unexpected usage opens its history row without changing owner attention', async ({
   page,
   context,
 }) => {
@@ -144,6 +144,10 @@ test('unexpected usage opens Overview without changing owner attention', async (
   }
   await unchanged();
   await clickNotification(page, 0);
+  await expect(page).toHaveURL(/\/notices\?notice=usage-1$/);
+  await expect(page.locator('[data-notice="usage-1"] button[aria-expanded="true"]')).toBeVisible();
+  await unchanged();
+  await page.getByRole('link', { name: '← Overview' }).click();
   await expect(page.locator('[data-notice]')).toBeVisible();
   await unchanged();
   await page.reload();
