@@ -45,7 +45,15 @@ Docket never guesses.
 - **Project overhead:** the session ran in a **coordinator folder**, which you list under the switch. Add the folders where your coordinator or heartbeat sessions run.
 - **Not linked to a ticket:** the turn ran in a known workspace, but no single ticket matches. For example, it ran before the agent claimed the ticket, or two tickets shared the folder at that moment.
 
-Overview shows what percentage of tokens is linked.
+## Who used the tokens
+
+Overview and the daily brief group the tokens Docket read by quarter hour. A rolling window includes the whole first quarter hour it touches.
+
+- **Tickets** includes all work tied to a ticket, even when a producer did it.
+- Other work appears under its known role, such as **Producer**, **Reviewer** or **Coordinator**. A producer running in a Docket chat counts once.
+- **Outside tickets** includes work with no known role. Across all projects it also includes anonymous totals from unknown folders. These totals cannot be assigned to an individual project.
+
+The shares use all four token kinds and round to 100% together. **Shares unavailable** means Docket lacks a reliable reading or cannot tell which group to count. **No tokens recorded** means the reading contains no tokens for that selection. The cost estimate covers only placed work in the selected time span.
 
 ## Reading the numbers
 
