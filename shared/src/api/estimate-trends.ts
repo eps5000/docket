@@ -1,5 +1,6 @@
 /** DKT-370: source-aware estimates and delivery trends (BUILD_SPEC §5.71). */
 import { z } from 'zod';
+export { efficiencyWords } from '../notices/wording.js';
 import { projectKey } from '../mcp/common.js';
 import { input, jsonResponse, noInput } from './common.js';
 import { json, route } from './route.js';

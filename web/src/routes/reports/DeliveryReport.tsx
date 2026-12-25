@@ -9,6 +9,7 @@ import { fetchEstimateTrends, queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
 import { TokenKinds } from '../usage/UsageParts';
 import { formatTokens, allTokens } from '../usage/usageText';
+import { EfficiencySection } from './EfficiencySection';
 import { EstimatesPhasesSection, trendsWindow } from './EstimatesPhasesSection';
 import { fetchGf538Postmortem, gf538InScope } from './gf538Baseline';
 import './delivery-report.css';
@@ -159,6 +160,13 @@ export function DeliveryReport() {
               Future time is excluded; measured through {timestamp(data.effective_end)}.
             </p>
           )}
+          {estimates.data?.efficiency?.map((row) => (
+            <EfficiencySection
+              key={row.project}
+              data={row}
+              name={projects.find((p) => p.key === row.project)?.name ?? row.project}
+            />
+          ))}
           <Card padded>
             <h2>Tickets · Ready to Done</h2>
             <Source source={data.tickets.source} />
