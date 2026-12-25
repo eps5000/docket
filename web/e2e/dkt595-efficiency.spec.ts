@@ -63,8 +63,10 @@ test('Delivery explains project usage and distinguishes unavailable readings', a
   await expect(table.getByText('15%')).toBeVisible();
   await expect(table.getByText('Not available').first()).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {
+    const scans = await expectAxeClean(page, 'project usage ' + theme);
+    expect(scans.map((scan) => scan.violations)).toEqual([0, 0]);
     await setTheme(page, theme);
-    await expectAxeClean(page, 'project usage ' + theme);
+    await expect(page.locator('body')).toHaveAttribute('data-theme', theme);
     expect(
       await table.evaluate(
         (el) =>
