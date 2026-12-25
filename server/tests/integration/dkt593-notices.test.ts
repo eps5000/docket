@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it } from 'vitest';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { listNotices, runNotices } from '../../src/domain/notices/service.js';
@@ -77,17 +78,28 @@ it('changing feedback is versioned, independent across notices and leaves the re
     const rows = () => d.rows<{ id: string; version: number }>('SELECT * FROM notices ORDER BY id');
     const before = rows();
     for (const { id, version } of reverse ? [...before].reverse() : before) {
-      const save = async (expected_version: number, useful: boolean) =>
-        (
-          await d.server.request('/api/notices/' + id + '/useful', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ expected_version, useful }),
-          })
-        ).status;
-      expect(await save(version, id === 'second')).toBe(200);
-      expect(await save(version, id !== 'second')).toBe(409);
-      expect(await save(version + 1, id !== 'second')).toBe(200);
+      const save = (expected_version: number, useful: boolean, idempotency_key = randomUUID()) =>
+        d.server.request('/api/notices/' + id + '/useful', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ expected_version, useful, idempotency_key }),
+        });
+      const key = randomUUID();
+      const first = await save(version, id === 'second', key);
+      expect(first.status).toBe(200);
+      const effects = () => JSON.stringify([rows(), d.rows('SELECT * FROM events ORDER BY seq')]);
+      const saved = effects();
+      const repeat = await save(version, id === 'second', key);
+      expect(repeat.status).toBe(200);
+      expect(await repeat.json()).toEqual(await first.json());
+      expect(effects()).toBe(saved);
+      expect((await save(version, id !== 'second')).status).toBe(409);
+      expect(effects()).toBe(saved);
+      const { notice } = (await (await d.server.request('/api/notices/' + id)).json()) as {
+        notice: { version: number; useful: boolean };
+      };
+      expect(notice.useful).toBe(id === 'second');
+      expect((await save(notice.version, !notice.useful)).status).toBe(200);
     }
     const after = rows();
     expect(after).toEqual(

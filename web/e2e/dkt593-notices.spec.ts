@@ -1,4 +1,6 @@
-import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { assertDisposable, CONTAINER } from './fixtures/container';
+import { createHash, randomUUID } from 'node:crypto';
 import { expect, test, expectAxeClean, setTheme, THEMES, useSeededContainer } from './fixtures';
 import type { NoticeRecord, NoticeEvidence } from '@docket/shared';
 
@@ -121,15 +123,8 @@ test('Notice history, evidence tables, keyboard and revised feedback', async ({
       },
     });
   });
-  await page.route('**/api/notices/busy/useful', (route) => {
-    const body = route.request().postDataJSON();
-    expect(body.expected_version).toBe(busy.version);
-    busy.version++;
-    busy.useful = body.useful;
-    return route.fulfill({ json: { notice: busy, mutation_id: 'answer' } });
-  });
   await page.goto('/');
-  const title = await page.title();
+
   await page.getByRole('link', { name: 'Delivery report' }).click();
   await page.getByRole('link', { name: 'Notices', exact: true }).press('Enter');
   await expect(page.locator('[data-notice]')).toHaveCount(3);
@@ -137,7 +132,11 @@ test('Notice history, evidence tables, keyboard and revised feedback', async ({
   await expect(page.getByText(/Acknowledged: you/)).toBeVisible();
   await expect(page.getByText('lasted 9 hours')).toBeVisible();
   await page.getByRole('link', { name: '← Overview' }).press('Enter');
-  await page.locator('[data-notice="busy"]').getByRole('link', { name: 'Notices' }).press('Enter');
+  await expect(page.locator('.ov-health').getByRole('link', { name: 'Notices' })).toHaveAttribute(
+    'href',
+    '/notices',
+  );
+  await page.locator('[data-notice="busy"]').getByRole('link', { name: 'Details' }).press('Enter');
   await expect(page).toHaveURL(/notices\?notice=busy$/);
   for (const { id } of rows) {
     const row = page.locator('[data-notice="' + id + '"]');
@@ -173,14 +172,56 @@ test('Notice history, evidence tables, keyboard and revised feedback', async ({
       console.log(name, createHash('sha256').update(body).digest('hex'));
       await info.attach(name, { body, contentType: 'image/png' });
     }
-    if (id === 'busy') {
-      for (const name of ['Useful', 'Not useful']) {
-        await row.getByRole('button', { name, exact: true }).press('Enter');
-        await expect(row.getByRole('button', { name, exact: true, pressed: true })).toBeVisible();
-        await page.reload();
-        await expect(row.getByRole('button', { name, exact: true, pressed: true })).toBeVisible();
-        await expect(page).toHaveTitle(title);
-      }
-    }
+  }
+});
+
+test('a competing owner answer causes a real conflict and refresh before a revised answer', async ({
+  ownerPage: page,
+}) => {
+  assertDisposable();
+  execFileSync('docker', [
+    'exec',
+    CONTAINER,
+    'node',
+    '-e',
+    `
+const db=new (require('/app/server/node_modules/better-sqlite3'))('/data/docket.db');
+const now=new Date().toISOString();
+db.prepare("INSERT OR REPLACE INTO settings(key,value,created_at,updated_at) VALUES('usage_source',?,?,?)").run(JSON.stringify({enabled:true}),now,now);
+db.prepare("INSERT INTO notices(id,check_name,kind,subject,started_at,last_seen_at,ended_at,reason_code,created_at,updated_at) VALUES('feedback','usage','expected','usage',?,?,?,'more_work',?,?)").run(now,now,now,now,now);
+db.close();`,
+  ]);
+  await page.goto('/notices?notice=feedback');
+  const row = page.locator('[data-notice="feedback"]');
+  const useful = row.getByRole('button', { name: 'Useful', exact: true });
+  await expect(useful).toBeVisible();
+  const title = await page.title();
+  const path = '**/api/notices/feedback/useful';
+  await page.route(
+    path,
+    async (route) => {
+      const body = route.request().postDataJSON();
+      expect(body.idempotency_key).toMatch(/^[0-9a-f-]{36}$/);
+      const other = await route.fetch({
+        postData: { ...body, useful: false, idempotency_key: randomUUID() },
+      });
+      expect(other.status()).toBe(200);
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const conflict = page.waitForResponse(
+    (r) => r.url().endsWith('/feedback/useful') && r.status() === 409,
+  );
+  await useful.press('Enter');
+  await conflict;
+  await expect(row.getByRole('alert')).toContainText('conflict');
+  await expect(row.getByRole('button', { name: 'Not useful', pressed: true })).toBeVisible();
+  for (const name of ['Useful', 'Not useful']) {
+    await row.getByRole('button', { name, exact: true }).press('Enter');
+    await expect(row.getByRole('button', { name, exact: true, pressed: true })).toBeVisible();
+    await page.reload();
+    await expect(row.getByRole('button', { name, exact: true, pressed: true })).toBeVisible();
+    await expect(page).toHaveTitle(title);
   }
 });

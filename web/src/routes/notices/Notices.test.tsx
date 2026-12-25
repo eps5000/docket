@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import type { NoticeEvidence } from '@docket/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { MemoryRouter, useRoutes } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
+import { NoticeLines } from '../overview/NoticeLines';
 import { shellRoutes } from '../../app/router';
 import { apiClient } from '../../app/queryClient';
 
@@ -106,4 +107,58 @@ it('pages past tied starts without duplicating the deep link or turning unknown 
   expect(list).toHaveBeenLastCalledWith({ query: { scope: 'all', limit: 50, cursor: base.id } });
   expect(screen.getAllByRole('button', { expanded: true })).toHaveLength(1);
   expect(screen.getAllByRole('button', { expanded: false })).toHaveLength(1);
+});
+
+it.each([
+  ['off', 'Notices are unavailable while usage tracking is off.'],
+  ['ok', 'No notices yet.'],
+] as const)('distinguishes %s from an empty history', async (state, text) => {
+  vi.spyOn(apiClient, 'notices.list').mockResolvedValue({
+    notices: [],
+    next_cursor: null,
+    health: { state, checked_at: null, attempted_at: null },
+  });
+  open();
+  expect(await screen.findByText(text)).toBeTruthy();
+});
+it('labels the limit threshold separately from the typical comparison', async () => {
+  const detail: NoticeEvidence = {
+    at,
+    usage: [[at, 12, 8]],
+    typical: [1, 1, 2, 5],
+    limits: [
+      {
+        provider: 'codex',
+        account: 1,
+        minutes: 10080,
+        series: [[at, 20, null]],
+        rise: 8,
+        busy: 4,
+        reset: null,
+        full: null,
+      },
+    ],
+  };
+  vi.spyOn(apiClient, 'notices.list').mockResolvedValue({ notices: [base], next_cursor: null });
+  vi.spyOn(apiClient, 'notices.read').mockResolvedValue({ notice: { ...base, detail } });
+  open('/notices?notice=first');
+  const limits = await screen.findByRole('table', { name: /Codex 1/ });
+  expect(within(limits).getByRole('columnheader', { name: 'busy spell' })).toBeTruthy();
+  expect(
+    within(screen.getByRole('table', { name: 'What changed' })).getByRole('columnheader', {
+      name: 'Typical',
+    }),
+  ).toBeTruthy();
+});
+it('links Overview Details to the specific record', () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <NoticeLines notices={[base]} scope="all" />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole('link', { name: 'Details' }).getAttribute('href')).toBe(
+    '/notices?notice=first',
+  );
 });
