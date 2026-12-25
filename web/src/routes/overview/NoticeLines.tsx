@@ -78,12 +78,7 @@ export function UsageHealth({
   started: number;
 }) {
   const text = overviewHealthWords(health, now, started);
-  if (health?.state !== 'off')
-    return (
-      <>
-        {text} · <Link to={paths.notices()}>{pageWords.title}</Link>
-      </>
-    );
+  if (health?.state !== 'off') return <>{text}</>;
   const split = text.indexOf('. ') + 2;
   return (
     <>
