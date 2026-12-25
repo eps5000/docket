@@ -34,12 +34,12 @@ const base = {
   bug_id: null,
   useful: null,
 } as const;
-function open() {
+function open(path = '/notices') {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <MemoryRouter initialEntries={['/notices']}>
+      <MemoryRouter initialEntries={[path]}>
         <Page />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -88,4 +88,22 @@ it('opens history, breaks the token line at a missing quarter and saves either a
       }),
     );
   }
+});
+it('pages past tied starts without duplicating the deep link or turning unknown fields into zero', async () => {
+  const later = { ...base, id: 'second', ended_at: start, acknowledged_at: start, bug_id: '' };
+  const list = vi
+    .spyOn(apiClient, 'notices.list')
+    .mockResolvedValueOnce({ notices: [base], next_cursor: base.id })
+    .mockResolvedValueOnce({ notices: [later], next_cursor: null });
+  vi.spyOn(apiClient, 'notices.read').mockResolvedValue({ notice: later });
+  open('/notices?notice=second');
+  const more = await screen.findByRole('button', { name: 'Load more' });
+  expect(await screen.findByText('lasted 0 min')).toBeTruthy();
+  expect(screen.getAllByText('Unknown')).toHaveLength(2);
+  expect(screen.getByText('No bug')).toBeTruthy();
+  fireEvent.click(more);
+  await waitFor(() => expect(screen.queryByText('Load more')).toBeNull());
+  expect(list).toHaveBeenLastCalledWith({ query: { scope: 'all', limit: 50, cursor: base.id } });
+  expect(screen.getAllByRole('button', { expanded: true })).toHaveLength(1);
+  expect(screen.getAllByRole('button', { expanded: false })).toHaveLength(1);
 });

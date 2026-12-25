@@ -104,7 +104,7 @@ function HistoryRow({
     mutationFn: answer,
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.family('notices') }),
   });
-  const words = overviewNoticeWords(n, 'all');
+  const title = n.kind === 'missing' ? w.missing : overviewNoticeWords(n, 'all').title;
   const cleared = n.kind === 'missing' && n.ended_at !== null;
   const acknowledged =
     !!n.acknowledged_by?.trim() && !!n.acknowledged_at && time(n.acknowledged_at) !== w.unknown;
@@ -114,8 +114,10 @@ function HistoryRow({
       <div className="notice-summary">
         <Button ref={button} variant="ghost" aria-expanded={expanded} onClick={toggle}>
           <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-          <Chip kind={n.kind === 'expected' ? 'info' : 'warn'}>{NOTICE_KIND_WORDS[n.kind]}</Chip>
-          {words.title}
+          <Chip kind={n.kind === 'expected' ? 'info' : n.kind === 'missing' ? 'neutral' : 'warn'}>
+            {NOTICE_KIND_WORDS[n.kind]}
+          </Chip>
+          {title}
         </Button>
         <span>{time(n.started_at)}</span>
         <span>{duration(n)}</span>
@@ -136,9 +138,11 @@ function HistoryRow({
               ? w.unknown
               : cleared
                 ? actions.cleared
-                : !canAcknowledge(n)
-                  ? actions.notYet
-                  : null}
+                : n.kind === 'missing'
+                  ? w.running
+                  : !canAcknowledge(n)
+                    ? actions.notYet
+                    : null}
           {(acknowledged || untouched) && canAcknowledge(n) && (
             <Button
               size="sm"

@@ -72,7 +72,7 @@ function Busy({ d }: { d?: NoticeEvidence }) {
                 rows={[
                   [
                     label,
-                    percent(l.series.at(-1)?.[1]),
+                    percent(l.series.find(([at]) => at === d.at)?.[1]),
                     number(l.rise),
                     number(l.busy),
                     date(l.full),
@@ -133,7 +133,7 @@ function Session({ n, d }: { n: NoticeRecord; d?: NoticeEvidence }) {
         <p>{w.unavailable}</p>
       )}
       <h3>{w.done}</h3>
-      {n.bug_id ? <Link to={paths.item(n.bug_id)}>{n.bug_id}</Link> : w.unavailable}
+      {n.bug_id?.trim() ? <Link to={paths.item(n.bug_id)}>{n.bug_id}</Link> : w.unavailable}
       <h3>{w.earlier}</h3>
       <NoticeChart
         title={w.usage}
@@ -150,7 +150,7 @@ export function NoticeDetail({ n }: { n: NoticeRecord & { detail?: NoticeEvidenc
   const d = n.detail;
   const missing = n.kind === 'missing';
   const one = !!d?.session || n.numbers?.share !== undefined || n.state === 'outside';
-  const why = overviewNoticeWords(n, 'all').detail;
+  const why = missing ? '' : overviewNoticeWords(n, 'all').detail;
   return (
     <div className="notice-detail">
       {one ? (

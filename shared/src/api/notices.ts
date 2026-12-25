@@ -120,6 +120,7 @@ const value = z.number().finite().nonnegative();
 const point = z.tuple([value, value.nullable(), value.nullable()]);
 const comparison = z.tuple([value, value, value.nullable(), value.nullable()]);
 const detailSchema = z.object({
+  at: value.optional(),
   usage: z.array(point),
   marks: z.array(value).optional(),
   current: comparison.optional(),

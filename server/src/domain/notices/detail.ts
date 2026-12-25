@@ -28,12 +28,11 @@ function leaders(f: Finding): NoticeEvidence['leaders'] {
   for (const q of f.quarters)
     for (const s of q.slots) {
       // Outside and unplaced sessions never contribute a caller-controlled label.
-      const label =
-        s.project === null
-          ? 'outside'
-          : s.item && s.item.startsWith(s.project + '-') && /^[A-Z0-9]+-\d+$/.test(s.item)
-            ? s.item
-            : (NOTICE_ROLES.find((role) => role === s.role) ?? 'other');
+      const label = !s.project
+        ? 'outside'
+        : s.item && s.item.startsWith(s.project + '-') && /^[A-Z0-9]+-\d+$/.test(s.item)
+          ? s.item
+          : (NOTICE_ROLES.find((role) => role === s.role) ?? 'other');
       groups.set(label, (groups.get(label) ?? 0) + s.confident_tokens);
     }
   const ranked = [...groups].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
@@ -86,6 +85,7 @@ export function noticeEvidence(findings: Finding[], f: Finding, marks: number[])
     row.sample.busy ?? null,
   ]);
   const detail: NoticeEvidence = {
+    at: f.at,
     usage,
     marks: marks.slice().sort((a, b) => a - b),
     current: comparison(f.verdict.current),
