@@ -8,6 +8,7 @@ import {
   type TicketActuals,
   type TrendMeasures,
 } from '@docket/shared';
+import { usageEfficiency } from './usage-efficiency.js';
 import type { Db } from '../db/client.js';
 import type { ReadContext } from './contracts.js';
 import { hoursOf } from './estimate.js';
@@ -708,7 +709,10 @@ export function createEstimateTrendsService() {
         title: e.title,
         started_at: e.ticket_at ? (e.ticket_at > e.epic_at ? e.ticket_at : e.epic_at) : null,
       }));
-      return summarizeTrends(records, query, read.now, epics);
+      return {
+        ...summarizeTrends(records, query, read.now, epics),
+        efficiency: usageEfficiency(read.db, read.now, project),
+      };
     },
   };
 }

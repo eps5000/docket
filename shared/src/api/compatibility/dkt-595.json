@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-595 adds optional weekly project efficiency to the Delivery response. Older clients ignore it and the existing rows and request are unchanged.",
+  "sources": ["api/estimate-trends.ts", "notices/wording.ts"]
+}

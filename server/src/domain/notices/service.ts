@@ -52,6 +52,20 @@ function unreadable(pass?: Pass) {
 function progress(r: ReadContext): Progress {
   return setting<Progress>(r, key) ?? { gaps: [] };
 }
+export function usageGaps(
+  p: Progress,
+  seen: string | undefined,
+  pass: Pass | undefined,
+  source: string,
+  now: string,
+): Gap[] {
+  const start = seen ?? source;
+  if (p.gaps.at(-1)?.end !== null) {
+    if (unreadable(pass) || !seen || Date.parse(now) - Date.parse(start) >= stale)
+      return [...p.gaps, { start, end: null }];
+  }
+  return p.gaps;
+}
 function missing(r: ReadContext): NoticeRecord[] {
   const p = progress(r);
   const seen = setting<string>(r, 'usage_helper_seen_at');
@@ -60,12 +74,7 @@ function missing(r: ReadContext): NoticeRecord[] {
     .prepare("SELECT updated_at FROM settings WHERE key='usage_source'")
     .pluck()
     .get() as string;
-  const start = seen ?? source;
-  if (p.gaps.at(-1)?.end !== null) {
-    if (unreadable(pass) || !seen || Date.parse(r.now) - Date.parse(start) >= stale)
-      p.gaps.push({ start, end: null });
-  }
-  return p.gaps.map(({ start, end }) => ({
+  return usageGaps(p, seen, pass, source, r.now).map(({ start, end }) => ({
     id: 'gap-' + Date.parse(start),
     check: 'usage',
     kind: 'missing',
