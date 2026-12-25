@@ -336,7 +336,8 @@ test.describe('screenshots', () => {
       await setTheme(page, theme);
       if (name === 'overview' || name === 'brief') {
         await noSideScroll(page);
-        await expectAxeClean(page, name + ' ' + theme + ' ' + size.name);
+        const scans = await expectAxeClean(page, name + ' ' + size.name, { themes: [theme] });
+        expect(scans.map(({ violations }) => violations)).toEqual([0]);
       }
       await page.screenshot({ path: join(out!, `b63-${name}-${size.name}-${theme}.png`) });
     }
