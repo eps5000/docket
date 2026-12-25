@@ -1,4 +1,700 @@
-/** DKT-590 fills this seam using the bytes the usage reader already has. */
-export function collectOutside() {
-  return [];
+import { canonicalize, compare, readings, isWithin } from '../lib/usage-paths.mjs';
+import { createHash, randomUUID } from 'node:crypto';
+import { extendAnchor } from './usage-session.mjs';
+
+export const sessionCode = (id) => createHash('sha256').update(id).digest('hex');
+const hash = (value) => sessionCode(JSON.stringify(value));
+const digest = (value) =>
+  createHash('sha256')
+    .update(JSON.stringify(['placement-820', value]))
+    .digest('hex');
+const item = /^([a-z][a-z0-9]*-\d+)(?:-|$)/i;
+const repository = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const display = ({ root, parts }) => root + (root === '/' ? '' : '/') + parts.join('/');
+
+function worktrees(reply, registered, reject) {
+  const rows = reply?.result?.worktrees;
+  if (
+    reply?.ok !== true ||
+    reply.result?.truncated !== false ||
+    !Array.isArray(rows) ||
+    rows.length > 5000 ||
+    reply.result?.hostScope?.omittedHostIds?.length
+  )
+    return [];
+  const seeds = new Set(),
+    validated = [];
+  for (const row of rows) {
+    const [id, embedded, extra] = typeof row?.id === 'string' ? row.id.split('::') : [];
+    if (!repository.test(id) || extra !== undefined) continue;
+
+    const raw = row.path;
+    if (!isWithin(raw, raw, undefined, embedded)) {
+      reject();
+      continue;
+    }
+    if (raw.length > 500) continue;
+    const [form] = readings(raw);
+    const text = display(form);
+    if (registered.has(text)) seeds.add(id);
+    validated.push({ id, token: { raw, form, text, embedded }, branch: row.branch });
+  }
+  return validated.flatMap(({ id, token, branch }) => {
+    if (!seeds.has(id) || (branch !== null && typeof branch !== 'string')) return [];
+    const ticket = item.exec(token.form.parts.at(-1))?.at(1)?.toUpperCase();
+    if (!ticket) return [];
+    if (branch) {
+      const name = branch.replace(/^refs\/heads\//, '');
+      if (
+        item
+          .exec(name.slice(name.indexOf('/') + 1))
+          ?.at(1)
+          ?.toUpperCase() !== ticket
+      )
+        return [];
+    }
+    return [token];
+  });
+}
+
+export function registry(rows, { reply, log } = {}) {
+  const registered = new Map(),
+    basis = new Set();
+  let ambiguous = false;
+  const reject = () => {
+    ambiguous = true;
+  };
+  for (const row of rows) {
+    const [form] = readings(row);
+    if (!form) {
+      reject();
+      basis.add('invalid');
+      continue;
+    }
+    const text = display(form);
+    basis.add(text);
+    registered.set(text, { raw: row, form, text });
+  }
+  const extra = worktrees(reply, registered, reject);
+  for (const token of extra) if (!registered.has(token.text)) registered.set(token.text, token);
+  if (ambiguous) log?.('usage_registration_ambiguous', {});
+  // Only the locked module decides containment. Ordering selects the
+  // deepest successful candidate, never a fallback interpretation.
+  const candidates = [...registered.values()].sort(
+    (a, b) => b.form.parts.length - a.form.parts.length,
+  );
+  const codes = new Map([...registered].map(([text, token]) => [digest(text), token]));
+  // Restoring an opaque code may locate a previously checked session.
+  // Only a successful containment check mints a renderable proof.
+  const authorized = new WeakMap();
+  const hints = new Map([...codes.keys()].map((key) => [key, Object.freeze({})]));
+  const hintCodes = new WeakMap([...hints].map(([key, hint]) => [hint, key]));
+  const proofs = new Set(codes.values());
+  const registeredToken = (t) => authorized.get(t) ?? t;
+  const code = (t) =>
+    hintCodes.get(t) ?? (proofs.has(registeredToken(t)) ? digest(registeredToken(t).text) : null);
+  const generation = digest([[...basis].sort(), [...codes.keys()].sort(), ambiguous]);
+  return {
+    generation,
+    inventory: (reader, orca) => digest([reader, generation, orca === true]),
+    ambiguous,
+    worktrees: extra.map((t) => t.text),
+    set: { has: (t) => !!code(t), size: codes.size },
+    hashes: new Set([...codes.keys()].map((c) => c.slice(0, 16))),
+    restore: (c) => hints.get(c),
+    code,
+    render(t) {
+      const root = authorized.get(t);
+      if (!root) throw Error('missing_placement');
+      return root.text;
+    },
+    admit(first, second) {
+      const cwd = first === undefined ? second : first;
+      const current = canonicalize(cwd, 'win32');
+      if (!current) return { invalid: !canonicalize(cwd, 'posix') };
+      if (first !== undefined && second !== undefined) {
+        const other = canonicalize(second, 'win32');
+        if (!other || compare(current, other)) return { invalid: true };
+      }
+      const registration = candidates.find((row) =>
+        'embedded' in row
+          ? isWithin(cwd, row.raw, undefined, row.embedded)
+          : isWithin(cwd, row.raw),
+      );
+      if (registration) {
+        const proof = Object.freeze({});
+        authorized.set(proof, registration);
+        return { proof };
+      }
+      // Digests schedule a fresh read on registration. They cannot place.
+      const ancestors = [];
+      for (let n = current.parts.length; n >= 0 && ancestors.length < 24; n--) {
+        const parent = display({ root: current.root, parts: current.parts.slice(0, n) });
+        ancestors.push(digest(parent).slice(0, 16));
+      }
+      return { ancestors };
+    },
+  };
+}
+
+const fields = ['fresh_input', 'cached_input', 'cache_write', 'output'];
+const quarter = 900_000;
+export function attempt(state, settings, time) {
+  const prior = state?.inventory;
+  const reader = prior?.reader ?? hash(randomUUID());
+  const generation = registry(settings.workspaces).inventory(reader, settings.orca_worktrees);
+  return {
+    scope: 'inventory',
+    reader,
+    generation,
+    attempt: (prior?.attempt ?? 0) + 1,
+    time,
+    outcome: 'unresolved',
+  };
+}
+
+// A file generation is the only owner of its contribution facts. Current
+// membership is selected by generation, never by mutating a global response map.
+const seal = ({ source, inode, offset, anchor, interpretation, members }) =>
+  hash([source, inode, offset, anchor, interpretation, members]);
+
+export function collectOutside(interpretation) {
+  const observed = new Set(),
+    changed = new Set();
+  let members, anchor, due;
+  function bound(entry, source) {
+    const r = entry.receipt;
+    return (
+      !!r &&
+      r.source === source &&
+      r.inode === entry.i &&
+      r.offset === entry.o &&
+      r.interpretation === interpretation &&
+      r.generation === seal(r)
+    );
+  }
+  function observe(client, code, key, at, counts, placed = false) {
+    const id = code + sessionCode(key).slice(0, 32);
+    const prior = members[id];
+    const slot = prior?.[1] ?? Math.floor(Date.parse(at) / quarter);
+    const provider = client === 'codex' ? 1 : 0;
+    if (!placed) observed.add(id);
+    members[id] = [
+      provider,
+      slot,
+      !placed || prior?.[2] === 1 ? 1 : 0,
+      ...fields.map((field, i) => Math.max(prior?.[i + 3] ?? 0, counts[field])),
+    ];
+    due.add(id);
+    changed.add(provider + code + slot);
+  }
+  function readings(files, inventory) {
+    // Only verified file generations supply contributions or outstanding
+    // work. The scheduling set used during scanning has no projection role.
+    const eligible = Object.entries(files)
+      .filter(([source, entry]) => bound(entry, source))
+      .sort(([a], [b]) => a.localeCompare(b));
+    const requested = new Set();
+    const groupOf = (key, receipt) => {
+      const [provider, slot] = receipt.members[key];
+      return provider + key.slice(0, 64) + slot;
+    };
+    for (const [, { receipt }] of eligible)
+      for (const key of receipt.due ?? []) requested.add(groupOf(key, receipt));
+    // An unseen generation has no numeric authority. Its keys can only
+    // keep the corresponding verified union pending across this POST.
+    const blocked = new Set();
+    for (const [id, entry] of Object.entries(inventory)) {
+      if (files[id] || !entry.receipt) continue;
+      for (const key of Object.keys(entry.receipt.members))
+        blocked.add(groupOf(key, entry.receipt));
+    }
+    const selected = new Set(
+      [...requested]
+        .sort((a, b) => Number(blocked.has(a)) - Number(blocked.has(b)) || a.localeCompare(b))
+        .slice(0, 500),
+    );
+    const groups = new Map();
+    for (const [, entry] of eligible) {
+      for (const [key, values] of Object.entries(entry.receipt.members)) {
+        const [provider, slot, unplaced] = values;
+        const code = key.slice(0, 64);
+        const id = provider + code + slot;
+        if (!selected.has(id)) continue;
+        const group = groups.get(id) ?? { provider, code, slot, unknown: false, turns: new Map() };
+        const old = group.turns.get(key);
+        group.unknown ||= !!unplaced;
+        group.turns.set(
+          key,
+          fields.map((_, i) => Math.max(values[i + 3], old?.[i] ?? 0)),
+        );
+        groups.set(id, group);
+      }
+    }
+    const rows = [];
+    for (const { provider, code, slot, unknown, turns } of groups.values()) {
+      if (!unknown) continue;
+      const row = {
+        client: provider ? 'codex' : 'claude-code',
+        session_code: code,
+        quarter_start: new Date(slot * quarter).toISOString(),
+        responses: turns.size,
+        fresh_input: 0,
+        cached_input: 0,
+        cache_write: 0,
+        output: 0,
+      };
+      for (const counts of turns.values())
+        fields.forEach((field, i) => {
+          row[field] += counts[i];
+        });
+      rows.push(row);
+    }
+    const remaining = new Map();
+    for (const [source, { receipt }] of eligible) {
+      if (receipt.due?.length)
+        remaining.set(
+          source,
+          receipt.due.filter(
+            (key) => !selected.has(groupOf(key, receipt)) || blocked.has(groupOf(key, receipt)),
+          ),
+        );
+    }
+    return { rows, remaining, complete: requested.size === selected.size };
+  }
+  return {
+    observe,
+    bound,
+    readings,
+    begin(entry) {
+      members = entry.o ? { ...entry.receipt?.members } : {};
+      due = new Set(entry.o ? entry.receipt?.due : []);
+      anchor = entry.o ? entry.receipt?.anchor : '';
+    },
+    line(bytes) {
+      if (typeof anchor === 'string') anchor = bytes ? extendAnchor(anchor, bytes) : null;
+    },
+    receipt(entry, source) {
+      const r = { source, interpretation, inode: entry.i, offset: entry.o, anchor, members };
+      return { ...r, generation: seal(r), due: [...due].sort() };
+    },
+    size: () => observed.size,
+    full: () => changed.size >= 500,
+  };
+}
+
+// A session check can rehydrate a placed ID transiently. The ordinary
+// reader reconstructs Codex context from the current source bytes.
+export function sanitizeFiles(files, known) {
+  const clean = {};
+  for (const [id, file] of Object.entries(files)) {
+    const entry = { ...file };
+    if (entry.sid) entry.code = sessionCode(entry.sid);
+    delete entry.sid;
+    if (entry.ws) entry.workspaceCode = known.code(entry.ws);
+    if (!known.code(entry.ws)) {
+      if (entry.workspaceCode)
+        entry.u = [...new Set([...(entry.u ?? []), entry.workspaceCode.slice(0, 16)])];
+    }
+    delete entry.model;
+    delete entry.ws;
+    clean[id] = entry;
+  }
+  return clean;
+}
+
+const MAX_ANCESTORS = 24;
+const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const MESSAGE_ID = /^[A-Za-z0-9_-]{1,120}$/;
+const MODEL = /^[A-Za-z0-9._:/[\]-]{1,100}$/;
+// Only the registry can issue a proof for this inventory. Raw fields
+// stop here. A missing field differs from a present but invalid one.
+function placement(line, entry, known, codex) {
+  const first = line.cwd,
+    second = codex ? line.payload?.cwd : undefined;
+  if (first === undefined && second === undefined) return;
+  const { proof, ancestors, invalid } = known.admit(first, second);
+  if (invalid) known.ambiguous = true;
+  if (!proof) {
+    entry.placed = null;
+    if (ancestors)
+      entry.u = [...new Set([...(entry.u ?? []), ...ancestors])].slice(0, MAX_ANCESTORS);
+  } else if (entry.placed) {
+    const code = known.code(proof).slice(0, 16);
+    if (!entry.placed.includes(code))
+      entry.placed = entry.placed.length < MAX_ANCESTORS ? [...entry.placed, code] : null;
+  }
+  return proof ?? null;
+}
+
+const whole = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
+const timeOf = (value) => {
+  if (typeof value !== 'string') return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+};
+const modelOf = (value) => (typeof value === 'string' && MODEL.test(value) ? value : null);
+
+/** Two reads of one response: the largest of each number. */
+function addRecord(records, record) {
+  const had = records.get(record.key);
+  if (!had) {
+    records.set(record.key, record);
+    return;
+  }
+  for (const field of ['fresh_input', 'cached_input', 'cache_write', 'cache_write_1h', 'output']) {
+    had[field] = Math.max(had[field], record[field]);
+  }
+  had.model ??= record.model;
+}
+
+const hasTokens = (r) => r.fresh_input + r.cached_input + r.cache_write + r.output > 0;
+
+// ---- Claude Code ----
+
+function claudeLine(line, entry, known, records, workspace) {
+  const message = line.message;
+  if (!message || typeof message !== 'object') return;
+  const usage = message.usage;
+  if (!usage || typeof usage !== 'object') return;
+  if (typeof message.id !== 'string' || !MESSAGE_ID.test(message.id)) return;
+  if (typeof line.sessionId !== 'string' || !SESSION_ID.test(line.sessionId)) return;
+  const at = timeOf(line.timestamp);
+  if (!at) return;
+  const details = usage.cache_creation;
+  const counts = {
+    fresh_input: whole(usage.input_tokens),
+    cached_input: whole(usage.cache_read_input_tokens),
+    cache_write: whole(usage.cache_creation_input_tokens),
+    cache_write_1h:
+      details && typeof details === 'object' ? whole(details.ephemeral_1h_input_tokens) : 0,
+    output: whole(usage.output_tokens),
+  };
+  if (!hasTokens(counts)) return;
+  if (!workspace) {
+    known.outside?.observe('claude-code', sessionCode(line.sessionId), message.id, at, counts);
+    return true;
+  }
+  known.outside?.observe('claude-code', sessionCode(line.sessionId), message.id, at, counts, true);
+  entry.sid = line.sessionId;
+  entry.ws = workspace;
+  const record = {
+    key: `claude-code:${message.id}`,
+    client: 'claude-code',
+    session_id: line.sessionId,
+    at,
+    workspace,
+    model: modelOf(message.model),
+    // Claude reports these separately: input_tokens excludes both cache counts.
+    ...counts,
+  };
+  record.cache_write_1h = Math.min(record.cache_write_1h, record.cache_write);
+  if (hasTokens(record)) addRecord(records, record);
+  return true;
+}
+
+// ---- Codex ----
+
+const field = (usage, key) => whole(usage[`${key}_tokens`] ?? usage[key]);
+
+/**
+ * Codex's input count normally includes its cached tokens. When the reported
+ * total shows they were counted on top instead, input is already fresh.
+ */
+function codexTokens(usage) {
+  const input = field(usage, 'input');
+  const cached = field(usage, 'cached_input');
+  const write = field(usage, 'cache_write_input');
+  const output = field(usage, 'output');
+  const total = field(usage, 'total');
+  const separate = cached + write > 0 && total === input + cached + write + output;
+  return {
+    fresh_input: separate ? input : Math.max(0, input - cached - write),
+    cached_input: cached,
+    cache_write: write,
+    cache_write_1h: 0,
+    output,
+  };
+}
+
+// Replay and forward reads interpret exactly the same placement evidence.
+// A new session cannot inherit its predecessor's identity. Conflicting or
+// structurally unreadable contexts cannot authorize any subsequent turn.
+function contextLine(line, entry, known) {
+  if (!line || typeof line !== 'object' || Array.isArray(line)) return invalidate(entry);
+  const payload = line.payload;
+  if (line.type === 'session_meta') reset(entry);
+  if (line.type === 'session_meta' || line.type === 'turn_context') {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return invalidate(entry);
+    if (line.type === 'session_meta') {
+      const id = payload.session_id ?? payload.id;
+      if (typeof id !== 'string' || !SESSION_ID.test(id)) return invalidate(entry);
+      entry.sid = id;
+      entry.code = sessionCode(id);
+    } else entry.model = modelOf(payload.model);
+  }
+  const proof = placement(line, entry, known, true);
+  if (proof !== undefined) entry.ws = proof;
+}
+
+function codexLine(line, entry, known, records, lineOffset) {
+  contextLine(line, entry, known);
+  const payload = line?.payload;
+  if (entry.ambiguous || !payload) return;
+  if (line.type !== 'event_msg' || payload.type !== 'token_count') return;
+  const last = payload.info?.last_token_usage;
+  if (!last || typeof last !== 'object' || (!entry.sid && !entry.code)) return;
+  const counts = codexTokens(last);
+  if (!hasTokens(counts)) return;
+  const at = timeOf(line.timestamp);
+  if (!at) return;
+  const cumulative = payload.info.total_token_usage;
+  const total = cumulative && typeof cumulative === 'object' ? field(cumulative, 'total') : 0;
+  const placed = !!entry.sid && !!known.code(entry.ws);
+  known.outside?.observe(
+    'codex',
+    entry.code ?? sessionCode(entry.sid),
+    String(total > 0 ? total : `o${lineOffset}`),
+    at,
+    counts,
+    placed,
+  );
+  if (!placed) return true;
+  const record = {
+    key: `codex:${entry.sid}:${total > 0 ? total : `o${lineOffset}`}`,
+    client: 'codex',
+    session_id: entry.sid,
+    at,
+    workspace: entry.ws,
+    model: entry.model ?? null,
+    ...counts,
+  };
+  if (hasTokens(record)) addRecord(records, record);
+  return true;
+}
+
+// ---- Reading ----
+
+const CLAUDE_MARKS = [Buffer.from('"usage"'), Buffer.from('"cwd"')];
+/** Parse a line that may hold what we need. The parsed value never leaves this pass. */
+function handleLine(bytes, file, entry, known, records, lineOffset, planLimits) {
+  if (file.client === 'codex' && entry.ambiguous) return;
+  if (file.client !== 'codex' && !CLAUDE_MARKS.some((mark) => bytes.includes(mark))) return;
+  let line;
+  try {
+    line = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    if (file.client === 'codex') invalidate(entry);
+    // Not logged: the error message can quote the line.
+    return;
+  }
+  if (!line || typeof line !== 'object') {
+    if (file.client === 'codex') invalidate(entry);
+    return;
+  }
+  if (file.client === 'codex') planLimits?.observe(line);
+  if (file.client === 'codex') return codexLine(line, entry, known, records, lineOffset) === true;
+  return claudeLine(line, entry, known, records, placement(line, entry, known, false)) === true;
+}
+
+export function sessionIndex(previous, known, settings) {
+  // Session checks need a transient match to the requested ID, including
+  // the earlier complete prefix. Keep the stored proof and pin untouched.
+  const indexed = { ...previous.files };
+  for (const [id, entry] of Object.entries(indexed)) {
+    if (entry.pathVersion !== 4) {
+      indexed[id] = { ...entry, ws: null, proof: null, pin: null, workspaceCode: undefined };
+    } else indexed[id] = { ...entry, ws: known.restore(entry.workspaceCode) };
+  }
+  const requested = settings.session_check?.session_id;
+  if (requested) {
+    const digest = sessionCode(requested);
+    for (const [id, entry] of Object.entries(indexed)) {
+      if (entry.code === digest) indexed[id] = { ...entry, sid: requested };
+    }
+  }
+
+  return indexed;
+}
+export const wasPlaced = (entry, known) => !!known.code(entry.ws);
+
+// A Codex context is valid only across continuously classified bytes.
+// Unknown gaps retire that authority, even inside a single read buffer.
+function reset(entry) {
+  delete entry.sid;
+  delete entry.code;
+  delete entry.ws;
+  delete entry.workspaceCode;
+  delete entry.model;
+}
+function invalidate(entry) {
+  reset(entry);
+  entry.ambiguous = true;
+  entry.placed = null;
+  entry.proof = null;
+  entry.anchor = null;
+}
+
+// Opaque identities are the only handoff from collect to the network.
+// The diagnostic view is a copy. Editing it cannot change a delivery.
+const projections = new WeakMap(),
+  tickets = new WeakMap();
+export const deliveryKey = (source, result) =>
+  source.name === 'usage' ? tickets.get(result) : result;
+function publish(result, facts) {
+  const key = {};
+  tickets.set(result, key);
+  projections.set(
+    key,
+    structuredClone({
+      ...facts,
+      coverage_complete: result.coverage_complete,
+      backlog_files: result.backlog_files,
+    }),
+  );
+  for (const field of Object.keys(facts))
+    Object.defineProperty(result, field, {
+      enumerable: true,
+      get: () => structuredClone(facts[field]),
+    });
+  return result;
+}
+export const emptyRead = (state) => publish({ state }, { records: [] });
+export function createLedger(known) {
+  let session, anonymous;
+  const pending = new WeakMap(),
+    admitted = new Map(),
+    keys = new Set();
+  return {
+    keys,
+    reset,
+    invalidate,
+    context(known) {
+      const current = {};
+      return {
+        observe(bytes) {
+          if (current.ambiguous) return;
+          let line;
+          try {
+            line = JSON.parse(bytes.toString('utf8'));
+          } catch {
+            return invalidate(current);
+          }
+          contextLine(line, current, known);
+        },
+        apply(entry) {
+          Object.assign(entry, current);
+        },
+      };
+    },
+    begin() {
+      const rows = new Map(),
+        key = {
+          get size() {
+            return rows.size;
+          },
+        };
+      pending.set(key, rows);
+      return key;
+    },
+    line(bytes, file, entry, known, key, offset, limits) {
+      return handleLine(bytes, file, entry, known, pending.get(key), offset, limits);
+    },
+    admit(key) {
+      for (const record of pending.get(key).values()) {
+        addRecord(admitted, record);
+        keys.add(sessionCode(record.key));
+      }
+      pending.delete(key);
+    },
+    check(collector, request, index) {
+      session = collector(request, index);
+      return { state: session.state, afterUsageSave: session.afterUsageSave };
+    },
+    project(outside, verified, inventory) {
+      anonymous = outside?.readings(verified, inventory);
+      return anonymous && { remaining: anonymous.remaining, complete: anonymous.complete };
+    },
+    publish({ budget, now, acceptsExtras }, result) {
+      const records = [...admitted.values()].map((row) => ({
+        ...row,
+        workspace: known.render(row.workspace),
+      }));
+      result.max_collection_lag_ms = records.length
+        ? records.reduce((lag, r) => Math.max(lag, now - Date.parse(r.at)), 0)
+        : null;
+      return publish(result, {
+        records,
+        provider_scan: Object.values(budget.providerScan),
+        ...(acceptsExtras
+          ? {
+              plan_limits: budget.planLimits.readings(),
+              outside_totals: anonymous.rows,
+              session_check: session.check ?? null,
+            }
+          : {}),
+      });
+    },
+  };
+}
+
+// All ordinary sync deliveries, including failure reports, share this
+// assembly point. Usage has no path from a caller-supplied record array.
+export async function deliver({
+  docket,
+  source,
+  signal,
+  key,
+  settings,
+  capabilities,
+  size,
+  forServer,
+  error,
+}) {
+  const send = (body) => docket.post(source.name, body, { signal });
+  if (error)
+    return send({ records: [], run: { ok: false, error, interval_ms: source.intervalMs } });
+  const usage = source.name === 'usage';
+  const result = usage ? projections.get(key) : key;
+  if (usage && !result) throw Error('missing_projection');
+  const records = usage
+    ? result.records
+    : Array.isArray(result?.records)
+      ? result.records.map((record) => forServer(record, source.name, capabilities)).filter(Boolean)
+      : [];
+
+  const total = source.local === true ? 0 : Math.max(1, Math.ceil(records.length / size));
+  for (let i = 0; i < total; i += 1) {
+    const batch = records.slice(i * size, (i + 1) * size);
+    const last = i === total - 1;
+    // The settings reply is the additive capability signal. Old servers
+    // omit session_check and must never receive any of these new fields.
+    const usageExtras = source.name === 'usage' && last && Object.hasOwn(settings, 'session_check');
+    await send({
+      records: batch,
+      ...(usageExtras
+        ? {
+            plan_limits: result.plan_limits ?? [],
+            outside_totals: result.outside_totals ?? [],
+            ...(result.session_check ? { session_check: result.session_check } : {}),
+          }
+        : {}),
+      // The last batch closes the run, so a run cut short never looks finished.
+      run: {
+        ok: last,
+        partial: !last,
+        interval_ms: source.intervalMs,
+        ...(usageExtras ? { provider_scan: result.provider_scan ?? [] } : {}),
+        ...(source.name === 'usage' && capabilities.usageRunMetadata && i === total - 1
+          ? {
+              coverage_complete: result.coverage_complete === true,
+              backlog_files: result.backlog_files ?? 0,
+            }
+          : {}),
+      },
+    });
+  }
+
+  return records.length;
 }
