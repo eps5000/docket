@@ -49,6 +49,7 @@ import { createSyncService } from './sync.js';
 import { createUpdaterService } from './updater.js';
 import { createEpicPlanningService } from './epic-planning.js';
 import { createUsageService } from './usage.js';
+import { readUsageShares } from './usage-shares.js';
 import { answer, listNotices, readNotice, scheduleNotices } from './notices/service.js';
 import { withUsageSlots } from './usage-ingest/slots.js';
 import { rebuildChatSession, archiveChatLogs, refreshChatAliases } from './usage-slots.js';
@@ -210,7 +211,7 @@ export function createServices(
     sync: createSyncService(full),
     updater: createUpdaterService(full),
     epicPlanning: createEpicPlanningService(full),
-    usage: withUsageSlots(createUsageService(full)),
+    usage: withUsageSlots(createUsageService(full, readUsageShares)),
     notices: {
       list: listNotices,
       read: readNotice,
