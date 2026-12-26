@@ -1,10 +1,10 @@
+import { investigationWords } from '../notices/Investigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import {
   NOTICE_ACTION_WORDS as words,
   NOTICE_KIND_WORDS,
-  overviewNoticeWords,
   overviewHealthWords,
   type NoticeRecord,
   type NoticeHealth,
@@ -125,7 +125,7 @@ export function NoticeLines({ notices, scope }: { notices: NoticeRecord[]; scope
     <div aria-live="polite">
       {[main, gap].map((n) => {
         if (!n) return null;
-        const { title, detail } = overviewNoticeWords(n, scope);
+        const { title, detail } = investigationWords(n, scope);
         const [before, after] = n.bug_id ? detail.split(n.bug_id) : [detail];
         const kind = NOTICE_KIND_WORDS[n.kind];
         return (

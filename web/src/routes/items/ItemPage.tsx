@@ -1,3 +1,4 @@
+import { ItemInvestigation } from '../notices/Investigation';
 import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router';
@@ -257,6 +258,7 @@ export function ItemPage() {
       )}
       {kind === 'ticket' && data && <AgentBar data={data} />}
       {kind === 'ticket' && data && <ItemBanners data={data} />}
+      {item && <ItemInvestigation item={item} />}
       <ViewTabs
         label={kind === 'epic' ? 'Epic views' : 'Ticket views'}
         tabs={itemTabs(kind, data, { inCycle, unreadReplies })}

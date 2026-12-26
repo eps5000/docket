@@ -28,6 +28,7 @@ export {
   NOTICE_KIND_WORDS,
   NOTICE_ACTION_WORDS,
   NOTICE_PAGE,
+  INVESTIGATION_WORDS,
   noticeWords,
   triageWords,
   healthWords,
@@ -98,6 +99,23 @@ export const noticeRecordSchema = z.object({
   ended_at: z.string().nullable(),
   observed_at: z.string(),
   bug_id: z.string().nullable(),
+  investigation: z
+    .object({
+      status: z.enum([
+        'pending',
+        'running',
+        'done',
+        'stopped',
+        'lost',
+        'never_started',
+        'failed',
+        'unavailable',
+      ]),
+      answer: z.enum([...NOTICE_REASONS, 'empty', 'unavailable']).nullable(),
+      used: z.number().int().nonnegative().nullable(),
+      limit: z.number().int().positive(),
+    })
+    .optional(),
   investigation_state: z.enum(['not_needed', 'pending', 'running', 'done', 'failed']).optional(),
   acknowledged_by: z.string().nullable(),
   acknowledged_at: z.string().nullable(),
@@ -107,6 +125,7 @@ export type NoticeRecord = z.infer<typeof noticeRecordSchema>;
 
 export const noticeParams = input({ id: z.string().trim().min(1) });
 export const noticesListQuery = input({
+  bug_id: z.string().min(1).optional(),
   scope: scopeSchema,
   cursor: z.string().optional(),
   limit: queryInt(1, 100).default(50),
