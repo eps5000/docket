@@ -46,10 +46,10 @@ describe('DKT-247 state tokens and known reads', () => {
     const child = await create('Token child', epic);
     const before = stateToken(h.server.runtime.db, epic);
     // DKT-571: then the print of the decisions its reader sees.
-    expect(before).toMatch(new RegExp(`^ws1\\.22\\.${epic}\\.\\d+\\.d[0-9a-f]{8}$`));
+    expect(before).toMatch(new RegExp(`^ws1\\.23\\.${epic}\\.\\d+\\.d[0-9a-f]{8}$`));
     const seq = event(child);
     expect(stateToken(h.server.runtime.db, epic)).toMatch(
-      new RegExp(`^ws1\\.22\\.${epic}\\.${seq}\\.d[0-9a-f]{8}$`),
+      new RegExp(`^ws1\\.23\\.${epic}\\.${seq}\\.d[0-9a-f]{8}$`),
     );
     const details = h.server.runtime.db.sqlite
       .prepare(`EXPLAIN QUERY PLAN ${STATE_SEQS_SQL}`)
@@ -120,7 +120,7 @@ describe('DKT-247 state tokens and known reads', () => {
     ['old_definition', 'ws1.12.$id.1'],
     ['old_definition', 'ws1.13.$id.1'],
     ['old_definition', 'ws1.14.$id.1'],
-    ['future', 'ws1.22.$id.999999999'],
+    ['future', 'ws1.23.$id.999999999'],
   ])('returns a full bundle and a %s rejection for %s', async (reason, supplied) => {
     const epic = await create('Rejected parent');
     const known = supplied.replace('$id', epic);

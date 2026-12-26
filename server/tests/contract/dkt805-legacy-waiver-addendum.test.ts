@@ -1,16 +1,27 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as database from '../../src/db/client.js';
+import { migrateBefore } from '../migration-baseline.js';
+import { tempDir } from '../helpers.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
+import { startupHousekeeping } from '../../src/jobs/startup.js';
+import { computeFacts } from '../../src/domain/workflow/facts.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
 import { acceptedFailedReleaseCheckIds } from '../../src/domain/release.js';
 import type { ReviewResponse } from '@docket/shared';
 
+const env = { DOCKET_ENGINE_WRITES: 'release', DOCKET_PROTECTED_MODE: 'on' };
+let tmp: ReturnType<typeof tempDir>;
 let h: ContractHarness;
 beforeEach(async () => {
-  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'release', DOCKET_PROTECTED_MODE: 'on' } });
+  tmp = tempDir('dkt805-');
+  h = await startHarness({ env, dataDir: join(tmp.dir, 'data') });
 });
 afterEach(async () => {
   await h.close();
+  tmp.cleanup();
 });
 
 const sql = () => h.server.runtime.db.sqlite;
@@ -20,6 +31,11 @@ const state = (id: string) =>
   evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString(), {
     config: h.server.runtime.config,
   });
+
+function consentPending(epic: string) {
+  const { db, clock, config } = h.server.runtime;
+  return computeFacts(db, epic, clock().toISOString(), { config }).legacy_consent_pending;
+}
 
 async function ownerApi() {
   const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
@@ -219,6 +235,8 @@ describe('DKT-805 decided legacy packet addendum', () => {
     const { epic, runId, reviews, checks } = await releaseFixture();
     const { packet, owner } = await openLegacyPacket(epic, runId, checks);
     expect((await readWaivers(owner, epic)).checks).toEqual([]);
+    expect(consentPending(epic)).toBe(false);
+    expect(state(epic).substatus).toBe('owner_review');
     const ordinary = await owner(`/api/review/${epic}/decisions`, {
       round: 1,
       verdicts: reviews.map((review) => ({ hr_item_id: review.id, kind: 'approve' })),
@@ -237,13 +255,129 @@ describe('DKT-805 decided legacy packet addendum', () => {
       state: 'open',
     });
     expect((await readWaivers(owner, epic)).checks).toEqual([]);
+    expect(consentPending(epic)).toBe(false);
+    expect(state(epic).substatus).toBe('owner_review');
   });
+
+  it.each(['startup', 'upgrade'])(
+    'DKT-824 keeps DKT-307 in Review on %s and restart',
+    async (mode) => {
+      const waiverSchema = () =>
+        sql()
+          .prepare("SELECT sql FROM sqlite_master WHERE name = 'packet_check_waivers'")
+          .pluck()
+          .get();
+      if (mode === 'upgrade') {
+        // Seed on the actual pre-addendum schema. Both subsequent cold opens
+        // use createRuntime's unmodified migrator on this populated database.
+        await h.close();
+        const baseline = vi
+          .spyOn(database, 'migrateDb')
+          .mockImplementationOnce((db) =>
+            migrateBefore(db, tmp.dir, '0096_dkt805_legacy_packet_addendum'),
+          );
+        try {
+          h = await startHarness({ env, dataDir: join(tmp.dir, 'legacy') });
+        } finally {
+          baseline.mockRestore();
+        }
+        expect(database.migrationStatus(h.server.runtime.db).current).toBe(false);
+        expect(waiverSchema()).not.toContain('owner_addendum');
+      }
+      const dataDir = h.server.dataDir;
+      const { epic, runId, reviews, checks } = await releaseFixture();
+      const { packet, owner } = await acceptedLegacyPacket(epic, runId, reviews, checks);
+      // The fixture uses grandfathering to bypass planning. Production reconciliation
+      // must actually visit the restored v28 epic, not skip a protected row.
+      sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+      sql().prepare("UPDATE items SET status = 'review', version = 28 WHERE id = ?").run(epic);
+      const snapshot = () => ({
+        packet: sql().prepare('SELECT * FROM packets WHERE id = ?').get(packet.packet_id),
+        decisions: sql()
+          .prepare('SELECT * FROM review_decisions WHERE packet_id = ? ORDER BY id')
+          .all(packet.packet_id),
+        failures: sql()
+          .prepare(
+            "SELECT * FROM agent_checks WHERE item_id = ? AND after_review = 1 AND state = 'fail' ORDER BY id",
+          )
+          .all(epic),
+      });
+      const before = snapshot();
+      expect(before.packet).toMatchObject({ state: 'decided' });
+      expect(before.decisions.map((d) => (d as { kind: string }).kind)).toEqual([
+        'approve',
+        'approve',
+      ]);
+      expect(before.failures).toHaveLength(2);
+      const waiver = await readWaivers(owner, epic);
+      expect(waiver.checks.map((c) => c.consent)).toEqual(['pending', 'pending']);
+
+      for (let pass = 0; pass < 2; pass++) {
+        await h.close();
+        h = await startHarness({ env, dataDir, seed: false });
+        expect(database.migrationStatus(h.server.runtime.db).current).toBe(true);
+        expect(waiverSchema()).toContain('owner_addendum');
+        await startupHousekeeping(h.server.runtime);
+        const batch = reconcileWorkflowBatch(h.server.runtime, {
+          after: '',
+          limit: 25,
+          reason: 'startup',
+        });
+        expect(batch.after).toBe(epic);
+        expect(batch.moved).toEqual([]);
+        expect(consentPending(epic)).toBe(true);
+        expect(status(epic)).toBe('review');
+        expect(state(epic)).toMatchObject({
+          status: 'review',
+          substatus: 'owner_review',
+          next_owner: 'owner',
+        });
+        expect(snapshot()).toEqual(before);
+        expect(await readWaivers(await ownerApi(), epic)).toEqual(waiver);
+        expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual([]);
+      }
+    },
+  );
+
+  it.each(['nonlegacy', 'todo', 'unapproved'] as const)(
+    'releases Review to ordinary checks for %s work',
+    async (kind) => {
+      const { epic, runId, reviews, checks } = await releaseFixture();
+      if (kind === 'nonlegacy') {
+        await acceptPacket(
+          epic,
+          runId,
+          reviews,
+          checks.slice(0, 2).map((c) => 'Measured failure. (Failed check ' + c.id + ')'),
+        );
+      } else {
+        const { packet } = await acceptedLegacyPacket(epic, runId, reviews, checks);
+        if (kind === 'todo')
+          sql()
+            .prepare(
+              "UPDATE agent_checks SET state = 'todo' WHERE item_id = ? AND after_review = 1",
+            )
+            .run(epic);
+        else
+          sql()
+            .prepare('DELETE FROM review_decisions WHERE packet_id = ? AND hr_item_id = ?')
+            .run(packet.packet_id, reviews[0]!.id);
+      }
+      sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+      sql().prepare("UPDATE items SET status = 'review' WHERE id = ?").run(epic);
+      expect(consentPending(epic)).toBe(false);
+      expect(state(epic).substatus).toBe('release_checks');
+      expect(
+        reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 25, reason: 'startup' }).moved,
+      ).toEqual([{ id: epic, from: 'review', to: 'progress' }]);
+    },
+  );
 
   it('shows the two exact failed checks but gives no waiver from gaps or review approvals', async () => {
     const { epic, runId, reviews, checks } = await releaseFixture();
     const { packet, owner } = await acceptedLegacyPacket(epic, runId, reviews, checks);
     expect(status(epic)).not.toBe('done');
-    expect(state(epic).substatus).toBe('release_checks');
+    expect(state(epic).substatus).toBe('owner_review');
     expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual([]);
     expect(
       sql().prepare('SELECT state, evidence FROM agent_checks WHERE id = ?').get(checks[0]!.id),
@@ -297,6 +431,7 @@ describe('DKT-805 decided legacy packet addendum', () => {
     expect((await postWaiver(owner, epic, body)).status).toBe(200);
     expect((await postWaiver(owner, epic, body)).status).toBe(409);
     expect(status(epic)).toBe('done');
+    expect(consentPending(epic)).toBe(false);
     expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual(body.check_ids);
     expect(
       sql()
@@ -416,6 +551,8 @@ describe('DKT-805 decided legacy packet addendum', () => {
       `First text missed. (Failed check ${checks[1]!.id})`,
     ]);
     expect((await readWaivers(owner, epic)).checks).toEqual([]);
+    expect(consentPending(epic)).toBe(false);
+    expect(state(epic).substatus).toBe('release_checks');
     expect(
       (
         await postWaiver(owner, epic, {
@@ -468,6 +605,7 @@ describe('DKT-805 decided legacy packet addendum', () => {
           )
           .run(epic, 'b'.repeat(40));
       expect((await postWaiver(owner, epic, body)).status).toBe(409);
+      if (change !== 'gap') expect(consentPending(epic)).toBe(false);
       expect(
         sql()
           .prepare('SELECT count(*) AS n FROM packet_check_waivers WHERE packet_id = ?')
