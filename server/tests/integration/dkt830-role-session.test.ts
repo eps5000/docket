@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { expect, it } from 'vitest';
 import { chatTurnsService, queueTurn } from '../../src/domain/chat-turns.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
@@ -348,25 +349,93 @@ const source = (file: string) =>
 const builder = source('usage-slots.ts');
 const resolver = source('usage-ingest/session.ts');
 type TestDb = ReturnType<typeof startDomain>['sql'];
-function guard(_db: TestDb, slots: string, session: string) {
-  const tables = (text: string) =>
-    new Set(
-      Array.from(
-        text
-          .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|--[^\n]*/g, '')
-          .matchAll(/\b(?:FROM|JOIN)\s+(?:main\.)?["`[]?([a-z_]\w*)/gi),
-        (m) => m[1]!.toLowerCase(),
-      ),
-    );
-  const required = tables(slots);
-  for (const name of ['worker_sessions', 'dispatches', 'runs', 'items', 'json_each'])
-    required.delete(name);
-  // Inspect the evidence inputs, excluding the placement join. A slot can
-  // veto a provider even when it cannot authorize one.
-  const query = session.split('const sources = db.sqlite.prepare(')[1]!;
-  const inputs = tables(query.split('SELECT DISTINCT i.project_key')[0]!);
-  for (const name of required)
-    if (!inputs.has(name)) throw Error('Missing provider evidence: ' + name);
+// DKT-830: red may mean a slot source is missing from provider evidence.
+// Trace every source before changing this guard. Do not loosen it. The only
+// interpolation allowed is usage-slots.ts:51's history upsert, fully checked
+// both ways. Do not add a new interpolation to it.
+function statements(db: TestDb, text: string, builderFile: boolean) {
+  const file = ts.createSourceFile('input.ts', text, ts.ScriptTarget.Latest, true);
+  const statements: string[] = [];
+  let historySeen = false;
+  function add(sql: string) {
+    db.prepare(sql); // Resolve identifiers against the migrated schema without executing.
+    statements.push(sql);
+  }
+  function visit(node: ts.Node) {
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const call = node.parent;
+      const method = ts.isPropertyAccessExpression(node)
+        ? node.name.text
+        : ts.isStringLiteralLike(node.argumentExpression)
+          ? node.argumentExpression.text
+          : null;
+      // Indirect calls could hide SQL from this inventory.
+      if (method === null && ts.isCallExpression(call) && call.expression === node)
+        throw Error('Dynamic SQL method');
+      if (method === 'prepare' || method === 'exec') {
+        if (!ts.isCallExpression(call) || call.expression !== node)
+          throw Error('Dynamic SQL method');
+        const arg = call.arguments[0];
+        if (arg && ts.isStringLiteralLike(arg)) add(arg.text);
+        else if (
+          builderFile &&
+          !historySeen &&
+          arg &&
+          ts.isTemplateExpression(arg) &&
+          arg.head.text.startsWith('INSERT INTO usage_slots(') &&
+          arg.head.text.endsWith(' DO ') &&
+          arg.templateSpans.length === 1
+        ) {
+          const span = arg.templateSpans[0]!;
+          const expr = span.expression;
+          if (
+            !ts.isConditionalExpression(expr) ||
+            !ts.isIdentifier(expr.condition) ||
+            expr.condition.text !== 'history' ||
+            !ts.isStringLiteralLike(expr.whenTrue) ||
+            expr.whenTrue.text !== 'NOTHING' ||
+            !ts.isStringLiteralLike(expr.whenFalse) ||
+            !expr.whenFalse.text.startsWith('UPDATE SET ') ||
+            span.literal.text !== ''
+          )
+            throw Error('Dynamic SQL in history upsert');
+          historySeen = true;
+          for (const branch of [expr.whenTrue, expr.whenFalse]) add(arg.head.text + branch.text);
+        } else throw Error('Dynamic SQL: ' + node.getText(file));
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  if (!statements.length) throw Error('Missing SQL');
+  return statements;
+}
+
+function guard(db: TestDb, slots: string, session: string) {
+  const queries = statements(db, slots, true);
+  const evidence = statements(db, session, false).filter((sql) =>
+    sql.includes('WITH wanted_projects AS'),
+  );
+  if (evidence.length !== 1) throw Error('Missing provider evidence query');
+  // Exclude the placement join. Slot conflicts must also enter the evidence inputs.
+  const [inputs, join] = evidence[0]!.toLowerCase().split('select distinct i.project_key');
+  if (!inputs || !join) throw Error('Cannot isolate provider evidence inputs');
+  const exempt = new Set([
+    'worker_sessions',
+    'dispatches', // Dispatches and worker sessions determine role only.
+    'runs',
+    'items', // Runs and items determine lead role and ticket type.
+    'settings', // Historical rebuild cursor invalidation only.
+  ]);
+  const tables = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+    .pluck()
+    .all() as string[];
+  for (const table of tables) {
+    const name = table.toLowerCase();
+    if (exempt.has(name) || !queries.some((q) => q.toLowerCase().includes(name))) continue;
+    if (!inputs.includes(name)) throw Error('Missing provider evidence: ' + name);
+  }
 }
 
 it('guards slot source coverage in provider evidence', async () => {
