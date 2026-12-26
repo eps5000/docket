@@ -91,9 +91,9 @@ export function currentSessions(db: Db, rows: Target[]) {
           ELSE coalesce(t.reply_agent,t.agent,c.agent,'unknown') END AS client,
         coalesce(t.agent_session_id,t.mcp_session_id,t.id) AS session_id,
         t.mcp_session_id AS alias,
-        t.agent_session_id IS NOT NULL AND t.cost_usd IS NOT NULL AS authorizes
+        t.agent_session_id IS NOT NULL AND t.ended_at IS NOT NULL AND t.cost_usd IS NOT NULL AS authorizes
       FROM chat_turns t JOIN chats c ON c.id=t.chat_id
-      WHERE c.project_key IN wanted_projects AND t.ended_at IS NOT NULL
+      WHERE c.project_key IN wanted_projects
     ), evidence AS (
       -- Only a live log or a priced agent session can supply wire identity.
       SELECT project_key, client, session_id,
