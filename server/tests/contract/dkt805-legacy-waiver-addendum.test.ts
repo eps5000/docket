@@ -1,4 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as database from '../../src/db/client.js';
+import { migrateBefore } from '../migration-baseline.js';
+import { tempDir } from '../helpers.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
@@ -8,12 +12,16 @@ import { evaluate } from '../../src/domain/workflow/engine.js';
 import { acceptedFailedReleaseCheckIds } from '../../src/domain/release.js';
 import type { ReviewResponse } from '@docket/shared';
 
+const env = { DOCKET_ENGINE_WRITES: 'release', DOCKET_PROTECTED_MODE: 'on' };
+let tmp: ReturnType<typeof tempDir>;
 let h: ContractHarness;
 beforeEach(async () => {
-  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'release', DOCKET_PROTECTED_MODE: 'on' } });
+  tmp = tempDir('dkt805-');
+  h = await startHarness({ env, dataDir: join(tmp.dir, 'data') });
 });
 afterEach(async () => {
   await h.close();
+  tmp.cleanup();
 });
 
 const sql = () => h.server.runtime.db.sqlite;
@@ -254,6 +262,29 @@ describe('DKT-805 decided legacy packet addendum', () => {
   it.each(['startup', 'upgrade'])(
     'DKT-824 keeps DKT-307 in Review on %s and restart',
     async (mode) => {
+      const waiverSchema = () =>
+        sql()
+          .prepare("SELECT sql FROM sqlite_master WHERE name = 'packet_check_waivers'")
+          .pluck()
+          .get();
+      if (mode === 'upgrade') {
+        // Seed on the actual pre-addendum schema. Both subsequent cold opens
+        // use createRuntime's unmodified migrator on this populated database.
+        await h.close();
+        const baseline = vi
+          .spyOn(database, 'migrateDb')
+          .mockImplementationOnce((db) =>
+            migrateBefore(db, tmp.dir, '0096_dkt805_legacy_packet_addendum'),
+          );
+        try {
+          h = await startHarness({ env, dataDir: join(tmp.dir, 'legacy') });
+        } finally {
+          baseline.mockRestore();
+        }
+        expect(database.migrationStatus(h.server.runtime.db).current).toBe(false);
+        expect(waiverSchema()).not.toContain('owner_addendum');
+      }
+      const dataDir = h.server.dataDir;
       const { epic, runId, reviews, checks } = await releaseFixture();
       const { packet, owner } = await acceptedLegacyPacket(epic, runId, reviews, checks);
       // The fixture uses grandfathering to bypass planning. Production reconciliation
@@ -280,16 +311,21 @@ describe('DKT-805 decided legacy packet addendum', () => {
       expect(before.failures).toHaveLength(2);
       const waiver = await readWaivers(owner, epic);
       expect(waiver.checks.map((c) => c.consent)).toEqual(['pending', 'pending']);
-      if (mode === 'upgrade') await startupHousekeeping(h.server.runtime);
+
       for (let pass = 0; pass < 2; pass++) {
+        await h.close();
+        h = await startHarness({ env, dataDir, seed: false });
+        expect(database.migrationStatus(h.server.runtime.db).current).toBe(true);
+        expect(waiverSchema()).toContain('owner_addendum');
+        await startupHousekeeping(h.server.runtime);
         const batch = reconcileWorkflowBatch(h.server.runtime, {
           after: '',
           limit: 25,
           reason: 'startup',
         });
         expect(batch.after).toBe(epic);
-        expect(consentPending(epic)).toBe(true);
         expect(batch.moved).toEqual([]);
+        expect(consentPending(epic)).toBe(true);
         expect(status(epic)).toBe('review');
         expect(state(epic)).toMatchObject({
           status: 'review',
@@ -297,7 +333,7 @@ describe('DKT-805 decided legacy packet addendum', () => {
           next_owner: 'owner',
         });
         expect(snapshot()).toEqual(before);
-        expect(await readWaivers(owner, epic)).toEqual(waiver);
+        expect(await readWaivers(await ownerApi(), epic)).toEqual(waiver);
         expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual([]);
       }
     },

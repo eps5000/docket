@@ -174,7 +174,7 @@ describe('Docket default workflow definition', () => {
     ]) {
       for (const fact of references(step.when)) expect(declared.has(fact)).toBe(true);
       if (step.next_owner && typeof step.next_owner === 'object' && 'if' in step.next_owner) {
-        expect(declared.has(step.next_owner.if)).toBe(true);
+        expect(new Set<string>(FACT_NAMES).has(step.next_owner.if)).toBe(true);
       }
     }
     expect(FACT_NAMES).toEqual(
