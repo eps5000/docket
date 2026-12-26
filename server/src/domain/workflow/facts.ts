@@ -7,6 +7,7 @@ import {
 } from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
+import { waiverView } from '../packet-check-waivers.js';
 import { planningRequestOf, planningStepsOf } from '../epic-planning.js';
 import { gapsCleared, gapsOf, storedGaps } from '../epic-readiness.js';
 import {
@@ -1135,6 +1136,27 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     });
     facts.release_unsettled_none = !releaseHolds.some((gate) => gate.gate === 'unsettled');
     const checks = checkRows(db, itemId);
+    // A legacy addendum is a separate owner decision. Reuse the owner view's
+    // freshness, approval, proposal digest and exact evidence checks.
+    if (
+      currentPacket?.state === 'decided' &&
+      facts.owner_accepted &&
+      facts.all_build_tickets_done
+    ) {
+      const failed = checks.filter((c) => c.after_review === 1 && c.state === 'fail');
+      if (failed.length) {
+        const view = waiverView(db, currentPacket);
+        facts.legacy_consent_pending =
+          view.current &&
+          view.checks.some(
+            (c) =>
+              c.source !== 'submitted' &&
+              c.valid &&
+              c.consent !== 'confirm' &&
+              failed.some((check) => check.id === c.check_id),
+          );
+      }
+    }
     const passEvidenceComplete = checks
       .filter((check) => !obsoleteProductionSmoke(check.text) && check.state === 'pass')
       .every((check) => !!check.evidence?.trim());

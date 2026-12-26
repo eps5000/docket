@@ -531,10 +531,10 @@ describe('DKT-247 workflow state reads', () => {
     expect(spy).toHaveBeenCalledTimes(1);
     spy.mockRestore();
     expect(item.workflow_state).toMatchObject({
-      definition: { id: 'docket-default', version: 22 },
+      definition: { id: 'docket-default', version: 23 },
     });
     expect(context.workflow_state).toMatchObject({
-      definition: { id: 'docket-default', version: 22 },
+      definition: { id: 'docket-default', version: 23 },
     });
   });
 

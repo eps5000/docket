@@ -3,6 +3,7 @@ import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
 import { startupHousekeeping } from '../../src/jobs/startup.js';
+import { computeFacts } from '../../src/domain/workflow/facts.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
 import { acceptedFailedReleaseCheckIds } from '../../src/domain/release.js';
 import type { ReviewResponse } from '@docket/shared';
@@ -22,6 +23,11 @@ const state = (id: string) =>
   evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString(), {
     config: h.server.runtime.config,
   });
+
+function consentPending(epic: string) {
+  const { db, clock, config } = h.server.runtime;
+  return computeFacts(db, epic, clock().toISOString(), { config }).legacy_consent_pending;
+}
 
 async function ownerApi() {
   const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
@@ -221,6 +227,8 @@ describe('DKT-805 decided legacy packet addendum', () => {
     const { epic, runId, reviews, checks } = await releaseFixture();
     const { packet, owner } = await openLegacyPacket(epic, runId, checks);
     expect((await readWaivers(owner, epic)).checks).toEqual([]);
+    expect(consentPending(epic)).toBe(false);
+    expect(state(epic).substatus).toBe('owner_review');
     const ordinary = await owner(`/api/review/${epic}/decisions`, {
       round: 1,
       verdicts: reviews.map((review) => ({ hr_item_id: review.id, kind: 'approve' })),
@@ -239,6 +247,8 @@ describe('DKT-805 decided legacy packet addendum', () => {
       state: 'open',
     });
     expect((await readWaivers(owner, epic)).checks).toEqual([]);
+    expect(consentPending(epic)).toBe(false);
+    expect(state(epic).substatus).toBe('owner_review');
   });
 
   it.each(['startup', 'upgrade'])(
@@ -278,6 +288,7 @@ describe('DKT-805 decided legacy packet addendum', () => {
           reason: 'startup',
         });
         expect(batch.after).toBe(epic);
+        expect(consentPending(epic)).toBe(true);
         expect(batch.moved).toEqual([]);
         expect(status(epic)).toBe('review');
         expect(state(epic)).toMatchObject({
@@ -289,6 +300,40 @@ describe('DKT-805 decided legacy packet addendum', () => {
         expect(await readWaivers(owner, epic)).toEqual(waiver);
         expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual([]);
       }
+    },
+  );
+
+  it.each(['nonlegacy', 'todo', 'unapproved'] as const)(
+    'releases Review to ordinary checks for %s work',
+    async (kind) => {
+      const { epic, runId, reviews, checks } = await releaseFixture();
+      if (kind === 'nonlegacy') {
+        await acceptPacket(
+          epic,
+          runId,
+          reviews,
+          checks.slice(0, 2).map((c) => 'Measured failure. (Failed check ' + c.id + ')'),
+        );
+      } else {
+        const { packet } = await acceptedLegacyPacket(epic, runId, reviews, checks);
+        if (kind === 'todo')
+          sql()
+            .prepare(
+              "UPDATE agent_checks SET state = 'todo' WHERE item_id = ? AND after_review = 1",
+            )
+            .run(epic);
+        else
+          sql()
+            .prepare('DELETE FROM review_decisions WHERE packet_id = ? AND hr_item_id = ?')
+            .run(packet.packet_id, reviews[0]!.id);
+      }
+      sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+      sql().prepare("UPDATE items SET status = 'review' WHERE id = ?").run(epic);
+      expect(consentPending(epic)).toBe(false);
+      expect(state(epic).substatus).toBe('release_checks');
+      expect(
+        reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 25, reason: 'startup' }).moved,
+      ).toEqual([{ id: epic, from: 'review', to: 'progress' }]);
     },
   );
 
@@ -350,6 +395,7 @@ describe('DKT-805 decided legacy packet addendum', () => {
     expect((await postWaiver(owner, epic, body)).status).toBe(200);
     expect((await postWaiver(owner, epic, body)).status).toBe(409);
     expect(status(epic)).toBe('done');
+    expect(consentPending(epic)).toBe(false);
     expect([...acceptedFailedReleaseCheckIds(h.server.runtime.db, epic)]).toEqual(body.check_ids);
     expect(
       sql()
@@ -469,6 +515,8 @@ describe('DKT-805 decided legacy packet addendum', () => {
       `First text missed. (Failed check ${checks[1]!.id})`,
     ]);
     expect((await readWaivers(owner, epic)).checks).toEqual([]);
+    expect(consentPending(epic)).toBe(false);
+    expect(state(epic).substatus).toBe('release_checks');
     expect(
       (
         await postWaiver(owner, epic, {
@@ -521,6 +569,7 @@ describe('DKT-805 decided legacy packet addendum', () => {
           )
           .run(epic, 'b'.repeat(40));
       expect((await postWaiver(owner, epic, body)).status).toBe(409);
+      if (change !== 'gap') expect(consentPending(epic)).toBe(false);
       expect(
         sql()
           .prepare('SELECT count(*) AS n FROM packet_check_waivers WHERE packet_id = ?')

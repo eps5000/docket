@@ -78,7 +78,7 @@ describe('Docket default workflow definition', () => {
     expect(DOCKET_DEFAULT.switches.review_env).toBe('merge');
   });
   it('invalidates known tokens for release results without a production gate', () => {
-    expect(DOCKET_DEFAULT.version).toBe(22);
+    expect(DOCKET_DEFAULT.version).toBe(23);
   });
 
   it('has plain-language blocker labels for every workflow fact', () => {
