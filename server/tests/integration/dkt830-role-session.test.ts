@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { startDomain } from '../us1-helpers.js';
 import { scheduleBugs } from '../../src/domain/notices/bugs.js';
@@ -50,21 +51,7 @@ it.each(['producer', 'reviewer', 'orchestrator', 'coordinator', 'outside'])(
           );
         rebuildQuarter(r.db, at, slotWriter(r.db, now), new Set(['sun']));
       } else {
-        d.sql
-          .prepare(
-            "INSERT INTO chats(id,project_key,scope,role,created_at,updated_at) VALUES ('chat','RCP','advisor','advisor',?,?)",
-          )
-          .run(at, at);
-        d.sql
-          .prepare(
-            "INSERT INTO chat_turns(id,chat_id,state,agent,agent_session_id,mcp_session_id,trigger_json,usage_json,cost_usd,ended_at) VALUES ('turn','chat','done','codex','sun','alias',?,?,0.01,?)",
-          )
-          .run(
-            JSON.stringify([{ chat_role: role }]),
-            JSON.stringify({ input_tokens: 1000000, output_tokens: 7 }),
-            at,
-          );
-        rebuildChatSession(r.db, now, 'turn');
+        seedChat(d, at, role);
       }
       expect(d.rows("SELECT item_id,role FROM usage_slots WHERE session_id='sun'")).toEqual([
         { item_id: null, role },
@@ -117,6 +104,25 @@ it.each(['producer', 'reviewer', 'orchestrator', 'coordinator', 'outside'])(
   },
 );
 
+function seedChat(d: ReturnType<typeof startDomain>, at: string, role: string) {
+  const r = d.read();
+  d.sql
+    .prepare(
+      "INSERT INTO chats(id,project_key,scope,role,created_at,updated_at) VALUES ('chat','RCP','advisor','advisor',?,?)",
+    )
+    .run(at, at);
+  d.sql
+    .prepare(
+      "INSERT INTO chat_turns(id,chat_id,state,agent,agent_session_id,mcp_session_id,trigger_json,usage_json,cost_usd,ended_at) VALUES ('turn','chat','done','codex','sun','alias',?,?,0.01,?)",
+    )
+    .run(
+      JSON.stringify([{ chat_role: role }]),
+      JSON.stringify({ input_tokens: 1000000, output_tokens: 7 }),
+      at,
+    );
+  rebuildChatSession(r.db, r.now, 'turn');
+}
+
 // DKT-830: every slot here, including the baseline, comes from a real upload.
 it.each([
   'F1 older ticket',
@@ -127,6 +133,10 @@ it.each([
   'provider delayed',
   'provider original gone',
   'provider gone delayed',
+  'archive pending',
+  'archive delayed',
+  'archive alias',
+  'archive alone',
 ])('%s loses placement', async (scenario) => {
   const d = startDomain();
   try {
@@ -167,14 +177,16 @@ it.each([
       cache_write_1h: 0,
       output: 0,
     });
+    const archive = scenario.startsWith('archive');
     const run = { ok: true, interval_ms: 300000 };
     usage.ingest(r, {
       records: [
         ...Array.from({ length: 224 }, (_, i) => record('base' + i, iso(i + 1))),
-        record('sun', iso(2), '/work/control', 1000000),
+        ...(archive ? [] : [record('sun', iso(2), '/work/control', 1000000)]),
       ],
       run,
     });
+    if (archive) seedChat(d, iso(2), 'producer');
     setting('usage_helper_pass', {
       state: 'complete',
       at: now,
@@ -204,56 +216,87 @@ it.each([
       reply();
       expect(completed()).toEqual([{ done_at: now }]);
     }
-    const collision = scenario.startsWith('provider');
-    const gone = scenario.includes('gone');
-    // Simulate expired source history. Rebuild the same quarter via ingest.
-    if (gone) d.sql.exec("DELETE FROM usage_turns WHERE session_id='sun'");
-    const rivalOutside = scenario === 'provider rival outside';
-    const records = gone || rivalOutside ? [] : [record('sun', iso(1.5), '/work/other')];
-    if (scenario === 'F1 older ticket') records.push(record('sun', iso(1.75), '/work/rcp-1'));
-    usage.ingest(r, {
-      records: collision
-        ? [
-            ...records,
-            {
-              ...record(
-                'sun',
-                iso(gone ? 1.5 : 0.5),
-                rivalOutside ? '/work/other' : '/work/control',
-              ),
-              client: 'claude-code',
-            },
-          ]
-        : records,
-      run,
-      ...(scenario === 'F2 combined packet' ? { session_check } : {}),
-    });
-    if (collision) {
-      expect(
-        d.rows("SELECT provider,role FROM usage_slots WHERE session_id='sun' ORDER BY provider"),
-      ).toEqual([
-        { provider: 'claude-code', role: rivalOutside ? 'outside' : 'coordinator' },
-        ...(gone ? [] : [{ provider: 'codex', role: rivalOutside ? 'coordinator' : 'outside' }]),
+    if (archive) {
+      const alone = scenario === 'archive alone';
+      const alias = scenario === 'archive alias';
+      const client = alone ? 'codex' : 'claude-code';
+      const session_id = alias ? 'alias' : 'sun';
+      usage.ingest(r, { run, records: [{ ...record(session_id, iso(2.01)), client }] });
+      expect(d.rows('SELECT project_key,client,session_id FROM usage_chat_logs')).toEqual([
+        { project_key: 'RCP', client, session_id },
       ]);
+      if (!alias && !alone)
+        expect(
+          d.rows("SELECT provider,role FROM usage_slots WHERE session_id='sun' ORDER BY provider"),
+        ).toEqual([
+          { provider: 'claude-code', role: 'producer' },
+          { provider: 'codex', role: 'producer' },
+        ]);
+      if (alone) {
+        // Retire the only authorizing turn, keeping its slot and same-provider archive.
+        d.sql.exec("DELETE FROM chat_turns WHERE id='turn'");
+        expect(d.rows("SELECT DISTINCT provider FROM usage_slots WHERE session_id='sun'")).toEqual([
+          { provider: 'codex' },
+        ]);
+      }
       if (!delayed) {
         expect.soft(settings()).toBeNull();
-        usage.ingest(r, {
-          records: [],
-          run,
-          session_check: rivalOutside ? session_check : { ...session_check, client: 'claude-code' },
-        });
+        reply();
       }
     } else {
-      expect(d.rows("SELECT role,item_id FROM usage_slots WHERE session_id='sun'")).toEqual([
-        { role: 'outside', item_id: null },
-      ]);
-    }
-    if (scenario === 'F1 older ticket') {
-      expect(
-        d.rows("SELECT item_id FROM usage_turns WHERE session_id='sun' AND link='ticket'"),
-      ).toEqual([{ item_id: 'RCP-1' }]);
-      expect.soft(settings()).toBeNull();
-      reply();
+      const collision = scenario.startsWith('provider');
+      const gone = scenario.includes('gone');
+      // Simulate expired source history. Rebuild the same quarter via ingest.
+      if (gone) d.sql.exec("DELETE FROM usage_turns WHERE session_id='sun'");
+      const rivalOutside = scenario === 'provider rival outside';
+      const records = gone || rivalOutside ? [] : [record('sun', iso(1.5), '/work/other')];
+      if (scenario === 'F1 older ticket') records.push(record('sun', iso(1.75), '/work/rcp-1'));
+      usage.ingest(r, {
+        records: collision
+          ? [
+              ...records,
+              {
+                ...record(
+                  'sun',
+                  iso(gone ? 1.5 : 0.5),
+                  rivalOutside ? '/work/other' : '/work/control',
+                ),
+                client: 'claude-code',
+              },
+            ]
+          : records,
+        run,
+        ...(scenario === 'F2 combined packet' ? { session_check } : {}),
+      });
+      if (collision) {
+        expect(
+          d.rows("SELECT provider,role FROM usage_slots WHERE session_id='sun' ORDER BY provider"),
+        ).toEqual([
+          { provider: 'claude-code', role: rivalOutside ? 'outside' : 'coordinator' },
+          ...(gone ? [] : [{ provider: 'codex', role: rivalOutside ? 'coordinator' : 'outside' }]),
+        ]);
+        if (!delayed) {
+          expect.soft(settings()).toBeNull();
+          usage.ingest(r, {
+            records: [],
+            run,
+            session_check: rivalOutside
+              ? session_check
+              : { ...session_check, client: 'claude-code' },
+          });
+        }
+      } else {
+        expect(d.rows("SELECT role,item_id FROM usage_slots WHERE session_id='sun'")).toEqual([
+          { role: 'outside', item_id: null },
+        ]);
+      }
+      if (scenario === 'F1 older ticket') {
+        expect(
+          d.rows("SELECT item_id FROM usage_turns WHERE session_id='sun' AND link='ticket'"),
+        ).toEqual([{ item_id: 'RCP-1' }]);
+        expect.soft(settings()).toBeNull();
+        reply();
+      }
     }
     if (!delayed) expect.soft(completed()).toEqual([{ done_at: null }]);
     runNotices(r);
@@ -265,4 +308,28 @@ it.each([
   } finally {
     await d.cleanup();
   }
+});
+
+// Derive the required tables from the builder. Only role lookups and the
+// SQLite JSON iterator are exempt. Any new read requires classification.
+it('guards slot source coverage in provider evidence', () => {
+  const source = (file: string) =>
+    readFileSync(new URL('../../src/domain/' + file, import.meta.url), 'utf8');
+  const tables = (text: string) =>
+    new Set(
+      Array.from(
+        text
+          .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|--[^\n]*/g, '')
+          .matchAll(/\b(?:FROM|JOIN)\s+(?:main\.)?["`[]?([a-z_]\w*)/gi),
+        (m) => m[1]!.toLowerCase(),
+      ),
+    );
+  const required = tables(source('usage-slots.ts'));
+  for (const name of ['worker_sessions', 'dispatches', 'runs', 'items', 'json_each'])
+    required.delete(name);
+  // Inspect the evidence inputs, excluding the placement join. A slot can
+  // veto a provider even when it cannot authorize one.
+  const query = source('usage-ingest/session.ts').split('const sources = db.sqlite.prepare(')[1]!;
+  const inputs = tables(query.split('SELECT DISTINCT i.project_key')[0]!);
+  expect([...required].filter((name) => !inputs.has(name))).toEqual([]);
 });
