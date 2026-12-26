@@ -141,6 +141,8 @@ it.each([
   'worker foreign MCP',
   'run foreign pending',
   'run foreign delayed',
+  'chat foreign pending',
+  'chat foreign delayed',
   'unknown foreign pending',
   'unknown foreign delayed',
   'lease foreign pending',
@@ -285,6 +287,18 @@ it.each([
       expect(d.rows("SELECT provider,role FROM usage_slots WHERE session_id='sun'")).toEqual([
         { provider: 'codex', role: 'coordinator' },
       ]);
+      if (!delayed) {
+        expect.soft(settings()).toBeNull();
+        reply();
+      }
+    } else if (scenario.startsWith('chat')) {
+      // The configured agent agrees with the original. Only session_agent conflicts.
+      d.sql
+        .prepare(
+          "INSERT INTO chats(id,project_key,scope,role,agent,agent_session_id,session_agent,created_at,updated_at) VALUES ('ch_a_ALT',?,'advisor','advisor','codex','sun','claude',?,?)",
+        )
+        .run(project, now, now);
+      expect(d.rows("SELECT id FROM chat_turns WHERE chat_id='ch_a_ALT'")).toEqual([]);
       if (!delayed) {
         expect.soft(settings()).toBeNull();
         reply();
