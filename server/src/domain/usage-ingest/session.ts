@@ -94,6 +94,27 @@ export function currentSessions(db: Db, rows: Target[]) {
         t.agent_session_id IS NOT NULL AND t.ended_at IS NOT NULL AND t.cost_usd IS NOT NULL AS authorizes
       FROM chat_turns t JOIN chats c ON c.id=t.chat_id
       WHERE c.project_key IN wanted_projects
+    ), workers AS (
+      SELECT d.project_key, w.agent, d.agent AS dispatched, w.acp_session_id, w.mcp_session_id
+      FROM worker_sessions w JOIN dispatches d ON d.id=w.dispatch_id
+      WHERE d.project_key IN wanted_projects
+    ), registrations(project_key, agent, session_id) AS (
+      -- Registrations can veto a match across items, even after the lease ends.
+      SELECT project_key, agent, acp_session_id FROM workers
+      UNION ALL SELECT project_key, agent, mcp_session_id FROM workers
+      UNION ALL SELECT project_key, dispatched, acp_session_id FROM workers WHERE dispatched IS NOT NULL
+      UNION ALL SELECT project_key, dispatched, mcp_session_id FROM workers WHERE dispatched IS NOT NULL
+      UNION ALL
+      SELECT i.project_key, r.client, r.session_id
+      FROM runs r JOIN items i ON i.id=r.item_id WHERE i.project_key IN wanted_projects
+      UNION ALL
+      SELECT d.project_key, d.agent, r.session_id
+      FROM dispatches d JOIN runs r ON r.id=d.run_id
+      WHERE d.project_key IN wanted_projects AND d.agent IS NOT NULL
+      UNION ALL
+      SELECT project_key, coalesce(session_agent,agent,'unknown'), agent_session_id
+      FROM chats WHERE project_key IN wanted_projects
+      UNION ALL SELECT project_key, client, alias FROM chat_facts
     ), evidence AS (
       -- Only a live log or a priced agent session can supply wire identity.
       SELECT project_key, client, session_id,
@@ -107,6 +128,10 @@ export function currentSessions(db: Db, rows: Target[]) {
       UNION
       SELECT project_key, provider, session_id, NULL, 0
       FROM usage_slots WHERE project_key IN wanted_projects
+      UNION
+      SELECT project_key, CASE agent WHEN 'claude' THEN 'claude-code' ELSE agent END,
+        session_id, NULL, 0
+      FROM registrations WHERE session_id IS NOT NULL
     ), identities AS (
       SELECT * FROM evidence
       UNION

@@ -465,12 +465,14 @@ function guard(db: TestDb, slots: string, session: string) {
   const [inputs, join] = evidence[0]!.toLowerCase().split('select distinct i.project_key');
   if (!inputs || !join) throw Error('Cannot isolate provider evidence inputs');
   const exempt = new Set([
-    'worker_sessions',
-    'dispatches', // Dispatches and worker sessions determine role only.
-    'runs',
-    'items', // Runs and items determine lead role and ticket type.
     'settings', // Historical rebuild cursor invalidation only.
   ]);
+  const columns = db.prepare('SELECT name FROM pragma_table_info(?)').pluck();
+  for (const table of exempt) {
+    const names = columns.all(table) as string[];
+    if (!names.length || names.some((name) => name.toLowerCase().includes('session')))
+      throw Error('Cannot exempt session-bearing or unknown table: ' + table);
+  }
   const tables = db
     .prepare("SELECT name FROM sqlite_master WHERE type='table'")
     .pluck()
