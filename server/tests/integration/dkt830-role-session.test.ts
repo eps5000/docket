@@ -141,6 +141,8 @@ it.each([
   'worker foreign MCP',
   'run foreign pending',
   'run foreign delayed',
+  'unknown foreign pending',
+  'unknown foreign delayed',
   'lease foreign pending',
   'lease foreign delayed',
   'lease foreign MCP',
@@ -283,6 +285,26 @@ it.each([
       expect(d.rows("SELECT provider,role FROM usage_slots WHERE session_id='sun'")).toEqual([
         { provider: 'codex', role: 'coordinator' },
       ]);
+      if (!delayed) {
+        expect.soft(settings()).toBeNull();
+        reply();
+      }
+    } else if (scenario.startsWith('unknown')) {
+      d.sql
+        .prepare(
+          "INSERT INTO chats(id,project_key,scope,role,created_at,updated_at) VALUES ('ch_a_ALT',?,'advisor','advisor',?,?)",
+        )
+        .run(project, now, now);
+      d.sql
+        .prepare(
+          "INSERT INTO chat_turns(id,chat_id,state,agent_session_id,trigger_json,ended_at) VALUES ('unknown','ch_a_ALT','done','sun','[]',?)",
+        )
+        .run(now);
+      expect(
+        d.rows(
+          "SELECT t.agent, t.reply_agent, c.agent AS fallback FROM chat_turns t JOIN chats c ON c.id=t.chat_id WHERE t.id='unknown'",
+        ),
+      ).toEqual([{ agent: null, reply_agent: null, fallback: null }]);
       if (!delayed) {
         expect.soft(settings()).toBeNull();
         reply();
