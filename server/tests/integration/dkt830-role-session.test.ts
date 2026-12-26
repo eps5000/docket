@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import { chatTurnsService, queueTurn } from '../../src/domain/chat-turns.js';
+import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { startDomain } from '../us1-helpers.js';
 import { scheduleBugs } from '../../src/domain/notices/bugs.js';
 import { runNotices } from '../../src/domain/notices/service.js';
@@ -133,6 +135,8 @@ it.each([
   'provider delayed',
   'provider original gone',
   'provider gone delayed',
+  'lease pending',
+  'lease delayed',
   'archive pending',
   'archive delayed',
   'archive alias',
@@ -216,7 +220,36 @@ it.each([
       reply();
       expect(completed()).toEqual([{ done_at: now }]);
     }
-    if (archive) {
+    if (scenario.startsWith('lease')) {
+      d.sql
+        .prepare(
+          "INSERT INTO chats(id,project_key,scope,role,created_at,updated_at) VALUES ('ch_a_RCP','RCP','advisor','advisor',?,?)",
+        )
+        .run(now, now);
+      const turn = d.write(SYSTEM_ACTOR, (w) =>
+        queueTurn(w, 'ch_a_RCP', { type: 'owner_message' }, { agent: 'claude' }),
+      );
+      const lease = d.write(SYSTEM_ACTOR, (w) => chatTurnsService.claim(w, turn.id));
+      d.write(SYSTEM_ACTOR, (w) =>
+        chatTurnsService.session(
+          w,
+          turn.id,
+          { agent: 'claude', agent_session_id: 'sun', mcp_session_id: 'alias' },
+          lease.lease_token,
+        ),
+      );
+      expect(
+        d.rows(
+          "SELECT state,reply_agent,agent_session_id,ended_at FROM chat_turns WHERE chat_id='ch_a_RCP'",
+        ),
+      ).toEqual([
+        { state: 'running', reply_agent: 'claude', agent_session_id: 'sun', ended_at: null },
+      ]);
+      if (!delayed) {
+        expect.soft(settings()).toBeNull();
+        reply();
+      }
+    } else if (archive) {
       const alone = scenario === 'archive alone';
       const alias = scenario === 'archive alias';
       const client = alone ? 'codex' : 'claude-code';
@@ -310,11 +343,12 @@ it.each([
   }
 });
 
-// Derive the required tables from the builder. Only role lookups and the
-// SQLite JSON iterator are exempt. Any new read requires classification.
-it('guards slot source coverage in provider evidence', () => {
-  const source = (file: string) =>
-    readFileSync(new URL('../../src/domain/' + file, import.meta.url), 'utf8');
+const source = (file: string) =>
+  readFileSync(new URL('../../src/domain/' + file, import.meta.url), 'utf8');
+const builder = source('usage-slots.ts');
+const resolver = source('usage-ingest/session.ts');
+type TestDb = ReturnType<typeof startDomain>['sql'];
+function guard(_db: TestDb, slots: string, session: string) {
   const tables = (text: string) =>
     new Set(
       Array.from(
@@ -324,12 +358,70 @@ it('guards slot source coverage in provider evidence', () => {
         (m) => m[1]!.toLowerCase(),
       ),
     );
-  const required = tables(source('usage-slots.ts'));
+  const required = tables(slots);
   for (const name of ['worker_sessions', 'dispatches', 'runs', 'items', 'json_each'])
     required.delete(name);
   // Inspect the evidence inputs, excluding the placement join. A slot can
   // veto a provider even when it cannot authorize one.
-  const query = source('usage-ingest/session.ts').split('const sources = db.sqlite.prepare(')[1]!;
+  const query = session.split('const sources = db.sqlite.prepare(')[1]!;
   const inputs = tables(query.split('SELECT DISTINCT i.project_key')[0]!);
-  expect([...required].filter((name) => !inputs.has(name))).toEqual([]);
+  for (const name of required)
+    if (!inputs.has(name)) throw Error('Missing provider evidence: ' + name);
+}
+
+it('guards slot source coverage in provider evidence', async () => {
+  const d = startDomain();
+  try {
+    guard(d.sql, builder, resolver);
+  } finally {
+    await d.cleanup();
+  }
+});
+
+it('rejects unaccounted slot sources in SQLite joins, new statements and dynamic SQL', async () => {
+  const d = startDomain();
+  try {
+    d.sql.exec('CREATE TABLE additional_provider_source(sid TEXT,alt_client TEXT)');
+    const name = 'additional_provider_source';
+    for (const join of [
+      ', ' + name,
+      " JOIN '" + name + "'",
+      ' JOIN [' + name + ']',
+      ' JOIN "' + name + '"',
+      ' JOIN \\`' + name + '\\`',
+    ]) {
+      const changed = builder
+        .replace('link,client provider,workspace,at,', 'link,a.alt_client provider,workspace,at,')
+        .replace(
+          'FROM usage_turns\n WHERE (session_id',
+          'FROM usage_turns' + join + ' a\n WHERE a.sid=session_id AND (session_id',
+        );
+      expect
+        .soft(() => guard(d.sql, changed, resolver), join)
+        .toThrow('Missing provider evidence: ' + name);
+    }
+    expect
+      .soft(() =>
+        guard(
+          d.sql,
+          builder + "\nsql.prepare('SELECT alt_client FROM additional_provider_source')",
+          resolver,
+        ),
+      )
+      .toThrow('Missing provider evidence: ' + name);
+    expect
+      .soft(() => guard(d.sql, builder + '\nsql.prepare(`SELECT * FROM ${table}`)', resolver))
+      .toThrow('Dynamic SQL');
+    expect
+      .soft(() =>
+        guard(d.sql, builder + "\nsql.prepare('SELECT * FROM nonexistent_source')", resolver),
+      )
+      .toThrow('no such table');
+    const missing = resolver.replace('FROM usage_chat_logs', 'FROM usage_turns');
+    expect
+      .soft(() => guard(d.sql, builder, missing))
+      .toThrow('Missing provider evidence: usage_chat_logs');
+  } finally {
+    await d.cleanup();
+  }
 });
