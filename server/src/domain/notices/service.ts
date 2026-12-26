@@ -21,6 +21,7 @@ import { noticeEvidence } from './detail.js';
 import { checks, type Notice, type Quarter, type State } from './index.js';
 import { rule, measure, compare, type Window, type Sample } from './rule.js';
 import { numericCounts, type SessionCheck } from './patterns.js';
+import { withInvestigation } from './agent-answer.js';
 import { investigatorSessions } from './investigate.js';
 import { noticeCause, scheduleBugs } from './bugs.js';
 import { verdictFor, type Verdict } from './reason.js';
@@ -288,7 +289,7 @@ function noticeHealth(r: ReadContext, all: NoticeRecord[]): NoticeHealth {
     : { ...base, state: 'ok' };
 }
 export function readNotice(r: ReadContext, id: string, history = false) {
-  const notice = projected(r, storedNotice(r, id));
+  const notice = withInvestigation(r, projected(r, storedNotice(r, id)));
   if (!history || notice.kind === 'missing' || !notice.numbers) return notice;
   const row = r.db.sqlite
     .prepare('SELECT findings_json,asks_json FROM notices WHERE id=?')
@@ -326,13 +327,14 @@ export function listNotices(r: ReadContext, q: RouteQuery<'notices.list'>) {
   const all = [...missing(r), ...rows.map(record)].sort(
     (a, b) => b.started_at.localeCompare(a.started_at) || a.id.localeCompare(b.id),
   );
-  const start = q.cursor ? all.findIndex((n) => n.id === q.cursor) + 1 : 0;
+  const matching = q.bug_id ? all.filter((n) => n.bug_id === q.bug_id) : all;
+  const start = q.cursor ? matching.findIndex((n) => n.id === q.cursor) + 1 : 0;
   if (q.cursor && !start) return absent();
-  const notices = all.slice(start, start + q.limit);
+  const notices = matching.slice(start, start + q.limit);
   return {
-    notices: notices.map((n) => projected(r, n)),
+    notices: notices.map((n) => withInvestigation(r, projected(r, n))),
     health: noticeHealth(r, all),
-    next_cursor: start + q.limit < all.length ? notices.at(-1)!.id : null,
+    next_cursor: start + q.limit < matching.length ? notices.at(-1)!.id : null,
   };
 }
 export function answer(

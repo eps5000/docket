@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-603 adds optional investigation readings and closed outcomes to owner notices and an optional bug filter. Existing callers can omit the filter and ignore the projection.",
+  "sources": ["api/notices.ts", "notices/wording.ts"]
+}
