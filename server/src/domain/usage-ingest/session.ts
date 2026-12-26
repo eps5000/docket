@@ -85,21 +85,37 @@ export function currentSessions(db: Db, rows: Target[]) {
   const sources = db.sqlite.prepare(`
     WITH wanted_projects AS (
       SELECT key FROM projects WHERE deleted_at IS NULL AND key IN (SELECT value FROM json_each(?))
-    ), identities AS (
-      SELECT DISTINCT project_key, client, session_id,
-        CASE WHEN link='ticket' THEN item_id END AS ticket
-      FROM usage_turns WHERE project_key IN wanted_projects
-      UNION
+    ), chat_facts AS (
       SELECT c.project_key,
         CASE coalesce(t.reply_agent,t.agent,c.agent) WHEN 'claude' THEN 'claude-code'
-          ELSE coalesce(t.reply_agent,t.agent,c.agent) END,
-        t.agent_session_id, NULL
+          ELSE coalesce(t.reply_agent,t.agent,c.agent,'unknown') END AS client,
+        coalesce(t.agent_session_id,t.mcp_session_id,t.id) AS session_id,
+        t.mcp_session_id AS alias,
+        t.agent_session_id IS NOT NULL AND t.cost_usd IS NOT NULL AS authorizes
       FROM chat_turns t JOIN chats c ON c.id=t.chat_id
-      WHERE c.project_key IN wanted_projects AND t.agent_session_id IS NOT NULL
-        AND t.ended_at IS NOT NULL AND t.cost_usd IS NOT NULL
+      WHERE c.project_key IN wanted_projects AND t.ended_at IS NOT NULL
+    ), evidence AS (
+      -- Only a live log or a priced agent session can supply wire identity.
+      SELECT project_key, client, session_id,
+        CASE WHEN link='ticket' THEN item_id END AS ticket, 1 AS authorizes
+      FROM usage_turns WHERE project_key IN wanted_projects
+      UNION
+      SELECT project_key, client, session_id, NULL, authorizes FROM chat_facts
+      UNION
+      SELECT project_key, client, session_id, NULL, 0
+      FROM usage_chat_logs WHERE project_key IN wanted_projects
+      UNION
+      SELECT project_key, provider, session_id, NULL, 0
+      FROM usage_slots WHERE project_key IN wanted_projects
+    ), identities AS (
+      SELECT * FROM evidence
+      UNION
+      -- An alias can expose a conflict but cannot identify a file to request.
+      SELECT e.project_key, e.client, c.session_id, NULL, 0
+      FROM chat_facts c JOIN evidence e ON e.session_id=c.alias AND e.project_key=c.project_key
     )
     SELECT DISTINCT i.project_key, i.client, i.session_id, s.role
-    FROM identities i LEFT JOIN usage_slots s ON s.project_key=i.project_key
+    FROM identities i LEFT JOIN usage_slots s ON i.authorizes=1 AND s.project_key=i.project_key
       AND s.session_id=i.session_id AND s.provider=i.client
       AND (s.item_id IS NULL OR s.item_id=i.ticket)`);
   for (const row of sources.iterate(
