@@ -417,6 +417,8 @@ it('rejects unaccounted slot sources in SQLite joins, new statements and dynamic
         guard(d.sql, builder + "\nsql.prepare('SELECT * FROM nonexistent_source')", resolver),
       )
       .toThrow('no such table');
+    const third = builder.replace("? 'NOTHING'", "? history ? 'NOTHING' : 'NOTHING'");
+    expect.soft(() => guard(d.sql, third, resolver)).toThrow('Dynamic SQL');
     const missing = resolver.replace('FROM usage_chat_logs', 'FROM usage_turns');
     expect
       .soft(() => guard(d.sql, builder, missing))
