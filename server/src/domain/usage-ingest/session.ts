@@ -1,13 +1,16 @@
 import { createHash } from 'node:crypto';
-import type { UsageSyncBody } from '@docket/shared';
+import { noticeRoleSchema, usageSyncConfigResponse, type UsageSyncBody } from '@docket/shared';
 import type { Db } from '../../db/client.js';
 
 type Check = NonNullable<UsageSyncBody['session_check']>;
 type Request = Pick<Check, 'client' | 'session_id'>;
 type Pending = { id: string; session_code: string; project_key: string; asked_at: string };
 
-/** The notice holds only a digest. Resolve it from ticket-linked turns at
- * request time and again inside ingest, since attribution can change. */
+export function placedRole(role: string | null) {
+  return role !== 'outside' && noticeRoleSchema.safeParse(role).success;
+}
+
+/** The notice holds only a digest. */
 export function sessionCode(sessionId: string): string {
   return createHash('sha256').update(sessionId).digest('hex');
 }
@@ -26,21 +29,51 @@ function nextSession(db: Db): (Pending & Request) | null {
     .all() as Pending[];
   if (!pending.length) return null;
 
+  // Recheck current placement both on settings reads and on upload. A role
+  // slot authorizes a match, but its ID can be an internal MCP or turn ID.
+  // Only a log record or an actual chat agent session supplies wire identity.
+  const wanted = new Set(pending.map((s) => s.project_key + ':' + s.session_code));
   const candidates = new Map<string, Request | null>();
-  for (const row of db.sqlite
-    .prepare(
-      `
-    SELECT DISTINCT project_key, client, session_id FROM usage_turns
-    WHERE link = 'ticket' AND item_id IS NOT NULL
-      AND project_key IN (SELECT project_key FROM notice_sessions WHERE done_at IS NULL)
-  `,
+  const requestSchema = usageSyncConfigResponse.shape.settings.shape.session_check
+    .unwrap()
+    .unwrap();
+  const sources = db.sqlite.prepare(`
+    WITH projects_pending AS (
+      SELECT DISTINCT s.project_key FROM notice_sessions s
+      JOIN projects p ON p.key=s.project_key WHERE s.done_at IS NULL AND p.deleted_at IS NULL
+    ), identities AS (
+      SELECT DISTINCT project_key, client, session_id,
+        link='ticket' AND item_id IS NOT NULL AS ticket
+      FROM usage_turns WHERE project_key IN projects_pending
+      UNION
+      SELECT c.project_key,
+        CASE coalesce(t.reply_agent,t.agent,c.agent) WHEN 'claude' THEN 'claude-code'
+          ELSE coalesce(t.reply_agent,t.agent,c.agent) END,
+        t.agent_session_id, 0
+      FROM chat_turns t JOIN chats c ON c.id=t.chat_id
+      WHERE c.project_key IN projects_pending AND t.agent_session_id IS NOT NULL
+        AND t.ended_at IS NOT NULL AND t.cost_usd IS NOT NULL
     )
-    .iterate() as Iterable<Request & { project_key: string }>) {
+    SELECT DISTINCT i.project_key, i.client, i.session_id, i.ticket, s.role
+    FROM identities i LEFT JOIN usage_slots s ON i.ticket=0 AND s.project_key=i.project_key
+      AND s.session_id=i.session_id AND s.provider=i.client AND s.item_id IS NULL
+    WHERE i.ticket OR s.role IS NOT NULL`);
+  for (const row of sources.iterate() as Iterable<{
+    project_key: string;
+    client: string;
+    session_id: string;
+    ticket: number;
+    role: string | null;
+  }>) {
     const key = row.project_key + ':' + sessionCode(row.session_id);
-    // The same opaque ID from two providers is ambiguous.
+    if (!wanted.has(key) || (!row.ticket && !placedRole(row.role))) continue;
+    const request = requestSchema.safeParse({ client: row.client, session_id: row.session_id });
+    if (!request.success) continue;
+    // Multiple sources can confirm one identity. Two providers are ambiguous.
+    const previous = candidates.get(key);
     candidates.set(
       key,
-      candidates.has(key) ? null : { client: row.client, session_id: row.session_id },
+      previous === undefined || previous?.client === row.client ? request.data : null,
     );
   }
   for (const row of pending) {

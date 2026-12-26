@@ -501,7 +501,10 @@ it.each(['placed', 'outside'])(
     }
     expect(n.role).toBe(placement === 'placed' ? 'coordinator' : 'outside');
     expect(n.subject).toBe('usage:' + n.role);
-    expect(d.rows('SELECT * FROM notice_sessions')).toEqual([]);
+    // DKT-830: the placed coordinator gets a private digest, never an owner-facing ID.
+    expect(d.rows('SELECT session_code FROM notice_sessions')).toEqual(
+      placement === 'placed' ? [{ session_code: sessionCode('alpha') }] : [],
+    );
     const stored = JSON.stringify(d.rows('SELECT * FROM notices'));
     expect(stored).toContain(placement === 'placed' ? sessionCode('alpha') : code);
     expect(stored).not.toContain('session_id');

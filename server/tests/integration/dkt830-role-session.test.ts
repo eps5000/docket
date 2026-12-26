@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { startDomain } from '../us1-helpers.js';
+import { scheduleBugs } from '../../src/domain/notices/bugs.js';
 import { runNotices } from '../../src/domain/notices/service.js';
 import { rule } from '../../src/domain/notices/rule.js';
 import { sessionRequest, ingestSession } from '../../src/domain/usage-ingest/session.js';
@@ -71,13 +72,26 @@ it.each(['producer', 'reviewer', 'orchestrator', 'coordinator', 'outside'])(
       runNotices(r);
       const reason = () => d.rows('SELECT reason_code FROM notices');
       expect(reason()).toEqual([{ reason_code: 'not_clear' }]);
+      const filed = async () => {
+        scheduleBugs(r, d.services);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        return d.rows('SELECT bug_item_id FROM notices');
+      };
       if (role === 'outside') {
         expect(sessionRequest(r.db)).toBeNull();
         expect(d.rows('SELECT id FROM notice_sessions')).toEqual([]);
+        expect(await filed()).toEqual([{ bug_item_id: null }]);
         return;
       }
       const request = { client: 'codex' as const, session_id: 'sun' };
       expect(sessionRequest(r.db)).toEqual(request);
+      expect(d.services.usage.syncConfig(r).settings.session_check).toEqual(request);
+      if (role === 'producer') {
+        // A fallback MCP alias must never become a log identity.
+        d.sql.exec("UPDATE chat_turns SET agent_session_id=NULL,mcp_session_id='sun'");
+        expect(sessionRequest(r.db)).toBeNull();
+        d.sql.exec("UPDATE chat_turns SET agent_session_id='sun',mcp_session_id='alias'");
+      }
       // BUILD_SPEC §5.34.1 held-out peak, 13 December 07:30 UTC.
       const check = {
         ...request,
@@ -101,6 +115,7 @@ it.each(['producer', 'reviewer', 'orchestrator', 'coordinator', 'outside'])(
       expect(reason()).toEqual([
         { reason_code: role === 'coordinator' ? 'very_long_conversation' : 'same_call_repeated' },
       ]);
+      expect(await filed()).toEqual([{ bug_item_id: expect.any(String) }]);
     } finally {
       await d.cleanup();
     }

@@ -13,7 +13,7 @@ import {
 } from '@docket/shared';
 import type { ReadContext, Services, WriteContext } from '../contracts.js';
 import type { notices } from '../../db/schema.js';
-import { sessionCode } from '../usage-ingest/session.js';
+import { placedRole, sessionCode } from '../usage-ingest/session.js';
 import { latestUsageLimits } from '../usage-limits.js';
 import { usageSetting } from '../usage.js';
 import { readUsageSlots } from '../usage-slots.js';
@@ -582,9 +582,7 @@ function placedProject(f: Finding, code: string) {
   return f.quarters
     .flatMap((q) => q.slots)
     .flatMap((s) =>
-      s.session_code === code && s.item !== null && s.project !== null && s.role !== 'outside'
-        ? [s.project]
-        : [],
+      s.session_code === code && s.project !== null && placedRole(s.role) ? [s.project] : [],
     )
     .sort()[0];
 }
