@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { BLOCKING_FACT_LABELS, DOCKET_DEFAULT, FACT_NAMES } from '../src/workflow/index.js';
-import type { FactExpr, FactName } from '../src/workflow/index.js';
+import {
+  BLOCKING_FACT_LABELS,
+  DOCKET_DEFAULT,
+  FACT_NAMES,
+  WORKFLOW_FACT_NAMES,
+} from '../src/workflow/index.js';
+import type { FactExpr, WorkflowFactName } from '../src/workflow/index.js';
 
 const epicRows = [
   ['idea', 'inbox'],
@@ -42,14 +47,14 @@ const ticketRows = [
   ['canceled', 'canceled'],
 ] as const;
 
-function references(expr: FactExpr): FactName[] {
+function references(expr: FactExpr): WorkflowFactName[] {
   if (typeof expr === 'string') return [expr];
   if ('all' in expr) return expr.all.flatMap(references);
   if ('any' in expr) return expr.any.flatMap(references);
   return references(expr.not);
 }
 
-function compile(expr: FactExpr, bitFor: Map<FactName, number>): (mask: number) => boolean {
+function compile(expr: FactExpr, bitFor: Map<WorkflowFactName, number>): (mask: number) => boolean {
   if (typeof expr === 'string') {
     const bit = bitFor.get(expr)!;
     return (mask) => (mask & (1 << bit)) !== 0;
@@ -66,7 +71,7 @@ function compile(expr: FactExpr, bitFor: Map<FactName, number>): (mask: number) 
   return (mask) => !part(mask);
 }
 
-function matches(expr: FactExpr, facts: ReadonlySet<FactName>): boolean {
+function matches(expr: FactExpr, facts: ReadonlySet<WorkflowFactName>): boolean {
   if (typeof expr === 'string') return facts.has(expr);
   if ('all' in expr) return expr.all.every((part) => matches(part, facts));
   if ('any' in expr) return expr.any.some((part) => matches(part, facts));
@@ -160,7 +165,8 @@ describe('Docket default workflow definition', () => {
   });
 
   it('uses only declared facts in every gate and owner condition', () => {
-    const declared = new Set<string>(FACT_NAMES);
+    const declared = new Set<string>(WORKFLOW_FACT_NAMES);
+    expect(FACT_NAMES).not.toContain('legacy_consent_pending');
     for (const step of [
       ...DOCKET_DEFAULT.epic,
       ...DOCKET_DEFAULT.ticket,
@@ -242,7 +248,7 @@ describe('Docket default workflow definition', () => {
     );
     const winners = new Set<string>();
     expect(names.length).toBeLessThanOrEqual(24);
-    const bitFor = new Map<FactName, number>(names.map((name, bit) => [name, bit]));
+    const bitFor = new Map<WorkflowFactName, number>(names.map((name, bit) => [name, bit]));
     bitFor.set('owner_bug_findings_since_packet', bitFor.get('owner_bug_findings_open')!);
     bitFor.set('review_bug_closed_since_packet', bitFor.get('owner_bug_findings_open')!);
     bitFor.set('epic_past_planning', bitFor.get('grandfathered')!);
@@ -262,7 +268,7 @@ describe('Docket default workflow definition', () => {
   }, 20_000);
 
   it('sends a changed reviewed build to release checks before closing', () => {
-    const facts = new Set<FactName>([
+    const facts = new Set<WorkflowFactName>([
       'grandfathered',
       'owner_accepted',
       'all_build_tickets_done',
@@ -281,7 +287,7 @@ describe('Docket default workflow definition', () => {
   });
 
   it('requires current owner approvals for the legacy Planning engine path', () => {
-    const selected = (facts: FactName[]) =>
+    const selected = (facts: WorkflowFactName[]) =>
       DOCKET_DEFAULT.epic.find((step) => matches(step.when, new Set(facts)))?.substatus;
     expect(selected(['legacy_planning_cohort', 'verifier_pass_current'])).toBe('awaiting_approval');
     expect(
@@ -304,7 +310,7 @@ describe('Docket default workflow definition', () => {
   });
 
   it('keeps a detached promotion failure outside the epic close rule', () => {
-    const facts = new Set<FactName>([
+    const facts = new Set<WorkflowFactName>([
       'owner_accepted',
       'promote_failed',
       'smoke_passed',
@@ -324,7 +330,7 @@ describe('Docket default workflow definition', () => {
   });
 
   it('does not deliver a merged Build ticket with missing check evidence or undecided review', () => {
-    const selected = (facts: FactName[]) =>
+    const selected = (facts: WorkflowFactName[]) =>
       DOCKET_DEFAULT.ticket.find((step) => matches(step.when, new Set(['pr_merged', ...facts])))
         ?.substatus;
     expect(selected(['reached_review_env', 'no_undecided_human_review'])).toBe(

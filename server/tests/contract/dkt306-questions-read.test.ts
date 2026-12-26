@@ -252,25 +252,26 @@ describe('an agent that knows only `open_question`', () => {
   it('one question matches the pre-activation projection and stays at most 5% longer', async () => {
     // DKT-649 off-path outputs captured on main Merge #1293, before removing
     // the switch. The hashes preserve exact text and structured equivalence;
-    // only reach is new. Token counts retain the original 5% growth limit.
+    // only reach is new. DKT-824 re-pins hashes using main with just the
+    // workflow version changed to 23. Keep the original token counts and 5% limit.
     const baseline = [
       {
         textTokens: 214,
-        textHash: 'd57c9d91f58c598b6a7c56286f189d0fa01c7fccb752dc876c59b4b16b06447a',
+        textHash: '205ef15b33005343b1392d9c94f44d68a082040611a97afb42f4c2b75f09e912',
         bodyTokens: 723,
-        bodyHash: '3acea0e53d13459ae11ec6dc1095c689deb23d21f886346a96a6d8e117a50d2e',
+        bodyHash: '271c8feedc1a59af8cf8d945a4890e6c0466baf2144a67ded72c2f7c6b9e30ce',
       },
       {
         textTokens: 323,
-        textHash: 'a6a8c6e352063e0d2921635c55de433c4efff46cef6ee4dfa1bfc3fe5be3550c',
+        textHash: '49b774abbe95a9b2d079b14478d160b835b7da87fdbf71a480d79937946f02c9',
         bodyTokens: 622,
-        bodyHash: '5999433afc987d2e1a8e5d1660abcc7d2c084e1af789a0752a6b384bef6ca05e',
+        bodyHash: '1ab59c3ff4a549fa5c23d6aa851957499851d6f5b13507695afbeeed09cc93ed',
       },
       {
         textTokens: 280,
-        textHash: 'dfdcc7393aff3240a62766a515f947ebaf21a811326a9f2ad6c812203731c407',
+        textHash: 'af228f7352cd4baca7dc8c32f85120b73843bc31a8d7a5ff04b8617b32db9102',
         bodyTokens: 843,
-        bodyHash: 'ae52535d48a42211bc463849e120c7d830627d320ea8edea277282b7afd08219',
+        bodyHash: 'fd6da52e0747b3d3cf2b2e89082851a00664e3e23a979a304388f8acad9c2a97',
       },
     ] as const;
     await start();

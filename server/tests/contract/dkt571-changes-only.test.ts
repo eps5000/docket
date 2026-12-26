@@ -659,9 +659,10 @@ describe('one line, or the full read and why', () => {
 
   it.each([
     ['malformed', 'garbage'],
-    ['foreign', 'ws1.22.RCP-999.1'],
+    ['foreign', 'ws1.23.RCP-999.1'],
     ['old_definition', 'ws1.1.RCP-17.1'],
-    ['future', 'ws1.22.RCP-17.999999999'],
+    ['old_definition', 'ws1.22.RCP-17.1'],
+    ['future', 'ws1.23.RCP-17.999999999'],
   ])('a %s token returns the full read and says why', async (reason, known) => {
     await start();
     for (const [tool, key] of [

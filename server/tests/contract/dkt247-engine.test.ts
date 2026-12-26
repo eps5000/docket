@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FACT_NAMES, type FactName } from '@docket/shared';
+import { WORKFLOW_FACT_NAMES, type WorkflowFactName } from '@docket/shared';
 import { computeFacts } from '../../src/domain/workflow/facts.js';
 import { evaluate, evaluateFacts } from '../../src/domain/workflow/engine.js';
 import { applyTransitions } from '../../src/domain/workflow/transitions.js';
@@ -12,14 +12,13 @@ beforeEach(async () => {
 });
 afterEach(() => h.close());
 
-function facts(...trueFacts: FactName[]) {
-  return Object.fromEntries(FACT_NAMES.map((name) => [name, trueFacts.includes(name)])) as Record<
-    FactName,
-    boolean
-  >;
+function facts(...trueFacts: WorkflowFactName[]) {
+  return Object.fromEntries(
+    WORKFLOW_FACT_NAMES.map((name) => [name, trueFacts.includes(name)]),
+  ) as Record<WorkflowFactName, boolean>;
 }
 
-const releaseReady: FactName[] = [
+const releaseReady: WorkflowFactName[] = [
   'all_build_tickets_done',
   'open_bugs_none',
   'midflight_reasons_set',
@@ -29,7 +28,12 @@ const releaseReady: FactName[] = [
   'no_undecided_human_review',
 ];
 
-const epicCases: { step: string; status: string; owner: string | null; facts: FactName[] }[] = [
+const epicCases: {
+  step: string;
+  status: string;
+  owner: string | null;
+  facts: WorkflowFactName[];
+}[] = [
   { step: 'idea', status: 'inbox', owner: 'owner', facts: [] },
   { step: 'requested', status: 'planning', owner: 'producer', facts: ['planning_requested'] },
   { step: 'clarify', status: 'planning', owner: 'planner', facts: ['lead_claimed'] },
@@ -116,7 +120,12 @@ const epicCases: { step: string; status: string; owner: string | null; facts: Fa
   { step: 'canceled', status: 'canceled', owner: null, facts: ['item_canceled'] },
 ];
 
-const ticketCases: { step: string; status: string; owner: string | null; facts: FactName[] }[] = [
+const ticketCases: {
+  step: string;
+  status: string;
+  owner: string | null;
+  facts: WorkflowFactName[];
+}[] = [
   { step: 'drafting', status: 'planning', owner: 'planner', facts: [] },
   { step: 'shaped', status: 'planning', owner: 'planner', facts: ['ticket_shaped'] },
   { step: 'triage', status: 'inbox', owner: 'producer', facts: ['added_mid_flight'] },

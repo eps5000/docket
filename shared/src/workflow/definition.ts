@@ -1,5 +1,5 @@
 import type { Status } from '../enums.js';
-import type { FactExpr, FactName } from './facts.js';
+import type { FactExpr, FactName, WorkflowFactName } from './facts.js';
 import type {
   EpicSubstatus,
   NextOwner,
@@ -19,7 +19,7 @@ export type NextActionRule =
   | string
   | null
   | { text: string; pending_steps: Omit<PendingWorkflowStep, 'actor'>[] }
-  | { if: FactName; then: NextActionRule; else: NextActionRule };
+  | { if: WorkflowFactName; then: NextActionRule; else: NextActionRule };
 
 export interface StepDef<S extends string> {
   substatus: S;

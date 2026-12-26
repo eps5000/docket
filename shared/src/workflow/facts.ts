@@ -12,7 +12,6 @@ export const FACT_NAMES = [
   'any_build_ticket_claimed',
   'all_build_tickets_done',
   'release_packet_sent',
-  'legacy_consent_pending',
   'owner_accepted',
   'review_resolved',
   'owner_bug_findings_open',
@@ -70,7 +69,12 @@ export const FACT_NAMES = [
 ] as const;
 
 export type FactName = (typeof FACT_NAMES)[number];
-export type FactExpr = FactName | { all: FactExpr[] } | { any: FactExpr[] } | { not: FactExpr };
+// FACT_NAMES is also the published MCP blocking enum. Evaluation-only
+// predicates can select a step or action but cannot appear in blocking.
+export const WORKFLOW_FACT_NAMES = [...FACT_NAMES, 'legacy_consent_pending'] as const;
+export type WorkflowFactName = (typeof WORKFLOW_FACT_NAMES)[number];
+export type FactExpr =
+  WorkflowFactName | { all: FactExpr[] } | { any: FactExpr[] } | { not: FactExpr };
 
 /** Human labels for facts when the engine includes them in a blocking action. */
 export const BLOCKING_FACT_LABELS: Record<FactName, string> = {
@@ -86,7 +90,6 @@ export const BLOCKING_FACT_LABELS: Record<FactName, string> = {
   any_build_ticket_claimed: 'claimed Build ticket',
   all_build_tickets_done: 'Build tickets are unfinished',
   release_packet_sent: 'release packet',
-  legacy_consent_pending: 'legacy failed-check consent pending',
   owner_accepted: 'owner acceptance',
   review_resolved: 'resolved review items',
   owner_bug_findings_open: 'open owner bug findings',

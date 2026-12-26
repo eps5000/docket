@@ -1,8 +1,9 @@
 import {
-  FACT_NAMES,
+  WORKFLOW_FACT_NAMES,
   OPEN_STATUSES,
   parseSwitches,
   type FactName,
+  type WorkflowFactName,
   type WorkflowState,
 } from '@docket/shared';
 import type { Config } from '../../config.js';
@@ -46,7 +47,7 @@ import { scopeChangeSeq, scopeChangeSeqs } from './scope-currency.js';
 import { lastBuildBoundaries } from './last-build-close.js';
 import { reviewWork, type ReviewWork, type ReviewWorkItem } from './review-work.js';
 
-export type FactSet = Record<FactName, boolean>;
+export type FactSet = Record<WorkflowFactName, boolean>;
 export type PrFactSource = 'sync' | 'reported' | 'unknown';
 
 interface ReportedPr {
@@ -611,7 +612,7 @@ export function pageTicketFacts(
     rows.map((row) => row.id),
   );
   for (const row of rows) {
-    const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
+    const facts = Object.fromEntries(WORKFLOW_FACT_NAMES.map((name) => [name, false])) as FactSet;
     facts.item_canceled = row.status === 'canceled';
     facts.item_done = row.status === 'done';
     facts.owner_pin = row.status_pin !== null;
@@ -777,7 +778,7 @@ export function reviewEnvFor(db: Db, project: string): string {
 /** Indexed, per-item inputs for the workflow definition. */
 export function computeFacts(db: Db, itemId: string, now: string, opts: FactOptions = {}): FactSet {
   const item = requireItem(db, itemId);
-  const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
+  const facts = Object.fromEntries(WORKFLOW_FACT_NAMES.map((name) => [name, false])) as FactSet;
   facts.item_canceled = item.status === 'canceled';
   facts.item_done = item.status === 'done';
   facts.owner_pin = !!item.status_pin;
