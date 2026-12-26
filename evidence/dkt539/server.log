@@ -1,0 +1,186 @@
+Error:   × installing dependencies
+  ╰─▶ Failed to resolve dependency tree: Failed to resolve dependency: Cannot resolve package from workspace because workspace packages were not loaded into the resolver
+
+      Failed to resolve @docket/shared@workspace:^
+
+[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set "verifyDepsBeforeRun: false" to skip this install.
+
+ RUN  v5.1.0 /workspaces/tmp/h539/server
+
+ ✓ tests/unit/dkt588-usage-slots.test.ts > admits only the replay columns, pseudonyms and known models 253ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > replaces touched quarters after a correction, duplicate and Settings re-link 191ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > uses priced producer counts once across session aliases and leaves absent counts missing 171ms
+stdout | tests/unit/dkt588-usage-slots.test.ts > restarts a historical replay and matches every December session-quarter
+{
+  steps: 948,
+  max: 12.734856000000036,
+  elapsed: 6.328437000000122,
+  slots: 4995
+}
+
+ ✓ tests/unit/dkt588-usage-slots.test.ts > restarts a historical replay and matches every December session-quarter 2541ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > prefers worker over chat and chat over folder for unpriced log sessions 172ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > separates uncertain agent logs from covered MCP logs for s0001 167ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > separates uncertain agent logs from covered MCP logs for s0002 166ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > hides stored counts while tracking is disabled and restores them on re-enable 168ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > replays the coordinator separately through Settings, preserving the three-hour total 164ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > splits a busy quarter across transactions without skipping a session 174ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > does not carry a partial session cursor into a later quarter after a deletion 160ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > keeps complete unpriced producer turns before and after a priced quarter 169ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > preserves the other project when deleting OV from a shared session-quarter 164ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > preserves the other project when deleting OW from a shared session-quarter 163ms
+stdout | tests/unit/dkt588-usage-slots.test.ts > bounds every history step with 203,502 responses in one quarter and 64 sessions
+{ steps: 796, max: 5.344317000000956 }
+
+ ✓ tests/unit/dkt588-usage-slots.test.ts > bounds every history step with 203,502 responses in one quarter and 64 sessions 1364ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > preserves a counted log for s0011 when the earlier turn lacks ACP counts 181ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > preserves a counted log for s0001 when the earlier turn lacks ACP counts 170ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > keeps the current log source on a priced finish without ACP counts 167ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > converges on the disjoint ledger for every arrival and restart order 235ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > converges on the missing ledger for every arrival and restart order 264ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > converges on the overlap ledger for every arrival and restart order 231ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > converges on the duplicate ledger for every arrival and restart order 242ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > converges on the unique ledger for every arrival and restart order 242ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > keeps a live correction to an already scanned key during a partial page 173ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > A1 reconstructs surviving log or chat after deleting OV 163ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > A1 reconstructs surviving log or chat after deleting OW 163ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > A2 derives unpriced role in order LF 165ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > A2 derives unpriced role in order FL 166ms
+stdout | tests/unit/dkt588-usage-slots.test.ts > A3 pages 30000 archived responses in a priced quarter under 50 ms
+{ steps: 120, max: 4.03032500000154 }
+
+ ✓ tests/unit/dkt588-usage-slots.test.ts > A3 pages 30000 archived responses in a priced quarter under 50 ms 296ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > leaves the Work ETag write counter unchanged on a fresh database without usage 157ms
+ ✓ tests/integration/dkt601-notices.test.ts > projects exactly the evidence the runner assembled for the same stored rows 214ms
+ ✓ tests/integration/dkt601-notices.test.ts > projects a session rise with 0 current and 0 typical tickets 193ms
+ ✓ tests/integration/dkt601-notices.test.ts > projects a session rise with 1 current and 1 typical tickets 190ms
+ ✓ tests/integration/dkt601-notices.test.ts > projects a session rise with 1 current and 0 typical tickets 191ms
+ ✓ tests/integration/dkt601-notices.test.ts > projects a session rise with 0 current and 1 typical tickets 197ms
+ ✓ tests/integration/dkt601-notices.test.ts > FR-034 isolates expected notices 272ms
+ ✓ tests/integration/dkt601-notices.test.ts > FR-034 isolates unexpected notices 240ms
+ ✓ tests/integration/dkt601-notices.test.ts > FR-034 isolates missing notices 229ms
+ ✓ tests/integration/dkt601-notices.test.ts > F5 leaves the first undecided boundary walkable with byte-identical eventual state 364ms
+ ✓ tests/integration/dkt601-notices.test.ts > defers evaluation past the final response and retries failures in order 215ms
+ ✓ tests/integration/dkt601-notices.test.ts > reports unreadable growth immediately and retains the ended gap 186ms
+ ✓ tests/integration/dkt601-notices.test.ts > serializes the whole notice identically under reversed input and ignores open quarters 396ms
+ ✓ tests/integration/dkt601-notices.test.ts > keeps ambiguous windows unavailable 362ms
+ ✓ tests/integration/dkt601-notices.test.ts > lists and reads decided notices, guards versions, records answers and undoes acknowledgement 197ms
+ ✓ tests/integration/dkt601-notices.test.ts > owner activity does not move the observed time or silently replace an acknowledgement 187ms
+ ✓ tests/integration/dkt601-notices.test.ts > retains the previous finished reading when uploads complete back to back 182ms
+ ✓ tests/integration/dkt601-notices.test.ts > keeps historical ticket and token baselines after source rows disappear 175ms
+ ✓ tests/integration/dkt601-notices.test.ts > walks past a finished gap, keeps history and paginates together with the latest missing line 183ms
+ ✓ tests/integration/dkt601-notices.test.ts > F2 detects a warning even when a notice leaves the claim successful 230ms
+ ✓ tests/integration/dkt601-notices.test.ts > F3 does not count twelve absent quarters as a normal spell 225ms
+ ✓ tests/integration/dkt601-notices.test.ts > F4 snapshots complete coverage before a failed nonpartial upload 193ms
+ ✓ tests/integration/dkt601-notices.test.ts > F1 excludes every placed session reference from all owner endpoints 204ms
+ ✓ tests/integration/dkt601-notices.test.ts > F1 excludes every outside session reference from all owner endpoints 192ms
+ ✓ tests/unit/notice-rule.test.ts > closed quarters > needs 48 hourly active samples, compares strictly and sums projects by session 3ms
+ ✓ tests/unit/notice-rule.test.ts > closed quarters > distinguishes explicit idle from absent or ambiguous quarters 1ms
+ ✓ tests/unit/notice-rule.test.ts > closed quarters > compares three-hour percentage point rises independently and rejects resets and gaps 1ms
+ ✓ tests/unit/notice-rule.test.ts > one usage notice > counts only consecutive normal quarters, joins from last abnormal through 12h 1ms
+ ✓ tests/unit/notice-rule.test.ts > one usage notice > asks on actual growth, caps by Chicago day and retains all findings 0ms
+ ✓ tests/unit/notice-rule.test.ts > one usage notice > opens and joins on a readable fast limit, only asks again on changed verdict 0ms
+ ✓ tests/unit/notice-rule.test.ts > one usage notice > keeps late closed spells in history without spending asks 0ms
+ ✓ tests/unit/notice-rule.test.ts > coverage and cadence boundaries > cannot judge ambiguous responses even when their token sum is zero 0ms
+ ✓ tests/unit/notice-rule.test.ts > coverage and cadence boundaries > keeps a fast limit open through unreadable intervals 0ms
+ ✓ tests/unit/notice-rule.test.ts > coverage and cadence boundaries > uses Chicago midnight in daylight time 0ms
+ ✓ tests/unit/notice-rule.test.ts > coverage and cadence boundaries > never lets an old closed episode spend asks when catch-up joins a fresh spike 0ms
+ ✓ tests/unit/notice-rule.test.ts > round one replay invariants > retains the first high quarter when a quiet quarter arrives first 0ms
+ ✓ tests/unit/notice-rule.test.ts > round one replay invariants > produces the same state for every permutation, including stale and future input 4ms
+ ✓ tests/unit/notice-rule.test.ts > round one replay invariants > does not open or ask again for more tickets at flat usage 0ms
+ ✓ tests/unit/notice-rule.test.ts > round one replay invariants > asks once for the same quiet-window standout as it grows from 40 to 60 0ms
+ ✓ tests/unit/notice-rule.test.ts > round one replay invariants > asks on a distinct quiet-window standout even without aggregate growth 0ms
+ ✓ tests/unit/notice-rule.test.ts > round one replay invariants > keeps the actual last ask for independent high-window growth 0ms
+ ✓ tests/unit/notice-rule.test.ts > treats conflicting results for one boundary as unavailable in either order 1ms
+ ✓ tests/unit/notice-rule.test.ts > serializes equivalent limit maps identically across insertion and delivery orders 1ms
+ ✓ tests/integration/dkt594-bugs.test.ts > files only checked primary counts once as Docket and exposes the bug on the notice 220ms
+ ✓ tests/integration/dkt594-bugs.test.ts > persists identical whole bugs, notes and links across batch permutations and concurrent replay 357ms
+ ✓ tests/integration/dkt594-bugs.test.ts > serializes the last Chicago slot, still notes repeats and resets at local midnight 196ms
+ ✓ tests/integration/dkt594-bugs.test.ts > attaches a capped observation once its cause has an open bug on a later day 184ms
+ ✓ tests/integration/dkt594-bugs.test.ts > skips missing, expected, outside, ambiguous and unconfirmed causes 189ms
+ ✓ tests/integration/dkt594-bugs.test.ts > commits the pass before filing and isolates a failed filing for retry 184ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > pins populated cost and weekly history from b0911321 byte for byte 187ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > uses six complete Chicago weeks across DST at 75 percent 174ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > uses six complete Chicago weeks across DST at 76 percent 171ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > uses six complete Chicago weeks across DST at 124 percent 169ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > uses six complete Chicago weeks across DST at 125 percent 172ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > excludes the partial week when uploads stop Wednesday and stay offline past Monday 169ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > distinguishes observed zero, missing readings, ambiguity and unreadable weeks 172ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > replays the mapped project at list prices, including one-hour writes once 667ms
+ ✓ tests/integration/dkt602-patterns.test.ts > checks the quiet-day runaway once and refreshes it in the same quarter 217ms
+ ✓ tests/integration/dkt602-patterns.test.ts > persists identical bytes under slot and reply permutations 563ms
+ ✓ tests/integration/dkt602-patterns.test.ts > never checks outside sessions 180ms
+ ✓ tests/integration/dkt602-patterns.test.ts > keeps unavailable distinct from ordinary 188ms
+ ✓ tests/integration/dkt602-patterns.test.ts > names each measured cause and leaves ordinary counts unclear 190ms
+ ✓ tests/integration/dkt602-patterns.test.ts > preserves legacy outside finding bytes and displayed attribution across later passes 187ms
+ ✓ tests/integration/dkt602-patterns.test.ts > applies a new reply only to the requesting finding after an upgrade 197ms
+ ✓ tests/integration/dkt600-shares.test.ts > counts an anonymous reader remainder once across retries and only globally 190ms
+ ✓ tests/integration/dkt600-shares.test.ts > counts a producer chat once even with its matching log and unrelated anonymous work 167ms
+ ✓ tests/integration/dkt600-shares.test.ts > distinguishes absent, successful empty, ambiguous and unknown attribution 169ms
+ ✓ tests/integration/dkt600-shares.test.ts > waits for legacy turns to be backfilled on upgrade, including before the first cursor 172ms
+ ✓ tests/integration/dkt600-shares.test.ts > waits for the first empty-history check without writing a completion marker 166ms
+ ✓ tests/integration/dkt600-shares.test.ts > does not carry empty-history proof across a reopen with legacy data 168ms
+ ✓ tests/integration/dkt600-shares.test.ts > an incomplete cursor takes priority over an earlier empty-history check 169ms
+ ✓ tests/integration/dkt600-shares.test.ts > requires zero known backlog and complete inventory to confirm empty 170ms
+ ✓ tests/integration/dkt600-shares.test.ts > cannot confirm empty from an unresolved anonymous inventory even with no backlog 169ms
+ ✓ tests/integration/dkt600-shares.test.ts > keeps a known backlog unavailable even if a turn arrived 174ms
+ ✓ tests/unit/notice-reason.test.ts > attributes exactly half to sessions inclusively and balances the remaining tokens 2ms
+ ✓ tests/unit/notice-reason.test.ts > chooses more steps before longer conversations 0ms
+ ✓ tests/unit/notice-reason.test.ts > keeps offsetting decreases in the sum when context grows 0ms
+ ✓ tests/unit/notice-reason.test.ts > a standout without a pattern overrides the volume explanation 0ms
+ ✓ tests/unit/notice-reason.test.ts > reports a fast limit with no additional tokens separately 0ms
+ ✓ tests/unit/notice-reason.test.ts > does not compare incomplete or ambiguous windows 0ms
+ ✓ tests/unit/notice-reason.test.ts > reproduces the approved 8 pm comparison independently of input order 0ms
+ ✓ tests/unit/notice-reason.test.ts > projects only before reset and distinguishes missing from zero pace 0ms
+ ✓ tests/unit/notice-reason.test.ts > keeps the outside reason for a standout anonymous session 0ms
+ ✓ tests/unit/notice-reason.test.ts > keeps the single evidence argument until DKT-602 supplies session checks 0ms
+ ✓ tests/unit/notice-reason.test.ts > keeps an explained rise expected even when only the limit crosses its threshold 0ms
+ ✓ tests/unit/notice-reason.test.ts > does not infer a longer conversation from a residual when context actually fell 0ms
+stdout | tests/unit/notice-replay.test.ts > replays DB population independently of the provider subject in America/Chicago
+2026-12-13T02:00:00.000Z 3 1796803200000 [ 1796803200000 ] false 728867825
+2026-12-13T07:00:00.000Z 4 1797132600000 [ 1797132600000 ] false 863778945
+2026-12-13T11:00:00.000Z 4 1797132600000 [ 1797132600000, 1797152400000 ] false 1142988127
+counts 5 [
+  '2026-11-30T02:45:00.000Z',
+  '2026-11-30T04:15:00.000Z',
+  '2026-12-02T05:45:00.000Z',
+  '2026-12-03T08:45:00.000Z',
+  '2026-12-09T08:00:00.000Z',
+  '2026-12-13T03:30:00.000Z',
+  '2026-12-13T09:00:00.000Z'
+] end 2026-12-14T00:00:00.000Z
+2026-12-13T02:00:00.000Z 1 1797124500000 [ 1797124500000 ] false 866038725
+2026-12-13T07:00:00.000Z 1 1797124500000 [ 1797124500000, 1797145200000 ] true 1085300696
+2026-12-13T11:00:00.000Z 1 1797124500000 [ 1797124500000, 1797145200000 ] true 1266747854
+counts 2 [
+  '2026-12-12T10:30:00.000Z',
+  '2026-12-13T01:15:00.000Z',
+  '2026-12-13T07:00:00.000Z'
+] end 2026-12-14T00:00:00.000Z
+2026-12-13T02:00:00.000Z 4 1797126300000 [ 1797126300000 ] false 835605298
+2026-12-13T07:00:00.000Z 4 1797126300000 [ 1797126300000, 1797145200000 ] true 1052622372
+2026-12-13T11:00:00.000Z 4 1797126300000 [ 1797126300000, 1797145200000 ] true 1205814411
+counts 5 [
+  '2026-11-30T02:45:00.000Z',
+  '2026-11-30T04:15:00.000Z',
+  '2026-12-02T05:45:00.000Z',
+  '2026-12-03T08:45:00.000Z',
+  '2026-12-08T21:00:00.000Z',
+  '2026-12-10T00:30:00.000Z',
+  '2026-12-13T01:45:00.000Z',
+  '2026-12-13T07:00:00.000Z'
+] end 2026-12-14T00:00:00.000Z
+
+ ✓ tests/unit/notice-replay.test.ts > replays DB population independently of the provider subject in America/Chicago 1122ms
+ ✓ tests/unit/notice-replay.test.ts > evaluates a cold production-size history in under 250 ms 204ms
+ ✓ tests/unit/notice-patterns.test.ts > reproduces the six maxima and leaves all 232 ordinary sessions unclassified 10ms
+ ✓ tests/unit/notice-patterns.test.ts > matches the Dec 13 coordinator peak, independently of the other metrics 0ms
+ ✓ tests/unit/notice-patterns.test.ts > uses strict maxima and fixed priority, without inferring a cause from step count 0ms
+ ✓ tests/unit/dkt600-shares.test.ts > breaks equal remainders ticket first even for a producer, then role, then outside 1ms
+ ✓ tests/unit/dkt600-shares.test.ts > serializes every role and four kinds identically across permutations and awards exactly 100 points 1ms
+
+ Test Files  11 passed (11)
+      Tests  122 passed (122)
+   Start at  06:53:26
+   Duration  30.24s (tests 76%, import 18%, transform 6%)
+

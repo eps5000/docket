@@ -1,0 +1,38 @@
+
+ RUN  v5.1.0 /workspaces/tmp/h539/server
+
+stdout | tests/integration/night539.test.ts > real union overnight
+union slots 6155 session hash 2520f93fa26fca5730f709617cb561734780e0947d1a62cf06a77ddc9359aec9
+
+stdout | tests/integration/night539.test.ts > real union overnight
+UTC 2026-12-13T02:00:00.000Z [] []
+
+stdout | tests/integration/night539.test.ts > real union overnight
+UTC 2026-12-13T07:00:00.000Z [
+  [ 'usage-1797130800000', 'expected', 'more_work', null, null, null ]
+] [ { asks_json: '[1797130800000]', coordinator: 1 } ]
+
+stdout | tests/integration/night539.test.ts > real union overnight
+UTC 2026-12-13T11:00:00.000Z [
+  [
+    'usage-1797130800000',
+    'unexpected',
+    'not_clear',
+    'coordinator',
+    null,
+    null
+  ]
+] [ { asks_json: '[1797130800000,1797146100000]', coordinator: 1 } ]
+
+stdout | tests/integration/night539.test.ts > active notice plus simultaneously missing helper at fixed clock
+combined {"notices":[{"id":"gap-1793961000000","check":"usage","kind":"missing","state":"miss","reason":"not_clear","subject":"usage","role":null,"started_at":"2026-11-06T10:30:00.000Z","last_seen_at":"2026-11-06T10:30:00.000Z","observed_at":"2026-11-06T10:30:00.000Z","ended_at":null,"version":1,"bug_id":null,"acknowledged_by":null,"acknowledged_at":null,"useful":null}],"health":{"checked_at":null,"attempted_at":"2026-11-06T10:30:00.000Z","state":"miss"},"next_cursor":null}
+combined parity true
+
+ ✓ tests/integration/night539.test.ts > real union overnight 837ms
+ ✓ tests/integration/night539.test.ts > active notice plus simultaneously missing helper at fixed clock 269ms
+
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+   Start at  06:55:58
+   Duration  2.03s (tests 56%, import 29%, transform 14%)
+

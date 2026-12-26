@@ -1,0 +1,27 @@
+
+ RUN  v5.1.0 /workspaces/tmp/r539/web
+
+ ✓ src/lib/noticeNotifications.test.ts > checks on startup and each minute, then stops, without touching attention 5ms
+ ✓ src/lib/noticeNotifications.test.ts > converges across stream orders, overlapping tabs, growth and reload 2ms
+ ✓ src/lib/noticeNotifications.test.ts > rejects stale list candidates on fresh read {"kind":"expected"} 1ms
+ ✓ src/lib/noticeNotifications.test.ts > rejects stale list candidates on fresh read {"kind":"missing"} 0ms
+ ✓ src/lib/noticeNotifications.test.ts > rejects stale list candidates on fresh read {"ended_at":"now"} 0ms
+ ✓ src/lib/noticeNotifications.test.ts > rejects stale list candidates on fresh read {"acknowledged_at":"now"} 0ms
+ ✓ src/lib/noticeNotifications.test.ts > never repeats after reversal of {"acknowledged_at":"now"}, whether or not polled 1ms
+ ✓ src/lib/noticeNotifications.test.ts > never repeats after reversal of {"ended_at":"now"}, whether or not polled 1ms
+ ✓ src/lib/noticeNotifications.test.ts > uses current acknowledgement, never historical growth wording, on a first send 4ms
+ ✓ src/lib/noticeNotifications.test.ts > stays silent without permission or fresh data and rechecks opt-in after reading 1ms
+ ✓ src/lib/noticeNotifications.test.ts > ignores late lock grants and reads after the claiming tab stops 0ms
+ ✓ src/lib/noticeNotifications.test.ts > silently ignores unsupported notifications and unavailable permission 0ms
+ ✓ src/routes/notices/Notices.test.tsx > opens history, breaks the token line at a missing quarter and saves either answer at the displayed version 196ms
+ ✓ src/routes/notices/Notices.test.tsx > pages past tied starts without duplicating the deep link or turning unknown fields into zero 46ms
+ ✓ src/routes/notices/Notices.test.tsx > distinguishes off from an empty history 6ms
+ ✓ src/routes/notices/Notices.test.tsx > distinguishes ok from an empty history 5ms
+ ✓ src/routes/notices/Notices.test.tsx > labels the limit threshold separately from the typical comparison 58ms
+ ✓ src/routes/notices/Notices.test.tsx > links Overview Details to the specific record 15ms
+
+ Test Files  2 passed (2)
+      Tests  18 passed (18)
+   Start at  06:56:05
+   Duration  3.10s (transform 52%, import 21%, environment 19%, tests 8%)
+

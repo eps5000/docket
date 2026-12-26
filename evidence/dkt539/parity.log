@@ -1,0 +1,19 @@
+
+ RUN  v5.1.0 /workspaces/tmp/h539/server
+
+stdout | tests/integration/parity539.test.ts > fixed clock active expected and gap
+expected {"notices":[{"id":"gap-1793962800000","check":"usage","kind":"missing","state":"miss","reason":"not_clear","subject":"usage","role":null,"started_at":"2026-11-06T11:00:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"version":1,"bug_id":null,"acknowledged_by":null,"acknowledged_at":null,"useful":null},{"id":"usage-1793958300000","version":1,"check":"usage","kind":"expected","reason":"more_work","role":null,"subject":"usage","state":"busy","started_at":"2026-11-06T09:45:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"bug_id":null,"investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":2,"tickets":0,"usual_tickets":0,"parts":{"sessions":1200,"steps":0,"context":0}}}],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"miss"},"next_cursor":null}
+kinds [ 'missing', 'expected' ] bytes 35379 35379 identical true
+
+stdout | tests/integration/parity539.test.ts > fixed clock active unexpected and gap
+unexpected {"notices":[{"id":"gap-1793962800000","check":"usage","kind":"missing","state":"miss","reason":"not_clear","subject":"usage","role":null,"started_at":"2026-11-06T11:00:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"version":1,"bug_id":null,"acknowledged_by":null,"acknowledged_at":null,"useful":null},{"id":"usage-1793958300000","version":1,"check":"usage","kind":"unexpected","reason":"not_clear","role":null,"subject":"usage","state":"look","started_at":"2026-11-06T09:45:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"bug_id":null,"investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":2,"tickets":0,"usual_tickets":0,"parts":{"sessions":1200,"steps":0,"context":0},"pending":0}}],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"miss"},"next_cursor":null}
+kinds [ 'missing', 'unexpected' ] bytes 35379 35379 identical true
+
+ ✓ tests/integration/parity539.test.ts > fixed clock active expected and gap 307ms
+ ✓ tests/integration/parity539.test.ts > fixed clock active unexpected and gap 258ms
+
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+   Start at  06:56:20
+   Duration  1.47s (import 41%, tests 40%, transform 19%)
+

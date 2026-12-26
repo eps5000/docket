@@ -1,0 +1,47 @@
+
+ RUN  v5.1.0 /workspaces/tmp/h539/server
+
+stdout | tests/integration/journeys.test.ts > gap and combined parity
+gap {"notices":[{"id":"gap-1793962800000","check":"usage","kind":"missing","state":"miss","reason":"not_clear","subject":"usage","role":null,"started_at":"2026-11-06T11:00:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"version":1,"bug_id":null,"acknowledged_by":null,"acknowledged_at":null,"useful":null},{"id":"usage-1793958300000","version":1,"check":"usage","kind":"expected","reason":"more_work","role":null,"subject":"usage","state":"busy","started_at":"2026-11-06T09:45:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"bug_id":null,"investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":2,"tickets":0,"usual_tickets":0,"parts":{"sessions":1200,"steps":0,"context":0}}}],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"miss"},"next_cursor":null}
+gap parity false
+
+stdout | tests/integration/journeys.test.ts > gap and combined parity
+resume 200
+
+stdout | tests/integration/journeys.test.ts > gap and combined parity
+resumed {"notices":[{"id":"gap-1793962800000","check":"usage","kind":"missing","state":"miss","reason":"not_clear","subject":"usage","role":null,"started_at":"2026-11-06T11:00:00.000Z","last_seen_at":"2026-11-06T11:30:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":"2026-11-06T11:30:00.000Z","version":1,"bug_id":null,"acknowledged_by":null,"acknowledged_at":null,"useful":null},{"id":"usage-1793958300000","version":1,"check":"usage","kind":"expected","reason":"more_work","role":null,"subject":"usage","state":"busy","started_at":"2026-11-06T09:45:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"bug_id":null,"investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":2,"tickets":0,"usual_tickets":0,"parts":{"sessions":1200,"steps":0,"context":0}}}],"health":{"checked_at":"2026-11-06T11:30:00.000Z","attempted_at":"2026-11-06T11:30:00.000Z","state":"unknown"},"next_cursor":null}
+
+stdout | tests/integration/journeys.test.ts > learning snapshots
+hours0 {"notices":[],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"unknown"},"next_cursor":null}
+
+stdout | tests/integration/journeys.test.ts > learning snapshots
+hours12 {"notices":[],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"learn","seen":0},"next_cursor":null}
+
+stdout | tests/integration/journeys.test.ts > learning snapshots
+hours208 {"notices":[],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"learn","seen":47},"next_cursor":null}
+
+stdout | tests/integration/journeys.test.ts > learning snapshots
+hours212 {"notices":[],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"part","provider":"codex"},"next_cursor":null}
+
+ ✓ tests/integration/journeys.test.ts > gap and combined parity 322ms
+ ✓ tests/integration/journeys.test.ts > learning snapshots 737ms
+ × tests/integration/journeys.test.ts > all open 216ms
+   → UNIQUE constraint failed: notices.check_name
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/integration/journeys.test.ts > all open
+SqliteError: UNIQUE constraint failed: notices.check_name
+ ❯ tests/integration/journeys.test.ts:138:123
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { code: 'SQLITE_CONSTRAINT_UNIQUE' }
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+   Start at  06:54:30
+   Duration  2.25s (tests 59%, import 27%, transform 14%)
+

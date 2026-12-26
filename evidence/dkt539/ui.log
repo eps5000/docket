@@ -1,0 +1,134 @@
+seed (2) Docket [ '2 things to act on' ] [
+  'Usage isn’t tracked. Turn it on in Settings',
+  'DEC 21\t3\tSTR-74 Profile the matchmaking lobby when two players join the same party within 50 ms with a written rollback plan the release; STR-141 Stop leaking memory in the controller remapping screen for players with one-handed setups and add a regression test that runs; STR-185 Make keyboard-only play possible in save-game migration from schema v11 to v12 on cloud and local slots before the',
+  'DEC 22\t7\tSTR-17 Investigate why achievement sync with the platform service after an offline session and add a regression test that runs on; STR-73 Fix flicker in the matchmaking lobby when two players join the same party within 50 ms before the certification submission; STR-150 Investigate why save-game migration from schema v11 to v12 on cloud and local slots before the certification submission; STR-187 Investigate why the matchmaking lobby when two players join the same party within 50 ms without changing the public modding; STR-220 Fix flicker in C:\\Users\\builder\\AppData\\Local\\StressGame\\Saved\\SaveGames\\slot_03_autosave_backup.sav and add a regression test that runs on every pull request; STR-247 Split the controller remapping screen for players with one-handed setups and keep the old behaviour behind a flag until the; and 1 more',
+  'DEC 25\t2\tSTR-226 Stop leaking memory in the SVG admission controller for user-uploaded level art with a written rollback plan the release; STR-282 Prove the matchmaking lobby when two players join the same party within 50 ms so the nightly build stops timing out on the',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\tnot estimated\tnot enough data (0)'
+]
+gap (2) Docket [ '2 things to act on' ] [
+  'Expected Usage rose. More sessions were working. That explains all of the rise.',
+  'No data Usage isn’t known since 11:00 am. Docket isn’t getting usage from this PC. It fills in the gap when the reader is back.',
+  'Usage last read 11:00 am · Notices',
+  'DEC 21\t3\tSTR-74 Profile the matchmaking lobby when two players join the same party within 50 ms with a written rollback plan the release; STR-141 Stop leaking memory in the controller remapping screen for players with one-handed setups and add a regression test that runs; STR-185 Make keyboard-only play possible in save-game migration from schema v11 to v12 on cloud and local slots before the',
+  'DEC 22\t7\tSTR-17 Investigate why achievement sync with the platform service after an offline session and add a regression test that runs on; STR-73 Fix flicker in the matchmaking lobby when two players join the same party within 50 ms before the certification submission; STR-150 Investigate why save-game migration from schema v11 to v12 on cloud and local slots before the certification submission; STR-187 Investigate why the matchmaking lobby when two players join the same party within 50 ms without changing the public modding; STR-220 Fix flicker in C:\\Users\\builder\\AppData\\Local\\StressGame\\Saved\\SaveGames\\slot_03_autosave_backup.sav and add a regression test that runs on every pull request; STR-247 Split the controller remapping screen for players with one-handed setups and keep the old behaviour behind a flag until the; and 1 more',
+  'DEC 25\t2\tSTR-226 Stop leaking memory in the SVG admission controller for user-uploaded level art with a written rollback plan the release; STR-282 Prove the matchmaking lobby when two players join the same party within 50 ms so the nightly build stops timing out on the',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\tnot estimated\tnot enough data (0)'
+]
+hours0 (2) Docket [ '2 things to act on' ] [
+  'Usage check unavailable · 11:00 am · Notices',
+  'DEC 21\t3\tSTR-74 Profile the matchmaking lobby when two players join the same party within 50 ms with a written rollback plan the release; STR-141 Stop leaking memory in the controller remapping screen for players with one-handed setups and add a regression test that runs; STR-185 Make keyboard-only play possible in save-game migration from schema v11 to v12 on cloud and local slots before the',
+  'DEC 22\t7\tSTR-17 Investigate why achievement sync with the platform service after an offline session and add a regression test that runs on; STR-73 Fix flicker in the matchmaking lobby when two players join the same party within 50 ms before the certification submission; STR-150 Investigate why save-game migration from schema v11 to v12 on cloud and local slots before the certification submission; STR-187 Investigate why the matchmaking lobby when two players join the same party within 50 ms without changing the public modding; STR-220 Fix flicker in C:\\Users\\builder\\AppData\\Local\\StressGame\\Saved\\SaveGames\\slot_03_autosave_backup.sav and add a regression test that runs on every pull request; STR-247 Split the controller remapping screen for players with one-handed setups and keep the old behaviour behind a flag until the; and 1 more',
+  'DEC 25\t2\tSTR-226 Stop leaking memory in the SVG admission controller for user-uploaded level art with a written rollback plan the release; STR-282 Prove the matchmaking lobby when two players join the same party within 50 ms so the nightly build stops timing out on the',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\tnot estimated\tnot enough data (0)'
+]
+hours12 (2) Docket [ '2 things to act on' ] [
+  'Learning your usual usage: 0 of 48 working hours seen · Notices',
+  'DEC 21\t3\tSTR-74 Profile the matchmaking lobby when two players join the same party within 50 ms with a written rollback plan the release; STR-141 Stop leaking memory in the controller remapping screen for players with one-handed setups and add a regression test that runs; STR-185 Make keyboard-only play possible in save-game migration from schema v11 to v12 on cloud and local slots before the',
+  'DEC 22\t7\tSTR-17 Investigate why achievement sync with the platform service after an offline session and add a regression test that runs on; STR-73 Fix flicker in the matchmaking lobby when two players join the same party within 50 ms before the certification submission; STR-150 Investigate why save-game migration from schema v11 to v12 on cloud and local slots before the certification submission; STR-187 Investigate why the matchmaking lobby when two players join the same party within 50 ms without changing the public modding; STR-220 Fix flicker in C:\\Users\\builder\\AppData\\Local\\StressGame\\Saved\\SaveGames\\slot_03_autosave_backup.sav and add a regression test that runs on every pull request; STR-247 Split the controller remapping screen for players with one-handed setups and keep the old behaviour behind a flag until the; and 1 more',
+  'DEC 25\t2\tSTR-226 Stop leaking memory in the SVG admission controller for user-uploaded level art with a written rollback plan the release; STR-282 Prove the matchmaking lobby when two players join the same party within 50 ms so the nightly build stops timing out on the',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\tnot estimated\tnot enough data (0)'
+]
+hours208 (2) Docket [ '2 things to act on' ] [
+  'Learning your usual usage: 47 of 48 working hours seen · Notices',
+  'DEC 21\t3\tSTR-74 Profile the matchmaking lobby when two players join the same party within 50 ms with a written rollback plan the release; STR-141 Stop leaking memory in the controller remapping screen for players with one-handed setups and add a regression test that runs; STR-185 Make keyboard-only play possible in save-game migration from schema v11 to v12 on cloud and local slots before the',
+  'DEC 22\t7\tSTR-17 Investigate why achievement sync with the platform service after an offline session and add a regression test that runs on; STR-73 Fix flicker in the matchmaking lobby when two players join the same party within 50 ms before the certification submission; STR-150 Investigate why save-game migration from schema v11 to v12 on cloud and local slots before the certification submission; STR-187 Investigate why the matchmaking lobby when two players join the same party within 50 ms without changing the public modding; STR-220 Fix flicker in C:\\Users\\builder\\AppData\\Local\\StressGame\\Saved\\SaveGames\\slot_03_autosave_backup.sav and add a regression test that runs on every pull request; STR-247 Split the controller remapping screen for players with one-handed setups and keep the old behaviour behind a flag until the; and 1 more',
+  'DEC 25\t2\tSTR-226 Stop leaking memory in the SVG admission controller for user-uploaded level art with a written rollback plan the release; STR-282 Prove the matchmaking lobby when two players join the same party within 50 ms so the nightly build stops timing out on the',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\tnot estimated\tnot enough data (0)'
+]
+hours212 (2) Docket [ '2 things to act on' ] [
+  'Usage checked 71754 min ago. Codex’s plan limit isn’t available · Notices',
+  'DEC 21\t3\tSTR-74 Profile the matchmaking lobby when two players join the same party within 50 ms with a written rollback plan the release; STR-141 Stop leaking memory in the controller remapping screen for players with one-handed setups and add a regression test that runs; STR-185 Make keyboard-only play possible in save-game migration from schema v11 to v12 on cloud and local slots before the',
+  'DEC 22\t7\tSTR-17 Investigate why achievement sync with the platform service after an offline session and add a regression test that runs on; STR-73 Fix flicker in the matchmaking lobby when two players join the same party within 50 ms before the certification submission; STR-150 Investigate why save-game migration from schema v11 to v12 on cloud and local slots before the certification submission; STR-187 Investigate why the matchmaking lobby when two players join the same party within 50 ms without changing the public modding; STR-220 Fix flicker in C:\\Users\\builder\\AppData\\Local\\StressGame\\Saved\\SaveGames\\slot_03_autosave_backup.sav and add a regression test that runs on every pull request; STR-247 Split the controller remapping screen for players with one-handed setups and keep the old behaviour behind a flag until the; and 1 more',
+  'DEC 25\t2\tSTR-226 Stop leaking memory in the SVG admission controller for user-uploaded level art with a written rollback plan the release; STR-282 Prove the matchmaking lobby when two players join the same party within 50 ms so the nightly build stops timing out on the',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\tnot estimated\tnot enough data (0)'
+]
+resumed (2) Docket [ '2 things to act on' ] [
+  'Expected Usage rose. More sessions were working. That explains all of the rise.',
+  'Usage check unavailable · 11:30 am · Notices',
+  'DEC 21\t3\tSTR-74 Profile the matchmaking lobby when two players join the same party within 50 ms with a written rollback plan the release; STR-141 Stop leaking memory in the controller remapping screen for players with one-handed setups and add a regression test that runs; STR-185 Make keyboard-only play possible in save-game migration from schema v11 to v12 on cloud and local slots before the',
+  'DEC 22\t7\tSTR-17 Investigate why achievement sync with the platform service after an offline session and add a regression test that runs on; STR-73 Fix flicker in the matchmaking lobby when two players join the same party within 50 ms before the certification submission; STR-150 Investigate why save-game migration from schema v11 to v12 on cloud and local slots before the certification submission; STR-187 Investigate why the matchmaking lobby when two players join the same party within 50 ms without changing the public modding; STR-220 Fix flicker in C:\\Users\\builder\\AppData\\Local\\StressGame\\Saved\\SaveGames\\slot_03_autosave_backup.sav and add a regression test that runs on every pull request; STR-247 Split the controller remapping screen for players with one-handed setups and keep the old behaviour behind a flag until the; and 1 more',
+  'DEC 25\t2\tSTR-226 Stop leaking memory in the SVG admission controller for user-uploaded level art with a written rollback plan the release; STR-282 Prove the matchmaking lobby when two players join the same party within 50 ms so the nightly build stops timing out on the',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\tnot estimated\tnot enough data (0)'
+]
+history (2) Docket [] [ 'Usage wasn’t known', 'Usage rose.' ]
+chart (2) Docket [] [
+  'Tokens used in the last 3 hours · ┄ busy spell · Missing data',
+  'TICKETS FINISHED, LAST 12 HOURS\tUnavailable\tNot compared',
+  'SESSION\tTOKENS\tSHARE',
+  'CODEX 1 · WEEKLY\t39%\t9\t3\tUnavailable\t12/13/2026, 8:00:00 PM',
+  'Usage wasn’t known'
+]
+delivery-seed (2) Docket [] [
+  'Usage per finished ticket · Sample · Docs Site',
+  'Not enough data yet',
+  'Usage per finished ticket by week',
+  'WEEK OF\tUSAGE PER FINISHED TICKET\tFINISHED TICKETS\tCONTEXT RE-READ PER STEP\tSTEPS PER TICKET\tOUTSIDE TICKETS\tWHILE WAITING',
+  '14 DEC\tNot available\t0\tNot available\tNot available\tNot available\tNot measured',
+  '7 DEC\tNot available\t0\tNot available\tNot available\tNot available\tNot measured',
+  '30 NOV\tNot available\t0\tNot available\tNot available\tNot available\tNot measured',
+  '23 NOV\tNot available\t0\tNot available\tNot available\tNot available\tNot measured',
+  '16 NOV\tNot available\t0\tNot available\tNot available\tNot available\tNot measured',
+  '9 NOV\tNot available\t0\tNot available\tNot available\tNot available\tNot measured',
+  'Source available · last evidence 12/25/2026, 4:51:58 AM UTC',
+  'Closed tickets in the selected UTC window. Each measure comes from the estimates route; p50 / p90 use only measured tickets. Unknown and excluded counts name missing sources.',
+  'DEC 21\t1 tickets\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: usage collection is off)\tunknown (0 measured; 1 excluded: not estimated)\tunknown (0 measured; 1 excluded: not estimated)\tunknown (0 measured; 1 excluded: no PR linked)\t1 excluded',
+  '1 excluded: no PR linked; 1 excluded: not estimated; 1 excluded: usage collection is off',
+  'DOC\t1 tickets\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: usage collection is off)\tunknown (0 measured; 1 excluded: not estimated)\tunknown (0 measured; 1 excluded: not estimated)\tunknown (0 measured; 1 excluded: no PR linked)\t1 excluded',
+  '1 excluded: no PR linked; 1 excluded: not estimated; 1 excluded: usage collection is off'
+]
+delivery-weeks (2) Docket [] [
+  'Usage per finished ticket · Sample · Docs Site',
+  'About the same Up 13% on the 4 weeks before. Under 25% either way counts as the same.',
+  'Usage per finished ticket by week',
+  'WEEK OF\tUSAGE PER FINISHED TICKET\tFINISHED TICKETS\tCONTEXT RE-READ PER STEP\tSTEPS PER TICKET\tOUTSIDE TICKETS\tWHILE WAITING',
+  '7 DEC\t83.1M tokens, about $20.79\t175\t162k\t511\t15%\tNot measured',
+  '30 NOV\t73.5M tokens, about $18.41\t129\t166k\t443\tNot counted then\tNot measured',
+  '23 NOV\tNot available\t22\tNot available\tNot available\tNot available\tNot measured',
+  '16 NOV\t72.1M tokens, about $18.07\t118\t164k\t439\t12%\tNot measured',
+  '9 NOV\t72.1M tokens, about $18.07\t118\t164k\t439\t12%\tNot measured',
+  '2 NOV\t72.1M tokens, about $18.07\t118\t164k\t439\t12%\tNot measured',
+  'Source available · last evidence 12/25/2026, 4:51:58 AM UTC',
+  'Closed tickets in the selected UTC window. Each measure comes from the estimates route; p50 / p90 use only measured tickets. Unknown and excluded counts name missing sources.',
+  'DEC 21\t1 tickets\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: usage collection is off)\tunknown (0 measured; 1 excluded: not estimated)\tunknown (0 measured; 1 excluded: not estimated)\tunknown (0 measured; 1 excluded: no PR linked)\t1 excluded',
+  '1 excluded: no PR linked; 1 excluded: not estimated; 1 excluded: usage collection is off',
+  'DOC\t1 tickets\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: no PR linked)\tunknown (0 measured; 1 excluded: usage collection is off)\tunknown (0 measured; 1 excluded: not estimated)\tunknown (0 measured; 1 excluded: not estimated)\tunknown (0 measured; 1 excluded: no PR linked)\t1 excluded',
+  '1 excluded: no PR linked; 1 excluded: not estimated; 1 excluded: usage collection is off'
+]
+[
+  'Usage per finished ticket by week\n' +
+    'WEEK OF\tUSAGE PER FINISHED TICKET\tFINISHED TICKETS\tCONTEXT RE-READ PER STEP\tSTEPS PER TICKET\tOUTSIDE TICKETS\tWHILE WAITING\n' +
+    '7 DEC\t83.1M tokens, about $20.79\t175\t162k\t511\t15%\tNot measured\n' +
+    '30 NOV\t73.5M tokens, about $18.41\t129\t166k\t443\tNot counted then\tNot measured\n' +
+    '23 NOV\tNot available\t22\tNot available\tNot available\tNot available\tNot measured\n' +
+    '16 NOV\t72.1M tokens, about $18.07\t118\t164k\t439\t12%\tNot measured\n' +
+    '9 NOV\t72.1M tokens, about $18.07\t118\t164k\t439\t12%\tNot measured\n' +
+    '2 NOV\t72.1M tokens, about $18.07\t118\t164k\t439\t12%\tNot measured'
+]

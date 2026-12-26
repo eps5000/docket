@@ -1,0 +1,12 @@
+CONTAINER ID   IMAGE                              COMMAND                  CREATED          STATUS                    PORTS                      NAMES
+a8cd833cbeda   docket:dkt539-acceptance-stamped   "docker-entrypoint.s…"   52 seconds ago   Up 52 seconds (healthy)   127.0.0.1:7432->7420/tcp   dkt539-acceptance
+{
+  "version": "0.0.0-dkt539-acceptance",
+  "commit": "545b08639f89b76f94e69c7fd118e76a84d05f80",
+  "migrations": 99,
+  "tools": 60,
+545b08639f89b76f94e69c7fd118e76a84d05f80 Merge #1364: feat(dkt-603): show investigation findings and token use on notices and bugs
+/ 200
+/api/overview 200
+/api/notices 200
+{"notices":[],"health":{"state":"off","checked_at":null,"attempted_at":null},"next_cursor":null}

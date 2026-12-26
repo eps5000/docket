@@ -1,0 +1,75 @@
+
+ RUN  v5.1.0 /workspaces/tmp/h539/server
+
+stdout | tests/integration/spike539.test.ts > repeat
+slot [
+  {
+    item_id: 'RCP-17',
+    role: 'coordinator',
+    session_id: 'sun',
+    quarter_start: '2026-11-06T10:30:00.000Z',
+    responses: 10,
+    fresh_input: 200,
+    output: 0
+  }
+]
+same clock parity true
+request { client: 'codex', session_id: 'sun' }
+
+stdout | tests/integration/spike539.test.ts > repeat
+repeat0 {"notices":[{"id":"usage-1793961900000","version":3,"check":"usage","kind":"unexpected","reason":"same_call_repeated","role":"coordinator","subject":"usage:coordinator","state":"look","started_at":"2026-11-06T10:45:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"bug_id":"RCP-30","investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":1.1666666666666667,"tickets":1,"usual_tickets":1,"parts":{"sessions":100,"steps":0,"context":100},"share":14,"context_tokens":100,"pending":0}}],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"part","provider":"codex"},"next_cursor":null}
+bugs [ { id: 'RCP-30', title: 'Unexpected usage - Same call repeated' } ] notes []
+slot [
+  {
+    item_id: 'RCP-17',
+    role: 'coordinator',
+    session_id: 'sun',
+    quarter_start: '2026-11-06T10:30:00.000Z',
+    responses: 10,
+    fresh_input: 200,
+    output: 0
+  },
+  {
+    item_id: 'RCP-17',
+    role: 'coordinator',
+    session_id: 'sun',
+    quarter_start: '2026-11-07T10:30:00.000Z',
+    responses: 10,
+    fresh_input: 200,
+    output: 0
+  }
+]
+same clock parity true
+request { client: 'codex', session_id: 'sun' }
+
+stdout | tests/integration/spike539.test.ts > repeat
+repeat96 {"notices":[{"id":"usage-1794048300000","version":3,"check":"usage","kind":"unexpected","reason":"same_call_repeated","role":"coordinator","subject":"usage:coordinator","state":"look","started_at":"2026-11-07T10:45:00.000Z","last_seen_at":"2026-11-07T11:00:00.000Z","observed_at":"2026-11-07T11:00:00.000Z","ended_at":null,"bug_id":"RCP-30","investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":1.1666666666666667,"tickets":1,"usual_tickets":1,"parts":{"sessions":100,"steps":0,"context":100},"share":14,"context_tokens":100,"pending":0}},{"id":"gap-1793962800000","check":"usage","kind":"missing","state":"miss","reason":"not_clear","subject":"usage","role":null,"started_at":"2026-11-06T11:00:00.000Z","last_seen_at":"2026-11-07T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":"2026-11-07T11:00:00.000Z","version":1,"bug_id":null,"acknowledged_by":null,"acknowledged_at":null,"useful":null},{"id":"usage-1793961900000","version":4,"check":"usage","kind":"unexpected","reason":"not_clear","role":"coordinator","subject":"usage:coordinator","state":"look","started_at":"2026-11-06T10:45:00.000Z","last_seen_at":"2026-11-06T13:30:00.000Z","observed_at":"2026-11-06T13:30:00.000Z","ended_at":"2026-11-06T16:30:00.000Z","bug_id":"RCP-30","investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":1.1666666666666667,"tickets":1,"usual_tickets":1,"parts":{"sessions":100,"steps":0,"context":100},"share":14,"pending":0}}],"health":{"checked_at":"2026-11-07T11:00:00.000Z","attempted_at":"2026-11-07T11:00:00.000Z","state":"part","provider":"codex"},"next_cursor":null}
+bugs [ { id: 'RCP-30', title: 'Unexpected usage - Same call repeated' } ] notes [ { item_id: 'RCP-30' } ]
+
+stdout | tests/integration/spike539.test.ts > chat producer
+slot [
+  {
+    item_id: null,
+    role: 'producer',
+    session_id: 'sun',
+    quarter_start: '2026-11-06T10:30:00.000Z',
+    responses: 1,
+    fresh_input: 1000000,
+    output: 7
+  }
+]
+same clock parity true
+request null
+
+ ✓ tests/integration/spike539.test.ts > repeat 375ms
+stdout | tests/integration/spike539.test.ts > chat producer
+producer {"notices":[{"id":"usage-1793961900000","version":1,"check":"usage","kind":"unexpected","reason":"not_clear","role":"producer","subject":"usage:producer","state":"look","started_at":"2026-11-06T10:45:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"bug_id":null,"investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":834.3391666666666,"tickets":1,"usual_tickets":1,"parts":{"sessions":100,"steps":-90,"context":999997},"share":100,"pending":0}}],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"part","provider":"codex"},"next_cursor":null}
+bugs [] notes []
+
+ ✓ tests/integration/spike539.test.ts > chat producer 251ms
+
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+   Start at  06:55:28
+   Duration  1.60s (tests 41%, import 40%, transform 19%)
+

@@ -1,0 +1,48 @@
+expected (2) Docket [ '2 things to act on' ] [
+  'Expected Usage rose. More sessions were working. That explains all of the rise.',
+  'No data Usage isn’t known since 11:00 am. Docket isn’t getting usage from this PC. It fills in the gap when the reader is back.',
+  'Usage last read 11:00 am · Notices',
+  'DEC 21\t3\tSTR-74 Profile the matchmaking lobby when two players join the same party within 50 ms with a written rollback plan the release; STR-141 Stop leaking memory in the controller remapping screen for players with one-handed setups and add a regression test that runs; STR-185 Make keyboard-only play possible in save-game migration from schema v11 to v12 on cloud and local slots before the',
+  'DEC 22\t7\tSTR-17 Investigate why achievement sync with the platform service after an offline session and add a regression test that runs on; STR-73 Fix flicker in the matchmaking lobby when two players join the same party within 50 ms before the certification submission; STR-150 Investigate why save-game migration from schema v11 to v12 on cloud and local slots before the certification submission; STR-187 Investigate why the matchmaking lobby when two players join the same party within 50 ms without changing the public modding; STR-220 Fix flicker in C:\\Users\\builder\\AppData\\Local\\StressGame\\Saved\\SaveGames\\slot_03_autosave_backup.sav and add a regression test that runs on every pull request; STR-247 Split the controller remapping screen for players with one-handed setups and keep the old behaviour behind a flag until the; and 1 more',
+  'DEC 25\t2\tSTR-226 Stop leaking memory in the SVG admission controller for user-uploaded level art with a written rollback plan the release; STR-282 Prove the matchmaking lobby when two players join the same party within 50 ms so the nightly build stops timing out on the',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\tnot estimated\tnot enough data (0)'
+]
+unexpected (2) Docket [ '2 things to act on' ] [
+  'Unexpected Usage rose. Docket can’t tell why usage rose.',
+  'No data Usage isn’t known since 11:00 am. Docket isn’t getting usage from this PC. It fills in the gap when the reader is back.',
+  'Usage last read 11:00 am · Notices',
+  'DEC 21\t3\tSTR-74 Profile the matchmaking lobby when two players join the same party within 50 ms with a written rollback plan the release; STR-141 Stop leaking memory in the controller remapping screen for players with one-handed setups and add a regression test that runs; STR-185 Make keyboard-only play possible in save-game migration from schema v11 to v12 on cloud and local slots before the',
+  'DEC 22\t7\tSTR-17 Investigate why achievement sync with the platform service after an offline session and add a regression test that runs on; STR-73 Fix flicker in the matchmaking lobby when two players join the same party within 50 ms before the certification submission; STR-150 Investigate why save-game migration from schema v11 to v12 on cloud and local slots before the certification submission; STR-187 Investigate why the matchmaking lobby when two players join the same party within 50 ms without changing the public modding; STR-220 Fix flicker in C:\\Users\\builder\\AppData\\Local\\StressGame\\Saved\\SaveGames\\slot_03_autosave_backup.sav and add a regression test that runs on every pull request; STR-247 Split the controller remapping screen for players with one-handed setups and keep the old behaviour behind a flag until the; and 1 more',
+  'DEC 25\t2\tSTR-226 Stop leaking memory in the SVG admission controller for user-uploaded level art with a written rollback plan the release; STR-282 Prove the matchmaking lobby when two players join the same party within 50 ms so the nightly build stops timing out on the',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\tnot estimated\tnot enough data (0)'
+]
+producer (2) Docket [ '2 things to act on' ] [
+  'Usage checked 71756 min ago. Codex’s plan limit isn’t available · Notices',
+  'DEC 21\t3\tSTR-74 Profile the matchmaking lobby when two players join the same party within 50 ms with a written rollback plan the release; STR-141 Stop leaking memory in the controller remapping screen for players with one-handed setups and add a regression test that runs; STR-185 Make keyboard-only play possible in save-game migration from schema v11 to v12 on cloud and local slots before the',
+  'DEC 22\t7\tSTR-17 Investigate why achievement sync with the platform service after an offline session and add a regression test that runs on; STR-73 Fix flicker in the matchmaking lobby when two players join the same party within 50 ms before the certification submission; STR-150 Investigate why save-game migration from schema v11 to v12 on cloud and local slots before the certification submission; STR-187 Investigate why the matchmaking lobby when two players join the same party within 50 ms without changing the public modding; STR-220 Fix flicker in C:\\Users\\builder\\AppData\\Local\\StressGame\\Saved\\SaveGames\\slot_03_autosave_backup.sav and add a regression test that runs on every pull request; STR-247 Split the controller remapping screen for players with one-handed setups and keep the old behaviour behind a flag until the; and 1 more',
+  'DEC 25\t2\tSTR-226 Stop leaking memory in the SVG admission controller for user-uploaded level art with a written rollback plan the release; STR-282 Prove the matchmaking lobby when two players join the same party within 50 ms so the nightly build stops timing out on the',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\tnot estimated\tnot enough data (0)'
+]
+repeat0 (2) Docket [ '2 things to act on' ] [
+  'Usage checked 71756 min ago. Codex’s plan limit isn’t available · Notices',
+  'DEC 21\t3\tSTR-74 Profile the matchmaking lobby when two players join the same party within 50 ms with a written rollback plan the release; STR-141 Stop leaking memory in the controller remapping screen for players with one-handed setups and add a regression test that runs; STR-185 Make keyboard-only play possible in save-game migration from schema v11 to v12 on cloud and local slots before the',
+  'DEC 22\t7\tSTR-17 Investigate why achievement sync with the platform service after an offline session and add a regression test that runs on; STR-73 Fix flicker in the matchmaking lobby when two players join the same party within 50 ms before the certification submission; STR-150 Investigate why save-game migration from schema v11 to v12 on cloud and local slots before the certification submission; STR-187 Investigate why the matchmaking lobby when two players join the same party within 50 ms without changing the public modding; STR-220 Fix flicker in C:\\Users\\builder\\AppData\\Local\\StressGame\\Saved\\SaveGames\\slot_03_autosave_backup.sav and add a regression test that runs on every pull request; STR-247 Split the controller remapping screen for players with one-handed setups and keep the old behaviour behind a flag until the; and 1 more',
+  'DEC 25\t2\tSTR-226 Stop leaking memory in the SVG admission controller for user-uploaded level art with a written rollback plan the release; STR-282 Prove the matchmaking lobby when two players join the same party within 50 ms so the nightly build stops timing out on the',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\tnot estimated\tnot enough data (0)'
+]
