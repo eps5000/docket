@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-824 adds an internal legacy consent fact. Existing clients already handle the owner_review substatus, Review status and owner action. Workflow v23 invalidates known tokens without changing the API shape or waiver authority.",
+  "sources": ["workflow/facts.ts"]
+}
