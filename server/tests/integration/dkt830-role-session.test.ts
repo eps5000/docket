@@ -118,112 +118,151 @@ it.each(['producer', 'reviewer', 'orchestrator', 'coordinator', 'outside'])(
 );
 
 // DKT-830: every slot here, including the baseline, comes from a real upload.
-it.each(['F1 older ticket', 'F2 combined packet', 'F2 delayed apply'])(
-  '%s loses placement',
-  async (scenario) => {
-    const d = startDomain();
-    try {
-      const r = d.read(),
-        usage = d.services.usage;
-      const iso = (i: number) => new Date(d.clock.now().getTime() - i * rule.quarter).toISOString();
-      const now = iso(0);
-      // A registered workspace, but the responses predate its run.
-      d.sql
-        .prepare(
-          `INSERT INTO runs (id,item_id,client,label,is_lead,state,workspace,last_signal_at,last_signal_kind,created_at,updated_at)
+it.each([
+  'F1 older ticket',
+  'F2 combined packet',
+  'F2 delayed apply',
+  'provider pending',
+  'provider rival outside',
+  'provider delayed',
+  'provider original gone',
+  'provider gone delayed',
+])('%s loses placement', async (scenario) => {
+  const d = startDomain();
+  try {
+    const r = d.read(),
+      usage = d.services.usage;
+    const iso = (i: number) => new Date(d.clock.now().getTime() - i * rule.quarter).toISOString();
+    const now = iso(0);
+    // A registered workspace, but the responses predate its run.
+    d.sql
+      .prepare(
+        `INSERT INTO runs (id,item_id,client,label,is_lead,state,workspace,last_signal_at,last_signal_kind,created_at,updated_at)
  VALUES ('later','RCP-1','codex','worker',0,'open',?,?,'session',?,?)`,
-        )
-        .run(JSON.stringify({ path: '/work/other' }), now, now, now);
-      const setting = (key: string, value: unknown) =>
-        d.sql
-          .prepare(
-            'INSERT OR REPLACE INTO settings(key,value,created_at,updated_at) VALUES(?,?,?,?)',
-          )
-          .run(key, JSON.stringify(value), now, now);
-      setting('usage_source', {
-        enabled: true,
-        coordinator_folders: [{ project: 'RCP', path: '/work/control' }],
-      });
-      const record = (
-        session_id: string,
-        at: string,
-        workspace = '/work/control',
-        fresh_input = 100,
-      ) => ({
-        key: session_id + at,
-        client: 'codex' as const,
-        session_id,
-        at,
-        workspace,
-        model: 'gpt-6.2-sol',
-        fresh_input,
-        cached_input: 0,
-        cache_write: 0,
-        cache_write_1h: 0,
-        output: 0,
-      });
-      const run = { ok: true, interval_ms: 300000 };
-      usage.ingest(r, {
-        records: [
-          ...Array.from({ length: 224 }, (_, i) => record('base' + i, iso(i + 1))),
-          record('sun', iso(2), '/work/control', 1000000),
-        ],
-        run,
-      });
-      setting('usage_helper_pass', {
-        state: 'complete',
-        at: now,
-        coverage_start_at: iso(224),
-        backlog_files: 0,
-        provider_scan: [{ client: 'codex', logs_grew: 1, usage_lines: 1 }],
-      });
-      runNotices(r);
-      const request = { client: 'codex' as const, session_id: 'sun' };
-      const settings = () => usage.syncConfig(r).settings.session_check;
-      expect(settings()).toEqual(request);
-      const session_check = {
-        ...request,
-        checked_at: now,
-        steps: 90,
-        largest_context_tokens: 964912,
-        most_repeated_call_count: 42,
-        largest_output_bytes: 123,
-        errors: 1,
-        helpers_started: 2,
-        tools: [],
-      };
-      const reply = () => usage.ingest(r, { records: [], run, session_check });
-      const completed = () => d.rows('SELECT done_at FROM notice_sessions');
-      if (scenario === 'F2 delayed apply') {
-        reply();
-        expect(completed()).toEqual([{ done_at: now }]);
+      )
+      .run(JSON.stringify({ path: '/work/other' }), now, now, now);
+    const setting = (key: string, value: unknown) =>
+      d.sql
+        .prepare('INSERT OR REPLACE INTO settings(key,value,created_at,updated_at) VALUES(?,?,?,?)')
+        .run(key, JSON.stringify(value), now, now);
+    setting('usage_source', {
+      enabled: true,
+      coordinator_folders: [{ project: 'RCP', path: '/work/control' }],
+    });
+    const record = (
+      session_id: string,
+      at: string,
+      workspace = '/work/control',
+      fresh_input = 100,
+    ) => ({
+      key: session_id + at,
+      client: 'codex' as const,
+      session_id,
+      at,
+      workspace,
+      model: 'gpt-6.2-sol',
+      fresh_input,
+      cached_input: 0,
+      cache_write: 0,
+      cache_write_1h: 0,
+      output: 0,
+    });
+    const run = { ok: true, interval_ms: 300000 };
+    usage.ingest(r, {
+      records: [
+        ...Array.from({ length: 224 }, (_, i) => record('base' + i, iso(i + 1))),
+        record('sun', iso(2), '/work/control', 1000000),
+      ],
+      run,
+    });
+    setting('usage_helper_pass', {
+      state: 'complete',
+      at: now,
+      coverage_start_at: iso(224),
+      backlog_files: 0,
+      provider_scan: [{ client: 'codex', logs_grew: 1, usage_lines: 1 }],
+    });
+    runNotices(r);
+    const request = { client: 'codex' as const, session_id: 'sun' };
+    const settings = () => usage.syncConfig(r).settings.session_check;
+    expect(settings()).toEqual(request);
+    const session_check = {
+      ...request,
+      checked_at: now,
+      steps: 90,
+      largest_context_tokens: 964912,
+      most_repeated_call_count: 42,
+      largest_output_bytes: 123,
+      errors: 1,
+      helpers_started: 2,
+      tools: [],
+    };
+    const reply = () => usage.ingest(r, { records: [], run, session_check });
+    const completed = () => d.rows('SELECT done_at FROM notice_sessions');
+    const delayed = scenario === 'F2 delayed apply' || scenario.endsWith('delayed');
+    if (delayed) {
+      reply();
+      expect(completed()).toEqual([{ done_at: now }]);
+    }
+    const collision = scenario.startsWith('provider');
+    const gone = scenario.includes('gone');
+    // Simulate expired source history. Rebuild the same quarter via ingest.
+    if (gone) d.sql.exec("DELETE FROM usage_turns WHERE session_id='sun'");
+    const rivalOutside = scenario === 'provider rival outside';
+    const records = gone || rivalOutside ? [] : [record('sun', iso(1.5), '/work/other')];
+    if (scenario === 'F1 older ticket') records.push(record('sun', iso(1.75), '/work/rcp-1'));
+    usage.ingest(r, {
+      records: collision
+        ? [
+            ...records,
+            {
+              ...record(
+                'sun',
+                iso(gone ? 1.5 : 0.5),
+                rivalOutside ? '/work/other' : '/work/control',
+              ),
+              client: 'claude-code',
+            },
+          ]
+        : records,
+      run,
+      ...(scenario === 'F2 combined packet' ? { session_check } : {}),
+    });
+    if (collision) {
+      expect(
+        d.rows("SELECT provider,role FROM usage_slots WHERE session_id='sun' ORDER BY provider"),
+      ).toEqual([
+        { provider: 'claude-code', role: rivalOutside ? 'outside' : 'coordinator' },
+        ...(gone ? [] : [{ provider: 'codex', role: rivalOutside ? 'coordinator' : 'outside' }]),
+      ]);
+      if (!delayed) {
+        expect.soft(settings()).toBeNull();
+        usage.ingest(r, {
+          records: [],
+          run,
+          session_check: rivalOutside ? session_check : { ...session_check, client: 'claude-code' },
+        });
       }
-      const records = [record('sun', iso(1.5), '/work/other')];
-      if (scenario === 'F1 older ticket') records.push(record('sun', iso(1.75), '/work/rcp-1'));
-      usage.ingest(r, {
-        records,
-        run,
-        ...(scenario === 'F2 combined packet' ? { session_check } : {}),
-      });
+    } else {
       expect(d.rows("SELECT role,item_id FROM usage_slots WHERE session_id='sun'")).toEqual([
         { role: 'outside', item_id: null },
       ]);
-      if (scenario === 'F1 older ticket') {
-        expect(
-          d.rows("SELECT item_id FROM usage_turns WHERE session_id='sun' AND link='ticket'"),
-        ).toEqual([{ item_id: 'RCP-1' }]);
-        expect.soft(settings()).toBeNull();
-        reply();
-      }
-      if (scenario !== 'F2 delayed apply') expect.soft(completed()).toEqual([{ done_at: null }]);
-      runNotices(r);
-      scheduleBugs(r, d.services);
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(d.rows('SELECT reason_code,bug_item_id FROM notices')).toEqual([
-        { reason_code: 'not_clear', bug_item_id: null },
-      ]);
-    } finally {
-      await d.cleanup();
     }
-  },
-);
+    if (scenario === 'F1 older ticket') {
+      expect(
+        d.rows("SELECT item_id FROM usage_turns WHERE session_id='sun' AND link='ticket'"),
+      ).toEqual([{ item_id: 'RCP-1' }]);
+      expect.soft(settings()).toBeNull();
+      reply();
+    }
+    if (!delayed) expect.soft(completed()).toEqual([{ done_at: null }]);
+    runNotices(r);
+    scheduleBugs(r, d.services);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(d.rows('SELECT reason_code,bug_item_id FROM notices')).toEqual([
+      { reason_code: 'not_clear', bug_item_id: null },
+    ]);
+  } finally {
+    await d.cleanup();
+  }
+});
