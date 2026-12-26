@@ -1,10 +1,17 @@
 import { createHash } from 'node:crypto';
 import { noticeRoleSchema, usageSyncConfigResponse, type UsageSyncBody } from '@docket/shared';
 import type { Db } from '../../db/client.js';
+import type { Evidence } from '../notices/service.js';
 
 type Check = NonNullable<UsageSyncBody['session_check']>;
 type Request = Pick<Check, 'client' | 'session_id'>;
-type Pending = { id: string; session_code: string; project_key: string; asked_at: string };
+type Pending = {
+  notice_id: string;
+  id: string;
+  session_code: string;
+  project_key: string;
+  asked_at: string;
+};
 
 export function placedRole(role: string | null) {
   return role !== 'outside' && noticeRoleSchema.safeParse(role).success;
@@ -19,7 +26,7 @@ function nextSession(db: Db): (Pending & Request) | null {
   const pending = db.sqlite
     .prepare(
       `
-    SELECT s.id, s.session_code, s.project_key, s.asked_at
+    SELECT s.id, s.notice_id, s.session_code, s.project_key, s.asked_at
     FROM notice_sessions s JOIN notices n ON n.id = s.notice_id
     WHERE s.done_at IS NULL AND s.project_key IS NOT NULL
       AND n.kind = 'unexpected' AND n.ended_at IS NULL
@@ -37,7 +44,32 @@ function nextSession(db: Db): (Pending & Request) | null {
   return null;
 }
 
-type Target = { project_key: string | null; session_code: string };
+type Target = { notice_id: string; project_key: string | null; session_code: string };
+
+export function findingProvider(f: Evidence, code: string, project: string | null) {
+  const slots = f.quarters.flatMap((q) => q.slots).filter((s) => s.session_code === code);
+  if (!project || !slots.some((s) => s.project === project && placedRole(s.role))) return null;
+  const providers = new Set(slots.map((s) => s.provider));
+  return providers.size === 1 ? slots[0]!.provider : null;
+}
+
+// The first finding that recorded this request is the original evidence.
+// Later findings and surviving turns cannot change its provider.
+function capturedProvider(db: Db) {
+  const query = db.sqlite.prepare('SELECT findings_json FROM notices WHERE id=?').pluck();
+  const cache = new Map<string, Evidence[]>();
+  return (row: Target) => {
+    let findings = cache.get(row.notice_id);
+    if (!findings) {
+      findings = JSON.parse(query.get(row.notice_id) as string) as Evidence[];
+      cache.set(row.notice_id, findings);
+    }
+    const original = findings.find((f) =>
+      f.session_checks?.some((c) => c.session_code === row.session_code),
+    );
+    return original ? findingProvider(original, row.session_code, row.project_key) : null;
+  };
+}
 
 /** Resolve a batch against live placement at request, upload or application. */
 export function currentSessions(db: Db, rows: Target[]) {
@@ -45,7 +77,8 @@ export function currentSessions(db: Db, rows: Target[]) {
   // A placed slot authorizes a match, but its ID can be an internal MCP or turn ID.
   // Only a log record or an actual chat agent session supplies wire identity.
   const wanted = new Set(rows.map((s) => s.project_key + ':' + s.session_code));
-  const candidates = new Map<string, Request | null>();
+  const candidates = new Map<string, Request>();
+  const providers = new Map<string, string | null>();
   const requestSchema = usageSyncConfigResponse.shape.settings.shape.session_check
     .unwrap()
     .unwrap();
@@ -66,7 +99,7 @@ export function currentSessions(db: Db, rows: Target[]) {
         AND t.ended_at IS NOT NULL AND t.cost_usd IS NOT NULL
     )
     SELECT DISTINCT i.project_key, i.client, i.session_id, s.role
-    FROM identities i JOIN usage_slots s ON s.project_key=i.project_key
+    FROM identities i LEFT JOIN usage_slots s ON s.project_key=i.project_key
       AND s.session_id=i.session_id AND s.provider=i.client
       AND (s.item_id IS NULL OR s.item_id=i.ticket)`);
   for (const row of sources.iterate(
@@ -78,17 +111,21 @@ export function currentSessions(db: Db, rows: Target[]) {
     role: string | null;
   }>) {
     const key = row.project_key + ':' + sessionCode(row.session_id);
-    if (!wanted.has(key) || !placedRole(row.role)) continue;
+    if (!wanted.has(key)) continue;
+    // Count even identities with no current slot or only outside usage.
+    if (!providers.has(key)) providers.set(key, row.client);
+    else if (providers.get(key) !== row.client) providers.set(key, null);
+    if (!placedRole(row.role)) continue;
     const request = requestSchema.safeParse({ client: row.client, session_id: row.session_id });
-    if (!request.success) continue;
-    // Multiple sources can confirm one identity. Two providers are ambiguous.
-    const previous = candidates.get(key);
-    candidates.set(
-      key,
-      previous === undefined || previous?.client === row.client ? request.data : null,
-    );
+    if (request.success) candidates.set(key, request.data);
   }
-  return (row: Target) => candidates.get(row.project_key + ':' + row.session_code) ?? null;
+  const original = capturedProvider(db);
+  return (row: Target) => {
+    const key = row.project_key + ':' + row.session_code;
+    const candidate = candidates.get(key);
+    if (!candidate || providers.get(key) !== candidate.client) return null;
+    return candidate.client === original(row) ? candidate : null;
+  };
 }
 
 export function sessionRequest(db: Db): Request | null {

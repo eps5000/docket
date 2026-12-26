@@ -13,7 +13,12 @@ import {
 } from '@docket/shared';
 import type { ReadContext, Services, WriteContext } from '../contracts.js';
 import type { notices } from '../../db/schema.js';
-import { currentSessions, placedRole, sessionCode } from '../usage-ingest/session.js';
+import {
+  currentSessions,
+  findingProvider,
+  placedRole,
+  sessionCode,
+} from '../usage-ingest/session.js';
 import { latestUsageLimits } from '../usage-limits.js';
 import { usageSetting } from '../usage.js';
 import { readUsageSlots } from '../usage-slots.js';
@@ -535,6 +540,7 @@ function evidence(
 }
 type Finding = Evidence & { verdict: Verdict; received_at?: string };
 type StoredCheck = Pick<SessionCheck, 'session_code' | 'asked_at' | 'done_at'> & {
+  notice_id: string;
   project_key: string | null;
   counts_json: string;
 };
@@ -542,21 +548,30 @@ type StoredCheck = Pick<SessionCheck, 'session_code' | 'asked_at' | 'done_at'> &
 function checksFor(r: ReadContext, id: string) {
   const rows = r.db.sqlite
     .prepare(
-      'SELECT project_key,session_code,asked_at,done_at,counts_json FROM notice_sessions WHERE notice_id=? ORDER BY session_code',
+      'SELECT notice_id,project_key,session_code,asked_at,done_at,counts_json FROM notice_sessions WHERE notice_id=? ORDER BY session_code',
     )
     .all(id) as StoredCheck[];
   const resolve = currentSessions(
     r.db,
     rows.filter((row) => row.done_at !== null),
   );
-  return rows.map((row): SessionCheck => {
+  const bindings = new Map<string, { project: string | null; provider: string }>();
+  const checks = rows.map((row): SessionCheck => {
     const { session_code, asked_at, done_at } = row;
-    if (done_at === null || !resolve(row)) return { session_code, asked_at, done_at: null };
+    const request = resolve(row);
+    if (done_at === null || !request) return { session_code, asked_at, done_at: null };
+    bindings.set(session_code, { project: row.project_key, provider: request.client });
     const counts = numericCounts(JSON.parse(row.counts_json));
     return counts
       ? { session_code, asked_at, done_at, ...counts }
       : { session_code, asked_at, done_at };
   });
+  // A later finding can reuse a code without sharing the original identity.
+  function matches(f: Finding, code: string) {
+    const binding = bindings.get(code);
+    return binding !== undefined && findingProvider(f, code, binding.project) === binding.provider;
+  }
+  return { checks, matches };
 }
 
 // Only a completed check can change an existing explanation. Pending
@@ -602,10 +617,9 @@ function refreshSessions(r: ReadContext, at: string, decide: typeof verdictFor) 
     )
     .all() as Pick<Row, 'id' | 'findings_json'>[];
   for (const row of open) {
+    const { checks: stored, matches } = checksFor(r, row.id);
     const completed = new Map(
-      checksFor(r, row.id)
-        .filter((c) => c.done_at !== null)
-        .map((c) => [c.session_code, c]),
+      stored.filter((c) => c.done_at !== null).map((c) => [c.session_code, c]),
     );
     if (!completed.size) continue;
     const all = JSON.parse(row.findings_json) as Finding[];
@@ -613,10 +627,10 @@ function refreshSessions(r: ReadContext, at: string, decide: typeof verdictFor) 
     for (const f of all) {
       // Bind replies only to requests captured on this finding. Absent
       // (legacy) and empty lists have nothing to resolve.
-      if (!f.session_checks?.some((c) => c.done_at === null && completed.has(c.session_code)))
+      if (!f.session_checks?.some((c) => c.done_at === null && matches(f, c.session_code)))
         continue;
       const checks = f.session_checks.map((c) =>
-        c.done_at === null ? (completed.get(c.session_code) ?? c) : c,
+        c.done_at === null && matches(f, c.session_code) ? (completed.get(c.session_code) ?? c) : c,
       );
       applyResults(f, checks, decide);
       changed = true;
@@ -638,7 +652,7 @@ function prepareSessions(
   at: string,
   decide: typeof verdictFor,
 ) {
-  const rows = checksFor(r, id);
+  const { checks: rows, matches } = checksFor(r, id);
   const pending = new Map<string, string>();
   for (const f of added) {
     if (!f.verdict.unexpected) continue;
@@ -657,7 +671,8 @@ function prepareSessions(
     const checks = rows.filter(
       (row) =>
         f.sample.sessions.includes(row.session_code) &&
-        placedProject(f, row.session_code) !== undefined,
+        placedProject(f, row.session_code) !== undefined &&
+        (row.done_at === null || matches(f, row.session_code)),
     );
     if (checks.some((c) => c.done_at !== null)) applyResults(f, checks, decide);
     else f.session_checks = checks;
