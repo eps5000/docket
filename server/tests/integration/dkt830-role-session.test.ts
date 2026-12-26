@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
 import { chatTurnsService, queueTurn } from '../../src/domain/chat-turns.js';
-import { SYSTEM_ACTOR } from '../../src/domain/write.js';
-import { startDomain } from '../us1-helpers.js';
+import { OWNER_ACTOR, SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { addProject, startDomain } from '../us1-helpers.js';
 import { scheduleBugs } from '../../src/domain/notices/bugs.js';
 import { runNotices } from '../../src/domain/notices/service.js';
 import { rule } from '../../src/domain/notices/rule.js';
@@ -136,6 +136,14 @@ it.each([
   'provider delayed',
   'provider original gone',
   'provider gone delayed',
+  'worker foreign pending',
+  'worker foreign delayed',
+  'worker foreign MCP',
+  'run foreign pending',
+  'run foreign delayed',
+  'lease foreign pending',
+  'lease foreign delayed',
+  'lease foreign MCP',
   'worker pending',
   'worker delayed',
   'worker MCP',
@@ -227,17 +235,31 @@ it.each([
       reply();
       expect(completed()).toEqual([{ done_at: now }]);
     }
+    const foreign = scenario.includes('foreign');
+    const project = foreign ? 'ALT' : 'RCP';
+    if (foreign) addProject(d, project);
+    const item = foreign
+      ? d.write(OWNER_ACTOR, (w, s) =>
+          s.items.create(w, {
+            project,
+            type: 'Task',
+            title: 'Unrelated work',
+            priority: 2,
+            status: 'planning',
+          }),
+        ).id
+      : 'RCP-17';
+    const mcp = scenario.endsWith('MCP');
     if (scenario.startsWith('worker') || scenario.startsWith('run')) {
-      // RCP-17 is unrelated to the coordinator folder. Register after capture.
+      // Register on an unrelated item after the coordinator standout was captured.
       if (scenario.startsWith('worker')) {
-        const mcp = scenario === 'worker MCP';
         const dispatched = scenario === 'worker dispatch';
         d.sql
           .prepare(
             `INSERT INTO dispatches(id,project_key,item_id,role,state,agent,reason,requested_by,created_at,updated_at)
-        VALUES ('other','RCP','RCP-17','verifier',?,?,'test','owner',?,?)`,
+        VALUES ('other',?,?,'verifier',?,?,'test','owner',?,?)`,
           )
-          .run(delayed ? 'ended' : 'working', mcp ? null : 'claude', now, now);
+          .run(project, item, delayed ? 'ended' : 'working', mcp ? null : 'claude', now, now);
         d.sql
           .prepare(
             `INSERT INTO worker_sessions(id,dispatch_id,agent,acp_session_id,mcp_session_id,started_at,ended_at)
@@ -254,9 +276,9 @@ it.each([
         d.sql
           .prepare(
             `INSERT INTO runs(id,item_id,client,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at)
-          VALUES ('rival','RCP-17','claude-code','sun',0,?,?,'session',?,?)`,
+          VALUES ('rival',?,'claude-code','sun',0,?,?,'session',?,?)`,
           )
-          .run(delayed ? 'finished' : 'open', now, now, now);
+          .run(item, delayed ? 'finished' : 'open', now, now, now);
       }
       expect(d.rows("SELECT provider,role FROM usage_slots WHERE session_id='sun'")).toEqual([
         { provider: 'codex', role: 'coordinator' },
@@ -266,29 +288,40 @@ it.each([
         reply();
       }
     } else if (scenario.startsWith('lease')) {
+      const chatId = 'ch_a_' + project;
       d.sql
         .prepare(
-          "INSERT INTO chats(id,project_key,scope,role,created_at,updated_at) VALUES ('ch_a_RCP','RCP','advisor','advisor',?,?)",
+          "INSERT INTO chats(id,project_key,scope,role,created_at,updated_at) VALUES (?,?,'advisor','advisor',?,?)",
         )
-        .run(now, now);
+        .run(chatId, project, now, now);
       const turn = d.write(SYSTEM_ACTOR, (w) =>
-        queueTurn(w, 'ch_a_RCP', { type: 'owner_message' }, { agent: 'claude' }),
+        queueTurn(w, chatId, { type: 'owner_message' }, { agent: 'claude' }),
       );
       const lease = d.write(SYSTEM_ACTOR, (w) => chatTurnsService.claim(w, turn.id));
       d.write(SYSTEM_ACTOR, (w) =>
         chatTurnsService.session(
           w,
           turn.id,
-          { agent: 'claude', agent_session_id: 'sun', mcp_session_id: 'alias' },
+          {
+            agent: 'claude',
+            agent_session_id: mcp ? 'other' : 'sun',
+            mcp_session_id: mcp ? 'sun' : 'alias',
+          },
           lease.lease_token,
         ),
       );
       expect(
         d.rows(
-          "SELECT state,reply_agent,agent_session_id,ended_at FROM chat_turns WHERE chat_id='ch_a_RCP'",
+          'SELECT state,reply_agent,agent_session_id,ended_at FROM chat_turns WHERE id=?',
+          turn.id,
         ),
       ).toEqual([
-        { state: 'running', reply_agent: 'claude', agent_session_id: 'sun', ended_at: null },
+        {
+          state: 'running',
+          reply_agent: 'claude',
+          agent_session_id: mcp ? 'other' : 'sun',
+          ended_at: null,
+        },
       ]);
       if (!delayed) {
         expect.soft(settings()).toBeNull();
@@ -538,6 +571,34 @@ it('rejects unaccounted slot sources in SQLite joins, new statements and dynamic
     expect
       .soft(() => guard(d.sql, builder, missing))
       .toThrow('Missing provider evidence: usage_chat_logs');
+  } finally {
+    await d.cleanup();
+  }
+});
+
+// DKT-830: these IDs shape placement globally. Their veto inputs must not
+// depend on a parent row, project key, item, lease state or completion.
+it('reads registrations directly without a project filter or parent join', async () => {
+  const d = startDomain();
+  try {
+    for (const table of ['worker_sessions', 'runs', 'chat_turns']) {
+      const columns = d.rows<{ name: string }>('SELECT name FROM pragma_table_info(?)', table);
+      expect(columns.length).toBeGreaterThan(0);
+      expect(columns.map((c) => c.name)).not.toContain('project_key');
+    }
+    const sql = statements(d.sql, resolver, false).find((q) =>
+      q.includes('WITH wanted_projects AS'),
+    )!;
+    const raw = sql.split('raw_registrations AS (')[1]?.split('), provider_metadata AS (')[0];
+    expect(raw?.trim().split(/\s+/).join(' ')).toBe(
+      [
+        'SELECT agent, acp_session_id AS session_id, dispatch_id, NULL AS run_id, NULL AS chat_id FROM worker_sessions',
+        'SELECT agent, mcp_session_id, dispatch_id, NULL, NULL FROM worker_sessions',
+        'SELECT client, session_id, NULL, id, NULL FROM runs',
+        'SELECT coalesce(reply_agent,agent), agent_session_id, NULL, NULL, chat_id FROM chat_turns',
+        'SELECT coalesce(reply_agent,agent), mcp_session_id, NULL, NULL, chat_id FROM chat_turns',
+      ].join(' UNION ALL '),
+    );
   } finally {
     await d.cleanup();
   }
