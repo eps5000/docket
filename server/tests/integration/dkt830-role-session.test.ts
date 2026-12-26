@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { setEpicProducer, sessionFingerprint } from '../../src/domain/epic-producer.js';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
@@ -530,8 +532,8 @@ function guard(db: TestDb, slots: string, session: string) {
     sql.includes('WITH wanted_projects AS'),
   );
   if (evidence.length !== 1) throw Error('Missing provider evidence query');
-  // Exclude the placement join. Slot conflicts must also enter the evidence inputs.
-  const [inputs, join] = evidence[0]!.toLowerCase().split('select distinct i.project_key');
+  // Authorization alone cannot prove that a source participates in the veto.
+  const [inputs, join] = evidence[0]!.toLowerCase().split('), identities as (');
   if (!inputs || !join) throw Error('Cannot isolate provider evidence inputs');
   const exempt = new Set([
     'settings', // Historical rebuild cursor invalidation only.
@@ -542,6 +544,12 @@ function guard(db: TestDb, slots: string, session: string) {
     if (!names.length || names.some((name) => name.toLowerCase().includes('session')))
       throw Error('Cannot exempt session-bearing or unknown table: ' + table);
   }
+  // Only the fingerprint column is outside the raw ID namespace. Every
+  // additional session column must be classified before the guard passes.
+  const itemColumns = columns.all('items') as string[];
+  expect(itemColumns.filter((name) => name.toLowerCase().includes('session'))).toEqual([
+    'producer_session',
+  ]);
   const tables = db
     .prepare("SELECT name FROM sqlite_master WHERE type='table'")
     .pluck()
@@ -549,9 +557,45 @@ function guard(db: TestDb, slots: string, session: string) {
   for (const table of tables) {
     const name = table.toLowerCase();
     if (exempt.has(name) || !queries.some((q) => q.toLowerCase().includes(name))) continue;
-    if (!inputs.includes(name)) throw Error('Missing provider evidence: ' + name);
+    if (inputs.includes(name)) continue;
+    // Account for the one role-only read by its actual item columns.
+    // A second lookup or any use of the fingerprint must be reviewed.
+    if (name === 'items') {
+      const reads = queries.filter((q) => q.toLowerCase().includes(name));
+      expect(reads).toHaveLength(1);
+      expect(reads[0]!.trim()).toBe(`SELECT r.label,r.is_lead,i.type,d.role,r.workspace,r.session_id
+ FROM runs r JOIN items i ON i.id=r.item_id LEFT JOIN dispatches d ON d.run_id=r.id
+ WHERE r.session_id=@session OR (r.item_id=@item AND r.created_at<=@at)
+ ORDER BY (r.session_id IS @session) DESC,r.created_at DESC`);
+    } else throw Error('Missing provider evidence: ' + name);
   }
 }
+
+it('stores only the producer fingerprint for a real assignment', async () => {
+  const d = startDomain();
+  try {
+    const raw = 'dkt830-producer-known-id';
+    d.write(d.agent('codex', { session_id: raw }), (w) =>
+      setEpicProducer(w, { id: 'RCP-1', producer: 'rcp-producer' }),
+    );
+    const stored = d.row<{ producer_session: string }>(
+      "SELECT producer_session FROM items WHERE id='RCP-1'",
+    ).producer_session;
+    const expected = createHash('sha256')
+      .update('docket-producer-session:' + raw)
+      .digest('hex')
+      .slice(0, 24);
+    expect(stored).toBe(expected);
+    expect(stored).toBe(sessionFingerprint(raw));
+    expect(stored).not.toBe(raw);
+    expect(stored).not.toContain(raw);
+    expect(
+      d.rows("SELECT name FROM pragma_table_info('items') WHERE lower(name) LIKE '%session%'"),
+    ).toEqual([{ name: 'producer_session' }]);
+  } finally {
+    await d.cleanup();
+  }
+});
 
 it('guards slot source coverage in provider evidence', async () => {
   const d = startDomain();
@@ -614,7 +658,7 @@ it('rejects unaccounted slot sources in SQLite joins, new statements and dynamic
 
 // DKT-830: these IDs shape placement globally. Their veto inputs must not
 // depend on a parent row, project key, item, lease state or completion.
-it('reads registrations directly without a project filter or parent join', async () => {
+it('reads registrations directly without a project filter or filtering join', async () => {
   const d = startDomain();
   try {
     for (const table of ['worker_sessions', 'runs', 'chat_turns']) {
@@ -625,16 +669,47 @@ it('reads registrations directly without a project filter or parent join', async
     const sql = statements(d.sql, resolver, false).find((q) =>
       q.includes('WITH wanted_projects AS'),
     )!;
-    const raw = sql.split('raw_registrations AS (')[1]?.split('), provider_metadata AS (')[0];
-    expect(raw?.trim().split(/\s+/).join(' ')).toBe(
+    const veto = sql.split('), raw_registrations AS (')[1]?.split('), identities AS (')[0];
+    expect(veto).toBeDefined();
+    expect(veto?.toLowerCase()).not.toContain('project');
+    // Pin the direct reads, ID-only metadata projections and LEFT semantics.
+    const registration = veto?.split('), evidence(client, session_id) AS (')[0];
+    expect(
+      registration
+        ?.trim()
+        .split('\n')
+        .map((line) => line.trim()),
+    ).toMatchInlineSnapshot(`
       [
-        'SELECT agent, acp_session_id AS session_id, dispatch_id, NULL AS run_id, NULL AS chat_id FROM worker_sessions',
-        'SELECT agent, mcp_session_id, dispatch_id, NULL, NULL FROM worker_sessions',
-        'SELECT client, session_id, NULL, id, NULL FROM runs',
-        'SELECT coalesce(reply_agent,agent), agent_session_id, NULL, NULL, chat_id FROM chat_turns',
-        'SELECT coalesce(reply_agent,agent), mcp_session_id, NULL, NULL, chat_id FROM chat_turns',
-      ].join(' UNION ALL '),
-    );
+        "SELECT agent, acp_session_id AS session_id, dispatch_id, NULL AS run_id, NULL AS chat_id FROM worker_sessions",
+        "UNION ALL SELECT agent, mcp_session_id, dispatch_id, NULL, NULL FROM worker_sessions",
+        "UNION ALL SELECT client, session_id, NULL, id, NULL FROM runs",
+        "UNION ALL SELECT coalesce(reply_agent,agent), agent_session_id, NULL, NULL, chat_id FROM chat_turns",
+        "UNION ALL SELECT coalesce(reply_agent,agent), mcp_session_id, NULL, NULL, chat_id FROM chat_turns",
+        "), chat_sessions AS (",
+        "SELECT id, agent_session_id FROM chats",
+        "), chat_aliases AS (",
+        "SELECT agent_session_id, mcp_session_id FROM chat_turns",
+        "), dispatch_agents AS (",
+        "SELECT id, agent FROM dispatches",
+        "), run_agents AS (",
+        "SELECT run_id AS id, agent FROM dispatches",
+        "), chat_agents AS (",
+        "SELECT id, agent FROM chats",
+        "), session_agents AS (",
+        "SELECT id, session_agent AS agent FROM chats",
+        "), registrations(agent, session_id) AS (",
+        "SELECT coalesce(r.agent,c.agent,'unknown'), r.session_id",
+        "FROM raw_registrations r LEFT JOIN chat_agents c ON c.id=r.chat_id",
+        "UNION ALL",
+        "SELECT coalesce(a.agent,'unknown'), c.agent_session_id",
+        "FROM chat_sessions c LEFT JOIN session_agents a ON a.id=c.id",
+        "UNION ALL",
+        "SELECT d.agent, r.session_id FROM raw_registrations r LEFT JOIN dispatch_agents d ON d.id=r.dispatch_id",
+        "UNION ALL",
+        "SELECT d.agent, r.session_id FROM raw_registrations r LEFT JOIN run_agents d ON d.id=r.run_id",
+      ]
+    `);
   } finally {
     await d.cleanup();
   }

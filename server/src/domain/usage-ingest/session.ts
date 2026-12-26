@@ -78,71 +78,73 @@ export function currentSessions(db: Db, rows: Target[]) {
   // Only a log record or an actual chat agent session supplies wire identity.
   const wanted = new Set(rows.map((s) => s.project_key + ':' + s.session_code));
   const candidates = new Map<string, Request>();
-  const providers = new Map<string, string | null>();
   const requestSchema = usageSyncConfigResponse.shape.settings.shape.session_check
     .unwrap()
     .unwrap();
+  // Placement matches IDs across projects. All registrations can veto,
+  // but only identities in the requested project can authorize a check.
   const sources = db.sqlite.prepare(`
     WITH wanted_projects AS (
       SELECT key FROM projects WHERE deleted_at IS NULL AND key IN (SELECT value FROM json_each(?))
-    ), chat_facts AS (
-      SELECT c.project_key,
-        CASE coalesce(t.reply_agent,t.agent,c.agent) WHEN 'claude' THEN 'claude-code'
-          ELSE coalesce(t.reply_agent,t.agent,c.agent,'unknown') END AS client,
-        coalesce(t.agent_session_id,t.mcp_session_id,t.id) AS session_id,
-        t.mcp_session_id AS alias,
-        t.agent_session_id IS NOT NULL AND t.ended_at IS NOT NULL AND t.cost_usd IS NOT NULL AS authorizes
-      FROM chat_turns t JOIN chats c ON c.id=t.chat_id
-      WHERE c.project_key IN wanted_projects
-    ), workers AS (
-      SELECT d.project_key, w.agent, d.agent AS dispatched, w.acp_session_id, w.mcp_session_id
-      FROM worker_sessions w JOIN dispatches d ON d.id=w.dispatch_id
-      WHERE d.project_key IN wanted_projects
-    ), registrations(project_key, agent, session_id) AS (
-      -- Registrations can veto a match across items, even after the lease ends.
-      SELECT project_key, agent, acp_session_id FROM workers
-      UNION ALL SELECT project_key, agent, mcp_session_id FROM workers
-      UNION ALL SELECT project_key, dispatched, acp_session_id FROM workers WHERE dispatched IS NOT NULL
-      UNION ALL SELECT project_key, dispatched, mcp_session_id FROM workers WHERE dispatched IS NOT NULL
+    ), raw_registrations AS (
+      SELECT agent, acp_session_id AS session_id, dispatch_id, NULL AS run_id, NULL AS chat_id FROM worker_sessions
+      UNION ALL SELECT agent, mcp_session_id, dispatch_id, NULL, NULL FROM worker_sessions
+      UNION ALL SELECT client, session_id, NULL, id, NULL FROM runs
+      UNION ALL SELECT coalesce(reply_agent,agent), agent_session_id, NULL, NULL, chat_id FROM chat_turns
+      UNION ALL SELECT coalesce(reply_agent,agent), mcp_session_id, NULL, NULL, chat_id FROM chat_turns
+    ), chat_sessions AS (
+      SELECT id, agent_session_id FROM chats
+    ), chat_aliases AS (
+      SELECT agent_session_id, mcp_session_id FROM chat_turns
+    ), dispatch_agents AS (
+      SELECT id, agent FROM dispatches
+    ), run_agents AS (
+      SELECT run_id AS id, agent FROM dispatches
+    ), chat_agents AS (
+      SELECT id, agent FROM chats
+    ), session_agents AS (
+      SELECT id, session_agent AS agent FROM chats
+    ), registrations(agent, session_id) AS (
+      SELECT coalesce(r.agent,c.agent,'unknown'), r.session_id
+      FROM raw_registrations r LEFT JOIN chat_agents c ON c.id=r.chat_id
       UNION ALL
-      SELECT i.project_key, r.client, r.session_id
-      FROM runs r JOIN items i ON i.id=r.item_id WHERE i.project_key IN wanted_projects
+      SELECT coalesce(a.agent,'unknown'), c.agent_session_id
+      FROM chat_sessions c LEFT JOIN session_agents a ON a.id=c.id
       UNION ALL
-      SELECT d.project_key, d.agent, r.session_id
-      FROM dispatches d JOIN runs r ON r.id=d.run_id
-      WHERE d.project_key IN wanted_projects AND d.agent IS NOT NULL
+      SELECT d.agent, r.session_id FROM raw_registrations r LEFT JOIN dispatch_agents d ON d.id=r.dispatch_id
       UNION ALL
-      SELECT project_key, coalesce(session_agent,agent,'unknown'), agent_session_id
-      FROM chats WHERE project_key IN wanted_projects
-      UNION ALL SELECT project_key, client, alias FROM chat_facts
-    ), evidence AS (
-      -- Only a live log or a priced agent session can supply wire identity.
-      SELECT project_key, client, session_id,
-        CASE WHEN link='ticket' THEN item_id END AS ticket, 1 AS authorizes
+      SELECT d.agent, r.session_id FROM raw_registrations r LEFT JOIN run_agents d ON d.id=r.run_id
+    ), evidence(client, session_id) AS (
+      SELECT client, session_id FROM usage_turns
+      UNION ALL SELECT client, session_id FROM usage_chat_logs
+      UNION ALL SELECT provider, session_id FROM usage_slots
+      UNION ALL SELECT CASE agent WHEN 'claude' THEN 'claude-code' ELSE agent END, session_id
+        FROM registrations WHERE session_id IS NOT NULL
+    ), providers AS (
+      SELECT client, session_id FROM evidence
+      UNION ALL
+      SELECT e.client, t.agent_session_id FROM chat_aliases t JOIN evidence e ON e.session_id=t.mcp_session_id
+      WHERE t.agent_session_id IS NOT NULL
+    ), conflicts AS (
+      SELECT session_id FROM providers GROUP BY session_id HAVING count(DISTINCT client)>1
+    ), identities AS (
+      -- Only these two sources can authorize, and only in the requested live project.
+      SELECT project_key, client, session_id, CASE WHEN link='ticket' THEN item_id END AS ticket
       FROM usage_turns WHERE project_key IN wanted_projects
       UNION
-      SELECT project_key, client, session_id, NULL, authorizes FROM chat_facts
-      UNION
-      SELECT project_key, client, session_id, NULL, 0
-      FROM usage_chat_logs WHERE project_key IN wanted_projects
-      UNION
-      SELECT project_key, provider, session_id, NULL, 0
-      FROM usage_slots WHERE project_key IN wanted_projects
-      UNION
-      SELECT project_key, CASE agent WHEN 'claude' THEN 'claude-code' ELSE agent END,
-        session_id, NULL, 0
-      FROM registrations WHERE session_id IS NOT NULL
-    ), identities AS (
-      SELECT * FROM evidence
-      UNION
-      -- An alias can expose a conflict but cannot identify a file to request.
-      SELECT e.project_key, e.client, c.session_id, NULL, 0
-      FROM chat_facts c JOIN evidence e ON e.session_id=c.alias AND e.project_key=c.project_key
+      SELECT c.project_key,
+        CASE coalesce(t.reply_agent,t.agent,c.agent) WHEN 'claude' THEN 'claude-code'
+          ELSE coalesce(t.reply_agent,t.agent,c.agent,'unknown') END,
+        t.agent_session_id, NULL
+      FROM chat_turns t JOIN chats c ON c.id=t.chat_id
+      WHERE c.project_key IN wanted_projects AND t.agent_session_id IS NOT NULL
+        AND t.ended_at IS NOT NULL AND t.cost_usd IS NOT NULL
     )
     SELECT DISTINCT i.project_key, i.client, i.session_id, s.role
-    FROM identities i LEFT JOIN usage_slots s ON i.authorizes=1 AND s.project_key=i.project_key
+    FROM identities i JOIN usage_slots s ON s.project_key=i.project_key
       AND s.session_id=i.session_id AND s.provider=i.client
-      AND (s.item_id IS NULL OR s.item_id=i.ticket)`);
+      AND (s.item_id IS NULL OR s.item_id=i.ticket)
+    WHERE NOT EXISTS (SELECT 1 FROM conflicts WHERE session_id=i.session_id)`);
   for (const row of sources.iterate(
     JSON.stringify([...new Set(rows.map((row) => row.project_key))]),
   ) as Iterable<{
@@ -152,11 +154,7 @@ export function currentSessions(db: Db, rows: Target[]) {
     role: string | null;
   }>) {
     const key = row.project_key + ':' + sessionCode(row.session_id);
-    if (!wanted.has(key)) continue;
-    // Count even identities with no current slot or only outside usage.
-    if (!providers.has(key)) providers.set(key, row.client);
-    else if (providers.get(key) !== row.client) providers.set(key, null);
-    if (!placedRole(row.role)) continue;
+    if (!wanted.has(key) || !placedRole(row.role)) continue;
     const request = requestSchema.safeParse({ client: row.client, session_id: row.session_id });
     if (request.success) candidates.set(key, request.data);
   }
@@ -164,7 +162,7 @@ export function currentSessions(db: Db, rows: Target[]) {
   return (row: Target) => {
     const key = row.project_key + ':' + row.session_code;
     const candidate = candidates.get(key);
-    if (!candidate || providers.get(key) !== candidate.client) return null;
+    if (!candidate) return null;
     return candidate.client === original(row) ? candidate : null;
   };
 }
