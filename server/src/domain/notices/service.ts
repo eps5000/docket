@@ -13,7 +13,7 @@ import {
 } from '@docket/shared';
 import type { ReadContext, Services, WriteContext } from '../contracts.js';
 import type { notices } from '../../db/schema.js';
-import { placedRole, sessionCode } from '../usage-ingest/session.js';
+import { currentSessions, placedRole, sessionCode } from '../usage-ingest/session.js';
 import { latestUsageLimits } from '../usage-limits.js';
 import { usageSetting } from '../usage.js';
 import { readUsageSlots } from '../usage-slots.js';
@@ -535,19 +535,24 @@ function evidence(
 }
 type Finding = Evidence & { verdict: Verdict; received_at?: string };
 type StoredCheck = Pick<SessionCheck, 'session_code' | 'asked_at' | 'done_at'> & {
+  project_key: string | null;
   counts_json: string;
 };
 
 function checksFor(r: ReadContext, id: string) {
   const rows = r.db.sqlite
     .prepare(
-      'SELECT session_code,asked_at,done_at,counts_json FROM notice_sessions WHERE notice_id=? ORDER BY session_code',
+      'SELECT project_key,session_code,asked_at,done_at,counts_json FROM notice_sessions WHERE notice_id=? ORDER BY session_code',
     )
     .all(id) as StoredCheck[];
-  return rows.map(({ counts_json, ...row }): SessionCheck => {
+  const resolve = currentSessions(
+    r.db,
+    rows.filter((row) => row.done_at !== null),
+  );
+  return rows.map((row): SessionCheck => {
     const { session_code, asked_at, done_at } = row;
-    if (done_at === null) return { session_code, asked_at, done_at };
-    const counts = numericCounts(JSON.parse(counts_json));
+    if (done_at === null || !resolve(row)) return { session_code, asked_at, done_at: null };
+    const counts = numericCounts(JSON.parse(row.counts_json));
     return counts
       ? { session_code, asked_at, done_at, ...counts }
       : { session_code, asked_at, done_at };

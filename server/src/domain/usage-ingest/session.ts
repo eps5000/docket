@@ -29,36 +29,49 @@ function nextSession(db: Db): (Pending & Request) | null {
     .all() as Pending[];
   if (!pending.length) return null;
 
-  // Recheck current placement both on settings reads and on upload. A role
-  // slot authorizes a match, but its ID can be an internal MCP or turn ID.
+  const resolve = currentSessions(db, pending);
+  for (const row of pending) {
+    const request = resolve(row);
+    if (request) return { ...row, ...request };
+  }
+  return null;
+}
+
+type Target = { project_key: string | null; session_code: string };
+
+/** Resolve a batch against live placement at request, upload or application. */
+export function currentSessions(db: Db, rows: Target[]) {
+  if (!rows.length) return () => null;
+  // A placed slot authorizes a match, but its ID can be an internal MCP or turn ID.
   // Only a log record or an actual chat agent session supplies wire identity.
-  const wanted = new Set(pending.map((s) => s.project_key + ':' + s.session_code));
+  const wanted = new Set(rows.map((s) => s.project_key + ':' + s.session_code));
   const candidates = new Map<string, Request | null>();
   const requestSchema = usageSyncConfigResponse.shape.settings.shape.session_check
     .unwrap()
     .unwrap();
   const sources = db.sqlite.prepare(`
-    WITH projects_pending AS (
-      SELECT DISTINCT s.project_key FROM notice_sessions s
-      JOIN projects p ON p.key=s.project_key WHERE s.done_at IS NULL AND p.deleted_at IS NULL
+    WITH wanted_projects AS (
+      SELECT key FROM projects WHERE deleted_at IS NULL AND key IN (SELECT value FROM json_each(?))
     ), identities AS (
       SELECT DISTINCT project_key, client, session_id,
         CASE WHEN link='ticket' THEN item_id END AS ticket
-      FROM usage_turns WHERE project_key IN projects_pending
+      FROM usage_turns WHERE project_key IN wanted_projects
       UNION
       SELECT c.project_key,
         CASE coalesce(t.reply_agent,t.agent,c.agent) WHEN 'claude' THEN 'claude-code'
           ELSE coalesce(t.reply_agent,t.agent,c.agent) END,
         t.agent_session_id, NULL
       FROM chat_turns t JOIN chats c ON c.id=t.chat_id
-      WHERE c.project_key IN projects_pending AND t.agent_session_id IS NOT NULL
+      WHERE c.project_key IN wanted_projects AND t.agent_session_id IS NOT NULL
         AND t.ended_at IS NOT NULL AND t.cost_usd IS NOT NULL
     )
     SELECT DISTINCT i.project_key, i.client, i.session_id, s.role
     FROM identities i JOIN usage_slots s ON s.project_key=i.project_key
       AND s.session_id=i.session_id AND s.provider=i.client
       AND (s.item_id IS NULL OR s.item_id=i.ticket)`);
-  for (const row of sources.iterate() as Iterable<{
+  for (const row of sources.iterate(
+    JSON.stringify([...new Set(rows.map((row) => row.project_key))]),
+  ) as Iterable<{
     project_key: string;
     client: string;
     session_id: string;
@@ -75,11 +88,7 @@ function nextSession(db: Db): (Pending & Request) | null {
       previous === undefined || previous?.client === row.client ? request.data : null,
     );
   }
-  for (const row of pending) {
-    const request = candidates.get(row.project_key + ':' + row.session_code);
-    if (request) return { ...row, ...request };
-  }
-  return null;
+  return (row: Target) => candidates.get(row.project_key + ':' + row.session_code) ?? null;
 }
 
 export function sessionRequest(db: Db): Request | null {
