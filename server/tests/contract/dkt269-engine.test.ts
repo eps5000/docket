@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FACT_NAMES, type FactName } from '@docket/shared';
+import {
+  WORKFLOW_FACT_NAMES as FACT_NAMES,
+  type WorkflowFactName as FactName,
+} from '@docket/shared';
 import { evaluateFacts, evaluate } from '../../src/domain/workflow/engine.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 

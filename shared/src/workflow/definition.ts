@@ -1,5 +1,5 @@
 import type { Status } from '../enums.js';
-import type { FactExpr, FactName } from './facts.js';
+import type { FactExpr, FactName, WorkflowFactName } from './facts.js';
 import type {
   EpicSubstatus,
   NextOwner,
@@ -19,7 +19,7 @@ export type NextActionRule =
   | string
   | null
   | { text: string; pending_steps: Omit<PendingWorkflowStep, 'actor'>[] }
-  | { if: FactName; then: NextActionRule; else: NextActionRule };
+  | { if: WorkflowFactName; then: NextActionRule; else: NextActionRule };
 
 export interface StepDef<S extends string> {
   substatus: S;
@@ -79,7 +79,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 22,
+  version: 23,
   switches: { review_env: 'merge', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -180,9 +180,17 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'owner_review',
       status: 'review',
       phase: 'release',
-      when: all(planningExited, RELEASE_CLEAR, 'release_packet_sent'),
+      when: all(
+        planningExited,
+        RELEASE_CLEAR,
+        any('release_packet_sent', 'legacy_consent_pending'),
+      ),
       next_owner: 'owner',
-      next_action: 'Test and accept or return findings on {id}',
+      next_action: {
+        if: 'legacy_consent_pending',
+        then: 'Review the failed-check addendum for {id}',
+        else: 'Test and accept or return findings on {id}',
+      },
     },
     {
       substatus: 'release_checks',

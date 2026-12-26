@@ -1,12 +1,14 @@
 import {
-  FACT_NAMES,
+  WORKFLOW_FACT_NAMES,
   OPEN_STATUSES,
   parseSwitches,
   type FactName,
+  type WorkflowFactName,
   type WorkflowState,
 } from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
+import { waiverView } from '../packet-check-waivers.js';
 import { planningRequestOf, planningStepsOf } from '../epic-planning.js';
 import { gapsCleared, gapsOf, storedGaps } from '../epic-readiness.js';
 import {
@@ -45,7 +47,7 @@ import { scopeChangeSeq, scopeChangeSeqs } from './scope-currency.js';
 import { lastBuildBoundaries } from './last-build-close.js';
 import { reviewWork, type ReviewWork, type ReviewWorkItem } from './review-work.js';
 
-export type FactSet = Record<FactName, boolean>;
+export type FactSet = Record<WorkflowFactName, boolean>;
 export type PrFactSource = 'sync' | 'reported' | 'unknown';
 
 interface ReportedPr {
@@ -610,7 +612,7 @@ export function pageTicketFacts(
     rows.map((row) => row.id),
   );
   for (const row of rows) {
-    const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
+    const facts = Object.fromEntries(WORKFLOW_FACT_NAMES.map((name) => [name, false])) as FactSet;
     facts.item_canceled = row.status === 'canceled';
     facts.item_done = row.status === 'done';
     facts.owner_pin = row.status_pin !== null;
@@ -776,7 +778,7 @@ export function reviewEnvFor(db: Db, project: string): string {
 /** Indexed, per-item inputs for the workflow definition. */
 export function computeFacts(db: Db, itemId: string, now: string, opts: FactOptions = {}): FactSet {
   const item = requireItem(db, itemId);
-  const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
+  const facts = Object.fromEntries(WORKFLOW_FACT_NAMES.map((name) => [name, false])) as FactSet;
   facts.item_canceled = item.status === 'canceled';
   facts.item_done = item.status === 'done';
   facts.owner_pin = !!item.status_pin;
@@ -1135,6 +1137,27 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     });
     facts.release_unsettled_none = !releaseHolds.some((gate) => gate.gate === 'unsettled');
     const checks = checkRows(db, itemId);
+    // A legacy addendum is a separate owner decision. Reuse the owner view's
+    // freshness, approval, proposal digest and exact evidence checks.
+    if (
+      currentPacket?.state === 'decided' &&
+      facts.owner_accepted &&
+      facts.all_build_tickets_done
+    ) {
+      const failed = checks.filter((c) => c.after_review === 1 && c.state === 'fail');
+      if (failed.length) {
+        const view = waiverView(db, currentPacket);
+        facts.legacy_consent_pending =
+          view.current &&
+          view.checks.some(
+            (c) =>
+              c.source !== 'submitted' &&
+              c.valid &&
+              c.consent !== 'confirm' &&
+              failed.some((check) => check.id === c.check_id),
+          );
+      }
+    }
     const passEvidenceComplete = checks
       .filter((check) => !obsoleteProductionSmoke(check.text) && check.state === 'pass')
       .every((check) => !!check.evidence?.trim());
