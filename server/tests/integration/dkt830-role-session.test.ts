@@ -136,6 +136,12 @@ it.each([
   'provider delayed',
   'provider original gone',
   'provider gone delayed',
+  'worker pending',
+  'worker delayed',
+  'worker MCP',
+  'worker dispatch',
+  'run pending',
+  'run delayed',
   'lease pending',
   'lease delayed',
   'archive pending',
@@ -221,7 +227,45 @@ it.each([
       reply();
       expect(completed()).toEqual([{ done_at: now }]);
     }
-    if (scenario.startsWith('lease')) {
+    if (scenario.startsWith('worker') || scenario.startsWith('run')) {
+      // RCP-17 is unrelated to the coordinator folder. Register after capture.
+      if (scenario.startsWith('worker')) {
+        const mcp = scenario === 'worker MCP';
+        const dispatched = scenario === 'worker dispatch';
+        d.sql
+          .prepare(
+            `INSERT INTO dispatches(id,project_key,item_id,role,state,agent,reason,requested_by,created_at,updated_at)
+        VALUES ('other','RCP','RCP-17','verifier',?,?,'test','owner',?,?)`,
+          )
+          .run(delayed ? 'ended' : 'working', mcp ? null : 'claude', now, now);
+        d.sql
+          .prepare(
+            `INSERT INTO worker_sessions(id,dispatch_id,agent,acp_session_id,mcp_session_id,started_at,ended_at)
+        VALUES ('rival','other',?,?,?,?,?)`,
+          )
+          .run(
+            dispatched ? 'codex' : 'claude',
+            mcp ? 'other' : 'sun',
+            mcp ? 'sun' : 'alias',
+            now,
+            delayed ? now : null,
+          );
+      } else {
+        d.sql
+          .prepare(
+            `INSERT INTO runs(id,item_id,client,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at)
+          VALUES ('rival','RCP-17','claude-code','sun',0,?,?,'session',?,?)`,
+          )
+          .run(delayed ? 'finished' : 'open', now, now, now);
+      }
+      expect(d.rows("SELECT provider,role FROM usage_slots WHERE session_id='sun'")).toEqual([
+        { provider: 'codex', role: 'coordinator' },
+      ]);
+      if (!delayed) {
+        expect.soft(settings()).toBeNull();
+        reply();
+      }
+    } else if (scenario.startsWith('lease')) {
       d.sql
         .prepare(
           "INSERT INTO chats(id,project_key,scope,role,created_at,updated_at) VALUES ('ch_a_RCP','RCP','advisor','advisor',?,?)",
