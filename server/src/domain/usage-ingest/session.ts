@@ -43,30 +43,29 @@ function nextSession(db: Db): (Pending & Request) | null {
       JOIN projects p ON p.key=s.project_key WHERE s.done_at IS NULL AND p.deleted_at IS NULL
     ), identities AS (
       SELECT DISTINCT project_key, client, session_id,
-        link='ticket' AND item_id IS NOT NULL AS ticket
+        CASE WHEN link='ticket' THEN item_id END AS ticket
       FROM usage_turns WHERE project_key IN projects_pending
       UNION
       SELECT c.project_key,
         CASE coalesce(t.reply_agent,t.agent,c.agent) WHEN 'claude' THEN 'claude-code'
           ELSE coalesce(t.reply_agent,t.agent,c.agent) END,
-        t.agent_session_id, 0
+        t.agent_session_id, NULL
       FROM chat_turns t JOIN chats c ON c.id=t.chat_id
       WHERE c.project_key IN projects_pending AND t.agent_session_id IS NOT NULL
         AND t.ended_at IS NOT NULL AND t.cost_usd IS NOT NULL
     )
-    SELECT DISTINCT i.project_key, i.client, i.session_id, i.ticket, s.role
-    FROM identities i LEFT JOIN usage_slots s ON i.ticket=0 AND s.project_key=i.project_key
-      AND s.session_id=i.session_id AND s.provider=i.client AND s.item_id IS NULL
-    WHERE i.ticket OR s.role IS NOT NULL`);
+    SELECT DISTINCT i.project_key, i.client, i.session_id, s.role
+    FROM identities i JOIN usage_slots s ON s.project_key=i.project_key
+      AND s.session_id=i.session_id AND s.provider=i.client
+      AND (s.item_id IS NULL OR s.item_id=i.ticket)`);
   for (const row of sources.iterate() as Iterable<{
     project_key: string;
     client: string;
     session_id: string;
-    ticket: number;
     role: string | null;
   }>) {
     const key = row.project_key + ':' + sessionCode(row.session_id);
-    if (!wanted.has(key) || (!row.ticket && !placedRole(row.role))) continue;
+    if (!wanted.has(key) || !placedRole(row.role)) continue;
     const request = requestSchema.safeParse({ client: row.client, session_id: row.session_id });
     if (!request.success) continue;
     // Multiple sources can confirm one identity. Two providers are ambiguous.
