@@ -172,15 +172,48 @@ function pending(client = 'codex') {
   ).id;
   domain.write(OWNER_ACTOR, (w, s) => s.usage.setSettings(w, { enabled: true }));
   const db = domain.sql;
+  // DKT-830 binds the request to the provider captured by the finding.
+  const session_code = createHash('sha256').update(request.session_id).digest('hex');
+  const findings = [
+    {
+      session_checks: [{ session_code, asked_at: at, done_at: null }],
+      quarters: [
+        { slots: [{ session_code, project: 'OV', provider: client, role: 'implementer' }] },
+      ],
+    },
+  ];
   db.prepare(
-    "INSERT INTO notices(id,project_key,check_name,kind,subject,started_at,last_seen_at,created_at,updated_at) VALUES ('n','OV','usage','unexpected','fixture',?,?,?,?)",
-  ).run(at, at, at, at);
+    "INSERT INTO notices(id,project_key,check_name,kind,subject,started_at,last_seen_at,created_at,updated_at,findings_json) VALUES ('n','OV','usage','unexpected','fixture',?,?,?,?,?)",
+  ).run(at, at, at, at, JSON.stringify(findings));
   db.prepare(
     "INSERT INTO notice_sessions(id,notice_id,project_key,session_code,asked_at,created_at,updated_at) VALUES ('s','n','OV',?,?,?,?)",
-  ).run(createHash('sha256').update(request.session_id).digest('hex'), at, at, at);
+  ).run(session_code, at, at, at);
+  // DKT-830 requires a current placed slot even for a ticket turn.
   db.prepare(
-    "INSERT INTO usage_turns(key,project_key,item_id,link,client,session_id,at,workspace,fresh_input,cached_input,cache_write,cache_write_1h,output,received_at) VALUES ('k','OV',?,'ticket',?,?,?,?,1,0,0,0,1,?)",
-  ).run(id, client, request.session_id, at, work, at);
+    `INSERT INTO runs(id,item_id,client,label,is_lead,state,workspace,last_signal_at,last_signal_kind,created_at,updated_at)
+    VALUES ('fixture',?,?,'implementer',1,'open',?,?,'session',?,?)`,
+  ).run(id, client, JSON.stringify({ path: work }), at, at, at);
+  domain.services.usage.ingest(
+    domain.read(),
+    usageSyncBody.parse({
+      records: [
+        {
+          key: 'k',
+          client,
+          session_id: request.session_id,
+          at,
+          workspace: work,
+          model: 'fixture',
+          fresh_input: 1,
+          cached_input: 0,
+          cache_write: 0,
+          cache_write_1h: 0,
+          output: 1,
+        },
+      ],
+      run,
+    }),
+  );
   return domain;
 }
 it.each(['codex', 'claude-code'])(

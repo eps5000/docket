@@ -1,5 +1,6 @@
 import type { Evidence } from './service.js';
 import type { NoticeReason } from '@docket/shared';
+import { placedRole } from '../usage-ingest/session.js';
 import { patternFor } from './patterns.js';
 import { rule } from './rule.js';
 
@@ -46,8 +47,7 @@ function explain({ at, quarters, history, sample, session_checks }: Evidence) {
     if (sample.sessions.length) {
       const standout = slots.filter((s) => s.session_code === sample.sessions[0]);
       if (session_checks !== undefined) {
-        if (!standout.some((s) => s.item !== null && s.project !== null && s.role !== 'outside'))
-          return 'not_clear';
+        if (!standout.some((s) => s.project !== null && placedRole(s.role))) return 'not_clear';
         return patternFor(session_checks.find((c) => c.session_code === sample.sessions[0]));
       }
       // Older evidence recorded outside attribution without session checks.
