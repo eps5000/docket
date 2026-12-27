@@ -1115,8 +1115,9 @@ export function createUsageService(
             quarters.add(row.client, row.session_id, row.at, after);
             if (!archived) touch(after, row.workspace, row.at);
           });
-          ingestUsageExtras(db, body, r.now);
+          // This packet can revoke placement for its own session reply.
           quarters.emit(onTouchedQuarters);
+          ingestUsageExtras(db, body, r.now);
           // "Last read" is the last pass that finished, so a failing helper can't look healthy.
           if (run.ok && !run.partial) writeSettingValue(db, SEEN_KEY, r.now, r.now);
           const previousPass = readSettingValue(db, PASS_KEY) as {
