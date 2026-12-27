@@ -1,0 +1,13 @@
+local control null 0 1 false true
+no child null 0 1 false true
+paired both null 0 1 false true
+paired host only null 0 1 false true
+paired seed null 0 1 false true
+distinct IDs null 0 1 false true
+same ID null 0 1 false true
+undeclared SSH null 0 1 false true
+contradictory SSH null 0 1 false true
+SSH child null 0 1 false true
+SSH seed null 0 1 false true
+SSH only null 0 1 false true
+separate repositories null 0 1 false true

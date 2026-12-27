@@ -1,0 +1,22 @@
+two variable owners 2304 failures 1152
+legacy and deep paths 2322 failures 1170
+consistent [null,1,false,true]
+wrong branch [null,1,false,true]
+contradictory branches [null,1,false,true]
+reversed branches [null,1,false,true]
+hostless exact [null,{"truncated":true}] ["c:/registered",0,false,true]
+hostless exact [null,{"totalCount":2}] ["c:/registered",0,false,true]
+hostless exact [{},{"truncated":true}] ["c:/registered",0,false,true]
+hostless exact [{},{"totalCount":2}] ["c:/registered",0,false,true]
+invalid legacy ID undefined ["c:/registered",0,false,true]
+invalid legacy ID {} ["c:/registered",0,false,true]
+NUL path legacy [null,1,false,true]
+NUL path SSH [null,1,false,true]
+NUL path runtime [null,1,false,true]
+NUL path local [null,1,false,true]
+contradiction without omissions ["c:/elsewhere/fr-123",0,true,false]
+scoped exact truncated ["c:/registered",0,false,true]
+legacy exact complete ["c:/registered",0,false,true]
+SSH POSIX control [null,1,false,true]
+total 2340 failures 1180
+[{"label":["local","local","c:/registered/fr-123","c:/registered/fr-123/src","aaaaaaaa-aaaa-4000-8000-aaaaaaaaaaaa",null,true],"expected":["c:/registered/fr-123",0,true,false],"actual":["c:/registered",0,false,true]},{"label":["local","local","c:/registered/fr-123","c:/registered/fr-123/src","aaaaaaaa-aaaa-4000-8000-aaaaaaaaaaaa",null,false],"expected":["c:/registered/fr-123",0,true,false],"actual":["c:/registered",0,false,true]},{"label":["local","local","c:/registered/fr-123","c:/registered/fr-123/src","aaaaaaaa-aaaa-4000-8000-aaaaaaaaaaaa","refs/heads/owner/fr-123-fix",true],"expected":["c:/registered/fr-123",0,true,false],"actual":["c:/registered",0,false,true]},{"label":["local","local","c:/registered/fr-123","c:/registered/fr-123/src","aaaaaaaa-aaaa-4000-8000-aaaaaaaaaaaa","refs/heads/owner/fr-123-fix",false],"expected":["c:/registered/fr-123",0,true,false],"actual":["c:/registered",0,false,true]},{"label":["local","local","c:/registered/fr-123","c:/registered/fr-123/src","aaaaaaaa-aaaa-4000-8000-aaaaaaaaaaaa","owner/fr-999-other",true],"expected":["c:/registered",0,true,false],"actual":["c:/registered",0,false,true]},{"label":["local","local","c:/registered/fr-123","c:/registered/fr-123/src","aaaaaaaa-aaaa-4000-8000-aaaaaaaaaaaa","owner/fr-999-other",false],"expected":["c:/registered",0,true,false],"actual":["c:/registered",0,false,true]},{"label":["local","local","c:/registered/fr-123","c:/registered/fr-123/src","bbbbbbbb-bbbb-4000-8000-bbbbbbbbbbbb",null,true],"expected":["c:/registered",0,true,false],"actual":["c:/registered",0,false,true]},{"label":["local","local","c:/registered/fr-123","c:/registered/fr-123/src","bbbbbbbb-bbbb-4000-8000-bbbbbbbbbbbb",null,false],"expected":["c:/registered",0,true,false],"actual":["c:/registered",0,false,true]},{"label":["local","local","c:/registered/fr-123","c:/registered/fr-123/src","bbbbbbbb-bbbb-4000-8000-bbbbbbbbbbbb","refs/heads/owner/fr-123-fix",true],"expected":["c:/registered",0,true,false],"actual":["c:/registered",0,false,true]},{"label":["local","local","c:/registered/fr-123","c:/registered/fr-123/src","bbbbbbbb-bbbb-4000-8000-bbbbbbbbbbbb","refs/heads/owner/fr-123-fix",false],"expected":["c:/registered",0,true,false],"actual":["c:/registered",0,false,true]},{"label":["local","local","c:/registered/fr-123","c:/registered/fr-123/src","bbbbbbbb-bbbb-4000-8000-bbbbbbbbbbbb","owner/fr-999-other",true],"expected":["c:/registered",0,true,false],"actual":["c:/registered",0,false,true]},{"label":["local","local","c:/registered/fr-123","c:/registered/fr-123/src","bbbbbbbb-bbbb-4000-8000-bbbbbbbbbbbb","owner/fr-999-other",false],"expected":["c:/registered",0,true,false],"actual":["c:/registered",0,false,true]},{"label":["local","local","c:/elsewhere/fr-123","c:/elsewhere/fr-123/src","aaaaaaaa-aaaa-4000-8000-aaaaaaaaaaaa",null,true],"expected":["c:/elsewhere/fr-123",0,true,false],"actual":[null,1,false,true]},{"label":["local","local","c:/elsewhere/fr-123","c:/elsewhere/fr-123/src","aaaaaaaa-aaaa-4000-8000-aaaaaaaaaaaa",null,false],"expected":["c:/elsewhere/fr-123",0,true,false],"actual":[null,1,false,true]}]

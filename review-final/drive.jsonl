@@ -1,0 +1,5 @@
+{"paths":["c:/fr-456","c:/fr-456/fr-123"],"assigned":[{"project_key":"FR","item_id":"FR-123","link":"ticket"}],"outside":0,"complete":true}
+{"paths":["c:/fr-456","c:/one/fr-123"],"assigned":[],"outside":1,"complete":false}
+{"paths":["c:/fr-456","c:/fr-456/fr-123","c:/one/fr-123"],"assigned":[],"outside":1,"complete":true}
+{"paths":["c:/fr-456","c:/one/fr-123","c:/two/fr-123"],"assigned":[{"project_key":"FR","item_id":"FR-456","link":"ticket"}],"outside":0,"complete":true}
+{"paths":["c:/fr-456","c:/two/fr-123","c:/one/fr-123"],"assigned":[{"project_key":"FR","item_id":"FR-456","link":"ticket"}],"outside":0,"complete":true}

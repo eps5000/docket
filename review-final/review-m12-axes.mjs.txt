@@ -1,0 +1,22 @@
+two variable owners 2304 failures 0
+legacy and deep paths 2322 failures 0
+consistent ["c:/elsewhere/fr-123",0,true,false]
+wrong branch [null,1,true,false]
+contradictory branches [null,1,true,false]
+reversed branches [null,1,true,false]
+hostless exact [null,{"truncated":true}] [null,1,false,true]
+hostless exact [null,{"totalCount":2}] [null,1,false,true]
+hostless exact [{},{"truncated":true}] [null,1,false,true]
+hostless exact [{},{"totalCount":2}] [null,1,false,true]
+invalid legacy ID undefined [null,1,false,true]
+invalid legacy ID {} [null,1,false,true]
+NUL path legacy [null,1,false,true]
+NUL path SSH [null,1,false,true]
+NUL path runtime [null,1,false,true]
+NUL path local [null,1,false,true]
+contradiction without omissions [null,1,true,false]
+scoped exact truncated ["c:/registered",0,false,true]
+legacy exact complete [null,1,true,false]
+SSH POSIX control [null,1,true,false]
+total 2340 failures 0
+[]

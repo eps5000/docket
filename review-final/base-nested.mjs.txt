@@ -1,0 +1,36 @@
+full {
+  ambiguous: true,
+  complete: false,
+  placed: [ 'c:/orchard' ],
+  outside: 0
+}
+truncated {
+  ambiguous: true,
+  complete: false,
+  placed: [ 'c:/orchard' ],
+  outside: 0
+}
+countMismatch {
+  ambiguous: true,
+  complete: false,
+  placed: [ 'c:/orchard' ],
+  outside: 0
+}
+conflictingHost {
+  ambiguous: false,
+  complete: true,
+  placed: [ 'c:/orchard/fr-123' ],
+  outside: 0
+}
+unknownExecutionHost {
+  ambiguous: true,
+  complete: false,
+  placed: [ 'c:/orchard' ],
+  outside: 0
+}
+nonzero {
+  ambiguous: true,
+  complete: false,
+  placed: [ 'c:/orchard' ],
+  outside: 0
+}

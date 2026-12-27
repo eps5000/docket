@@ -1,0 +1,4 @@
+{ size: 200, totalCount: 619, truncated: true, ambiguous: true }
+{ size: 619, totalCount: 619, truncated: false, ambiguous: false }
+{ size: 5000, totalCount: 5000, truncated: false, ambiguous: false }
+{ size: 5001, totalCount: 5001, truncated: false, ambiguous: true }

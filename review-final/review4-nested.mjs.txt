@@ -1,0 +1,11 @@
+full {
+  ambiguous: false,
+  complete: true,
+  placed: [ 'c:/orchard/fr-123' ],
+  outside: 0
+}
+truncated { ambiguous: true, complete: false, placed: [], outside: 1 }
+countMismatch { ambiguous: true, complete: false, placed: [], outside: 1 }
+conflictingHost { ambiguous: true, complete: false, placed: [], outside: 1 }
+unknownExecutionHost { ambiguous: true, complete: false, placed: [], outside: 1 }
+nonzero { ambiguous: true, complete: false, placed: [], outside: 1 }
