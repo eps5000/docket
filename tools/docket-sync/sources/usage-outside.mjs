@@ -64,7 +64,7 @@ function ownership(row, hosts, legacy) {
 }
 
 // A remote path need not have a local Windows reading.
-function validRow(row, mismatched) {
+function validRow(row) {
   if (typeof row?.id !== 'string') return false;
   const [repo, embedded, extra] = row.id.split('::');
   const clean = (value) => typeof value === 'string' && !/\p{Cc}/u.test(value);
@@ -77,15 +77,14 @@ function validRow(row, mismatched) {
     return false;
   // Keep the original fourth argument, including a missing embedded
   // path, at the locked comparison boundary for drive registrations.
-  if (readings(row.path).length && !isWithin(row.path, row.path, undefined, embedded))
-    mismatched.add(row);
+  if (readings(row.path).length)
+    return isWithin(row.path, row.path, undefined, embedded) && clean(embedded);
   return (
     clean(embedded) &&
     ['posix', 'win32'].some((platform) => {
       const path = canonicalize(row.path, platform);
       const claimed = canonicalize(embedded, platform);
-      // Drive paths already went through the locked comparison above.
-      return path && claimed && (!compare(path, claimed) || readings(row.path).length);
+      return path && claimed && !compare(path, claimed);
     })
   );
 }
@@ -133,16 +132,14 @@ function partition(reply, legacy, blocked) {
   const scope = result.hostScope;
   const hosts = coveredHosts(scope);
   if (!legacy && !hosts) return null;
-  const local = [],
-    mismatched = new Set();
+  const local = [];
   for (const row of rows) {
-    if (!validRow(row, mismatched)) return null;
+    if (!validRow(row)) return null;
     const owner = ownership(row, hosts, legacy);
     if (owner === 'ambiguous') return null;
     if (owner === 'local') local.push(row);
   }
   const disputed = conflicts(rows);
-  for (const row of mismatched) if (!disputed(row)) return null;
   // A conflicting child must shadow an otherwise eligible parent.
   for (const row of local) {
     if (!disputed(row)) continue;

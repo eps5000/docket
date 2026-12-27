@@ -951,15 +951,15 @@ it('M1 an SSH-only partial page cannot prove an exact local registration', async
 
 const localInstance = { ...leaf, identity: { executionHostId: 'local', instanceId: 'one' } };
 it.for([
-  ['same ID with a different path', { ...leaf, path: elsewhere }],
-  ['path', { ...localInstance, ...localRow(elsewhere) }],
-  ['repo in ID', { ...localInstance, id: independent.id.replace(parent, nested) }],
-  ['explicit repo', { ...localInstance, repoId: independent.id.split('::')[0] }],
-  ['host', { ...leaf, hostId: ssh }],
-  ['paired host', { ...leaf, hostId: paired[0] }],
+  ['same ID with a different path', { ...leaf, path: elsewhere }, false],
+  ['path', { ...localInstance, ...localRow(elsewhere) }, true],
+  ['repo in ID', { ...localInstance, id: independent.id.replace(parent, nested) }, true],
+  ['explicit repo', { ...localInstance, repoId: independent.id.split('::')[0] }, true],
+  ['host', { ...leaf, hostId: ssh }, true],
+  ['paired host', { ...leaf, hostId: paired[0] }, true],
 ] as const)(
   'conflicting %s cannot fall through to a parent',
-  async ([, other], { onTestFinished }) => {
+  async ([, other, complete], { onTestFinished }) => {
     const { posts } = await usagePost(onTestFinished, nested + '/src', {
       hostScope: covered,
       worktrees: [seed, localInstance, other],
@@ -968,7 +968,8 @@ it.for([
     expect(posts[0]).toMatchObject({
       records: [],
       outside_totals: [{ responses: 1 }],
-      run: { coverage_complete: true },
+      // DKT-833 note 310912: a mismatched embedded root invalidates even a shared ID.
+      run: { coverage_complete: complete },
     });
   },
 );
