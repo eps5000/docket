@@ -86,6 +86,9 @@ function worktrees(reply, registered, reject) {
       reject();
       return [];
     }
+    // The local runtime lists its SSH targets too. Identical paths on
+    // different machines cannot seed or grant a local workspace.
+    if (!legacy && host !== 'local') continue;
     const [id, embedded, extra] = typeof row?.id === 'string' ? row.id.split('::') : [];
     if (!uuid.test(id) || extra !== undefined) {
       reject();
