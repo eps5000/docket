@@ -1,0 +1,202 @@
+a9848e61
+full {
+  ambiguous: true,
+  complete: false,
+  placed: [ 'c:/orchard' ],
+  outside: 0
+}
+truncated {
+  ambiguous: true,
+  complete: false,
+  placed: [ 'c:/orchard' ],
+  outside: 0
+}
+countMismatch {
+  ambiguous: true,
+  complete: false,
+  placed: [ 'c:/orchard' ],
+  outside: 0
+}
+conflictingHost {
+  ambiguous: false,
+  complete: true,
+  placed: [ 'c:/orchard/fr-123' ],
+  outside: 0
+}
+unknownExecutionHost {
+  ambiguous: true,
+  complete: false,
+  placed: [ 'c:/orchard' ],
+  outside: 0
+}
+nonzero {
+  ambiguous: true,
+  complete: false,
+  placed: [ 'c:/orchard' ],
+  outside: 0
+}
+local control null 0 1 false true
+no child null 0 1 false true
+paired both null 0 1 false true
+paired host only null 0 1 false true
+paired seed null 0 1 false true
+distinct IDs null 0 1 false true
+same ID null 0 1 false true
+undeclared SSH null 0 1 false true
+contradictory SSH null 0 1 false true
+SSH child null 0 1 false true
+SSH seed null 0 1 false true
+SSH only null 0 1 false true
+separate repositories null 0 1 false true
+{ size: 200, totalCount: 619, truncated: true, ambiguous: true }
+{ size: 619, totalCount: 619, truncated: false, ambiguous: true }
+{ size: 5000, totalCount: 5000, truncated: false, ambiguous: true }
+{ size: 5001, totalCount: 5001, truncated: false, ambiguous: true }
+hostless POSIX [null,1,false,true]
+hostless POSIX normalized [null,1,false,true]
+hostless POSIX contradictory [null,1,false,true]
+hostless POSIX relative embedded [null,1,false,true]
+hostless UNC contradictory [null,1,false,true]
+hostless UNC same [null,1,false,true]
+hostless drive contradictory [null,1,false,true]
+hostless drive normalized [null,1,false,true]
+hostless missing delimiter [null,1,false,true]
+hostless control in embedded [null,1,false,true]
+SSH POSIX [null,1,false,true]
+SSH POSIX normalized [null,1,false,true]
+SSH POSIX contradictory [null,1,false,true]
+SSH POSIX relative embedded [null,1,false,true]
+SSH UNC contradictory [null,1,false,true]
+SSH UNC same [null,1,false,true]
+SSH drive contradictory [null,1,false,true]
+SSH drive normalized [null,1,false,true]
+SSH missing delimiter [null,1,false,true]
+SSH control in embedded [null,1,false,true]
+paired POSIX [null,1,false,true]
+paired POSIX normalized [null,1,false,true]
+paired POSIX contradictory [null,1,false,true]
+paired POSIX relative embedded [null,1,false,true]
+paired UNC contradictory [null,1,false,true]
+paired UNC same [null,1,false,true]
+paired drive contradictory [null,1,false,true]
+paired drive normalized [null,1,false,true]
+paired missing delimiter [null,1,false,true]
+paired control in embedded [null,1,false,true]
+cb91190c
+full {
+  ambiguous: false,
+  complete: true,
+  placed: [ 'c:/orchard/fr-123' ],
+  outside: 0
+}
+truncated { ambiguous: true, complete: false, placed: [], outside: 1 }
+countMismatch { ambiguous: true, complete: false, placed: [], outside: 1 }
+conflictingHost { ambiguous: true, complete: false, placed: [], outside: 1 }
+unknownExecutionHost { ambiguous: true, complete: false, placed: [], outside: 1 }
+nonzero { ambiguous: true, complete: false, placed: [], outside: 1 }
+local control c:/elsewhere/fr-123 1 0 true false
+no child null 0 1 true false
+paired both null 0 1 true false
+paired host only null 0 1 true false
+paired seed null 0 1 true false
+distinct IDs c:/elsewhere/fr-123 1 0 true false
+same ID c:/elsewhere/fr-123 1 0 true false
+undeclared SSH null 0 1 false true
+contradictory SSH null 0 1 false true
+SSH child null 0 1 true false
+SSH seed null 0 1 true false
+SSH only null 0 1 true false
+separate repositories null 0 1 true false
+{ size: 200, totalCount: 619, truncated: true, ambiguous: true }
+{ size: 619, totalCount: 619, truncated: false, ambiguous: false }
+{ size: 5000, totalCount: 5000, truncated: false, ambiguous: false }
+{ size: 5001, totalCount: 5001, truncated: false, ambiguous: true }
+hostless POSIX [null,1,true,false]
+hostless POSIX normalized [null,1,true,false]
+hostless POSIX contradictory [null,1,true,false]
+hostless POSIX relative embedded [null,1,true,false]
+hostless UNC contradictory [null,1,true,false]
+hostless UNC same [null,1,true,false]
+hostless drive contradictory [null,1,true,false]
+hostless drive normalized [null,1,true,false]
+hostless missing delimiter [null,1,true,false]
+hostless control in embedded [null,1,true,false]
+SSH POSIX [null,1,true,false]
+SSH POSIX normalized [null,1,true,false]
+SSH POSIX contradictory [null,1,true,false]
+SSH POSIX relative embedded [null,1,true,false]
+SSH UNC contradictory [null,1,true,false]
+SSH UNC same [null,1,true,false]
+SSH drive contradictory [null,1,true,false]
+SSH drive normalized [null,1,true,false]
+SSH missing delimiter [null,1,true,false]
+SSH control in embedded [null,1,true,false]
+paired POSIX [null,1,true,false]
+paired POSIX normalized [null,1,true,false]
+paired POSIX contradictory [null,1,true,false]
+paired POSIX relative embedded [null,1,true,false]
+paired UNC contradictory [null,1,true,false]
+paired UNC same [null,1,true,false]
+paired drive contradictory [null,1,true,false]
+paired drive normalized [null,1,true,false]
+paired missing delimiter [null,1,true,false]
+paired control in embedded [null,1,true,false]
+7b08b05d
+full {
+  ambiguous: false,
+  complete: true,
+  placed: [ 'c:/orchard/fr-123' ],
+  outside: 0
+}
+truncated { ambiguous: true, complete: false, placed: [], outside: 1 }
+countMismatch { ambiguous: true, complete: false, placed: [], outside: 1 }
+conflictingHost { ambiguous: true, complete: false, placed: [], outside: 1 }
+unknownExecutionHost { ambiguous: true, complete: false, placed: [], outside: 1 }
+nonzero { ambiguous: true, complete: false, placed: [], outside: 1 }
+local control c:/elsewhere/fr-123 1 0 true false
+no child null 0 1 true false
+paired both null 0 1 true false
+paired host only null 0 1 true false
+paired seed null 0 1 true false
+distinct IDs c:/elsewhere/fr-123 1 0 true false
+same ID c:/elsewhere/fr-123 1 0 true false
+undeclared SSH null 0 1 false true
+contradictory SSH null 0 1 false true
+SSH child null 0 1 true false
+SSH seed null 0 1 true false
+SSH only null 0 1 true false
+separate repositories null 0 1 true false
+{ size: 200, totalCount: 619, truncated: true, ambiguous: true }
+{ size: 619, totalCount: 619, truncated: false, ambiguous: false }
+{ size: 5000, totalCount: 5000, truncated: false, ambiguous: false }
+{ size: 5001, totalCount: 5001, truncated: false, ambiguous: true }
+hostless POSIX [null,1,true,false]
+hostless POSIX normalized [null,1,true,false]
+hostless POSIX contradictory [null,1,true,false]
+hostless POSIX relative embedded [null,1,false,true]
+hostless UNC contradictory [null,1,true,false]
+hostless UNC same [null,1,true,false]
+hostless drive contradictory [null,1,false,true]
+hostless drive normalized [null,1,true,false]
+hostless missing delimiter [null,1,false,true]
+hostless control in embedded [null,1,false,true]
+SSH POSIX [null,1,true,false]
+SSH POSIX normalized [null,1,true,false]
+SSH POSIX contradictory [null,1,true,false]
+SSH POSIX relative embedded [null,1,false,true]
+SSH UNC contradictory [null,1,true,false]
+SSH UNC same [null,1,true,false]
+SSH drive contradictory [null,1,false,true]
+SSH drive normalized [null,1,true,false]
+SSH missing delimiter [null,1,false,true]
+SSH control in embedded [null,1,false,true]
+paired POSIX [null,1,true,false]
+paired POSIX normalized [null,1,true,false]
+paired POSIX contradictory [null,1,true,false]
+paired POSIX relative embedded [null,1,false,true]
+paired UNC contradictory [null,1,true,false]
+paired UNC same [null,1,true,false]
+paired drive contradictory [null,1,false,true]
+paired drive normalized [null,1,true,false]
+paired missing delimiter [null,1,false,true]
+paired control in embedded [null,1,false,true]
