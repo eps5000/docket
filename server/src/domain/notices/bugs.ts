@@ -1,5 +1,6 @@
 import { noticeRoleSchema } from '@docket/shared';
 import type { ReadContext, Services, WriteContext } from '../contracts.js';
+import { placedRole } from '../usage-ingest/session.js';
 import { SYSTEM_ACTOR, WritePath } from '../write.js';
 import { scheduleInvestigation } from './investigate.js';
 import { numericCounts, patternFor } from './patterns.js';
@@ -23,8 +24,7 @@ function unique(values: (string | null)[]) {
 function projectFor(slots: Slot[], primary: string | undefined) {
   const totals = new Map<string, number>();
   for (const s of slots) {
-    if (!s.project || !s.item || s.role === 'outside' || (primary && primary !== s.session_code))
-      continue;
+    if (!s.project) continue;
     totals.set(s.project, (totals.get(s.project) ?? 0) + s.confident_tokens);
   }
   // DKT-602 takes the lexical first project for a shared standout. For
@@ -36,16 +36,15 @@ function projectFor(slots: Slot[], primary: string | undefined) {
 
 function scopeFor(f: Finding) {
   const primary = f.sample.sessions[0];
-  const slots = f.quarters.flatMap((q) => q.slots);
+  // A standout can resolve to a role alone. Keep aggregate scope ticket-based.
+  const slots = f.quarters
+    .flatMap((q) => q.slots)
+    .filter((s) =>
+      primary ? s.session_code === primary && placedRole(s.role) : s.item && s.role !== 'outside',
+    );
   const project = projectFor(slots, primary);
   if (!project) return null;
-  const placed = slots.filter(
-    (s) =>
-      s.project === project &&
-      s.item &&
-      s.role !== 'outside' &&
-      (!primary || s.session_code === primary),
-  );
+  const placed = slots.filter((s) => s.project === project);
   const ticket = unique(placed.map((s) => s.item));
   const role = noticeRoleSchema.safeParse(unique(placed.map((s) => s.role))).data;
   const wide = !primary && f.verdict.reason === 'not_clear';

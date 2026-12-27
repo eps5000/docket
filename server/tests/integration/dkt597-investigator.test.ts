@@ -355,7 +355,9 @@ it('does not rewrite unplaced unclear evidence on replay', async () => {
   setup(false);
   notice('a', true);
   d.sql.exec(
-    "UPDATE notices SET findings_json=json_set(findings_json,'$[0].quarters[0].slots[0].item',NULL)",
+    // DKT-830: removing the ticket alone still leaves a placed planner.
+    `UPDATE notices SET findings_json=json_set(findings_json,
+      '$[0].quarters[0].slots[0].item',NULL,'$[0].quarters[0].slots[0].role','outside')`,
   );
   const before = read();
   await pass();
