@@ -1,0 +1,33 @@
+seed (2) Docket [ '2 things to act on' ] [
+  'Usage isn’t tracked. Turn it on in Settings',
+  'DEC 22\t3\tSTR-74 Profile the matchmaking lobby when two players join the same party within 50 ms with a written rollback plan the release; STR-141 Stop leaking memory in the controller remapping screen for players with one-handed setups and add a regression test that runs; STR-185 Make keyboard-only play possible in save-game migration from schema v11 to v12 on cloud and local slots before the',
+  'DEC 23\t7\tSTR-17 Investigate why achievement sync with the platform service after an offline session and add a regression test that runs on; STR-73 Fix flicker in the matchmaking lobby when two players join the same party within 50 ms before the certification submission; STR-150 Investigate why save-game migration from schema v11 to v12 on cloud and local slots before the certification submission; STR-187 Investigate why the matchmaking lobby when two players join the same party within 50 ms without changing the public modding; STR-220 Fix flicker in C:\\Users\\builder\\AppData\\Local\\StressGame\\Saved\\SaveGames\\slot_03_autosave_backup.sav and add a regression test that runs on every pull request; STR-247 Split the controller remapping screen for players with one-handed setups and keep the old behaviour behind a flag until the; and 1 more',
+  'DEC 26\t2\tSTR-226 Stop leaking memory in the SVG admission controller for user-uploaded level art with a written rollback plan the release; STR-282 Prove the matchmaking lobby when two players join the same party within 50 ms so the nightly build stops timing out on the',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\t—\tnot enough data (0)',
+  '\tnot estimated\tnot enough data (0)'
+]
+node:fs:560
+  return binding.open(
+                 ^
+
+Error: ENOENT: no such file or directory, open '/workspaces/tmp/rel539-c44/evidence/dkt539/gap.json'
+    at Object.openSync (node:fs:560:18)
+    at Object.readFileSync (node:fs:444:35)
+    at /workspaces/tmp/rel539-c44/evidence/dkt539/ui.cjs:17:87
+    at RouteHandler._handleInternal (/workspaces/tmp/rel539-c44/node_modules/.pnpm/playwright-core@1.65.1/node_modules/playwright-core/lib/coreBundle.js:62174:11)
+    at RouteHandler._handleImpl (/workspaces/tmp/rel539-c44/node_modules/.pnpm/playwright-core@1.65.1/node_modules/playwright-core/lib/coreBundle.js:62141:29)
+    at /workspaces/tmp/rel539-c44/node_modules/.pnpm/playwright-core@1.65.1/node_modules/playwright-core/lib/coreBundle.js:62135:59
+    at AsyncLocalStorage.run (node:internal/async_local_storage/async_hooks:91:14)
+    at _Zone.run (/workspaces/tmp/rel539-c44/node_modules/.pnpm/playwright-core@1.65.1/node_modules/playwright-core/lib/coreBundle.js:11353:40)
+    at RouteHandler.handle (/workspaces/tmp/rel539-c44/node_modules/.pnpm/playwright-core@1.65.1/node_modules/playwright-core/lib/coreBundle.js:62135:38)
+    at _Page._onRoute (/workspaces/tmp/rel539-c44/node_modules/.pnpm/playwright-core@1.65.1/node_modules/playwright-core/lib/coreBundle.js:63498:46) {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: '/workspaces/tmp/rel539-c44/evidence/dkt539/gap.json'
+}
+
+Node.js v22.23.5

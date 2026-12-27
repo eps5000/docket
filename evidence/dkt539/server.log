@@ -1,0 +1,577 @@
+
+ RUN  v5.1.0 /workspaces/tmp/rel539-c44/server
+
+ ✓ tests/unit/dkt590-reader.test.ts > counts both providers once per response and UTC quarter even with no known folders 8ms
+ ✓ tests/unit/dkt590-reader.test.ts > forwards unknown counts without raw Codex metadata, even across a pass boundary 4ms
+ ✓ tests/unit/dkt590-reader.test.ts > removes legacy raw session IDs from saved reader state even for unchanged logs 7ms
+ ✓ tests/unit/dkt590-reader.test.ts > keeps placed plus outside stable through lost state, replay, and one-record placement passes 204ms
+ ✓ tests/unit/dkt590-reader.test.ts > reads a small placed session before a large unknown log spends the byte budget 3ms
+ ✓ tests/unit/dkt590-reader.test.ts > resumes beyond the upload limit without dropping the next anonymous quarter 20ms
+ ✓ tests/unit/dkt590-reader.test.ts > processes the last complete line when a single chunk fills the byte allowance exactly 1ms
+ ✓ tests/unit/dkt590-reader.test.ts > gives a placed log a turn before a large new file can fill the response allowance 3ms
+ ✓ tests/unit/dkt590-reader.test.ts > B1 keeps raw legacy IDs out of recovery files after a truncated store is reopened 5ms
+ ✓ tests/unit/dkt590-reader.test.ts > B2 keeps distinct known and unknown responses in the same session and quarter 170ms
+ ✓ tests/unit/dkt590-reader.test.ts > B3 migrates a legacy unknown EOF cursor even after a failed stat on the first pass 1ms
+ ✓ tests/unit/dkt590-reader.test.ts > B4 restores placement on an append after one unchanged pass without the workspace 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > B5 makes progress on a large known log beside a newer large unplaced log at default limits 27ms
+ ✓ tests/unit/dkt590-reader.test.ts > B5 advances both backlogs when fresh unknown files keep arriving 14ms
+ ✓ tests/unit/dkt590-reader.test.ts > B5 gives a complete line larger than a byte share a full turn 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > B1 sweeps every state artifact regardless of its name and keeps unrelated files intact 6ms
+ ✓ tests/unit/dkt590-reader.test.ts > B2 reconciles distinct responses across capability and cursor loss, placed first 172ms
+ ✓ tests/unit/dkt590-reader.test.ts > B2 reconciles distinct responses across capability and cursor loss, outside first 171ms
+ ✓ tests/unit/dkt590-reader.test.ts > B2 preserves a prior outside contribution on cold one-record passes, placed first 172ms
+ ✓ tests/unit/dkt590-reader.test.ts > B2 preserves a prior outside contribution on cold one-record passes, outside first 168ms
+ ✓ tests/unit/dkt590-reader.test.ts > B3 replays legacy EOF without cwd, failed first stat = false 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > B3 replays legacy EOF without cwd, failed first stat = true 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > B1 serializes inside the only atomic writer, with no state copy bypass 1ms
+ ✓ tests/unit/dkt590-reader.test.ts > B3 binds a no-cwd prefix to content even with matching metadata = false 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > B3 binds a no-cwd prefix to content even with matching metadata = true 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > B3 a prefix that cannot be verified in the spare budget stays partial without blocking an append 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > B3 registration after equal-size rewrite, placed = false 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > B3 registration after equal-size rewrite, placed = true 1ms
+ ✓ tests/unit/dkt590-reader.test.ts > B3 two missed verification opportunities settle as unavailable without a third read 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > B3 persists an unresolved reader attempt before scanning and retains it if the upload fails 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > attempt save failure diagnoses without exposing the error or blocking a modern collect 1ms
+ ✓ tests/unit/dkt590-reader.test.ts > B1 reconstructs primary state even without an intact usage section 1ms
+ ✓ tests/unit/dkt590-reader.test.ts > B1 never follows state links to an external copy 1ms
+ ✓ tests/unit/dkt590-reader.test.ts > B3 an appended complete line supplies new content after terminal uncertainty 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > B3 never inherits members from a cursor reset to zero 1ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.1 Codex restart derives a placed model from current context, modern = true 4ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.1 Codex restart derives a placed model from current context, modern = false 3ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.1 rewritten Codex context cannot construct a placed POST, modern = true 4ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.1 rewritten Codex context cannot construct a placed POST, modern = false 3ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.1 never combines an unread prefix with a verified contribution 1ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.1 retries and synchronous backoff cannot delay collection after a failed reservation 3ms
+ ✓ tests/unit/dkt590-reader.test.ts > keeps filesystem writer imports inside the reader state serializer 68ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.1 a deferred anonymous union is projected when its prefix becomes verified 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 skipping an oversized context ends Codex placement before the next token count 22ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 delivers the verified union after every interrupted cut 2 170ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 delivers the verified union after every interrupted cut 2 177ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 delivers the verified union after every interrupted cut 2 176ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 delivers the verified union after every interrupted cut undefined 174ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 prefix budget advances or becomes explicitly ambiguous 0 3ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 prefix budget advances or becomes explicitly ambiguous -1 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 prefix budget advances or becomes explicitly ambiguous 0 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 prefix budget advances or becomes explicitly ambiguous -1 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 a missed content check also retains the joint delivery obligation 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 an untrusted diagnostic view cannot supply wire content or coverage 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 a chunk smaller than the appended line cannot trap the cursor behind its prefix 6ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 an explicit unregistered cwd on the event cannot inherit old placement 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 a bounded Codex prefix and a growing Claude peer both advance, placed = true 8ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 a bounded Codex prefix and a growing Claude peer both advance, placed = false 9ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.2 a rejected final POST keeps the complete union due across restart 8ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 ambiguous or escaping registration c:/fixture/work never authorizes either provider 5ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 ambiguous or escaping registration c:/fixture/work never authorizes either provider 5ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 ambiguous or escaping registration c:/fixture/work never authorizes either provider 4ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 ambiguous or escaping registration c:/fixture/work never authorizes either provider 5ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 ambiguous or escaping registration c:/fixture/work never authorizes either provider 4ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 ambiguous or escaping registration c:/fixture/work never authorizes either provider 5ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 ambiguous or escaping registration /server/share never authorizes either provider 4ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 ambiguous or escaping registration /server/share never authorizes either provider 5ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 ambiguous or escaping registration /work/app-feature never authorizes either provider 4ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 ambiguous or escaping registration /srv/app never authorizes either provider 4ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 seed and embedded paths must agree before any dependent row can place a record 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 equivalent roots and registrations have one inventory generation and deepest placement 1ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 inventory is scoped to the reader, with equal reserved and committed generations 1ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 a previous cursor cannot restore pre-canonical placement authority 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > v3.3 only a live registry proof can render a canonical workspace 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > uses fresh Codex cwd after a same-length skip-path rewrite and restart c:/fixture/work 4ms
+ ✓ tests/unit/dkt590-reader.test.ts > uses fresh Codex cwd after a same-length skip-path rewrite and restart C:/Fixture/WORK/. 4ms
+ ✓ tests/unit/dkt590-reader.test.ts > checks the original repo-ID seed c:/fixture/hide 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > checks the original repo-ID seed undefined 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > checks the original repo-ID seed  2ms
+ ✓ tests/unit/dkt590-reader.test.ts > checks the original repo-ID seed C:\fixture\WORK\. 3ms
+ ✓ tests/unit/dkt590-reader.test.ts > places Windows cwd normalized within the root /../../../../fixture/work 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > places Windows cwd normalized within the root /.. /hide 4ms
+ ✓ tests/unit/dkt590-reader.test.ts > counts untagged POSIX /server/share anonymously 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > counts untagged POSIX /work anonymously 2ms
+ ✓ tests/unit/dkt590-reader.test.ts > counts untagged POSIX /work anonymously 2ms
+ ✓ tests/integration/dkt830-role-session.test.ts > checks only placed standouts without tickets: producer 217ms
+ ✓ tests/integration/dkt830-role-session.test.ts > checks only placed standouts without tickets: reviewer 193ms
+ ✓ tests/integration/dkt830-role-session.test.ts > checks only placed standouts without tickets: orchestrator 190ms
+ ✓ tests/integration/dkt830-role-session.test.ts > checks only placed standouts without tickets: coordinator 186ms
+ ✓ tests/integration/dkt830-role-session.test.ts > checks only placed standouts without tickets: outside 184ms
+ ✓ tests/integration/dkt830-role-session.test.ts > F1 older ticket loses placement 202ms
+ ✓ tests/integration/dkt830-role-session.test.ts > F2 combined packet loses placement 195ms
+ ✓ tests/integration/dkt830-role-session.test.ts > F2 delayed apply loses placement 199ms
+ ✓ tests/integration/dkt830-role-session.test.ts > provider pending loses placement 199ms
+ ✓ tests/integration/dkt830-role-session.test.ts > provider rival outside loses placement 193ms
+ ✓ tests/integration/dkt830-role-session.test.ts > provider delayed loses placement 196ms
+ ✓ tests/integration/dkt830-role-session.test.ts > provider original gone loses placement 202ms
+ ✓ tests/integration/dkt830-role-session.test.ts > provider gone delayed loses placement 240ms
+ ✓ tests/integration/dkt830-role-session.test.ts > worker foreign pending loses placement 211ms
+ ✓ tests/integration/dkt830-role-session.test.ts > worker foreign delayed loses placement 200ms
+ ✓ tests/integration/dkt830-role-session.test.ts > worker foreign MCP loses placement 207ms
+ ✓ tests/integration/dkt830-role-session.test.ts > run foreign pending loses placement 200ms
+ ✓ tests/integration/dkt830-role-session.test.ts > run foreign delayed loses placement 201ms
+ ✓ tests/integration/dkt830-role-session.test.ts > chat foreign pending loses placement 194ms
+ ✓ tests/integration/dkt830-role-session.test.ts > chat foreign delayed loses placement 195ms
+ ✓ tests/integration/dkt830-role-session.test.ts > unknown foreign pending loses placement 205ms
+ ✓ tests/integration/dkt830-role-session.test.ts > unknown foreign delayed loses placement 203ms
+ ✓ tests/integration/dkt830-role-session.test.ts > lease foreign pending loses placement 199ms
+ ✓ tests/integration/dkt830-role-session.test.ts > lease foreign delayed loses placement 199ms
+ ✓ tests/integration/dkt830-role-session.test.ts > lease foreign MCP loses placement 199ms
+ ✓ tests/integration/dkt830-role-session.test.ts > worker pending loses placement 197ms
+ ✓ tests/integration/dkt830-role-session.test.ts > worker delayed loses placement 193ms
+ ✓ tests/integration/dkt830-role-session.test.ts > worker MCP loses placement 196ms
+ ✓ tests/integration/dkt830-role-session.test.ts > worker dispatch loses placement 196ms
+ ✓ tests/integration/dkt830-role-session.test.ts > run pending loses placement 193ms
+ ✓ tests/integration/dkt830-role-session.test.ts > run delayed loses placement 196ms
+ ✓ tests/integration/dkt830-role-session.test.ts > lease pending loses placement 198ms
+ ✓ tests/integration/dkt830-role-session.test.ts > lease delayed loses placement 195ms
+ ✓ tests/integration/dkt830-role-session.test.ts > archive pending loses placement 194ms
+ ✓ tests/integration/dkt830-role-session.test.ts > archive delayed loses placement 190ms
+ ✓ tests/integration/dkt830-role-session.test.ts > archive alias loses placement 199ms
+ ✓ tests/integration/dkt830-role-session.test.ts > archive alone loses placement 207ms
+ ✓ tests/integration/dkt830-role-session.test.ts > stores only the producer fingerprint for a real assignment 172ms
+ ✓ tests/integration/dkt830-role-session.test.ts > guards slot source coverage in provider evidence 188ms
+ ✓ tests/integration/dkt830-role-session.test.ts > rejects unaccounted slot sources in SQLite joins, new statements and dynamic SQL 222ms
+ ✓ tests/integration/dkt830-role-session.test.ts > reads registrations directly without a project filter or filtering join 179ms
+ ✓ tests/unit/dkt585-session.test.ts > counts codex privately through a real low-priority child and ingest 229ms
+ ✓ tests/unit/dkt585-session.test.ts > counts claude-code privately through a real low-priority child and ingest 211ms
+ ✓ tests/unit/dkt585-session.test.ts > keeps old uploads valid and strictly bounds explicit unavailability 2ms
+ ✓ tests/unit/dkt585-session.test.ts > never issues or accepts a check outside a ticket, and completes a missing result once 232ms
+ ✓ tests/unit/dkt585-session.test.ts > returns before the job resolves, never repeats within an hour and ignores old servers 7ms
+ ✓ tests/unit/dkt585-session.test.ts > does not open a log for an unplaced session check 2ms
+ ✓ tests/unit/dkt585-session.test.ts > returns missing counts for missing 1ms
+ ✓ tests/unit/dkt585-session.test.ts > returns missing counts for packed 0ms
+ ✓ tests/unit/dkt585-session.test.ts > returns missing counts for oversize 1ms
+ ✓ tests/unit/dkt585-session.test.ts > returns missing counts for changed 1ms
+ ✓ tests/unit/dkt585-session.test.ts > returns missing counts for unknown format 2ms
+ ✓ tests/unit/dkt585-session.test.ts > drops a finished child result if placement was lost before the next pass 2ms
+ ✓ tests/unit/dkt585-session.test.ts > rejects mixed-format logs instead of counting only the lines it still understands 2ms
+ ✓ tests/unit/dkt585-session.test.ts > requires every workspace at delivery, including the first Claude workspace 3ms
+ ✓ tests/unit/dkt585-session.test.ts > never schedules a file when the byte high-water exceeds classified lines 1ms
+ ✓ tests/unit/dkt585-session.test.ts > refuses partial Claude counts when a distinct assistant ID lacks usage 1ms
+ ✓ tests/unit/dkt585-session.test.ts > persists the hour before launch across failed POST and reader restarts 13ms
+ ✓ tests/unit/dkt585-session.test.ts > does not launch a session check when atomic state save fails 3ms
+ ✓ tests/unit/dkt585-session.test.ts > rejects same-inode, same-size workspace rewrites at selection 2ms
+ ✓ tests/unit/dkt585-session.test.ts > rejects same-inode, same-size workspace rewrites at open 3ms
+ ✓ tests/unit/dkt585-session.test.ts > rejects same-inode, same-size workspace rewrites at delivery 3ms
+ ✓ tests/unit/dkt585-session.test.ts > verifies the classified prefix for rewrite and append 7ms
+ ✓ tests/unit/dkt585-session.test.ts > verifies the classified prefix for benign append 2ms
+ ✓ tests/unit/dkt585-session.test.ts > verifies the classified prefix for truncate 2ms
+ ✓ tests/unit/dkt585-session.test.ts > verifies the classified prefix for same length 6ms
+ ✓ tests/unit/dkt585-session.test.ts > verifies the classified prefix for post-read rewrite and append 5ms
+ ✓ tests/unit/dkt585-session.test.ts > rejects a same-length rewrite even if all supplied stat metadata matches 1ms
+ ✓ tests/unit/dkt585-session.test.ts > rejects a reset back to the pinned length before delivery (workspace replaced) 2ms
+ ✓ tests/unit/dkt585-session.test.ts > rejects a reset back to the pinned length before delivery (workspace retained) 2ms
+ ✓ tests/unit/dkt585-session.test.ts > rejects a substituted known workspace in the sealed proof at selection 1ms
+ ✓ tests/unit/dkt585-session.test.ts > rejects a substituted known workspace in the sealed proof at child open 2ms
+ ✓ tests/unit/dkt585-session.test.ts > rejects a substituted known workspace in the sealed proof at delivery 2ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > admits only the replay columns, pseudonyms and known models 226ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > replaces touched quarters after a correction, duplicate and Settings re-link 185ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > uses priced producer counts once across session aliases and leaves absent counts missing 182ms
+stdout | tests/unit/dkt588-usage-slots.test.ts > restarts a historical replay and matches every December session-quarter
+{
+  steps: 948,
+  max: 7.7270000000003165,
+  elapsed: 9.204043000000183,
+  slots: 4995
+}
+
+ ✓ tests/unit/dkt588-usage-slots.test.ts > restarts a historical replay and matches every December session-quarter 2458ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > prefers worker over chat and chat over folder for unpriced log sessions 172ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > separates uncertain agent logs from covered MCP logs for s0001 183ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > separates uncertain agent logs from covered MCP logs for s0002 171ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > hides stored counts while tracking is disabled and restores them on re-enable 163ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > replays the coordinator separately through Settings, preserving the three-hour total 166ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > splits a busy quarter across transactions without skipping a session 169ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > does not carry a partial session cursor into a later quarter after a deletion 170ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > keeps complete unpriced producer turns before and after a priced quarter 171ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > preserves the other project when deleting OV from a shared session-quarter 169ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > preserves the other project when deleting OW from a shared session-quarter 166ms
+stdout | tests/unit/dkt588-usage-slots.test.ts > bounds every history step with 203,502 responses in one quarter and 64 sessions
+{ steps: 796, max: 8.170011000000159 }
+
+ ✓ tests/unit/dkt588-usage-slots.test.ts > bounds every history step with 203,502 responses in one quarter and 64 sessions 1394ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > preserves a counted log for s0011 when the earlier turn lacks ACP counts 172ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > preserves a counted log for s0001 when the earlier turn lacks ACP counts 169ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > keeps the current log source on a priced finish without ACP counts 163ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > converges on the disjoint ledger for every arrival and restart order 241ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > converges on the missing ledger for every arrival and restart order 257ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > converges on the overlap ledger for every arrival and restart order 237ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > converges on the duplicate ledger for every arrival and restart order 230ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > converges on the unique ledger for every arrival and restart order 237ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > keeps a live correction to an already scanned key during a partial page 169ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > A1 reconstructs surviving log or chat after deleting OV 178ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > A1 reconstructs surviving log or chat after deleting OW 169ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > A2 derives unpriced role in order LF 162ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > A2 derives unpriced role in order FL 167ms
+stdout | tests/unit/dkt588-usage-slots.test.ts > A3 pages 30000 archived responses in a priced quarter under 50 ms
+{ steps: 120, max: 5.82135500000004 }
+
+ ✓ tests/unit/dkt588-usage-slots.test.ts > A3 pages 30000 archived responses in a priced quarter under 50 ms 321ms
+ ✓ tests/unit/dkt588-usage-slots.test.ts > leaves the Work ETag write counter unchanged on a fresh database without usage 165ms
+ ✓ tests/integration/dkt601-notices.test.ts > projects exactly the evidence the runner assembled for the same stored rows 214ms
+ ✓ tests/integration/dkt601-notices.test.ts > projects a session rise with 0 current and 0 typical tickets 198ms
+ ✓ tests/integration/dkt601-notices.test.ts > projects a session rise with 1 current and 1 typical tickets 183ms
+ ✓ tests/integration/dkt601-notices.test.ts > projects a session rise with 1 current and 0 typical tickets 189ms
+ ✓ tests/integration/dkt601-notices.test.ts > projects a session rise with 0 current and 1 typical tickets 191ms
+ ✓ tests/integration/dkt601-notices.test.ts > FR-034 isolates expected notices 273ms
+ ✓ tests/integration/dkt601-notices.test.ts > FR-034 isolates unexpected notices 233ms
+ ✓ tests/integration/dkt601-notices.test.ts > FR-034 isolates missing notices 229ms
+ ✓ tests/integration/dkt601-notices.test.ts > F5 leaves the first undecided boundary walkable with byte-identical eventual state 367ms
+ ✓ tests/integration/dkt601-notices.test.ts > defers evaluation past the final response and retries failures in order 221ms
+ ✓ tests/integration/dkt601-notices.test.ts > reports unreadable growth immediately and retains the ended gap 203ms
+ ✓ tests/integration/dkt601-notices.test.ts > serializes the whole notice identically under reversed input and ignores open quarters 430ms
+ ✓ tests/integration/dkt601-notices.test.ts > keeps ambiguous windows unavailable 387ms
+ ✓ tests/integration/dkt601-notices.test.ts > lists and reads decided notices, guards versions, records answers and undoes acknowledgement 202ms
+ ✓ tests/integration/dkt601-notices.test.ts > owner activity does not move the observed time or silently replace an acknowledgement 194ms
+ ✓ tests/integration/dkt601-notices.test.ts > retains the previous finished reading when uploads complete back to back 194ms
+ ✓ tests/integration/dkt601-notices.test.ts > keeps historical ticket and token baselines after source rows disappear 203ms
+ ✓ tests/integration/dkt601-notices.test.ts > walks past a finished gap, keeps history and paginates together with the latest missing line 205ms
+ ✓ tests/integration/dkt601-notices.test.ts > F2 detects a warning even when a notice leaves the claim successful 249ms
+ ✓ tests/integration/dkt601-notices.test.ts > F3 does not count twelve absent quarters as a normal spell 187ms
+ ✓ tests/integration/dkt601-notices.test.ts > F4 snapshots complete coverage before a failed nonpartial upload 185ms
+ ✓ tests/integration/dkt601-notices.test.ts > F1 excludes every placed session reference from all owner endpoints 192ms
+ ✓ tests/integration/dkt601-notices.test.ts > F1 excludes every outside session reference from all owner endpoints 194ms
+ ✓ tests/integration/dkt597-investigator.test.ts > files both unclear scopes but never a pending check, and gives triage words only for known state 198ms
+ ✓ tests/integration/dkt597-investigator.test.ts > uses the own session once and only a due system stop can interrupt that exact run 182ms
+ ✓ tests/integration/dkt597-investigator.test.ts > fails closed on absent usage after grace and preserves serialized results across arrival orders 342ms
+ ✓ tests/integration/dkt597-investigator.test.ts > retries admission after failure, keeps one pending and waits 24 hours from session start across bugs 174ms
+ ✓ tests/integration/dkt597-investigator.test.ts > never stops a dispatch with no authentic request even if the names and timing match 169ms
+ ✓ tests/integration/dkt597-investigator.test.ts > releases the queued slot on closure and gives the request a producer-free privacy brief 179ms
+ ✓ tests/integration/dkt597-investigator.test.ts > leaves out only authenticated investigator usage before comparing and storing evidence 208ms
+ ✓ tests/integration/dkt597-investigator.test.ts > requires an eligible notice even at the internal service boundary 168ms
+ ✓ tests/integration/dkt597-investigator.test.ts > bounds stale usage even without uploads 166ms
+ ✓ tests/integration/dkt597-investigator.test.ts > bounds ambiguous usage even without uploads 165ms
+ ✓ tests/integration/dkt597-investigator.test.ts > bounds unreadable usage even without uploads 167ms
+ ✓ tests/integration/dkt597-investigator.test.ts > does not rewrite unplaced unclear evidence on replay 165ms
+ ✓ tests/integration/dkt597-investigator.test.ts > requires a persisted system stop for the poll instruction and preserves it over a racing end 172ms
+ ✓ tests/integration/dkt597-investigator.test.ts > a pending request alone prevents a second start with both machine and project capacity remaining 260ms
+ ✓ tests/integration/dkt597-investigator.test.ts > does not launch even a previously eligible request after a filing rollback and retries after commit 217ms
+ ✓ tests/integration/dkt597-investigator.test.ts > preserves whole unclear bug, repeat note and link bytes through the filing cap and closure 343ms
+ ✓ tests/integration/dkt597-investigator.test.ts > preserves the 1eaa8084 requester truth table outside the Docket investigator in SQL and TypeScript 159ms
+ ✓ tests/unit/dkt590-outside.test.ts > stores only anonymous counts and keeps the largest snapshot across retries and lost state 186ms
+ ✓ tests/unit/dkt590-outside.test.ts > transfers only persisted increments, including a retry within a quarter and stale outside replay 183ms
+ ✓ tests/unit/dkt590-outside.test.ts > B2 outside first, interrupted batches with 1 distinct response(s) 185ms
+ ✓ tests/unit/dkt590-outside.test.ts > B2 outside first, interrupted batches with 2 distinct response(s) 175ms
+ ✓ tests/unit/dkt590-outside.test.ts > B2 placed first, interrupted batches with 1 distinct response(s) 178ms
+ ✓ tests/unit/dkt590-outside.test.ts > B2 placed first, interrupted batches with 2 distinct response(s) 176ms
+ ✓ tests/unit/dkt590-outside.test.ts > B2 larger unpaired snapshot cannot prove membership, anonymous first 165ms
+ ✓ tests/unit/dkt590-outside.test.ts > B2 larger unpaired snapshot cannot prove membership, placed first 166ms
+ ✓ tests/unit/dkt590-outside.test.ts > B2 only B pairs in B+C, A first = false 187ms
+ ✓ tests/unit/dkt590-outside.test.ts > B2 only B pairs in B+C, A first = true 173ms
+ ✓ tests/unit/dkt590-outside.test.ts > B2 a smaller prefix cannot credit unpaired A when only B accompanies a larger union 175ms
+ ✓ tests/unit/dkt590-outside.test.ts > retains C for cold A+C, B+C and stale C: ABC 169ms
+ ✓ tests/unit/dkt590-outside.test.ts > retains C for cold A+C, B+C and stale C: ACB 173ms
+ ✓ tests/unit/dkt590-outside.test.ts > retains C for cold A+C, B+C and stale C: BAC 180ms
+ ✓ tests/unit/dkt590-outside.test.ts > retains C for cold A+C, B+C and stale C: BCA 178ms
+ ✓ tests/unit/dkt590-outside.test.ts > retains C for cold A+C, B+C and stale C: CAB 170ms
+ ✓ tests/unit/dkt590-outside.test.ts > retains C for cold A+C, B+C and stale C: CBA 176ms
+ ✓ tests/unit/dkt590-outside.test.ts > V3 #5 unproved empty success cannot supersede a failed reader attempt 173ms
+ ✓ tests/unit/dkt590-outside.test.ts > V3 #6–7 old anonymous 10 cannot raise current placed 5, and a smaller observation survives 180ms
+ ✓ tests/unit/dkt590-outside.test.ts > v3 scope supersession depends only on reader authority, never arrival order 0ms
+ ✓ tests/unit/dkt590-outside.test.ts > classifies all 142 sanitized conflicting source groups identically under retries and permutation 5ms
+ ✓ tests/unit/dkt590-outside.test.ts > v3.1 serializes the entire outside ledger and its projections identically for PQP and QPQ 1023ms
+ ✓ tests/unit/dkt587-usage-reader.test.ts > reports logs that grew and readable usage lines per provider from the same pass 7ms
+ ✓ tests/unit/dkt587-usage-reader.test.ts > backfills a newly known workspace without counting old bytes or usage lines again 4ms
+ ✓ tests/unit/dkt587-usage-reader.test.ts > counts a buffered line when the next pass reaches it after the record limit 3ms
+ ✓ tests/unit/dkt587-usage-reader.test.ts > does not even list logs when usage is off 0ms
+ ✓ tests/unit/dkt587-usage-reader.test.ts > reports a grown log with no readable usage line as a changed-format signal 2ms
+ ✓ tests/unit/dkt587-usage-reader.test.ts > counts only logs reached by a bounded read, then counts the deferred log next pass 2ms
+ ✓ tests/unit/dkt587-usage-reader.test.ts > does not call the same unchanged partial tail a grown log twice 2ms
+ ✓ tests/unit/dkt587-usage-reader.test.ts > treats an in-place truncation below the byte high-water as new log data 2ms
+ ✓ tests/unit/dkt587-usage-reader.test.ts > does not report a statted log that could not be opened as grown 1ms
+ ✓ tests/unit/dkt587-usage-reader.test.ts > accepts old and new pass shapes, preserving missing provider counts as missing 185ms
+ ✓ tests/unit/dkt587-usage-reader.test.ts > emits changed quarter keys for upserts and both attribution sides of a re-link 195ms
+ ✓ tests/unit/dkt587-usage-reader.test.ts > sends extras only when the settings reply advertises the new server 8ms
+ ✓ tests/unit/notice-rule.test.ts > closed quarters > needs 48 hourly active samples, compares strictly and sums projects by session 3ms
+ ✓ tests/unit/notice-rule.test.ts > closed quarters > distinguishes explicit idle from absent or ambiguous quarters 1ms
+ ✓ tests/unit/notice-rule.test.ts > closed quarters > compares three-hour percentage point rises independently and rejects resets and gaps 1ms
+ ✓ tests/unit/notice-rule.test.ts > one usage notice > counts only consecutive normal quarters, joins from last abnormal through 12h 1ms
+ ✓ tests/unit/notice-rule.test.ts > one usage notice > asks on actual growth, caps by Chicago day and retains all findings 0ms
+ ✓ tests/unit/notice-rule.test.ts > one usage notice > opens and joins on a readable fast limit, only asks again on changed verdict 0ms
+ ✓ tests/unit/notice-rule.test.ts > one usage notice > keeps late closed spells in history without spending asks 0ms
+ ✓ tests/unit/notice-rule.test.ts > coverage and cadence boundaries > cannot judge ambiguous responses even when their token sum is zero 0ms
+ ✓ tests/unit/notice-rule.test.ts > coverage and cadence boundaries > keeps a fast limit open through unreadable intervals 0ms
+ ✓ tests/unit/notice-rule.test.ts > coverage and cadence boundaries > uses Chicago midnight in daylight time 0ms
+ ✓ tests/unit/notice-rule.test.ts > coverage and cadence boundaries > never lets an old closed episode spend asks when catch-up joins a fresh spike 0ms
+ ✓ tests/unit/notice-rule.test.ts > round one replay invariants > retains the first high quarter when a quiet quarter arrives first 0ms
+ ✓ tests/unit/notice-rule.test.ts > round one replay invariants > produces the same state for every permutation, including stale and future input 3ms
+ ✓ tests/unit/notice-rule.test.ts > round one replay invariants > does not open or ask again for more tickets at flat usage 0ms
+ ✓ tests/unit/notice-rule.test.ts > round one replay invariants > asks once for the same quiet-window standout as it grows from 40 to 60 0ms
+ ✓ tests/unit/notice-rule.test.ts > round one replay invariants > asks on a distinct quiet-window standout even without aggregate growth 0ms
+ ✓ tests/unit/notice-rule.test.ts > round one replay invariants > keeps the actual last ask for independent high-window growth 0ms
+ ✓ tests/unit/notice-rule.test.ts > treats conflicting results for one boundary as unavailable in either order 1ms
+ ✓ tests/unit/notice-rule.test.ts > serializes equivalent limit maps identically across insertion and delivery orders 1ms
+ ✓ tests/unit/dkt589-limits.test.ts > reads numeric windows even without a placed turn, without extra IO or private output 9ms
+ ✓ tests/unit/dkt589-limits.test.ts > keeps separate weekly clocks, deduplicates jitter and retries, and starts a new cycle after reset 217ms
+ ✓ tests/unit/dkt589-limits.test.ts > reports both missing providers explicitly without a reading 183ms
+ ✓ tests/unit/dkt589-limits.test.ts > keeps a delayed pre-reset tail when a new cycle arrived first in the same quarter 181ms
+ ✓ tests/unit/dkt589-limits.test.ts > rejects malformed dates and future readings at the reader 1ms
+ ✓ tests/unit/dkt589-limits.test.ts > does not let a future reading hide a current reading 176ms
+ ✓ tests/unit/dkt589-limits.test.ts > keeps the original 30% in storage and on the owner route after a same-quarter 11:01 upload at 11:00 186ms
+ ✓ tests/unit/dkt589-limits.test.ts > accepts exactly three minutes of skew, persists server time and preserves the future reset 173ms
+ ✓ tests/unit/dkt589-limits.test.ts > drops three minutes plus one millisecond before storage and continues the pass 220ms
+ ✓ tests/integration/dkt603-investigation.test.ts > tracks the sweeper limit, freshness and deduplication without leaking identifiers 197ms
+ ✓ tests/integration/dkt603-investigation.test.ts > distinguishes stopped and preserves the bug 169ms
+ ✓ tests/integration/dkt603-investigation.test.ts > distinguishes lost and preserves the bug 172ms
+ ✓ tests/integration/dkt603-investigation.test.ts > distinguishes never_started and preserves the bug 173ms
+ ✓ tests/integration/dkt603-investigation.test.ts > distinguishes failed and preserves the bug 175ms
+ ✓ tests/integration/dkt603-investigation.test.ts > projects only exact answers (not_clear), independent of arrival order 182ms
+ ✓ tests/integration/dkt603-investigation.test.ts > projects only exact answers (more_steps), independent of arrival order 180ms
+ ✓ tests/integration/dkt603-investigation.test.ts > projects only exact answers (), independent of arrival order 177ms
+ ✓ tests/integration/dkt603-investigation.test.ts > projects only exact answers (maybe more_steps), independent of arrival order 179ms
+ ✓ tests/integration/dkt603-investigation.test.ts > agrees with the sweep at each edge of the upload cycle 181ms
+ ✓ tests/integration/dkt603-investigation.test.ts > keeps the last observed overrun and only the latest attributed conclusion 180ms
+ ✓ tests/integration/dkt603-investigation.test.ts > does not invent an investigator without a matching Docket request 173ms
+ ✓ tests/integration/dkt603-investigation.test.ts > uses only the filed ticket number for measured standouts in the linked bug project 174ms
+ ✓ tests/integration/dkt594-bugs.test.ts > files only checked primary counts once as Docket and exposes the bug on the notice 234ms
+ ✓ tests/integration/dkt594-bugs.test.ts > persists identical whole bugs, notes and links across batch permutations and concurrent replay 359ms
+ ✓ tests/integration/dkt594-bugs.test.ts > serializes the last Chicago slot, still notes repeats and resets at local midnight 177ms
+ ✓ tests/integration/dkt594-bugs.test.ts > attaches a capped observation once its cause has an open bug on a later day 175ms
+ ✓ tests/integration/dkt594-bugs.test.ts > skips missing, expected, outside, ambiguous and unconfirmed causes 175ms
+ ✓ tests/integration/dkt594-bugs.test.ts > commits the pass before filing and isolates a failed filing for retry 175ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > pins populated cost and weekly history from b0911321 byte for byte 191ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > uses six complete Chicago weeks across DST at 75 percent 177ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > uses six complete Chicago weeks across DST at 76 percent 172ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > uses six complete Chicago weeks across DST at 124 percent 171ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > uses six complete Chicago weeks across DST at 125 percent 175ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > excludes the partial week when uploads stop Wednesday and stay offline past Monday 173ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > distinguishes observed zero, missing readings, ambiguity and unreadable weeks 168ms
+ ✓ tests/unit/dkt595-efficiency.test.ts > replays the mapped project at list prices, including one-hour writes once 689ms
+ ✓ tests/integration/dkt602-patterns.test.ts > checks the quiet-day runaway once and refreshes it in the same quarter 220ms
+ ✓ tests/integration/dkt602-patterns.test.ts > persists identical bytes under slot and reply permutations 586ms
+ ✓ tests/integration/dkt602-patterns.test.ts > never checks outside sessions 191ms
+ ✓ tests/integration/dkt602-patterns.test.ts > keeps unavailable distinct from ordinary 193ms
+ ✓ tests/integration/dkt602-patterns.test.ts > names each measured cause and leaves ordinary counts unclear 193ms
+ ✓ tests/integration/dkt602-patterns.test.ts > preserves legacy outside finding bytes and displayed attribution across later passes 194ms
+ ✓ tests/integration/dkt602-patterns.test.ts > applies a new reply only to the requesting finding after an upgrade 196ms
+ ✓ tests/integration/dkt600-shares.test.ts > counts an anonymous reader remainder once across retries and only globally 197ms
+ ✓ tests/integration/dkt600-shares.test.ts > counts a producer chat once even with its matching log and unrelated anonymous work 171ms
+ ✓ tests/integration/dkt600-shares.test.ts > distinguishes absent, successful empty, ambiguous and unknown attribution 171ms
+ ✓ tests/integration/dkt600-shares.test.ts > waits for legacy turns to be backfilled on upgrade, including before the first cursor 165ms
+ ✓ tests/integration/dkt600-shares.test.ts > waits for the first empty-history check without writing a completion marker 165ms
+ ✓ tests/integration/dkt600-shares.test.ts > does not carry empty-history proof across a reopen with legacy data 172ms
+ ✓ tests/integration/dkt600-shares.test.ts > an incomplete cursor takes priority over an earlier empty-history check 171ms
+ ✓ tests/integration/dkt600-shares.test.ts > requires zero known backlog and complete inventory to confirm empty 169ms
+ ✓ tests/integration/dkt600-shares.test.ts > cannot confirm empty from an unresolved anonymous inventory even with no backlog 166ms
+ ✓ tests/integration/dkt600-shares.test.ts > keeps a known backlog unavailable even if a turn arrived 166ms
+stdout | tests/integration/night539.test.ts > real union overnight
+union slots 6155 session hash 2520f93fa26fca5730f709617cb561734780e0947d1a62cf06a77ddc9359aec9
+
+stdout | tests/integration/night539.test.ts > real union overnight
+session check null []
+UTC 2026-12-13T02:00:00.000Z [] []
+
+stdout | tests/integration/night539.test.ts > real union overnight
+session check null []
+UTC 2026-12-13T07:00:00.000Z [
+  [ 'usage-1797130800000', 'expected', 'more_work', null, null, null ]
+] [ { asks_json: '[1797130800000]', coordinator: 1 } ]
+
+stdout | tests/integration/night539.test.ts > real union overnight
+session check null [
+  {
+    id: 'usage-1797130800000-2520f93fa26fca5730f709617cb561734780e0947d1a62cf06a77ddc9359aec9',
+    notice_id: 'usage-1797130800000',
+    project_key: 'RCP',
+    session_code: '2520f93fa26fca5730f709617cb561734780e0947d1a62cf06a77ddc9359aec9',
+    asked_at: '2026-12-13T11:00:00.000Z',
+    done_at: null,
+    counts_json: '{}',
+    version: 1,
+    created_at: '2026-12-13T11:00:00.000Z',
+    updated_at: '2026-12-13T11:00:00.000Z'
+  }
+]
+UTC 2026-12-13T11:00:00.000Z [
+  [
+    'usage-1797130800000',
+    'unexpected',
+    'not_clear',
+    'coordinator',
+    null,
+    null
+  ]
+] [ { asks_json: '[1797130800000,1797146100000]', coordinator: 1 } ]
+
+stdout | tests/integration/night539.test.ts > active notice plus simultaneously missing helper at fixed clock
+combined {"notices":[{"id":"gap-1793961000000","check":"usage","kind":"missing","state":"miss","reason":"not_clear","subject":"usage","role":null,"started_at":"2026-11-06T10:30:00.000Z","last_seen_at":"2026-11-06T10:30:00.000Z","observed_at":"2026-11-06T10:30:00.000Z","ended_at":null,"version":1,"bug_id":null,"acknowledged_by":null,"acknowledged_at":null,"useful":null}],"health":{"checked_at":null,"attempted_at":"2026-11-06T10:30:00.000Z","state":"miss"},"next_cursor":null}
+combined parity true
+
+ ✓ tests/integration/night539.test.ts > real union overnight 792ms
+ ✓ tests/integration/night539.test.ts > active notice plus simultaneously missing helper at fixed clock 262ms
+stdout | tests/integration/spike539.test.ts > repeat
+slot [
+  {
+    item_id: 'RCP-17',
+    role: 'coordinator',
+    session_id: 'sun',
+    quarter_start: '2026-11-06T10:30:00.000Z',
+    responses: 10,
+    fresh_input: 200,
+    output: 0
+  }
+]
+same clock parity true
+request { client: 'codex', session_id: 'sun' }
+
+stdout | tests/integration/spike539.test.ts > repeat
+repeat0 {"notices":[{"id":"usage-1793961900000","version":3,"check":"usage","kind":"unexpected","reason":"same_call_repeated","role":"coordinator","subject":"usage:coordinator","state":"look","started_at":"2026-11-06T10:45:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"bug_id":"RCP-30","investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":1.1666666666666667,"tickets":1,"usual_tickets":1,"parts":{"sessions":100,"steps":0,"context":100},"share":14,"context_tokens":100,"pending":0}}],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"part","provider":"codex"},"next_cursor":null}
+bugs [ { id: 'RCP-30', title: 'Unexpected usage - Same call repeated' } ] notes []
+slot [
+  {
+    item_id: 'RCP-17',
+    role: 'coordinator',
+    session_id: 'sun',
+    quarter_start: '2026-11-06T10:30:00.000Z',
+    responses: 10,
+    fresh_input: 200,
+    output: 0
+  },
+  {
+    item_id: 'RCP-17',
+    role: 'coordinator',
+    session_id: 'sun',
+    quarter_start: '2026-11-07T10:30:00.000Z',
+    responses: 10,
+    fresh_input: 200,
+    output: 0
+  }
+]
+same clock parity true
+request { client: 'codex', session_id: 'sun' }
+
+stdout | tests/integration/spike539.test.ts > repeat
+repeat96 {"notices":[{"id":"usage-1794048300000","version":3,"check":"usage","kind":"unexpected","reason":"same_call_repeated","role":"coordinator","subject":"usage:coordinator","state":"look","started_at":"2026-11-07T10:45:00.000Z","last_seen_at":"2026-11-07T11:00:00.000Z","observed_at":"2026-11-07T11:00:00.000Z","ended_at":null,"bug_id":"RCP-30","investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":1.1666666666666667,"tickets":1,"usual_tickets":1,"parts":{"sessions":100,"steps":0,"context":100},"share":14,"context_tokens":100,"pending":0}},{"id":"gap-1793962800000","check":"usage","kind":"missing","state":"miss","reason":"not_clear","subject":"usage","role":null,"started_at":"2026-11-06T11:00:00.000Z","last_seen_at":"2026-11-07T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":"2026-11-07T11:00:00.000Z","version":1,"bug_id":null,"acknowledged_by":null,"acknowledged_at":null,"useful":null},{"id":"usage-1793961900000","version":4,"check":"usage","kind":"unexpected","reason":"not_clear","role":"coordinator","subject":"usage:coordinator","state":"look","started_at":"2026-11-06T10:45:00.000Z","last_seen_at":"2026-11-06T13:30:00.000Z","observed_at":"2026-11-06T13:30:00.000Z","ended_at":"2026-11-06T16:30:00.000Z","bug_id":"RCP-30","investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":1.1666666666666667,"tickets":1,"usual_tickets":1,"parts":{"sessions":100,"steps":0,"context":100},"share":14,"pending":0}}],"health":{"checked_at":"2026-11-07T11:00:00.000Z","attempted_at":"2026-11-07T11:00:00.000Z","state":"part","provider":"codex"},"next_cursor":null}
+bugs [ { id: 'RCP-30', title: 'Unexpected usage - Same call repeated' } ] notes [ { item_id: 'RCP-30' } ]
+
+stdout | tests/integration/spike539.test.ts > chat producer
+slot [
+  {
+    item_id: null,
+    role: 'producer',
+    session_id: 'sun',
+    quarter_start: '2026-11-06T10:30:00.000Z',
+    responses: 1,
+    fresh_input: 1000000,
+    output: 7
+  }
+]
+same clock parity true
+request { client: 'codex', session_id: 'sun' }
+
+ ✓ tests/integration/spike539.test.ts > repeat 380ms
+stdout | tests/integration/spike539.test.ts > chat producer
+producer {"notices":[{"id":"usage-1793961900000","version":3,"check":"usage","kind":"unexpected","reason":"same_call_repeated","role":"producer","subject":"usage:producer","state":"look","started_at":"2026-11-06T10:45:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"bug_id":"RCP-30","investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":834.3391666666666,"tickets":1,"usual_tickets":1,"parts":{"sessions":100,"steps":-90,"context":999997},"share":100,"context_tokens":100,"pending":0}}],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"part","provider":"codex"},"next_cursor":null}
+bugs [ { id: 'RCP-30', title: 'Unexpected usage - Same call repeated' } ] notes []
+
+ ✓ tests/integration/spike539.test.ts > chat producer 259ms
+ ✓ tests/unit/notice-reason.test.ts > attributes exactly half to sessions inclusively and balances the remaining tokens 2ms
+ ✓ tests/unit/notice-reason.test.ts > chooses more steps before longer conversations 0ms
+ ✓ tests/unit/notice-reason.test.ts > keeps offsetting decreases in the sum when context grows 0ms
+ ✓ tests/unit/notice-reason.test.ts > a standout without a pattern overrides the volume explanation 0ms
+ ✓ tests/unit/notice-reason.test.ts > reports a fast limit with no additional tokens separately 0ms
+ ✓ tests/unit/notice-reason.test.ts > does not compare incomplete or ambiguous windows 0ms
+ ✓ tests/unit/notice-reason.test.ts > reproduces the approved 8 pm comparison independently of input order 0ms
+ ✓ tests/unit/notice-reason.test.ts > projects only before reset and distinguishes missing from zero pace 0ms
+ ✓ tests/unit/notice-reason.test.ts > keeps the outside reason for a standout anonymous session 0ms
+ ✓ tests/unit/notice-reason.test.ts > keeps the single evidence argument until DKT-602 supplies session checks 0ms
+ ✓ tests/unit/notice-reason.test.ts > keeps an explained rise expected even when only the limit crosses its threshold 0ms
+ ✓ tests/unit/notice-reason.test.ts > does not infer a longer conversation from a residual when context actually fell 0ms
+stdout | tests/integration/journeys.test.ts > gap and combined parity
+gap {"notices":[{"id":"gap-1793962800000","check":"usage","kind":"missing","state":"miss","reason":"not_clear","subject":"usage","role":null,"started_at":"2026-11-06T11:00:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"version":1,"bug_id":null,"acknowledged_by":null,"acknowledged_at":null,"useful":null},{"id":"usage-1793958300000","version":1,"check":"usage","kind":"expected","reason":"more_work","role":null,"subject":"usage","state":"busy","started_at":"2026-11-06T09:45:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"bug_id":null,"investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":2,"tickets":0,"usual_tickets":0,"parts":{"sessions":1200,"steps":0,"context":0}}}],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"miss"},"next_cursor":null}
+gap parity false
+
+stdout | tests/integration/journeys.test.ts > gap and combined parity
+resume 200
+
+stdout | tests/integration/journeys.test.ts > gap and combined parity
+resumed {"notices":[{"id":"gap-1793962800000","check":"usage","kind":"missing","state":"miss","reason":"not_clear","subject":"usage","role":null,"started_at":"2026-11-06T11:00:00.000Z","last_seen_at":"2026-11-06T11:30:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":"2026-11-06T11:30:00.000Z","version":1,"bug_id":null,"acknowledged_by":null,"acknowledged_at":null,"useful":null},{"id":"usage-1793958300000","version":1,"check":"usage","kind":"expected","reason":"more_work","role":null,"subject":"usage","state":"busy","started_at":"2026-11-06T09:45:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"bug_id":null,"investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":2,"tickets":0,"usual_tickets":0,"parts":{"sessions":1200,"steps":0,"context":0}}}],"health":{"checked_at":"2026-11-06T11:30:00.000Z","attempted_at":"2026-11-06T11:30:00.000Z","state":"unknown"},"next_cursor":null}
+
+stdout | tests/integration/journeys.test.ts > learning snapshots
+hours0 {"notices":[],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"unknown"},"next_cursor":null}
+
+stdout | tests/integration/journeys.test.ts > learning snapshots
+hours12 {"notices":[],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"learn","seen":0},"next_cursor":null}
+
+stdout | tests/integration/journeys.test.ts > learning snapshots
+hours208 {"notices":[],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"learn","seen":47},"next_cursor":null}
+
+stdout | tests/integration/journeys.test.ts > learning snapshots
+hours212 {"notices":[],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"part","provider":"codex"},"next_cursor":null}
+
+ ✓ tests/integration/journeys.test.ts > gap and combined parity 311ms
+ ✓ tests/integration/journeys.test.ts > learning snapshots 730ms
+ × tests/integration/journeys.test.ts > all open 214ms
+   → UNIQUE constraint failed: notices.check_name
+stdout | tests/unit/notice-replay.test.ts > replays DB population independently of the provider subject in America/Chicago
+2026-12-13T02:00:00.000Z 3 1796803200000 [ 1796803200000 ] false 728867825
+2026-12-13T07:00:00.000Z 4 1797132600000 [ 1797132600000 ] false 863778945
+2026-12-13T11:00:00.000Z 4 1797132600000 [ 1797132600000, 1797152400000 ] false 1142988127
+counts 5 [
+  '2026-11-30T02:45:00.000Z',
+  '2026-11-30T04:15:00.000Z',
+  '2026-12-02T05:45:00.000Z',
+  '2026-12-03T08:45:00.000Z',
+  '2026-12-09T08:00:00.000Z',
+  '2026-12-13T03:30:00.000Z',
+  '2026-12-13T09:00:00.000Z'
+] end 2026-12-14T00:00:00.000Z
+2026-12-13T02:00:00.000Z 1 1797124500000 [ 1797124500000 ] false 866038725
+2026-12-13T07:00:00.000Z 1 1797124500000 [ 1797124500000, 1797145200000 ] true 1085300696
+2026-12-13T11:00:00.000Z 1 1797124500000 [ 1797124500000, 1797145200000 ] true 1266747854
+counts 2 [
+  '2026-12-12T10:30:00.000Z',
+  '2026-12-13T01:15:00.000Z',
+  '2026-12-13T07:00:00.000Z'
+] end 2026-12-14T00:00:00.000Z
+2026-12-13T02:00:00.000Z 4 1797126300000 [ 1797126300000 ] false 835605298
+2026-12-13T07:00:00.000Z 4 1797126300000 [ 1797126300000, 1797145200000 ] true 1052622372
+2026-12-13T11:00:00.000Z 4 1797126300000 [ 1797126300000, 1797145200000 ] true 1205814411
+counts 5 [
+  '2026-11-30T02:45:00.000Z',
+  '2026-11-30T04:15:00.000Z',
+  '2026-12-02T05:45:00.000Z',
+  '2026-12-03T08:45:00.000Z',
+  '2026-12-08T21:00:00.000Z',
+  '2026-12-10T00:30:00.000Z',
+  '2026-12-13T01:45:00.000Z',
+  '2026-12-13T07:00:00.000Z'
+] end 2026-12-14T00:00:00.000Z
+
+ ✓ tests/unit/notice-replay.test.ts > replays DB population independently of the provider subject in America/Chicago 1070ms
+ ✓ tests/unit/notice-replay.test.ts > evaluates a cold production-size history in under 250 ms 174ms
+ ✓ tests/integration/dkt593-notices.test.ts > only the individual read adds numeric evidence, stable across slot insertion orders 434ms
+ ✓ tests/integration/dkt593-notices.test.ts > changing feedback is versioned, independent across notices and leaves the rest of each notice unchanged 403ms
+stdout | tests/integration/parity539.test.ts > fixed clock active expected and gap
+expected {"notices":[{"id":"gap-1793962800000","check":"usage","kind":"missing","state":"miss","reason":"not_clear","subject":"usage","role":null,"started_at":"2026-11-06T11:00:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"version":1,"bug_id":null,"acknowledged_by":null,"acknowledged_at":null,"useful":null},{"id":"usage-1793958300000","version":1,"check":"usage","kind":"expected","reason":"more_work","role":null,"subject":"usage","state":"busy","started_at":"2026-11-06T09:45:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"bug_id":null,"investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":2,"tickets":0,"usual_tickets":0,"parts":{"sessions":1200,"steps":0,"context":0}}}],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"miss"},"next_cursor":null}
+kinds [ 'missing', 'expected' ] bytes 35379 35379 identical true
+
+stdout | tests/integration/parity539.test.ts > fixed clock active unexpected and gap
+unexpected {"notices":[{"id":"gap-1793962800000","check":"usage","kind":"missing","state":"miss","reason":"not_clear","subject":"usage","role":null,"started_at":"2026-11-06T11:00:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"version":1,"bug_id":null,"acknowledged_by":null,"acknowledged_at":null,"useful":null},{"id":"usage-1793958300000","version":1,"check":"usage","kind":"unexpected","reason":"not_clear","role":null,"subject":"usage","state":"look","started_at":"2026-11-06T09:45:00.000Z","last_seen_at":"2026-11-06T11:00:00.000Z","observed_at":"2026-11-06T11:00:00.000Z","ended_at":null,"bug_id":null,"investigation_state":"not_needed","acknowledged_by":null,"acknowledged_at":null,"useful":null,"numbers":{"amount":2,"tickets":0,"usual_tickets":0,"parts":{"sessions":1200,"steps":0,"context":0},"pending":0}}],"health":{"checked_at":"2026-11-06T11:00:00.000Z","attempted_at":"2026-11-06T11:00:00.000Z","state":"miss"},"next_cursor":null}
+kinds [ 'missing', 'unexpected' ] bytes 35379 35379 identical true
+
+ ✓ tests/integration/parity539.test.ts > fixed clock active expected and gap 297ms
+ ✓ tests/integration/parity539.test.ts > fixed clock active unexpected and gap 250ms
+ ✓ tests/contract/dkt587-usage-upload.test.ts > DKT-587 additive usage upload > accepts an old upload and the three optional numeric extensions 4ms
+ ✓ tests/contract/dkt587-usage-upload.test.ts > DKT-587 additive usage upload > refuses content, paths, invalid counts and oversized extensions 2ms
+ ✓ tests/contract/dkt587-usage-upload.test.ts > DKT-587 additive usage upload > lets a new server request one session check while preserving old replies 1ms
+ ✓ tests/unit/notice-patterns.test.ts > reproduces the six maxima and leaves all 232 ordinary sessions unclassified 8ms
+ ✓ tests/unit/notice-patterns.test.ts > matches the Dec 13 coordinator peak, independently of the other metrics 0ms
+ ✓ tests/unit/notice-patterns.test.ts > uses strict maxima and fixed priority, without inferring a cause from step count 0ms
+ ✓ tests/unit/dkt582-producer-event-read.test.ts > DKT-582 producer event read cost > uses the bounded producer-event index when opening a standalone ticket 193ms
+ ✓ tests/unit/dkt582-producer-event-read.test.ts > DKT-582 producer event read cost > uses the bounded producer-event index when opening a epic 185ms
+ ✓ tests/unit/dkt600-shares.test.ts > breaks equal remainders ticket first even for a producer, then role, then outside 1ms
+ ✓ tests/unit/dkt600-shares.test.ts > serializes every role and four kinds identically across permutations and awards exactly 100 points 1ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/integration/journeys.test.ts > all open
+SqliteError: UNIQUE constraint failed: notices.check_name
+ ❯ tests/integration/journeys.test.ts:138:123
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { code: 'SQLITE_CONSTRAINT_UNIQUE' }
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 25 passed (26)
+      Tests  1 failed | 368 passed (369)
+   Start at  02:43:25
+   Duration  66.37s (tests 77%, import 20%, transform 3%)
+

@@ -1,0 +1,8 @@
+6ab87f3cdb3c4f77e09a9362dd084b1375b8341a
+ghcr.io/eps5000/docket@sha256:aa7fb1c399a967d6b9c4e49932f05b37cc406d7fdc53beb5004973e37aed43ff
+{
+  "version": "0.6.1-dev.365+g6ab87f3",
+  "commit": "6ab87f3cdb3c4f77e09a9362dd084b1375b8341a",
+  "migrations": 99,
+  "tools": 60,
+7420/tcp -> 127.0.0.1:7422

@@ -1,0 +1,39 @@
+[
+  'Healthy · 2 clients',
+  'HEALTH',
+  'Usage check unavailable · 2:44 am · Notices',
+  'Shares unavailable'
+]
+TOKEN USE · LAST 7 DAYS
+
+Shares unavailable
+
+Codex, weekly limit
+92% used resets 30 Dec, 2:44 am · read 2:44 am
+Claude, weekly limit
+Not available Claude doesn’t report it here
+200 {"mutation_id":"mut_01MATP52M3RZB0JT4W58PRE381","enabled":true,"coordinator_folders":[{"project":"RCP","path":"ws568"}],"helper":"running","last_read_at":"2026-12-27T02:44:02.051Z","turns_stored":0}
+[
+  {
+    key: 'claude-code:msg_0',
+    at: '2026-12-13T04:00:00Z',
+    session_id: 's0806',
+    model: 'claude-opus-5-5',
+    workspace: 'ws568',
+    client: 'claude-code',
+    fresh_input: 40,
+    cached_input: 10984381,
+    cache_write: 8482,
+    output: 5321,
+    cache_write_1h: 8482
+  }
+]
+200 {"accepted":1,"changed":1,"ignored":0}
+[
+  {
+    project_key: 'RCP',
+    role: 'coordinator',
+    quarter_start: '2026-12-13T04:00:00.000Z',
+    session_id: 's0806'
+  }
+]
