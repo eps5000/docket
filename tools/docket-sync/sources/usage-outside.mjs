@@ -16,12 +16,18 @@ const display = ({ root, parts }) => root + (root === '/' ? '' : '/') + parts.jo
 function worktrees(reply, registered, reject) {
   if (reply == null) return [];
   const rows = reply?.result?.worktrees;
+  const omitted = reply?.result?.hostScope?.omittedHostIds;
+  // Legacy replies without host metadata can still supply individually
+  // verified placement proofs, but cannot certify a complete inventory.
+  if (!Array.isArray(omitted) || omitted.length !== 0) {
+    reject();
+    if (omitted !== undefined) return [];
+  }
   if (
     reply?.ok !== true ||
     reply.result?.truncated !== false ||
     !Array.isArray(rows) ||
-    rows.length > 5000 ||
-    reply.result?.hostScope?.omittedHostIds?.length
+    rows.length > 5000
   ) {
     reject();
     return [];

@@ -80,7 +80,10 @@ it('finishes reading mixed registrations and checks notices after a full coverag
             roots,
 
             now: d.clock.now().getTime(),
-            orcaReply: { ok: true, result: { truncated: false, worktrees: [] } },
+            orcaReply: {
+              ok: true,
+              result: { truncated: false, worktrees: [], hostScope: { omittedHostIds: [] } },
+            },
           });
           if (failScan) throw Error('scan_failed');
           return result;
@@ -222,7 +225,7 @@ it.each([
   ['over-limit list', { worktrees: Array(5001).fill(tree) }],
 ] as const)('blocks coverage for an Orca %s', (_, result) => {
   const known = registry([child, cwd], {
-    reply: { ok: true, result: { truncated: false, ...result } },
+    reply: { ok: true, result: { truncated: false, hostScope: { omittedHostIds: [] }, ...result } },
   });
   expect(known.ambiguous).toBe(true);
   expect(known.worktrees).toEqual([]);
@@ -354,3 +357,29 @@ it.for([true, false])(
     expect(result()).toEqual({ floor: 1, resolved: false });
   },
 );
+
+it.for([42, false, null, '', {}, { length: 0 }, undefined, ['grove']])(
+  'Q1 rejects omittedHostIds %j',
+  (omittedHostIds) => {
+    const result = { truncated: false, worktrees: [], hostScope: { omittedHostIds } };
+    expect(registry([child], { reply: { ok: true, result } }).ambiguous).toBe(true);
+  },
+);
+
+it.for([null, 0, undefined, 'false', true])(
+  'Q1 requires literal false for truncated, received %j',
+  (truncated) => {
+    const result = { truncated, worktrees: [], hostScope: { omittedHostIds: [] } };
+    expect(registry([child], { reply: { ok: true, result } }).ambiguous).toBe(true);
+  },
+);
+
+it('Q1 requires an explicit host scope for complete coverage', () => {
+  const result = { truncated: false, worktrees: [] };
+  expect(registry([child], { reply: { ok: true, result } }).ambiguous).toBe(true);
+  expect(
+    registry([child], {
+      reply: { ok: true, result: { ...result, hostScope: { omittedHostIds: [] } } },
+    }).ambiguous,
+  ).toBe(false);
+});
