@@ -60,7 +60,7 @@ import { OVERVIEW_WINDOW_MS } from './overview.js';
 import { endedAt, parseJson } from './recovery-model.js';
 import type { readUsageShares as shareReader } from './usage-shares.js';
 import { latestUsageLimits } from './usage-limits.js';
-import { admitInventory } from './usage-ingest/outside.js';
+import { admitInventory, inventoryBasis } from './usage-ingest/outside.js';
 import { ingestUsageExtras } from './usage-ingest/index.js';
 import { sessionRequest } from './usage-ingest/session.js';
 
@@ -595,6 +595,7 @@ export interface UsageService {
     r: ReadContext,
     body: UsageSyncBody,
     onTouchedQuarters?: UsageQuarterHandoff,
+    onFinished?: () => void,
   ): UsageSyncResponse;
 }
 
@@ -980,12 +981,14 @@ export function createUsageService(
 
     syncConfig(r) {
       const view = settingsView(r.db, r.now);
+      const workspaces = view.enabled ? knownWorkspaces(attributionOf(r.db)) : [];
       return {
         name: 'usage',
         settings: view.enabled
           ? {
               enabled: true,
-              workspaces: knownWorkspaces(attributionOf(r.db)),
+              workspaces,
+              inventory: inventoryBasis(r.db, workspaces),
               orca_worktrees: true,
               session_check: sessionRequest(r.db),
             }
@@ -1001,14 +1004,13 @@ export function createUsageService(
       };
     },
 
-    ingest(r, body, onTouchedQuarters) {
+    ingest(r, body, onTouchedQuarters, onFinished) {
+      let finished = false;
       const { records, run } = body;
       const db = r.db;
       const out: UsageSyncResponse = { accepted: 0, changed: 0, ignored: 0 };
       // Checked here too: turning the source off stops storage even if a pass is in flight.
       if (!usageSetting(db).enabled) return { ...out, ignored: records.length };
-      const readerCoverage = admitInventory(db, body, r.now);
-      const attribution = attributionOf(db);
       const quarters = quarterTouches();
       const enqueue = db.sqlite.prepare(
         `INSERT INTO usage_budget_pending (run_id) VALUES (?)
@@ -1074,6 +1076,28 @@ export function createUsageService(
       const pricedChatSession = pricedChatSessions(db);
       db.sqlite
         .transaction(() => {
+          const attribution = attributionOf(db);
+          const previousPass = readSettingValue(db, PASS_KEY) as {
+            state: string;
+            coverage_start_at?: string | null;
+          } | null;
+          const projection = admitInventory(
+            db,
+            body,
+            r.now,
+            knownWorkspaces(attribution),
+            previousPass?.state === 'complete'
+              ? (previousPass.coverage_start_at ?? undefined)
+              : undefined,
+            body.reservation ? (readSettingValue(db, SEEN_KEY) as string | null) : undefined,
+          );
+          if (projection && projection !== 'unwitnessed') {
+            writeSettingValue(db, PASS_KEY, projection.pass, r.now);
+            finished = projection.finished;
+            if (projection.seenAt) writeSettingValue(db, SEEN_KEY, projection.seenAt, r.now);
+            else db.sqlite.prepare('DELETE FROM settings WHERE key=?').run(SEEN_KEY);
+          }
+          if (body.reservation) return;
           for (const record of records) {
             // Preserve excluded chat evidence outside the legacy usage and
             // budget paths. Corrections stay with the original durable source.
@@ -1118,14 +1142,11 @@ export function createUsageService(
           // This packet can revoke placement for its own session reply.
           quarters.emit(onTouchedQuarters);
           ingestUsageExtras(db, body, r.now);
-          // "Last read" is the last pass that finished, so a failing helper can't look healthy.
-          if (run.ok && !run.partial) writeSettingValue(db, SEEN_KEY, r.now, r.now);
-          const previousPass = readSettingValue(db, PASS_KEY) as {
-            coverage_start_at?: string | null;
-          } | null;
-          // Legacy pre-Radar uploads retain their task-usage contract.
-          const complete =
-            run.ok && !run.partial && run.coverage_complete === true && readerCoverage !== false;
+          // Legacy helpers without reservations retain the original pass contract.
+          if (projection !== undefined && projection !== 'unwitnessed') return;
+          finished = run.ok && !run.partial;
+          if (finished) writeSettingValue(db, SEEN_KEY, r.now, r.now);
+          const complete = projection === undefined && finished && run.coverage_complete === true;
           writeSettingValue(
             db,
             PASS_KEY,
@@ -1150,6 +1171,7 @@ export function createUsageService(
           );
         })
         .immediate();
+      if (finished) onFinished?.();
       return out;
     },
   };

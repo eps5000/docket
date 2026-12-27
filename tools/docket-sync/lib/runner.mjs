@@ -136,17 +136,23 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       }
       signal.addEventListener('abort', done, { once: true });
     });
-  const fail = async (source, entry, err, signal) => {
+  const fail = async (source, entry, err, signal, key) => {
     const code = codeOf(err);
     entry.failures += 1;
     entry.last_error = code;
     entry.next_at = now() + backoffMs(entry.failures, code);
     log('source_failed', { source: source.name, error: code, failures: entry.failures });
-    store.save();
-    // Tell Settings why, unless the failure is that Docket can't be told.
-    if (DOCKET_CODES.has(code) || source.local === true) return;
     try {
-      await deliver({ docket, source, signal, error: code });
+      store.save();
+    } catch (saveError) {
+      if (!key) throw saveError;
+      // Loss of the cursor must not suppress a reserved attempt's failure.
+      log('usage_state_unavailable', {});
+    }
+    // Tell Settings why, unless the failure is that Docket can't be told.
+    if ((!key && DOCKET_CODES.has(code)) || source.local === true) return;
+    try {
+      await deliver({ docket, source, signal, key, error: code });
     } catch (postErr) {
       if (signal?.aborted) return;
       log('report_failed', { source: source.name, error: codeOf(postErr) });
@@ -183,6 +189,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       store.save();
       return 'disabled';
     }
+    let reservation;
     entry.last_attempt_at = new Date(now()).toISOString();
     try {
       const capabilities =
@@ -208,17 +215,26 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       }
       const result = await source.collect({
         ...(inventory || attemptFailed ? { inventory, attemptFailed } : {}),
+        ...(inventory && !attemptFailed && settings.inventory
+          ? {
+              reserve: (key) => {
+                reservation = key;
+                return deliver({ docket, source, signal, key });
+              },
+            }
+          : {}),
         state: structuredClone(entry.state),
         log,
         signal,
         settings,
         docket: docket.reader(),
       });
+      const key = deliveryKey(source, result);
       const sent = await deliver({
         docket,
         source,
         signal,
-        key: deliveryKey(source, result),
+        key,
         settings,
         capabilities,
         size: batchOf(source),
@@ -236,12 +252,13 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       entry.records_sent += sent;
       entry.next_at = now() + source.intervalMs;
       store.save();
+      if (reservation) await deliver({ docket, source, signal, key, capabilities, confirm: true });
       if (source.name === 'usage') result?.afterUsageSave?.();
       log('source_ok', { source: source.name, records: sent });
       return 'ran';
     } catch (err) {
       if (signal?.aborted) return 'skipped';
-      await fail(source, entry, err, signal);
+      await fail(source, entry, err, signal, reservation);
       return 'failed';
     }
   };

@@ -39,6 +39,7 @@ const iso = (at: number) => new Date(at).toISOString();
 const boundary = (at: number) => Math.floor(at / rule.quarter) * rule.quarter;
 
 type Pass = {
+  inventory_attempt?: number | null;
   state: string;
   at: string;
   coverage_start_at: string | null;
@@ -798,9 +799,12 @@ function completedPass(r: ReadContext) {
 export function scheduleNotices(r: ReadContext, services?: Services) {
   try {
     const pass = completedPass(r);
-    if (!pass || pass.at !== r.now) return;
+    if (!pass || (!pass.inventory_attempt && pass.at !== r.now)) return;
     setImmediate(() => {
       try {
+        // A matching failure can invalidate a queued modern completion.
+        if (pass.inventory_attempt && JSON.stringify(completedPass(r)) !== JSON.stringify(pass))
+          return;
         runNotices(r, verdictFor, pass);
         if (services && usageSetting(r.db).enabled) scheduleBugs(r, services);
       } catch {

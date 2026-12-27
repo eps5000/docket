@@ -14,34 +14,53 @@ const repository = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const display = ({ root, parts }) => root + (root === '/' ? '' : '/') + parts.join('/');
 
 function worktrees(reply, registered, reject) {
+  if (reply == null) return [];
   const rows = reply?.result?.worktrees;
+  const omitted = reply?.result?.hostScope?.omittedHostIds;
+  // Legacy replies without host metadata can still supply individually
+  // verified placement proofs, but cannot certify a complete inventory.
+  if (!Array.isArray(omitted) || omitted.length !== 0) {
+    reject();
+    if (omitted !== undefined) return [];
+  }
   if (
     reply?.ok !== true ||
     reply.result?.truncated !== false ||
     !Array.isArray(rows) ||
-    rows.length > 5000 ||
-    reply.result?.hostScope?.omittedHostIds?.length
-  )
+    rows.length > 5000
+  ) {
+    reject();
     return [];
+  }
   const seeds = new Set(),
     validated = [];
   for (const row of rows) {
     const [id, embedded, extra] = typeof row?.id === 'string' ? row.id.split('::') : [];
-    if (!repository.test(id) || extra !== undefined) continue;
+    if (!repository.test(id) || extra !== undefined) {
+      reject();
+      continue;
+    }
 
     const raw = row.path;
     if (!isWithin(raw, raw, undefined, embedded)) {
       reject();
       continue;
     }
-    if (raw.length > 500) continue;
+    if (raw.length > 500) {
+      reject();
+      continue;
+    }
     const [form] = readings(raw);
     const text = display(form);
     if (registered.has(text)) seeds.add(id);
     validated.push({ id, token: { raw, form, text, embedded }, branch: row.branch });
   }
   return validated.flatMap(({ id, token, branch }) => {
-    if (!seeds.has(id) || (branch !== null && typeof branch !== 'string')) return [];
+    if (branch !== null && typeof branch !== 'string') {
+      reject();
+      return [];
+    }
+    if (!seeds.has(id)) return [];
     const ticket = item.exec(token.form.parts.at(-1))?.at(1)?.toUpperCase();
     if (!ticket) return [];
     if (branch) {
@@ -68,7 +87,7 @@ export function registry(rows, { reply, log } = {}) {
   for (const row of rows) {
     const [form] = readings(row);
     if (!form) {
-      reject();
+      // No reading can authorize a local cwd. Its usage stays anonymous.
       basis.add('invalid');
       continue;
     }
@@ -148,7 +167,7 @@ export function attempt(state, settings, time) {
     scope: 'inventory',
     reader,
     generation,
-    attempt: (prior?.attempt ?? 0) + 1,
+    attempt: Math.max(prior?.attempt ?? 0, settings.inventory?.floor ?? 0) + 1,
     time,
     outcome: 'unresolved',
   };
@@ -560,6 +579,12 @@ function publish(result, facts) {
     });
   return result;
 }
+export function reservationKey(inventory, basis) {
+  const key = {};
+  const { attempt, generation } = inventory;
+  projections.set(key, { reservation: { attempt, generation, basis } });
+  return key;
+}
 export const emptyRead = (state) => publish({ state }, { records: [] });
 export function createLedger(known) {
   let session, anonymous;
@@ -616,7 +641,7 @@ export function createLedger(known) {
       anonymous = outside?.readings(verified, inventory);
       return anonymous && { remaining: anonymous.remaining, complete: anonymous.complete };
     },
-    publish({ budget, now, acceptsExtras }, result) {
+    publish({ budget, now, acceptsExtras, basis }, result) {
       const records = [...admitted.values()].map((row) => ({
         ...row,
         workspace: known.render(row.workspace),
@@ -630,6 +655,15 @@ export function createLedger(known) {
         ...(acceptsExtras
           ? {
               plan_limits: budget.planLimits.readings(),
+              ...(basis
+                ? {
+                    inventory: {
+                      basis,
+                      attempt: result.state.inventory.attempt,
+                      generation: result.state.inventory.generation,
+                    },
+                  }
+                : {}),
               outside_totals: anonymous.rows,
               session_check: session.check ?? null,
             }
@@ -650,20 +684,55 @@ export async function deliver({
   capabilities,
   size,
   forServer,
+  confirm,
   error,
 }) {
   const send = (body) => docket.post(source.name, body, { signal });
-  if (error)
-    return send({ records: [], run: { ok: false, error, interval_ms: source.intervalMs } });
   const usage = source.name === 'usage';
   const result = usage ? projections.get(key) : key;
+  if (error)
+    return send({
+      records: [],
+      ...(usage && result?.reservation
+        ? { inventory: result.reservation, outside_totals: [] }
+        : {}),
+      run: { ok: false, error, interval_ms: source.intervalMs },
+    });
   if (usage && !result) throw Error('missing_projection');
+  if (usage && result.reservation)
+    return send({
+      reservation: result.reservation,
+      records: [],
+      run: { ok: false, partial: true, interval_ms: source.intervalMs },
+    });
   const records = usage
     ? result.records
     : Array.isArray(result?.records)
       ? result.records.map((record) => forServer(record, source.name, capabilities)).filter(Boolean)
       : [];
 
+  const witness = usage && result.inventory;
+  const metadata =
+    usage && capabilities.usageRunMetadata
+      ? {
+          coverage_complete: result.coverage_complete === true,
+          backlog_files: result.backlog_files ?? 0,
+        }
+      : {};
+  if (confirm) {
+    if (!witness) throw Error('missing_inventory');
+    return send({
+      records: [],
+      inventory: witness,
+      outside_totals: [],
+      run: {
+        ok: true,
+        interval_ms: source.intervalMs,
+        provider_scan: result.provider_scan ?? [],
+        ...metadata,
+      },
+    });
+  }
   const total = source.local === true ? 0 : Math.max(1, Math.ceil(records.length / size));
   for (let i = 0; i < total; i += 1) {
     const batch = records.slice(i * size, (i + 1) * size);
@@ -673,6 +742,7 @@ export async function deliver({
     const usageExtras = source.name === 'usage' && last && Object.hasOwn(settings, 'session_check');
     await send({
       records: batch,
+      ...(witness ? { inventory: witness, batch: { index: i, total }, outside_totals: [] } : {}),
       ...(usageExtras
         ? {
             plan_limits: result.plan_limits ?? [],
@@ -680,18 +750,13 @@ export async function deliver({
             ...(result.session_check ? { session_check: result.session_check } : {}),
           }
         : {}),
-      // The last batch closes the run, so a run cut short never looks finished.
+      // A modern batch proves only receipt. Success follows durable save.
       run: {
-        ok: last,
-        partial: !last,
+        ok: last && !witness,
+        partial: !last || !!witness,
         interval_ms: source.intervalMs,
-        ...(usageExtras ? { provider_scan: result.provider_scan ?? [] } : {}),
-        ...(source.name === 'usage' && capabilities.usageRunMetadata && i === total - 1
-          ? {
-              coverage_complete: result.coverage_complete === true,
-              backlog_files: result.backlog_files ?? 0,
-            }
-          : {}),
+        ...(usageExtras && !witness ? { provider_scan: result.provider_scan ?? [] } : {}),
+        ...(last && !witness ? metadata : {}),
       },
     });
   }
