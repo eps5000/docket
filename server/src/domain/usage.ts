@@ -60,7 +60,7 @@ import { OVERVIEW_WINDOW_MS } from './overview.js';
 import { endedAt, parseJson } from './recovery-model.js';
 import type { readUsageShares as shareReader } from './usage-shares.js';
 import { latestUsageLimits } from './usage-limits.js';
-import { admitInventory } from './usage-ingest/outside.js';
+import { admitInventory, inventoryBasis } from './usage-ingest/outside.js';
 import { ingestUsageExtras } from './usage-ingest/index.js';
 import { sessionRequest } from './usage-ingest/session.js';
 
@@ -980,12 +980,14 @@ export function createUsageService(
 
     syncConfig(r) {
       const view = settingsView(r.db, r.now);
+      const workspaces = view.enabled ? knownWorkspaces(attributionOf(r.db)) : [];
       return {
         name: 'usage',
         settings: view.enabled
           ? {
               enabled: true,
-              workspaces: knownWorkspaces(attributionOf(r.db)),
+              workspaces,
+              inventory: inventoryBasis(r.db, workspaces),
               orca_worktrees: true,
               session_check: sessionRequest(r.db),
             }
@@ -1007,8 +1009,6 @@ export function createUsageService(
       const out: UsageSyncResponse = { accepted: 0, changed: 0, ignored: 0 };
       // Checked here too: turning the source off stops storage even if a pass is in flight.
       if (!usageSetting(db).enabled) return { ...out, ignored: records.length };
-      const readerCoverage = admitInventory(db, body, r.now);
-      const attribution = attributionOf(db);
       const quarters = quarterTouches();
       const enqueue = db.sqlite.prepare(
         `INSERT INTO usage_budget_pending (run_id) VALUES (?)
@@ -1074,6 +1074,8 @@ export function createUsageService(
       const pricedChatSession = pricedChatSessions(db);
       db.sqlite
         .transaction(() => {
+          const attribution = attributionOf(db);
+          const readerCoverage = admitInventory(db, body, r.now, knownWorkspaces(attribution));
           for (const record of records) {
             // Preserve excluded chat evidence outside the legacy usage and
             // budget paths. Corrections stay with the original durable source.

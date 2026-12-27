@@ -217,6 +217,8 @@ export const putUsageSettingsBody = input({
 });
 export const putUsageSettingsResponse = ownerMutationOutput(usageSettingsShape);
 
+const inventoryDigest = z.string().regex(/^[a-f0-9]{64}$/);
+
 /**
  * `GET /api/sync/usage`, in the docket-sync runner's shape: `settings` is what
  * `enabled(settings)` and `collect` receive. Off, `workspaces` is empty.
@@ -228,6 +230,7 @@ export const usageSyncConfigResponse = jsonResponse({
     workspaces: z.array(z.string()),
     /** Registered Orca worktrees in the same repository can supply dedicated review folders. */
     orca_worktrees: z.boolean(),
+    inventory: z.strictObject({ floor: count, basis: inventoryDigest }).optional(),
     /** Present even when null on a server that accepts the optional upload fields. */
     session_check: z
       .strictObject({
@@ -330,6 +333,13 @@ export type UsageRecord = z.infer<typeof usageRecordSchema>;
 export const usageSyncBody = input({
   records: z.array(usageRecordSchema).max(USAGE_SYNC_MAX_RECORDS),
   plan_limits: z.array(usagePlanLimitSchema).max(100).optional(),
+  inventory: z
+    .strictObject({
+      attempt: z.number().int().positive(),
+      generation: inventoryDigest,
+      basis: inventoryDigest,
+    })
+    .optional(),
   outside_totals: z.array(usageOutsideTotalSchema).max(500).optional(),
   session_check: usageSessionCheckSchema.optional(),
   /** How the pass went. The last batch of a pass has `ok: true` and no `partial`. */

@@ -14,6 +14,7 @@ const repository = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const display = ({ root, parts }) => root + (root === '/' ? '' : '/') + parts.join('/');
 
 function worktrees(reply, registered, reject) {
+  if (reply == null) return [];
   const rows = reply?.result?.worktrees;
   if (
     reply?.ok !== true ||
@@ -21,27 +22,39 @@ function worktrees(reply, registered, reject) {
     !Array.isArray(rows) ||
     rows.length > 5000 ||
     reply.result?.hostScope?.omittedHostIds?.length
-  )
+  ) {
+    reject();
     return [];
+  }
   const seeds = new Set(),
     validated = [];
   for (const row of rows) {
     const [id, embedded, extra] = typeof row?.id === 'string' ? row.id.split('::') : [];
-    if (!repository.test(id) || extra !== undefined) continue;
+    if (!repository.test(id) || extra !== undefined) {
+      reject();
+      continue;
+    }
 
     const raw = row.path;
     if (!isWithin(raw, raw, undefined, embedded)) {
       reject();
       continue;
     }
-    if (raw.length > 500) continue;
+    if (raw.length > 500) {
+      reject();
+      continue;
+    }
     const [form] = readings(raw);
     const text = display(form);
     if (registered.has(text)) seeds.add(id);
     validated.push({ id, token: { raw, form, text, embedded }, branch: row.branch });
   }
   return validated.flatMap(({ id, token, branch }) => {
-    if (!seeds.has(id) || (branch !== null && typeof branch !== 'string')) return [];
+    if (branch !== null && typeof branch !== 'string') {
+      reject();
+      return [];
+    }
+    if (!seeds.has(id)) return [];
     const ticket = item.exec(token.form.parts.at(-1))?.at(1)?.toUpperCase();
     if (!ticket) return [];
     if (branch) {
@@ -148,7 +161,7 @@ export function attempt(state, settings, time) {
     scope: 'inventory',
     reader,
     generation,
-    attempt: (prior?.attempt ?? 0) + 1,
+    attempt: Math.max(prior?.attempt ?? 0, settings.inventory?.floor ?? 0) + 1,
     time,
     outcome: 'unresolved',
   };
@@ -616,7 +629,7 @@ export function createLedger(known) {
       anonymous = outside?.readings(verified, inventory);
       return anonymous && { remaining: anonymous.remaining, complete: anonymous.complete };
     },
-    publish({ budget, now, acceptsExtras }, result) {
+    publish({ budget, now, acceptsExtras, basis }, result) {
       const records = [...admitted.values()].map((row) => ({
         ...row,
         workspace: known.render(row.workspace),
@@ -630,6 +643,15 @@ export function createLedger(known) {
         ...(acceptsExtras
           ? {
               plan_limits: budget.planLimits.readings(),
+              ...(basis
+                ? {
+                    inventory: {
+                      basis,
+                      attempt: result.state.inventory.attempt,
+                      generation: result.state.inventory.generation,
+                    },
+                  }
+                : {}),
               outside_totals: anonymous.rows,
               session_check: session.check ?? null,
             }
@@ -676,6 +698,7 @@ export async function deliver({
       ...(usageExtras
         ? {
             plan_limits: result.plan_limits ?? [],
+            ...(result.inventory ? { inventory: result.inventory } : {}),
             outside_totals: result.outside_totals ?? [],
             ...(result.session_check ? { session_check: result.session_check } : {}),
           }

@@ -113,11 +113,11 @@ async function listOrcaWorktrees() {
         env,
       },
       (error, stdout) => {
-        if (error) return resolve(null);
+        if (error) return resolve({ ok: false });
         try {
-          resolve(JSON.parse(stdout));
+          resolve(JSON.parse(stdout) ?? { ok: false });
         } catch {
-          resolve(null);
+          resolve({ ok: false });
         }
       },
     );
@@ -698,7 +698,12 @@ export async function collect(ctx, options = {}) {
     long_lines: budget.longLines,
   });
   return ledger.publish(
-    { budget, now, acceptsExtras },
+    {
+      budget,
+      now,
+      acceptsExtras,
+      basis: ctx.inventory && !ctx.attemptFailed ? settings.inventory?.basis : undefined,
+    },
     {
       ...(session.afterUsageSave ? { afterUsageSave: session.afterUsageSave } : {}),
       sampled_at: new Date(now).toISOString(),

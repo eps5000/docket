@@ -68,25 +68,55 @@ const putSql = `INSERT INTO settings(key,value,created_at,updated_at) VALUES (?,
  ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at
  WHERE value<>excluded.value`;
 
-// The old wire carries no reader attempt or generation. Recording a server
-// attempt is useful for diagnostics, but cannot authorize a reader success.
-export function admitInventory(db: Db, body: UsageSyncBody, now: string) {
+const inventoryKey = 'usage_radar_scope:inventory';
+
+// Bind a scan to the registration snapshot and the reader sequence it
+// supersedes. A fresh store can continue above the durable server floor.
+export function inventoryBasis(db: Db, workspaces: string[]) {
+  const row = db.sqlite.prepare('SELECT value FROM settings WHERE key=?').get(inventoryKey) as
+    { value: string } | undefined;
+  const prior: (Scope & { interrupted?: string }) | undefined = row && JSON.parse(row.value);
+  const floor = prior?.attempt ?? 0;
+  return {
+    floor,
+    basis: hash(JSON.stringify([workspaces, floor, prior?.generation, prior?.interrupted])),
+  };
+}
+
+export function admitInventory(db: Db, body: UsageSyncBody, now: string, workspaces: string[]) {
   if (body.outside_totals === undefined) return;
+  const witness = body.inventory;
+  const { floor, basis } = inventoryBasis(db, workspaces);
+  if (!witness) {
+    // An unwitnessed modern pass cannot advance the reader sequence. Retire
+    // the snapshot so a success reserved before the gap cannot recover it.
+    const gap = {
+      scope: 'inventory',
+      attempt: floor || null,
+      generation: null,
+      time: Date.parse(now),
+      outcome: 'unresolved',
+      interrupted: basis,
+    };
+    db.sqlite.prepare(putSql).run(inventoryKey, JSON.stringify(gap), now, now);
+    return false;
+  }
+  if (witness.basis !== basis || witness.attempt <= floor) return false;
+  const { run } = body;
+  const complete =
+    run.ok &&
+    !run.partial &&
+    !run.error &&
+    run.coverage_complete === true &&
+    run.backlog_files === 0;
   const fact: Scope = {
     scope: 'inventory',
-    attempt: null,
-    generation: null,
+    attempt: witness.attempt,
+    generation: witness.generation,
     time: Date.parse(now),
-    outcome: 'unresolved',
+    outcome: complete ? 'resolved' : 'unresolved',
   };
-  db.sqlite
-    .prepare(putSql)
-    .run(
-      'usage_radar_scope:inventory',
-      JSON.stringify({ ...fact, ingest: hash(JSON.stringify(fact)) }),
-      now,
-      now,
-    );
+  db.sqlite.prepare(putSql).run(inventoryKey, JSON.stringify(fact), now, now);
   return resolvedScope([fact], fact.scope, fact.generation);
 }
 
