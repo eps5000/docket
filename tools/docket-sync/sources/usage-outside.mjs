@@ -28,68 +28,88 @@ function consistentSelectors(selectors, omitted) {
   );
 }
 
-function worktrees(reply, registered, reject) {
-  if (reply == null) return [];
-  const rows = reply?.result?.worktrees;
-  const scope = reply?.result?.hostScope;
+const paired = (id) => typeof id === 'string' && /^runtime:/.test(id) && uuid.test(id.slice(8));
+const ssh = (id) => typeof id === 'string' && /^ssh:[^|\s]+$/.test(id);
+
+// Coverage is a property of the whole reply. The local runtime covers
+// its SSH targets too, so only paired environments can be omitted.
+function coveredHosts(scope) {
   const { hostIds, omittedHostIds } = scope ?? {};
-  const legacy =
-    scope === undefined ||
-    (scope && typeof scope === 'object' && !Array.isArray(scope) && !Object.keys(scope).length);
-  const paired = (id) => typeof id === 'string' && /^runtime:/.test(id) && uuid.test(id.slice(8));
-  const covered = (id) =>
-    id === 'local' || paired(id) || (typeof id === 'string' && /^ssh:[^|\s]+$/.test(id));
-  const hosts = new Set(Array.isArray(hostIds) ? hostIds : []);
-  const omitted = new Set(Array.isArray(omittedHostIds) ? omittedHostIds : []);
-  if (legacy) {
-    // Only a wholly hostless page may supply legacy dedicated roots.
-    reject();
-  } else if (
-    !Array.isArray(hostIds) ||
+  if (!Array.isArray(hostIds) || !Array.isArray(omittedHostIds)) return null;
+  const hosts = new Set(hostIds);
+  const omitted = new Set(omittedHostIds);
+  if (
     hosts.size !== hostIds.length ||
     !hosts.has('local') ||
-    !hostIds.every(covered) ||
-    !Array.isArray(omittedHostIds) ||
+    !hostIds.every((id) => id === 'local' || paired(id) || ssh(id)) ||
     omitted.size !== omittedHostIds.length ||
     !omittedHostIds.every((id) => paired(id) && !hosts.has(id)) ||
     !consistentSelectors(scope.omittedHostSelectors, omitted)
-  ) {
-    reject();
-    return [];
-  }
+  )
+    return null;
+  return hosts;
+}
+
+function ownership(row, hosts, legacy) {
+  const host = row?.hostId;
+  if (legacy) return host === undefined && row?.identity === undefined ? 'excluded' : 'ambiguous';
   if (
-    reply?.ok !== true ||
-    reply.result?.truncated !== false ||
+    typeof host !== 'string' ||
+    (row.identity !== undefined && row.identity?.executionHostId !== host)
+  )
+    return 'ambiguous';
+  if (paired(host)) return 'excluded';
+  if (!hosts.has(host)) return 'ambiguous';
+  return host === 'local' ? 'local' : 'excluded';
+}
+
+// Partition once, before consulting registrations or repository IDs.
+// No prefix of an invalid page may supply placement authority.
+function partition(reply) {
+  if (reply == null) return { local: [], legacy: false };
+  const result = reply.result;
+  const rows = result?.worktrees;
+  if (
+    reply.ok !== true ||
+    result?.truncated !== false ||
     !Array.isArray(rows) ||
     rows.length > worktreeLimit ||
-    (Object.hasOwn(reply.result, 'totalCount') && reply.result.totalCount !== rows.length)
-  ) {
-    reject();
-    return [];
+    (Object.hasOwn(result, 'totalCount') && result.totalCount !== rows.length)
+  )
+    return null;
+
+  const scope = result.hostScope;
+  const legacy =
+    scope === undefined ||
+    (scope !== null &&
+      typeof scope === 'object' &&
+      !Array.isArray(scope) &&
+      !Object.keys(scope).length);
+  const hosts = coveredHosts(scope);
+  if (!legacy && !hosts) return null;
+  const local = [];
+  for (const row of rows) {
+    const raw = row?.path;
+    if (
+      typeof row?.id !== 'string' ||
+      !row.id ||
+      typeof raw !== 'string' ||
+      !raw ||
+      (row.branch !== null && typeof row.branch !== 'string')
+    )
+      return null;
+    const owner = ownership(row, hosts, legacy);
+    if (owner === 'ambiguous') return null;
+    if (owner === 'local') local.push(row);
   }
+  return { local, legacy };
+}
+
+function worktrees(local, registered, reject) {
   const seeds = new Set(),
     validated = [];
-  for (const row of rows) {
-    // Check both claims before excluding a paired row. A contradiction
-    // could otherwise hide a local child or authorize a foreign seed.
-    const host = row?.hostId;
-    const execution = row?.identity?.executionHostId;
-    if (
-      (legacy ? host !== undefined : typeof host !== 'string') ||
-      (row?.identity !== undefined && (typeof execution !== 'string' || execution !== host))
-    ) {
-      reject();
-      return [];
-    }
-    if (paired(host)) continue;
-    if (!legacy && !hosts.has(host)) {
-      reject();
-      return [];
-    }
-    // The local runtime lists its SSH targets too. Identical paths on
-    // different machines cannot seed or grant a local workspace.
-    if (!legacy && host !== 'local') continue;
-    const [id, embedded, extra] = typeof row?.id === 'string' ? row.id.split('::') : [];
+  for (const row of local) {
+    const [id, embedded, extra] = row.id.split('::');
     if (!uuid.test(id) || extra !== undefined) {
       reject();
       return [];
@@ -106,10 +126,6 @@ function worktrees(reply, registered, reject) {
     }
     const [form] = readings(raw);
     const text = display(form);
-    if (row.branch !== null && typeof row.branch !== 'string') {
-      reject();
-      return [];
-    }
     if (registered.has(text)) seeds.add(id);
     validated.push({ id, token: { raw, form, text, embedded }, branch: row.branch });
   }
@@ -134,7 +150,8 @@ function worktrees(reply, registered, reject) {
 export function registry(rows, { reply, log } = {}) {
   const registered = new Map(),
     basis = new Set();
-  let ambiguous = false;
+  const page = partition(reply);
+  let ambiguous = page === null;
   const reject = () => {
     ambiguous = true;
   };
@@ -147,9 +164,9 @@ export function registry(rows, { reply, log } = {}) {
     }
     const text = display(form);
     basis.add(text);
-    registered.set(text, { raw: row, form, text });
+    if (!page?.legacy) registered.set(text, { raw: row, form, text });
   }
-  const extra = worktrees(reply, registered, reject);
+  const extra = worktrees(page?.local ?? [], registered, reject);
   for (const token of extra) if (!registered.has(token.text)) registered.set(token.text, token);
   if (ambiguous) log?.('usage_registration_ambiguous', {});
   // Only the locked module decides containment. Ordering selects the
@@ -167,9 +184,8 @@ export function registry(rows, { reply, log } = {}) {
   const registeredToken = (t) => authorized.get(t) ?? t;
   const code = (t) =>
     hintCodes.get(t) ?? (proofs.has(registeredToken(t)) ? digest(registeredToken(t).text) : null);
-  // A rejected inventory can hide a deeper registration. Keep exact
-  // matches and individually proven legacy dedicated roots, never infer
-  // an ordinary parent from containment alone. Retire old fallback receipts.
+  // A rejected inventory may hide a deeper registration. Only exact
+  // registered matches survive. Legacy pages have no placement authority.
   const generation = digest([
     [...basis].sort(),
     [...codes.keys()].sort(),
@@ -202,10 +218,7 @@ export function registry(rows, { reply, log } = {}) {
           ? isWithin(cwd, row.raw, undefined, row.embedded)
           : isWithin(cwd, row.raw),
       );
-      if (
-        registration &&
-        (!ambiguous || !compare(current, registration.form) || 'embedded' in registration)
-      ) {
+      if (registration && (!ambiguous || !compare(current, registration.form))) {
         const proof = Object.freeze({});
         authorized.set(proof, registration);
         return { proof };

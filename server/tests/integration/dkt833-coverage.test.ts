@@ -621,6 +621,22 @@ it.for([
     { hostScope: { hostIds: ['local'], omittedHostIds: [] }, worktrees: [seed, conflicting] },
   ],
   ['truncated', { truncated: true, worktrees: [seed] }],
+  ['row claims without scope', { hostScope: undefined }],
+  [
+    'mixed hostless and local rows',
+    { hostScope: {}, worktrees: [{ ...seed, hostId: undefined }, leaf] },
+  ],
+  [
+    'identity in otherwise hostless inventory',
+    {
+      hostScope: {},
+      worktrees: [
+        { ...seed, hostId: undefined },
+        { ...leaf, hostId: undefined, identity: { executionHostId: 'local' } },
+      ],
+    },
+  ],
+  ['malformed legacy row', { hostScope: {}, worktrees: [null], totalCount: 1 }],
   ['overlapping host claims', { hostScope: { ...hostScope, hostIds: ['local', paired[0]] } }],
   [
     'inconsistent selector',
