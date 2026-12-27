@@ -49,7 +49,8 @@ function* cases() {
         for (const omitted of omissions)
           for (const page of pages)
             for (const reversed of [false, true])
-              yield { execution, path, repo, omitted, page, reversed };
+              for (const duplicate of ['none', 'identical', 'conflicting'] as const)
+                yield { execution, path, repo, omitted, page, reversed, duplicate };
 }
 
 it.for(hostCases)(
@@ -83,23 +84,30 @@ it.for(hostCases)(
     };
     let checked = 0;
     for (const scenario of cases()) {
-      const { execution, path, repo, omitted, page, reversed } = scenario;
+      const { execution, path, repo, omitted, page, reversed, duplicate } = scenario;
       const complete =
         page === 'complete' &&
         omitted.every((id) => id === remote) &&
         allowed.some((value) => value === execution);
-      const eligible = complete && label === 'local' && repo === repoA;
+      const blocked = duplicate === 'conflicting' && label === 'local';
+      const eligible = !blocked && complete && label === 'local' && repo === repoA;
       // The deepest eligible local root wins. A complete negative search
       // leaves the explicit parent only for its own descendants.
       const workspace = eligible
         ? path === parent
           ? unrelated
           : path
-        : complete && path === nested
+        : !blocked && complete && path === nested
           ? parent
           : null;
       const fixed = path === parent ? unrelated : parent;
-      const worktrees = [
+      const worktrees: Array<{
+        path: string;
+        id: string;
+        branch: string | null;
+        hostId?: string;
+        identity?: { executionHostId: unknown };
+      }> = [
         { path: fixed, id: repoA + '::' + fixed, branch: null, hostId: local },
         {
           path,
@@ -109,6 +117,12 @@ it.for(hostCases)(
           ...(execution === undefined ? {} : { identity: { executionHostId: execution } }),
         },
       ];
+      if (duplicate !== 'none') {
+        worktrees.push({
+          ...worktrees[1]!,
+          branch: duplicate === 'identical' ? null : 'refs/heads/owner/fr-999-fix',
+        });
+      }
       if (reversed) worktrees.reverse();
       const result = {
         worktrees,
@@ -117,7 +131,7 @@ it.for(hostCases)(
           omittedHostIds: omitted,
         },
         truncated: page === 'truncated',
-        totalCount: page === 'short' ? 3 : page === 'undercount' ? 1 : 2,
+        totalCount: worktrees.length + (page === 'short' ? 1 : page === 'undercount' ? -1 : 0),
       };
       const events: string[] = [];
       const collected = await usage.collect(
@@ -148,6 +162,6 @@ it.for(hostCases)(
       expect(events.includes('usage_registration_ambiguous'), message).toBe(!complete);
       checked++;
     }
-    expect(checked).toBe(6 * 3 * 2 * 4 * 4 * 2);
+    expect(checked).toBe(6 * 3 * 2 * 4 * 4 * 2 * 3);
   },
 );

@@ -64,7 +64,7 @@ function ownership(row, hosts, legacy) {
 }
 
 // A remote path need not have a local Windows reading.
-function validRow(row) {
+function validRow(row, mismatched) {
   if (typeof row?.id !== 'string') return false;
   const [repo, embedded, extra] = row.id.split('::');
   const clean = (value) => typeof value === 'string' && !/\p{Cc}/u.test(value);
@@ -77,8 +77,8 @@ function validRow(row) {
     return false;
   // Keep the original fourth argument, including a missing embedded
   // path, at the locked comparison boundary for drive registrations.
-  if (readings(row.path).length)
-    return isWithin(row.path, row.path, undefined, embedded) && clean(embedded);
+  if (readings(row.path).length && !isWithin(row.path, row.path, undefined, embedded))
+    mismatched.add(row);
   return (
     clean(embedded) &&
     ['posix', 'win32'].some(
@@ -97,9 +97,31 @@ function hostless(scope) {
   );
 }
 
+// A complete list can account for a worktree without establishing which
+// checkout is current. Compare claims across hosts before discarding remote
+// rows. Missing instance IDs must never join unrelated worktrees.
+function conflicts(rows) {
+  const claims = new Map();
+  const keys = (row) => {
+    const ids = [row.id];
+    const instance = row.identity?.instanceId ?? row.instanceId;
+    if (typeof instance === 'string' && instance) ids.push('instance:' + instance);
+    return ids;
+  };
+  for (const row of rows) {
+    const [repo] = row.id.split('::');
+    const claim = JSON.stringify([row.branch, row.path, repo, row.repoId ?? repo, row.hostId]);
+    for (const id of keys(row)) {
+      if (!claims.has(id)) claims.set(id, claim);
+      else if (claims.get(id) !== claim) claims.set(id, null);
+    }
+  }
+  return (row) => keys(row).some((id) => claims.get(id) === null);
+}
+
 // Partition once, before consulting registrations or repository IDs.
 // No prefix of an invalid page may supply placement authority.
-function partition(reply, legacy) {
+function partition(reply, legacy, blocked) {
   if (reply == null) return [];
   const result = reply.result;
   const rows = result?.worktrees;
@@ -108,14 +130,23 @@ function partition(reply, legacy) {
   const scope = result.hostScope;
   const hosts = coveredHosts(scope);
   if (!legacy && !hosts) return null;
-  const local = [];
+  const local = [],
+    mismatched = new Set();
   for (const row of rows) {
-    if (!validRow(row)) return null;
+    if (!validRow(row, mismatched)) return null;
     const owner = ownership(row, hosts, legacy);
     if (owner === 'ambiguous') return null;
     if (owner === 'local') local.push(row);
   }
-  return local;
+  const disputed = conflicts(rows);
+  for (const row of mismatched) if (!disputed(row)) return null;
+  // A conflicting child must shadow an otherwise eligible parent.
+  for (const row of local) {
+    if (!disputed(row)) continue;
+    const [form] = readings(row.path);
+    if (form) blocked.set(display(form), { raw: row.path, form, blocked: true });
+  }
+  return local.filter((row) => !disputed(row));
 }
 
 function worktrees(local, registered, reject) {
@@ -161,7 +192,9 @@ export function registry(rows, { reply, log } = {}) {
     result != null &&
     (result.truncated !== false ||
       (Object.hasOwn(result, 'totalCount') && result.totalCount !== result.worktrees?.length));
-  const page = partition(reply, legacy);
+  const blocked = new Map();
+  const page = partition(reply, legacy, blocked);
+  for (const path of blocked.keys()) basis.add('blocked:' + path);
   const exact = new Set();
   if (partial)
     for (const row of page ?? []) {
@@ -181,14 +214,16 @@ export function registry(rows, { reply, log } = {}) {
     }
     const text = display(form);
     basis.add(text);
-    if (!legacy && (!partial || exact.has(text))) registered.set(text, { raw: row, form, text });
+    if (!legacy && !blocked.has(text) && (!partial || exact.has(text)))
+      registered.set(text, { raw: row, form, text });
   }
   const extra = partial ? [] : worktrees(page ?? [], registered, reject);
-  for (const token of extra) if (!registered.has(token.text)) registered.set(token.text, token);
+  for (const token of extra)
+    if (!blocked.has(token.text) && !registered.has(token.text)) registered.set(token.text, token);
   if (ambiguous) log?.('usage_registration_ambiguous', {});
   // Only the locked module decides containment. Ordering selects the
   // deepest successful candidate, never a fallback interpretation.
-  const candidates = [...registered.values()].sort(
+  const candidates = [...blocked.values(), ...registered.values()].sort(
     (a, b) => b.form.parts.length - a.form.parts.length,
   );
   const codes = new Map([...registered].map(([text, token]) => [digest(text), token]));
@@ -235,7 +270,11 @@ export function registry(rows, { reply, log } = {}) {
           ? isWithin(cwd, row.raw, undefined, row.embedded)
           : isWithin(cwd, row.raw),
       );
-      if (registration && (!ambiguous || !compare(current, registration.form))) {
+      if (
+        registration &&
+        !registration.blocked &&
+        (!ambiguous || !compare(current, registration.form))
+      ) {
         const proof = Object.freeze({});
         authorized.set(proof, registration);
         return { proof };
