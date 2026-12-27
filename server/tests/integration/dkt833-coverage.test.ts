@@ -190,3 +190,78 @@ it.each([
   expect(known.ambiguous).toBe(true);
   expect(known.worktrees).toEqual([]);
 });
+
+// The server sees reservations before the corresponding completions. Use the
+// same GET snapshot for concurrent scans, as in the independent review.
+function inventoryFixture(cleanup: (fn: () => Promise<void>) => void) {
+  const d = startDomain({ seed: false });
+  cleanup(() => d.cleanup());
+  d.write(OWNER_ACTOR, (w, s) => s.usage.setSettings(w, { enabled: true }));
+  const snapshot = () => d.services.usage.syncConfig(d.read()).settings.inventory!;
+  const witness = (attempt: number, generation = 'a') => ({
+    basis: snapshot().basis,
+    attempt,
+    generation: generation.repeat(64),
+  });
+  type Witness = ReturnType<typeof witness>;
+  const reserve = (reservation: Witness) => {
+    const body = {
+      reservation,
+      records: [],
+      run: { ok: false, partial: true, interval_ms: 300000 },
+    };
+    d.services.usage.ingest(d.read(), body);
+  };
+  const post = (inventory?: Witness, ok = true) => {
+    d.services.usage.ingest(d.read(), {
+      inventory,
+      records: [],
+      outside_totals: [],
+      run: { ok, coverage_complete: true, backlog_files: 0, interval_ms: 300000 },
+    });
+  };
+  const result = () => ({
+    floor: snapshot().floor,
+    resolved:
+      d.row<{ state: string }>(
+        "SELECT json_extract(value,'$.state') AS state FROM settings WHERE key='usage_helper_pass'",
+      ).state === 'complete',
+  });
+  return { reserve, witness, post, result };
+}
+
+it('Q3 A rejects a delayed success when an unwitnessed pass follows its reservation between gaps', ({
+  onTestFinished,
+}) => {
+  const { post, reserve, witness, result } = inventoryFixture(onTestFinished);
+  post();
+  const pending = witness(1);
+  reserve(pending);
+  post();
+  post(pending);
+  expect(result()).toEqual({ floor: 1, resolved: false });
+});
+
+it('Q3 B cannot refresh a failed generation after an older success changes the snapshot', ({
+  onTestFinished,
+}) => {
+  const { post, reserve, witness, result } = inventoryFixture(onTestFinished);
+  const old = witness(2),
+    newer = witness(3, 'b');
+  reserve(old);
+  reserve(newer);
+  post(old);
+  post(newer, false);
+  expect.soft(result()).toEqual({ floor: 3, resolved: false });
+  post(witness(3, 'b'));
+  expect(result()).toEqual({ floor: 3, resolved: false });
+});
+
+it('Q3 requires a reservation for the exact reported generation', ({ onTestFinished }) => {
+  const { post, reserve, witness, result } = inventoryFixture(onTestFinished);
+  reserve(witness(1));
+  post(witness(1, 'b'));
+  expect(result().resolved).toBe(false);
+  post(witness(2));
+  expect(result().resolved).toBe(false);
+});
