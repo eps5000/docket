@@ -675,42 +675,7 @@ it.for([
     },
   ],
 ] as const)('round 4 nested worktree POST with %s', async ([name, patch], { onTestFinished }) => {
-  const temp = mkdtempSync(join(tmpdir(), 'nested-'));
-  onTestFinished(() => rmSync(temp, { recursive: true, force: true }));
-  const roots = { claude: join(temp, 'claude'), codex: join(temp, 'codex') };
-  for (const dir of Object.values(roots)) mkdirSync(dir);
-  writeFileSync(
-    join(roots.claude, 'usage.jsonl'),
-    JSON.stringify({
-      type: 'assistant',
-      sessionId: 'private-fixture',
-      timestamp: new Date().toISOString(),
-      cwd: nested + '/fr-456/src',
-      message: { id: 'turn', usage: { input_tokens: 3, output_tokens: 5 } },
-    }) + '\n',
-  );
-  const settings = {
-    enabled: true,
-    workspaces: [parent],
-    orca_worktrees: true,
-    session_check: null,
-  };
-  const log = vi.fn();
-  const result = await usage.collect(
-    { settings, log },
-    { roots, orcaReply: patch ? { ok: true, result: { ...fullPage, ...patch } } : { ok: false } },
-  );
-  const { deliver, deliveryKey } = await helper('usage-outside');
-  const posts: UsageSyncBody[] = [];
-  await deliver({
-    source: usage,
-    key: deliveryKey(usage, result),
-    settings,
-    size: 200,
-    capabilities: { usageRunMetadata: true },
-    docket: { post: (_: string, body: UsageSyncBody) => posts.push(body) },
-  });
-  expect(posts).toHaveLength(1);
+  const { posts, log } = await usagePost(onTestFinished, nested + '/fr-456/src', patch);
   // Base could prove the child. The stricter rule below requires anonymity
   // for contradictions. Neither interpretation may charge the parent.
   if (name === 'B never substitutes the parent') {
@@ -750,5 +715,88 @@ it.for([false, true])(
     const known = registry([parent], { reply: { ok: true, result } });
     expect(known.ambiguous).toBe(false);
     expect(known.worktrees).toEqual([]);
+  },
+);
+
+async function usagePost(
+  onTestFinished: (cleanup: () => void) => void,
+  cwd: string,
+  patch: object | null,
+) {
+  const temp = mkdtempSync(join(tmpdir(), 'nested-'));
+  onTestFinished(() => rmSync(temp, { recursive: true, force: true }));
+  const roots = { claude: join(temp, 'claude'), codex: join(temp, 'codex') };
+  for (const dir of Object.values(roots)) mkdirSync(dir);
+  writeFileSync(
+    join(roots.claude, 'usage.jsonl'),
+    JSON.stringify({
+      type: 'assistant',
+      sessionId: 'private-fixture',
+      timestamp: new Date().toISOString(),
+      cwd,
+      message: { id: 'turn', usage: { input_tokens: 3, output_tokens: 5 } },
+    }) + '\n',
+  );
+  const settings = {
+    enabled: true,
+    workspaces: [parent],
+    orca_worktrees: true,
+    session_check: null,
+  };
+  const log = vi.fn();
+  const result = await usage.collect(
+    { settings, log },
+    { roots, orcaReply: patch ? { ok: true, result: { ...fullPage, ...patch } } : { ok: false } },
+  );
+  const { deliver, deliveryKey } = await helper('usage-outside');
+  const posts: UsageSyncBody[] = [];
+  await deliver({
+    source: usage,
+    key: deliveryKey(usage, result),
+    settings,
+    size: 200,
+    capabilities: { usageRunMetadata: true },
+    docket: { post: (_: string, body: UsageSyncBody) => posts.push(body) },
+  });
+  expect(posts).toHaveLength(1);
+  return { posts, log };
+}
+
+const ssh = 'ssh:orchard';
+const remoteRow = (path: string) => ({
+  ...localRow(path),
+  hostId: ssh,
+  identity: { executionHostId: ssh },
+});
+const elsewhere = 'c:/elsewhere/fr-123';
+const remoteSeed = remoteRow(parent);
+const remoteChild = remoteRow(elsewhere);
+const independent = {
+  ...seed,
+  id: 'bbbbbbbb-bbbb-4000-8000-bbbbbbbbbbbb::' + parent,
+  identity: { executionHostId: 'local' },
+};
+
+it.for([
+  ['separate repositories', [independent, remoteSeed, remoteChild]],
+  ['SSH seed only', [remoteSeed, localRow(elsewhere)]],
+  ['SSH child only', [seed, remoteChild]],
+  ['SSH rows only', [remoteSeed, remoteChild]],
+] as const)(
+  'covered SSH cannot place local usage: %s',
+  async ([, worktrees], { onTestFinished }) => {
+    const { posts, log } = await usagePost(onTestFinished, elsewhere + '/src', {
+      hostScope: { ...hostScope, hostIds: ['local', ssh] },
+      worktrees,
+      totalCount: worktrees.length,
+    });
+    expect(posts[0]).toMatchObject({
+      records: [],
+      outside_totals: [{ responses: 1, output: 5 }],
+      run: { coverage_complete: true },
+    });
+    expect(JSON.stringify([posts, log.mock.calls])).not.toMatch(
+      /orchard|elsewhere|private-fixture|ssh:|runtime:/,
+    );
   },
 );
