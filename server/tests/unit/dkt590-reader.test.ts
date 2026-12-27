@@ -1538,9 +1538,11 @@ it('v3.3 seed and embedded paths must agree before any dependent row can place a
     ok: true,
     result: {
       truncated: false,
+      // DKT-833: prove locality so this exercises DKT-820 path evidence.
+      hostScope: { hostIds: ['local'], omittedHostIds: [] },
       worktrees: [
-        { id: repo + '::c:/other', path: known, branch: null },
-        { id: repo + '::' + child, path: child, branch: null },
+        { id: repo + '::c:/other', path: known, branch: null, hostId: 'local' },
+        { id: repo + '::' + child, path: child, branch: null, hostId: 'local' },
       ],
     },
   };
@@ -1649,9 +1651,11 @@ it.for(['c:/fixture/hide', undefined, '', 'C:\\fixture\\WORK\\.'])(
       ok: true,
       result: {
         truncated: false,
+        // DKT-833: prove locality so this exercises DKT-820 path evidence.
+        hostScope: { hostIds: ['local'], omittedHostIds: [] },
         worktrees: [
-          { id: seed, path: known, branch: null },
-          { id: repo + '::' + child, path: child, branch: null },
+          { id: seed, path: known, branch: null, hostId: 'local' },
+          { id: repo + '::' + child, path: child, branch: null, hostId: 'local' },
         ],
       },
     };

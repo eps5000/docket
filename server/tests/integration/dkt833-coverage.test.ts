@@ -418,9 +418,9 @@ it.for([null, 0, undefined, 'false', true])(
   },
 );
 
-it('Q1 requires an explicit host scope for complete coverage', () => {
+it('DKT-833 ruling 307571 allows complete empty inventories with or without host scope', () => {
   const result = { truncated: false, worktrees: [] };
-  expect(registry([child], { reply: { ok: true, result } }).ambiguous).toBe(true);
+  expect(registry([child], { reply: { ok: true, result } }).ambiguous).toBe(false);
   expect(
     registry([child], {
       reply: {
@@ -798,5 +798,29 @@ it.for([
     expect(JSON.stringify([posts, log.mock.calls])).not.toMatch(
       /orchard|elsewhere|private-fixture|ssh:|runtime:/,
     );
+  },
+);
+
+// DKT-833 ruling 307571: hostless legacy pages count usage anonymously.
+it.for([undefined, {}])(
+  'DKT-833 legacy scope %j grants no placement',
+  async (scope, { onTestFinished }) => {
+    const worktrees = [parent, nested].map((path) => ({
+      id: repo + '::' + path,
+      path,
+      branch: null,
+    }));
+    const { posts, log } = await usagePost(onTestFinished, nested + '/src', {
+      hostScope: scope,
+      worktrees,
+    });
+    expect(posts).toMatchObject([
+      {
+        records: [],
+        outside_totals: [{ responses: 1, output: 5 }],
+        run: { coverage_complete: true },
+      },
+    ]);
+    expect(log).not.toHaveBeenCalledWith('usage_registration_ambiguous', {});
   },
 );
