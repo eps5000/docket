@@ -78,7 +78,6 @@ it('finishes reading mixed registrations and checks notices after a full coverag
         collect: async (ctx: unknown) => {
           const result = await usage.collect(ctx, {
             roots,
-
             now: d.clock.now().getTime(),
             orcaReply: {
               ok: true,
@@ -406,3 +405,92 @@ it('Q1 requires an explicit host scope for complete coverage', () => {
     }).ambiguous,
   ).toBe(false);
 });
+
+it.for(['saved', 'save error', 'persistent error', 'missing batch', 'missing confirmation'])(
+  'round 3 Q7 sends 201 placed records in two bound batches and confirms only after save: %s',
+  async (mode, { onTestFinished }) => {
+    const d = startDomain({ seed: false });
+    onTestFinished(() => d.cleanup());
+    addProject(d, 'FR');
+    const path = 'C:/orchard';
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.usage.setSettings(w, { enabled: true, coordinator_folders: [{ path, project: 'FR' }] }),
+    );
+    const temp = mkdtempSync(join(tmpdir(), 'grove-'));
+    onTestFinished(() => rmSync(temp, { recursive: true, force: true }));
+    const roots = { claude: join(temp, 'claude'), codex: join(temp, 'codex') };
+    for (const dir of Object.values(roots)) mkdirSync(dir);
+    for (let i = 0; i < 201; i++)
+      appendFileSync(
+        join(roots.claude, 'tree.jsonl'),
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: d.clock.now().toISOString(),
+          cwd: path,
+          sessionId: 'tree',
+          message: { id: 'fruit-' + i, usage: { input_tokens: 10, output_tokens: 2 } },
+        }) + '\n',
+      );
+    const store = openStore(join(temp, 'state'));
+    const save = store.save;
+    let saves = 0;
+    store.save = (options: unknown) => {
+      saves++;
+      if ((mode === 'save error' && saves === 2) || (mode === 'persistent error' && saves >= 2))
+        throw Error('disk');
+      save(options);
+    };
+    const uploads: UsageSyncBody[] = [];
+    const docket = createDocket({
+      baseUrl: 'http://fixture.invalid',
+      fetchImpl: (url: string, init: RequestInit) => {
+        if (init.body) {
+          const body: UsageSyncBody = JSON.parse(String(init.body));
+          uploads.push(body);
+          if (
+            (mode === 'missing batch' && body.batch?.index === 1) ||
+            (mode === 'missing confirmation' && body.run.ok)
+          )
+            throw Error('offline');
+        }
+        return d.server.request(new URL(url).pathname, init);
+      },
+    });
+    const runner = createRunner({
+      docket,
+      log: vi.fn(),
+      store,
+      sources: [
+        {
+          ...usage,
+          collect: (ctx: unknown) =>
+            usage.collect(ctx, {
+              roots,
+              now: d.clock.now().getTime(),
+              orcaReply: {
+                ok: true,
+                result: { truncated: false, hostScope: { omittedHostIds: [] }, worktrees: [] },
+              },
+            }),
+        },
+      ],
+    });
+    const ok = mode === 'saved';
+    expect(await runner.once()).toEqual({ usage: ok ? 'ran' : 'failed' });
+    const reserved = uploads[0]?.reservation;
+    expect(reserved).toBeDefined();
+    expect(
+      uploads.slice(1, 3).map((p) => [p.inventory, p.batch, p.records.length, p.run.partial]),
+    ).toEqual([
+      [reserved, { index: 0, total: 2 }, 200, true],
+      [reserved, { index: 1, total: 2 }, 1, true],
+    ]);
+    expect(uploads.at(-1)).toMatchObject({ inventory: reserved, records: [], run: { ok } });
+    if (mode.includes('error')) expect(uploads.some((p) => p.run.ok)).toBe(false);
+    const pass = d.row<{ state: string }>(
+      "SELECT json_extract(value,'$.state') AS state FROM settings WHERE key='usage_helper_pass'",
+    );
+    expect(pass.state === 'complete').toBe(ok);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  },
+);

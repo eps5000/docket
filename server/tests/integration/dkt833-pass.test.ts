@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { UsageSyncBody } from '@docket/shared';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { startDomain } from '../us1-helpers.js';
@@ -21,7 +21,17 @@ function model(reservations: Reservation[], packets: Packet[]) {
   );
   const batches = matching.flatMap((p) => (p.batch ? [p.batch] : []));
   const total = batches[0]?.total;
-  const failed = matching.some((p) => !p.batch && !p.run.ok);
+  const failed = matching.some((p) => p.run.error || (!p.batch && !p.run.ok));
+  const confirmations = new Set(
+    matching
+      .filter((p) => !p.batch && p.outside_totals !== undefined)
+      .map((p) => JSON.stringify(p.run)),
+  );
+  const unique = batches.every(
+    ({ index }) =>
+      new Set(matching.filter((p) => p.batch?.index === index).map((p) => JSON.stringify(p)))
+        .size === 1,
+  );
   const done = matching.some(
     (p) =>
       !p.batch &&
@@ -35,6 +45,8 @@ function model(reservations: Reservation[], packets: Packet[]) {
   const complete =
     !gap &&
     !failed &&
+    unique &&
+    confirmations.size === 1 &&
     done &&
     new Set(latest.map((r) => r.generation)).size === 1 &&
     total !== undefined &&
@@ -145,7 +157,11 @@ it('round 3 Q4 matches the set model at every prefix of every delivery order', (
     [a, b, s, batch(old, 0, 2), finish(old)],
     [a, b, s, legacy, finish(witness(2, 'b'))],
     [a, b, s, { ...legacy, outside_totals: [] }, failure],
+    [a, b, s, { ...legacy, inventory: old }, { ...legacy, inventory: current }],
+    [a, b, s, batch(old, 1, 2), { ...failure, inventory: old }],
     [a, b, s, batch(current, 0, 1)],
+    [a, b, s, { ...a, plan_limits: [] }],
+    [a, b, s, { ...s, run: { ...success, backlog_files: 1 } }],
   ];
   // Equal sets also have to agree on the notice input, not just the bit.
   const projections = new Map<string, string>();
@@ -178,7 +194,7 @@ it('round 3 Q4 matches the set model at every prefix of every delivery order', (
     }
   }
   for (const packets of orders) visit([], packets);
-  expect(prefixes).toBe(5 * 325 + 64);
+  expect(prefixes).toBe(7 * 325 + 3 * 64);
 });
 
 it('round 3 Q3 stale inventory without outside totals cannot certify a pending reservation', async ({
@@ -188,4 +204,25 @@ it('round 3 Q3 stale inventory without outside totals cannot certify a pending r
   for (const r of reservations) await route(reserve(r));
   await route({ records: [], inventory: old, run: success });
   expect(state()).toEqual({ floor: 2, complete: false });
+});
+
+it('schedules once when the missing data arrives after confirmation, then rejects replays', async ({
+  onTestFinished,
+}) => {
+  const { d, reserve, current, batch, finish, route, state } = fixture(onTestFinished);
+  const scheduled = vi.spyOn(d.server.runtime.services.notices, 'schedule');
+  onTestFinished(() => {
+    scheduled.mockRestore();
+  });
+  await route(reserve(current));
+  await route(finish(current));
+  await route(batch(current, 1, 2));
+  expect(state().complete).toBe(false);
+  expect(scheduled).not.toHaveBeenCalled();
+  await route(batch(current, 0, 2));
+  expect(state().complete).toBe(true);
+  await route(finish(current));
+  await route(batch(current, 0, 2));
+  expect(scheduled).toHaveBeenCalledTimes(1);
+  await new Promise<void>((resolve) => setImmediate(resolve));
 });
