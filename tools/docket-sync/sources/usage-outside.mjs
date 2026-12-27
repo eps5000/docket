@@ -573,6 +573,12 @@ function publish(result, facts) {
     });
   return result;
 }
+export function reservationKey(inventory, basis) {
+  const key = {};
+  const { attempt, generation } = inventory;
+  projections.set(key, { reservation: { attempt, generation, basis } });
+  return key;
+}
 export const emptyRead = (state) => publish({ state }, { records: [] });
 export function createLedger(known) {
   let session, anonymous;
@@ -675,11 +681,23 @@ export async function deliver({
   error,
 }) {
   const send = (body) => docket.post(source.name, body, { signal });
-  if (error)
-    return send({ records: [], run: { ok: false, error, interval_ms: source.intervalMs } });
   const usage = source.name === 'usage';
   const result = usage ? projections.get(key) : key;
+  if (error)
+    return send({
+      records: [],
+      ...(usage && result?.reservation
+        ? { inventory: result.reservation, outside_totals: [] }
+        : {}),
+      run: { ok: false, error, interval_ms: source.intervalMs },
+    });
   if (usage && !result) throw Error('missing_projection');
+  if (usage && result.reservation)
+    return send({
+      reservation: result.reservation,
+      records: [],
+      run: { ok: false, partial: true, interval_ms: source.intervalMs },
+    });
   const records = usage
     ? result.records
     : Array.isArray(result?.records)

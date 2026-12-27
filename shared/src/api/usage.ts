@@ -330,16 +330,17 @@ export const usageRecordSchema = z.strictObject({
 });
 export type UsageRecord = z.infer<typeof usageRecordSchema>;
 
+const inventoryWitness = z.strictObject({
+  attempt: z.number().int().positive(),
+  generation: inventoryDigest,
+  basis: inventoryDigest,
+});
+
 export const usageSyncBody = input({
   records: z.array(usageRecordSchema).max(USAGE_SYNC_MAX_RECORDS),
   plan_limits: z.array(usagePlanLimitSchema).max(100).optional(),
-  inventory: z
-    .strictObject({
-      attempt: z.number().int().positive(),
-      generation: inventoryDigest,
-      basis: inventoryDigest,
-    })
-    .optional(),
+  reservation: inventoryWitness.optional(),
+  inventory: inventoryWitness.optional(),
   outside_totals: z.array(usageOutsideTotalSchema).max(500).optional(),
   session_check: usageSessionCheckSchema.optional(),
   /** How the pass went. The last batch of a pass has `ok: true` and no `partial`. */
@@ -356,7 +357,17 @@ export const usageSyncBody = input({
       .optional(),
     interval_ms: z.number().int().min(1000).max(86_400_000),
   }),
-});
+}).refine(
+  (body) =>
+    !body.reservation ||
+    (body.records.length === 0 &&
+      !body.run.ok &&
+      body.run.partial === true &&
+      !body.inventory &&
+      !body.outside_totals &&
+      !body.plan_limits &&
+      !body.session_check),
+);
 export type UsageSyncBody = z.infer<typeof usageSyncBody>;
 
 export const usageSyncResponse = jsonResponse({

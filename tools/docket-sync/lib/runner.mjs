@@ -136,7 +136,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       }
       signal.addEventListener('abort', done, { once: true });
     });
-  const fail = async (source, entry, err, signal) => {
+  const fail = async (source, entry, err, signal, key) => {
     const code = codeOf(err);
     entry.failures += 1;
     entry.last_error = code;
@@ -146,7 +146,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
     // Tell Settings why, unless the failure is that Docket can't be told.
     if (DOCKET_CODES.has(code) || source.local === true) return;
     try {
-      await deliver({ docket, source, signal, error: code });
+      await deliver({ docket, source, signal, key, error: code });
     } catch (postErr) {
       if (signal?.aborted) return;
       log('report_failed', { source: source.name, error: codeOf(postErr) });
@@ -183,6 +183,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       store.save();
       return 'disabled';
     }
+    let reservation;
     entry.last_attempt_at = new Date(now()).toISOString();
     try {
       const capabilities =
@@ -208,6 +209,14 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       }
       const result = await source.collect({
         ...(inventory || attemptFailed ? { inventory, attemptFailed } : {}),
+        ...(inventory && !attemptFailed && settings.inventory
+          ? {
+              reserve: (key) => {
+                reservation = key;
+                return deliver({ docket, source, signal, key });
+              },
+            }
+          : {}),
         state: structuredClone(entry.state),
         log,
         signal,
@@ -241,7 +250,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       return 'ran';
     } catch (err) {
       if (signal?.aborted) return 'skipped';
-      await fail(source, entry, err, signal);
+      await fail(source, entry, err, signal, reservation);
       return 'failed';
     }
   };

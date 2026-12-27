@@ -66,6 +66,7 @@ it('finishes reading mixed registrations and checks notices after a full coverag
       return d.server.request(new URL(url).pathname, init);
     },
   });
+  let failScan = false;
   const runner = createRunner({
     docket,
     log,
@@ -74,12 +75,16 @@ it('finishes reading mixed registrations and checks notices after a full coverag
     sources: [
       {
         ...usage,
-        collect: (ctx: unknown) =>
-          usage.collect(ctx, {
+        collect: async (ctx: unknown) => {
+          const result = await usage.collect(ctx, {
             roots,
+
             now: d.clock.now().getTime(),
             orcaReply: { ok: true, result: { truncated: false, worktrees: [] } },
-          }),
+          });
+          if (failScan) throw Error('scan_failed');
+          return result;
+        },
       },
     ],
   });
@@ -95,7 +100,8 @@ it('finishes reading mixed registrations and checks notices after a full coverag
     await new Promise<void>((resolve) => setImmediate(resolve));
     const pass = posts.at(-1)!;
     expect(pass.run).toMatchObject({ coverage_complete: true, backlog_files: 0 });
-    expect(pass.inventory).toMatchObject({ attempt: posts.length });
+    expect(pass.inventory).toMatchObject({ attempt: elapsed / usage.intervalMs + 1 });
+    expect(posts.at(-2)?.reservation).toEqual(pass.inventory);
     if (!elapsed) {
       expect(health().state).toBe('unknown');
       expect(pass).toMatchObject({ records: [], outside_totals: [{ responses: 1, output: 2 }] });
@@ -105,6 +111,22 @@ it('finishes reading mixed registrations and checks notices after a full coverag
   expect(log).not.toHaveBeenCalledWith('usage_registration_ambiguous', {});
   expect(health().checked_at).not.toBeNull();
   expect(health().state).toBe('learn');
+  failScan = true;
+  expect(await runner.once()).toEqual({ usage: 'failed' });
+  const reservation = posts.at(-2)?.reservation;
+  expect(reservation).toBeDefined();
+  expect(posts.at(-1)).toMatchObject({
+    inventory: reservation,
+    outside_totals: [],
+    run: { ok: false },
+  });
+  await docket.post('usage', {
+    records: [],
+    inventory: reservation,
+    outside_totals: [],
+    run: { ok: true, coverage_complete: true, backlog_files: 0, interval_ms: 300000 },
+  });
+  expect(health().state).toBe('unknown');
 });
 
 it('requires a later attempt against the current registration and inventory snapshot', ({
@@ -141,7 +163,14 @@ it('requires a later attempt against the current registration and inventory snap
       "SELECT json_extract(value,'$.state') AS state FROM settings WHERE key='usage_helper_pass'",
     ).state;
   };
+  const reserve = (reservation: NonNullable<UsageSyncBody['inventory']>) =>
+    d.services.usage.ingest(d.read(), {
+      records: [],
+      reservation,
+      run: { ok: false, partial: true, interval_ms: 300000 },
+    });
   const beforeGap = next();
+  reserve(beforeGap);
   expect(post()).toBe('partial');
   expect(post(beforeGap)).toBe('partial');
   for (const failure of [
@@ -151,21 +180,29 @@ it('requires a later attempt against the current registration and inventory snap
     { backlog_files: 1 },
   ]) {
     const failed = next();
+    reserve(failed);
     expect(post(failed, failure)).not.toBe('complete');
-    expect(post(failed)).toBe('partial');
+    // DKT-833 Q4: a rejected replay preserves the failed or partial state.
+    expect(post(failed)).not.toBe('complete');
     expect(snapshot().floor).toBe(failed.attempt);
   }
   const stale = next();
+  reserve(stale);
   configure([cwd]);
   expect(post(stale)).toBe('partial');
   const first = next('b');
   const later = { ...first, attempt: first.attempt + 1 };
+  reserve(first);
+  reserve(later);
   expect(post(later)).toBe('complete');
-  expect(post(first)).toBe('partial');
-  expect(post({ ...first, basis: snapshot().basis })).toBe('partial');
-  expect(post({ ...stale, attempt: later.attempt + 1 })).toBe('partial');
+  // DKT-833 Q4: stale arrivals cannot overwrite a newer complete pass.
+  expect(post(first)).toBe('complete');
+  expect(post({ ...first, basis: snapshot().basis })).toBe('complete');
+  expect(post({ ...stale, attempt: later.attempt + 1 })).toBe('complete');
   expect(snapshot().floor).toBe(later.attempt);
-  expect(post(next('b'))).toBe('complete');
+  const fresh = next('b');
+  reserve(fresh);
+  expect(post(fresh)).toBe('complete');
 });
 
 const repo = '11111111-1111-1111-1111-111111111111';
@@ -292,5 +329,28 @@ it.for(['123', '132', '213', '231', '312', '321'])(
         );
       expect.soft(result()).toEqual({ floor: offset + 3, resolved: !latestFails });
     }
+  },
+);
+
+it.for(['ab', 'ba'])(
+  'Q4 conflicting reservations for the same attempt fail closed in order %s',
+  (order, { onTestFinished }) => {
+    const { post, reserve, witness, result } = inventoryFixture(onTestFinished);
+    for (const generation of order) reserve(witness(1, generation));
+    for (const generation of order) post(witness(1, generation));
+    expect(result()).toEqual({ floor: 1, resolved: false });
+  },
+);
+
+it.for([true, false])(
+  'Q4 failure dominates a matching success even with success first = %s',
+  (first, { onTestFinished }) => {
+    const { post, reserve, witness, result } = inventoryFixture(onTestFinished);
+    const scan = witness(1);
+    reserve(scan);
+    post(scan, first);
+    reserve(scan);
+    post(scan, !first);
+    expect(result()).toEqual({ floor: 1, resolved: false });
   },
 );

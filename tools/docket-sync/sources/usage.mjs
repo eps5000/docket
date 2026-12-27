@@ -39,6 +39,7 @@ import { orcaExecutable } from './orca-presence.mjs';
 import { collectLimits } from './usage-limits.mjs';
 import {
   registry,
+  reservationKey,
   attempt,
   collectOutside,
   sanitizeFiles,
@@ -368,7 +369,13 @@ export async function collect(ctx, options = {}) {
   const acceptsExtras = Object.hasOwn(settings, 'session_check');
   const outside = acceptsExtras ? collectOutside(known.generation) : null;
   known.outside = outside;
-  const inventory = ctx.inventory ?? attempt(previous, settings, options.now ?? Date.now());
+  const reserved = ctx.inventory ?? attempt(previous, settings, options.now ?? Date.now());
+  const inventory = {
+    ...reserved,
+    generation: known.inventory(reserved.reader, settings.orca_worktrees),
+  };
+  const basis = ctx.reserve ? settings.inventory?.basis : undefined;
+  if (basis) await ctx.reserve(reservationKey(inventory, basis));
   if (!acceptsExtras && known.set.size === 0)
     return emptyRead({ ...previous, files: sanitizeFiles(previous.files, known) });
 
@@ -702,7 +709,7 @@ export async function collect(ctx, options = {}) {
       budget,
       now,
       acceptsExtras,
-      basis: ctx.inventory && !ctx.attemptFailed ? settings.inventory?.basis : undefined,
+      basis,
     },
     {
       ...(session.afterUsageSave ? { afterUsageSave: session.afterUsageSave } : {}),
@@ -722,7 +729,6 @@ export async function collect(ctx, options = {}) {
           ? {
               inventory: {
                 ...inventory,
-                generation: known.inventory(inventory.reader, settings.orca_worktrees),
                 outcome: complete ? 'resolved' : 'unresolved',
               },
             }

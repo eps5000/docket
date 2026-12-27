@@ -70,54 +70,81 @@ const putSql = `INSERT INTO settings(key,value,created_at,updated_at) VALUES (?,
 
 const inventoryKey = 'usage_radar_scope:inventory';
 
-// Bind a scan to the registration snapshot and the reader sequence it
-// supersedes. A fresh store can continue above the durable server floor.
-export function inventoryBasis(db: Db, workspaces: string[]) {
-  const row = db.sqlite.prepare('SELECT value FROM settings WHERE key=?').get(inventoryKey) as
-    { value: string } | undefined;
-  const prior: (Scope & { interrupted?: boolean }) | undefined = row && JSON.parse(row.value);
-  const floor = prior?.attempt ?? 0;
+type Inventory = Scope & {
+  basis?: string;
+  // The floor at the last unwitnessed pass. Repeating a gap without
+  // intervening reservations is idempotent, even across upload retries.
+  gap?: number;
+  pending?: boolean;
+};
+
+function currentInventory(db: Db): Inventory | undefined {
+  const value = db.sqlite
+    .prepare('SELECT value FROM settings WHERE key=?')
+    .pluck()
+    .get(inventoryKey) as string | undefined;
+  return value ? JSON.parse(value) : undefined;
+}
+
+// Concurrent reservations may share a snapshot. Their sequence, never the
+// first completion, selects the current reader generation.
+export function inventoryBasis(db: Db, workspaces: string[], current = currentInventory(db)) {
   return {
-    floor,
-    basis: hash(JSON.stringify([workspaces, floor, prior?.generation, prior?.interrupted])),
+    floor: current?.attempt ?? 0,
+    basis: hash(JSON.stringify([workspaces, current?.gap])),
   };
 }
 
 export function admitInventory(db: Db, body: UsageSyncBody, now: string, workspaces: string[]) {
-  if (body.outside_totals === undefined) return;
-  const witness = body.inventory;
-  const { floor, basis } = inventoryBasis(db, workspaces);
-  if (!witness) {
-    // An unwitnessed modern pass cannot advance the reader sequence. Retire
-    // the snapshot so a success reserved before the gap cannot recover it.
-    const gap = {
-      scope: 'inventory',
-      attempt: floor || null,
-      generation: null,
-      time: Date.parse(now),
-      outcome: 'unresolved',
-      interrupted: true,
-    };
-    db.sqlite.prepare(putSql).run(inventoryKey, JSON.stringify(gap), now, now);
+  if (!body.reservation && body.outside_totals === undefined) return;
+  const current = currentInventory(db);
+  const { floor, basis } = inventoryBasis(db, workspaces, current);
+  const save = (fact: Inventory) =>
+    db.sqlite.prepare(putSql).run(inventoryKey, JSON.stringify(fact), now, now);
+  const unresolved = { scope: 'inventory', time: Date.parse(now), outcome: 'unresolved' } as const;
+  const reservation = body.reservation;
+  if (reservation) {
+    if (reservation.basis !== basis || reservation.attempt < floor) return null;
+    if (reservation.attempt === floor) {
+      // Replaying a reservation never reopens a consumed attempt. Tied
+      // readers disagreeing about the generation invalidate both.
+      if (!current?.generation || reservation.generation === current.generation) return null;
+      save({ ...unresolved, attempt: floor, generation: null, gap: current.gap });
+    } else {
+      save({ ...unresolved, ...reservation, gap: current?.gap, pending: true });
+    }
     return false;
   }
-  if (witness.basis !== basis || witness.attempt <= floor) return false;
+  const witness = body.inventory;
+  if (!witness) {
+    save({ ...unresolved, attempt: floor || null, generation: null, gap: floor });
+    return false;
+  }
+  if (
+    !current ||
+    witness.attempt !== floor ||
+    witness.generation !== current.generation ||
+    witness.basis !== current.basis
+  )
+    return null;
   const { run } = body;
-  const complete =
+  const success =
+    witness.basis === basis &&
     run.ok &&
     !run.partial &&
     !run.error &&
     run.coverage_complete === true &&
     run.backlog_files === 0;
-  const fact: Scope = {
-    scope: 'inventory',
-    attempt: witness.attempt,
-    generation: witness.generation,
+  // A failure at this attempt dominates every success at the same number.
+  if (!current.pending && (success || current.outcome === 'unresolved')) return null;
+  const fact: Inventory = {
+    ...current,
+    pending: false,
     time: Date.parse(now),
-    outcome: complete ? 'resolved' : 'unresolved',
+    outcome: success ? 'resolved' : 'unresolved',
   };
-  db.sqlite.prepare(putSql).run(inventoryKey, JSON.stringify(fact), now, now);
-  return resolvedScope([fact], fact.scope, fact.generation);
+  save(fact);
+  return success;
 }
 
 // Immutable numeric observations, with the keys and counts actually sent

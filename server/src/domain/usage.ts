@@ -1076,6 +1076,25 @@ export function createUsageService(
         .transaction(() => {
           const attribution = attributionOf(db);
           const readerCoverage = admitInventory(db, body, r.now, knownWorkspaces(attribution));
+          if (body.reservation) {
+            if (readerCoverage !== null) {
+              const previous = readSettingValue(db, PASS_KEY) as {
+                coverage_start_at?: string | null;
+              } | null;
+              writeSettingValue(
+                db,
+                PASS_KEY,
+                {
+                  at: r.now,
+                  state: 'partial',
+                  backlog_files: null,
+                  coverage_start_at: previous?.coverage_start_at ?? null,
+                },
+                r.now,
+              );
+            }
+            return;
+          }
           for (const record of records) {
             // Preserve excluded chat evidence outside the legacy usage and
             // budget paths. Corrections stay with the original durable source.
@@ -1120,6 +1139,9 @@ export function createUsageService(
           // This packet can revoke placement for its own session reply.
           quarters.emit(onTouchedQuarters);
           ingestUsageExtras(db, body, r.now);
+          // Keep historical evidence, but a stale batch cannot replace the
+          // current attempt's pass, diagnostics or notice coverage.
+          if (readerCoverage === null) return;
           // "Last read" is the last pass that finished, so a failing helper can't look healthy.
           if (run.ok && !run.partial) writeSettingValue(db, SEEN_KEY, r.now, r.now);
           const previousPass = readSettingValue(db, PASS_KEY) as {
