@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, appendFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync, mkdtempSync, rmSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -81,7 +81,11 @@ it('finishes reading mixed registrations and checks notices after a full coverag
             now: d.clock.now().getTime(),
             orcaReply: {
               ok: true,
-              result: { truncated: false, worktrees: [], hostScope: { omittedHostIds: [] } },
+              result: {
+                truncated: false,
+                worktrees: [],
+                hostScope: { hostIds: ['local'], omittedHostIds: [] },
+              },
             },
           });
           if (failScan) throw Error('scan_failed');
@@ -242,11 +246,21 @@ it.each([
   ['invalid branch', { worktrees: [{ ...tree, branch: 42 }] }],
   ['malformed list', { worktrees: {} }],
   ['truncated list', { worktrees: [], truncated: true }],
-  ['omitted host', { worktrees: [], hostScope: { omittedHostIds: ['orchard'] } }],
+  [
+    'omitted host',
+    { worktrees: [], hostScope: { hostIds: ['local'], omittedHostIds: ['orchard'] } },
+  ],
   ['over-limit list', { worktrees: Array(5001).fill(tree) }],
 ] as const)('blocks coverage for an Orca %s', (_, result) => {
   const known = registry([child, cwd], {
-    reply: { ok: true, result: { truncated: false, hostScope: { omittedHostIds: [] }, ...result } },
+    reply: {
+      ok: true,
+      result: {
+        truncated: false,
+        hostScope: { hostIds: ['local'], omittedHostIds: [] },
+        ...result,
+      },
+    },
   });
   expect(known.ambiguous).toBe(true);
   expect(known.worktrees).toEqual([]);
@@ -383,7 +397,11 @@ it.for([true, false])(
 it.for([42, false, null, '', {}, { length: 0 }, undefined, ['grove']])(
   'Q1 rejects omittedHostIds %j',
   (omittedHostIds) => {
-    const result = { truncated: false, worktrees: [], hostScope: { omittedHostIds } };
+    const result = {
+      truncated: false,
+      worktrees: [],
+      hostScope: { hostIds: ['local'], omittedHostIds },
+    };
     expect(registry([child], { reply: { ok: true, result } }).ambiguous).toBe(true);
   },
 );
@@ -391,7 +409,11 @@ it.for([42, false, null, '', {}, { length: 0 }, undefined, ['grove']])(
 it.for([null, 0, undefined, 'false', true])(
   'Q1 requires literal false for truncated, received %j',
   (truncated) => {
-    const result = { truncated, worktrees: [], hostScope: { omittedHostIds: [] } };
+    const result = {
+      truncated,
+      worktrees: [],
+      hostScope: { hostIds: ['local'], omittedHostIds: [] },
+    };
     expect(registry([child], { reply: { ok: true, result } }).ambiguous).toBe(true);
   },
 );
@@ -401,7 +423,10 @@ it('Q1 requires an explicit host scope for complete coverage', () => {
   expect(registry([child], { reply: { ok: true, result } }).ambiguous).toBe(true);
   expect(
     registry([child], {
-      reply: { ok: true, result: { ...result, hostScope: { omittedHostIds: [] } } },
+      reply: {
+        ok: true,
+        result: { ...result, hostScope: { hostIds: ['local'], omittedHostIds: [] } },
+      },
     }).ambiguous,
   ).toBe(false);
 });
@@ -469,7 +494,11 @@ it.for(['saved', 'save error', 'persistent error', 'missing batch', 'missing con
               now: d.clock.now().getTime(),
               orcaReply: {
                 ok: true,
-                result: { truncated: false, hostScope: { omittedHostIds: [] }, worktrees: [] },
+                result: {
+                  truncated: false,
+                  hostScope: { hostIds: ['local'], omittedHostIds: [] },
+                  worktrees: [],
+                },
               },
             }),
         },
@@ -492,5 +521,82 @@ it.for(['saved', 'save error', 'persistent error', 'missing batch', 'missing con
     );
     expect(pass.state === 'complete').toBe(ok);
     await new Promise<void>((resolve) => setImmediate(resolve));
+  },
+);
+
+const paired = [1, 2, 3].map((i) => 'runtime:00000000-0000-4000-8000-00000000000' + i);
+const hostScope = {
+  hostIds: ['local'],
+  omittedHostIds: paired,
+  omittedHostSelectors: paired.map((hostId, i) => ({ hostId, selector: '--environment box-' + i })),
+};
+const localTrees = Array.from({ length: 201 }, (_, i) => {
+  const path = 'C:/orchard/tree-' + i;
+  return { id: repo + '::' + path, path, branch: null, hostId: 'local' };
+});
+
+it('round 4 covers 201 local trees with omitted paired environments and excludes their placements', () => {
+  const result = {
+    truncated: false,
+    hostScope,
+    worktrees: [...localTrees, { ...tree, hostId: 'local' }],
+  };
+  const read = () => registry(workspaces, { reply: { ok: true, result } });
+  expect(read().ambiguous).toBe(false);
+  expect(read().worktrees).toHaveLength(1);
+  result.worktrees[201]!.hostId = paired[0]!;
+  expect(read().worktrees).toEqual([]);
+  result.worktrees = [
+    { ...localTrees[0]!, hostId: paired[1]! },
+    { ...tree, hostId: 'local' },
+  ];
+  expect(read().worktrees).toEqual([]);
+});
+
+it.for(['local', 'ssh:orchard', 'runtime:', 'runtime:unresolved-owner', 'runtime:bad|id', 1, null])(
+  'round 4 refuses mixed omissions including %j',
+  (host) => {
+    const scope = { ...hostScope, omittedHostIds: [...paired, host] };
+    const result = { truncated: false, hostScope: scope, worktrees: localTrees };
+    expect(registry(workspaces, { reply: { ok: true, result } }).ambiguous).toBe(true);
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'round 4 requests the full Orca page',
+  async ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'orca-page-'));
+    const cli = join(dir, 'orca');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const reply = {
+      ok: true,
+      result: { totalCount: localTrees.length, truncated: false, hostScope, worktrees: localTrees },
+    };
+    writeFileSync(
+      cli,
+      `#!/bin/sh
+[ "$*" = "worktree list --json --limit 5000" ] || exit 1
+echo '${JSON.stringify(reply)}'
+`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv('DOCKET_SYNC_ORCA', cli);
+    const log = vi.fn();
+    await usage.collect(
+      { settings: { enabled: true, workspaces, orca_worktrees: true }, log },
+      { roots: { codex: dir, claude: dir } },
+    );
+    expect(log).not.toHaveBeenCalledWith('usage_registration_ambiguous', {});
+  },
+);
+
+it.for([undefined, null, false, 'local', {}, [null]])(
+  'round 4 refuses malformed hostIds %j',
+  (hostIds) => {
+    const result = { truncated: false, hostScope: { hostIds, omittedHostIds: [] }, worktrees: [] };
+    expect(registry(workspaces, { reply: { ok: true, result } }).ambiguous).toBe(true);
   },
 );
