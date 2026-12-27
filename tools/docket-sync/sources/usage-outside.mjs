@@ -40,7 +40,8 @@ function worktrees(reply, registered, reject) {
     reply?.ok !== true ||
     reply.result?.truncated !== false ||
     !Array.isArray(rows) ||
-    rows.length > worktreeLimit
+    rows.length > worktreeLimit ||
+    (Object.hasOwn(reply.result, 'totalCount') && reply.result.totalCount !== rows.length)
   ) {
     reject();
     return [];
@@ -71,14 +72,14 @@ function worktrees(reply, registered, reject) {
     }
     const [form] = readings(raw);
     const text = display(form);
+    if (row.branch !== null && typeof row.branch !== 'string') {
+      reject();
+      continue;
+    }
     if (registered.has(text)) seeds.add(id);
     validated.push({ id, token: { raw, form, text, embedded }, branch: row.branch });
   }
   return validated.flatMap(({ id, token, branch }) => {
-    if (branch !== null && typeof branch !== 'string') {
-      reject();
-      return [];
-    }
     if (!seeds.has(id)) return [];
     const ticket = item.exec(token.form.parts.at(-1))?.at(1)?.toUpperCase();
     if (!ticket) return [];
@@ -132,7 +133,14 @@ export function registry(rows, { reply, log } = {}) {
   const registeredToken = (t) => authorized.get(t) ?? t;
   const code = (t) =>
     hintCodes.get(t) ?? (proofs.has(registeredToken(t)) ? digest(registeredToken(t).text) : null);
-  const generation = digest([[...basis].sort(), [...codes.keys()].sort(), ambiguous]);
+  // A rejected inventory can hide a deeper registration. Keep exact
+  // matches and individually proven legacy dedicated roots, never infer
+  // an ordinary parent from containment alone. Retire old fallback receipts.
+  const generation = digest([
+    [...basis].sort(),
+    [...codes.keys()].sort(),
+    ambiguous ? 'incomplete-v2' : false,
+  ]);
   return {
     generation,
     inventory: (reader, orca) => digest([reader, generation, orca === true]),
@@ -160,7 +168,10 @@ export function registry(rows, { reply, log } = {}) {
           ? isWithin(cwd, row.raw, undefined, row.embedded)
           : isWithin(cwd, row.raw),
       );
-      if (registration) {
+      if (
+        registration &&
+        (!ambiguous || !compare(current, registration.form) || 'embedded' in registration)
+      ) {
         const proof = Object.freeze({});
         authorized.set(proof, registration);
         return { proof };
