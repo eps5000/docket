@@ -840,3 +840,69 @@ it.for([undefined, {}])(
     expect(log).not.toHaveBeenCalledWith('usage_registration_ambiguous', {});
   },
 );
+
+const legacySeed = { id: seed.id, path: parent, branch: null };
+it.for([undefined, {}])(
+  'M1 hostless scope %j never places exact usage',
+  async (scope, { onTestFinished }) => {
+    for (const patch of [{}, { truncated: true }, { totalCount: 2 }]) {
+      const { posts } = await usagePost(onTestFinished, parent, {
+        hostScope: scope,
+        worktrees: [legacySeed],
+        totalCount: 1,
+        ...patch,
+      });
+      expect.soft(posts[0]).toMatchObject({
+        records: [],
+        outside_totals: [{ responses: 1, output: 5 }],
+        run: { coverage_complete: !Object.keys(patch).length },
+      });
+    }
+  },
+);
+
+it('M1 scoped exact local match survives truncation', async ({ onTestFinished }) => {
+  const { posts } = await usagePost(onTestFinished, parent, { truncated: true, worktrees: [seed] });
+  expect.soft(posts[0]).toMatchObject({
+    records: [{ workspace: parent }],
+    run: { coverage_complete: false },
+  });
+});
+
+const covered = { hostIds: ['local', ssh, paired[0]], omittedHostIds: [] };
+for (const [label, claims, scope] of [
+  ['hostless', {}, {}],
+  ['SSH', { hostId: ssh }, covered],
+  ['paired', { hostId: paired[0] }, covered],
+] as const) {
+  it.for([
+    ['bad ID', parent, 'not-a-worktree'],
+    ['NUL', 'c:/bad\0path'],
+    ['control', '/tmp/bad\npath'],
+    ['relative', 'relative/path'],
+  ] as const)(
+    `M2 ${label} invalid %s blocks coverage`,
+    async ([, path, id], { onTestFinished }) => {
+      const { posts, log } = await usagePost(onTestFinished, elsewhere, {
+        hostScope: scope,
+        totalCount: 1,
+        worktrees: [{ ...claims, path, branch: null, id: id ?? repo + '::' + path }],
+      });
+      expect.soft(posts[0]).toMatchObject({
+        records: [],
+        outside_totals: [{ responses: 1, output: 5 }],
+        run: { coverage_complete: false },
+      });
+      expect(log).toHaveBeenCalledWith('usage_registration_ambiguous', {});
+    },
+  );
+  it(`M2 ${label} accepts a POSIX path`, () => {
+    const path = '/srv/project';
+    const result = {
+      hostScope: scope,
+      truncated: false,
+      worktrees: [{ ...claims, path, branch: null, id: repo + '::' + path }],
+    };
+    expect(registry([parent], { reply: { ok: true, result } }).ambiguous).toBe(false);
+  });
+}
