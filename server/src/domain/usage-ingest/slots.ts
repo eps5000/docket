@@ -32,8 +32,8 @@ function collect(db: Db, now: string, observe?: UsageQuarterHandoff): UsageQuart
 export function withUsageSlots(usage: UsageService): UsageService {
   return {
     ...usage,
-    ingest(r, body, observe) {
-      return usage.ingest(r, body, collect(r.db, r.now, observe));
+    ingest(r, body, observe, onFinished) {
+      return usage.ingest(r, body, collect(r.db, r.now, observe), onFinished);
     },
     setSettings(w, input, observe) {
       return usage.setSettings(w, input, collect(w.db, w.now, observe));

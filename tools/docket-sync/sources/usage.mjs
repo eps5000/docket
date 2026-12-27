@@ -39,6 +39,7 @@ import { orcaExecutable } from './orca-presence.mjs';
 import { collectLimits } from './usage-limits.mjs';
 import {
   registry,
+  reservationKey,
   attempt,
   collectOutside,
   sanitizeFiles,
@@ -113,11 +114,11 @@ async function listOrcaWorktrees() {
         env,
       },
       (error, stdout) => {
-        if (error) return resolve(null);
+        if (error) return resolve({ ok: false });
         try {
-          resolve(JSON.parse(stdout));
+          resolve(JSON.parse(stdout) ?? { ok: false });
         } catch {
-          resolve(null);
+          resolve({ ok: false });
         }
       },
     );
@@ -368,7 +369,13 @@ export async function collect(ctx, options = {}) {
   const acceptsExtras = Object.hasOwn(settings, 'session_check');
   const outside = acceptsExtras ? collectOutside(known.generation) : null;
   known.outside = outside;
-  const inventory = ctx.inventory ?? attempt(previous, settings, options.now ?? Date.now());
+  const reserved = ctx.inventory ?? attempt(previous, settings, options.now ?? Date.now());
+  const inventory = {
+    ...reserved,
+    generation: known.inventory(reserved.reader, settings.orca_worktrees),
+  };
+  const basis = ctx.reserve ? settings.inventory?.basis : undefined;
+  if (basis) await ctx.reserve(reservationKey(inventory, basis));
   if (!acceptsExtras && known.set.size === 0)
     return emptyRead({ ...previous, files: sanitizeFiles(previous.files, known) });
 
@@ -698,7 +705,12 @@ export async function collect(ctx, options = {}) {
     long_lines: budget.longLines,
   });
   return ledger.publish(
-    { budget, now, acceptsExtras },
+    {
+      budget,
+      now,
+      acceptsExtras,
+      basis,
+    },
     {
       ...(session.afterUsageSave ? { afterUsageSave: session.afterUsageSave } : {}),
       sampled_at: new Date(now).toISOString(),
@@ -717,7 +729,6 @@ export async function collect(ctx, options = {}) {
           ? {
               inventory: {
                 ...inventory,
-                generation: known.inventory(inventory.reader, settings.orca_worktrees),
                 outcome: complete ? 'resolved' : 'unresolved',
               },
             }
