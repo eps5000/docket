@@ -1,0 +1,99 @@
+a9848e61
+two variable owners 2304 failures 1152
+legacy and deep paths 2322 failures 1170
+consistent [null,1,false,true]
+wrong branch [null,1,false,true]
+contradictory branches [null,1,false,true]
+reversed branches [null,1,false,true]
+hostless exact [null,{"truncated":true}] ["c:/registered",0,false,true]
+hostless exact [null,{"totalCount":2}] ["c:/registered",0,false,true]
+hostless exact [{},{"truncated":true}] ["c:/registered",0,false,true]
+hostless exact [{},{"totalCount":2}] ["c:/registered",0,false,true]
+invalid legacy ID undefined ["c:/registered",0,false,true]
+invalid legacy ID {} ["c:/registered",0,false,true]
+NUL path legacy [null,1,false,true]
+NUL path SSH [null,1,false,true]
+NUL path runtime [null,1,false,true]
+NUL path local [null,1,false,true]
+contradiction without omissions ["c:/elsewhere/fr-123",0,true,false]
+scoped exact truncated ["c:/registered",0,false,true]
+legacy exact complete ["c:/registered",0,false,true]
+SSH POSIX control [null,1,false,true]
+total 2340 failures 1181
+      Tests  1 passed (1)
+5a07ee98
+two variable owners 2304 failures 40
+legacy and deep paths 2322 failures 51
+consistent ["c:/elsewhere/fr-123",0,true,false]
+wrong branch [null,1,true,false]
+contradictory branches ["c:/elsewhere/fr-123",0,true,false]
+reversed branches ["c:/elsewhere/fr-123",0,true,false]
+hostless exact [null,{"truncated":true}] ["c:/registered",0,false,true]
+hostless exact [null,{"totalCount":2}] ["c:/registered",0,false,true]
+hostless exact [{},{"truncated":true}] ["c:/registered",0,false,true]
+hostless exact [{},{"totalCount":2}] ["c:/registered",0,false,true]
+invalid legacy ID undefined ["c:/registered",0,false,true]
+invalid legacy ID {} ["c:/registered",0,false,true]
+NUL path legacy [null,1,false,true]
+NUL path SSH [null,1,false,true]
+NUL path runtime [null,1,true,false]
+NUL path local [null,1,false,true]
+contradiction without omissions ["c:/elsewhere/fr-123",0,true,false]
+scoped exact truncated ["c:/registered",0,false,true]
+legacy exact complete ["c:/registered",0,false,true]
+SSH POSIX control [null,1,false,true]
+total 2340 failures 63
+stdout | tests/integration/conflict.test.ts > conflicting branches of the same local instance cannot assign an unrelated turn
+[ null, 'refs/heads/owner/fr-999-other' ] [] 1 true
+stdout | tests/integration/conflict.test.ts > conflicting branches of the same local instance cannot assign an unrelated turn
+[
+  null,
+  'refs/heads/owner/fr-999-other',
+  'refs/heads/owner/fr-123-fix'
+] [ { project_key: 'FR', item_id: 'FR-123', link: 'ticket' } ] 0 true
+stdout | tests/integration/conflict.test.ts > conflicting branches of the same local instance cannot assign an unrelated turn
+[
+  null,
+  'refs/heads/owner/fr-123-fix',
+  'refs/heads/owner/fr-999-other'
+] [ { project_key: 'FR', item_id: 'FR-123', link: 'ticket' } ] 0 true
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed (1)
+cb91190c
+two variable owners 2304 failures 0
+legacy and deep paths 2322 failures 0
+consistent ["c:/elsewhere/fr-123",0,true,false]
+wrong branch [null,1,true,false]
+contradictory branches ["c:/elsewhere/fr-123",0,true,false]
+reversed branches ["c:/elsewhere/fr-123",0,true,false]
+hostless exact [null,{"truncated":true}] ["c:/registered",0,false,true]
+hostless exact [null,{"totalCount":2}] ["c:/registered",0,false,true]
+hostless exact [{},{"truncated":true}] ["c:/registered",0,false,true]
+hostless exact [{},{"totalCount":2}] ["c:/registered",0,false,true]
+invalid legacy ID undefined [null,1,true,false]
+invalid legacy ID {} [null,1,true,false]
+NUL path legacy [null,1,true,false]
+NUL path SSH [null,1,true,false]
+NUL path runtime [null,1,true,false]
+NUL path local [null,1,false,true]
+contradiction without omissions ["c:/elsewhere/fr-123",0,true,false]
+scoped exact truncated ["c:/registered",0,false,true]
+legacy exact complete [null,1,true,false]
+SSH POSIX control [null,1,true,false]
+total 2340 failures 12
+stdout | tests/integration/conflict.test.ts > conflicting branches of the same local instance cannot assign an unrelated turn
+[ null, 'refs/heads/owner/fr-999-other' ] [] 1 true
+stdout | tests/integration/conflict.test.ts > conflicting branches of the same local instance cannot assign an unrelated turn
+[
+  null,
+  'refs/heads/owner/fr-999-other',
+  'refs/heads/owner/fr-123-fix'
+] [ { project_key: 'FR', item_id: 'FR-123', link: 'ticket' } ] 0 true
+stdout | tests/integration/conflict.test.ts > conflicting branches of the same local instance cannot assign an unrelated turn
+[
+  null,
+  'refs/heads/owner/fr-123-fix',
+  'refs/heads/owner/fr-999-other'
+] [ { project_key: 'FR', item_id: 'FR-123', link: 'ticket' } ] 0 true
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed (1)
