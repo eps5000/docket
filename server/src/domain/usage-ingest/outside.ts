@@ -75,7 +75,7 @@ const inventoryKey = 'usage_radar_scope:inventory';
 export function inventoryBasis(db: Db, workspaces: string[]) {
   const row = db.sqlite.prepare('SELECT value FROM settings WHERE key=?').get(inventoryKey) as
     { value: string } | undefined;
-  const prior: (Scope & { interrupted?: string }) | undefined = row && JSON.parse(row.value);
+  const prior: (Scope & { interrupted?: boolean }) | undefined = row && JSON.parse(row.value);
   const floor = prior?.attempt ?? 0;
   return {
     floor,
@@ -96,7 +96,7 @@ export function admitInventory(db: Db, body: UsageSyncBody, now: string, workspa
       generation: null,
       time: Date.parse(now),
       outcome: 'unresolved',
-      interrupted: basis,
+      interrupted: true,
     };
     db.sqlite.prepare(putSql).run(inventoryKey, JSON.stringify(gap), now, now);
     return false;
