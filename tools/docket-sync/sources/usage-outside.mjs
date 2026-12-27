@@ -68,7 +68,7 @@ export function registry(rows, { reply, log } = {}) {
   for (const row of rows) {
     const [form] = readings(row);
     if (!form) {
-      reject();
+      // No reading can authorize a local cwd. Its usage stays anonymous.
       basis.add('invalid');
       continue;
     }
