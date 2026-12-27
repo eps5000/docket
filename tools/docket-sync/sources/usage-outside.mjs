@@ -81,9 +81,12 @@ function validRow(row, mismatched) {
     mismatched.add(row);
   return (
     clean(embedded) &&
-    ['posix', 'win32'].some(
-      (platform) => canonicalize(row.path, platform) && canonicalize(embedded, platform),
-    )
+    ['posix', 'win32'].some((platform) => {
+      const path = canonicalize(row.path, platform);
+      const claimed = canonicalize(embedded, platform);
+      // Drive paths already went through the locked comparison above.
+      return path && claimed && (!compare(path, claimed) || readings(row.path).length);
+    })
   );
 }
 

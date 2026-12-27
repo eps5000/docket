@@ -896,6 +896,33 @@ for (const [label, claims, scope] of [
       expect(log).toHaveBeenCalledWith('usage_registration_ambiguous', {});
     },
   );
+  it.for([
+    ['POSIX mismatch', '/srv/project', '/srv/other', false],
+    ['POSIX match', '/srv/project', '/srv/project', true],
+    ['POSIX normalized', '/srv/project', '/srv/tmp/../project', true],
+    ['UNC mismatch', '\\\\box\\share\\project', '\\\\box\\share\\other', false],
+    ['UNC match', '\\\\box\\share\\project', '\\\\box\\share\\project', true],
+    ['UNC normalized', '\\\\box\\share\\project', '\\\\box\\share\\tmp\\..\\PROJECT', true],
+  ] as const)(
+    `M2 ${label} embedded path %s`,
+    async ([, path, embedded, complete], { onTestFinished }) => {
+      const { posts, log } = await usagePost(onTestFinished, elsewhere, {
+        hostScope: scope,
+        totalCount: 1,
+        worktrees: [{ ...claims, path, branch: null, id: repo + '::' + embedded }],
+      });
+      expect(posts).toMatchObject([
+        {
+          records: [],
+          outside_totals: [{ responses: 1, output: 5 }],
+          run: { coverage_complete: complete },
+        },
+      ]);
+      expect(log.mock.calls.some(([event]) => event === 'usage_registration_ambiguous')).toBe(
+        !complete,
+      );
+    },
+  );
   it(`M2 ${label} accepts a POSIX path`, () => {
     const path = '/srv/project';
     const result = {
