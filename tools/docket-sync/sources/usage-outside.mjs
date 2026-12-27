@@ -9,25 +9,38 @@ const digest = (value) =>
     .update(JSON.stringify(['placement-820', value]))
     .digest('hex');
 const item = /^([a-z][a-z0-9]*-\d+)(?:-|$)/i;
-const repository = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const worktreeLimit = 5000;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const display = ({ root, parts }) => root + (root === '/' ? '' : '/') + parts.join('/');
 
 function worktrees(reply, registered, reject) {
   if (reply == null) return [];
   const rows = reply?.result?.worktrees;
-  const omitted = reply?.result?.hostScope?.omittedHostIds;
-  // Legacy replies without host metadata can still supply individually
-  // verified placement proofs, but cannot certify a complete inventory.
-  if (!Array.isArray(omitted) || omitted.length !== 0) {
+  const { hostIds, omittedHostIds } = reply?.result?.hostScope ?? {};
+  // A paired runtime owns its own logs. Local and SSH omissions, unknown
+  // host kinds and unresolved owners cannot certify this runtime's pass.
+  const paired = (id) => typeof id === 'string' && /^runtime:/.test(id) && uuid.test(id.slice(8));
+  if (!Array.isArray(omittedHostIds) || !omittedHostIds.every(paired)) {
     reject();
-    if (omitted !== undefined) return [];
+    if (omittedHostIds !== undefined) return [];
+  }
+  if (
+    !Array.isArray(hostIds) ||
+    !hostIds.includes('local') ||
+    !hostIds.every(
+      (id) => id === 'local' || paired(id) || (typeof id === 'string' && /^ssh:[^|\s]+$/.test(id)),
+    )
+  ) {
+    reject();
+    // Legacy replies can still supply individually verified placements.
+    if (hostIds !== undefined) return [];
   }
   if (
     reply?.ok !== true ||
     reply.result?.truncated !== false ||
     !Array.isArray(rows) ||
-    rows.length > 5000
+    rows.length > worktreeLimit
   ) {
     reject();
     return [];
@@ -35,8 +48,14 @@ function worktrees(reply, registered, reject) {
   const seeds = new Set(),
     validated = [];
   for (const row of rows) {
+    // Filter before seeding as well as deriving dedicated worktrees.
+    if (paired(row?.hostId) || paired(row?.identity?.executionHostId)) continue;
+    if (row?.hostId !== undefined && !hostIds?.includes(row.hostId)) {
+      reject();
+      continue;
+    }
     const [id, embedded, extra] = typeof row?.id === 'string' ? row.id.split('::') : [];
-    if (!repository.test(id) || extra !== undefined) {
+    if (!uuid.test(id) || extra !== undefined) {
       reject();
       continue;
     }

@@ -543,9 +543,9 @@ it('round 4 covers 201 local trees with omitted paired environments and excludes
   };
   const read = () => registry(workspaces, { reply: { ok: true, result } });
   expect(read().ambiguous).toBe(false);
-  expect(read().worktrees).toHaveLength(1);
+  expect(read().worktrees).toContain(child.toLowerCase());
   result.worktrees[201]!.hostId = paired[0]!;
-  expect(read().worktrees).toEqual([]);
+  expect(read().worktrees).not.toContain(child.toLowerCase());
   result.worktrees = [
     { ...localTrees[0]!, hostId: paired[1]! },
     { ...tree, hostId: 'local' },
