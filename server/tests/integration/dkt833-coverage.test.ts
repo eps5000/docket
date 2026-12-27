@@ -616,6 +616,10 @@ const fullPage = { hostScope, truncated: false, totalCount: 2, worktrees: [seed,
 
 it.for([
   ['complete', {}],
+  [
+    'B never substitutes the parent',
+    { hostScope: { hostIds: ['local'], omittedHostIds: [] }, worktrees: [seed, conflicting] },
+  ],
   ['truncated', { truncated: true, worktrees: [seed] }],
   ['missing child', { worktrees: [seed] }],
   ['undercount', { totalCount: 1 }],
@@ -633,6 +637,27 @@ it.for([
   [
     'non-string execution host',
     { worktrees: [seed, { ...leaf, identity: { executionHostId: 42 } }] },
+  ],
+  [
+    'malformed grandchild',
+    {
+      totalCount: 3,
+      worktrees: [
+        seed,
+        leaf,
+        { ...localRow(nested + '/fr-456'), identity: { executionHostId: 42 } },
+      ],
+    },
+  ],
+  ['missing host', { worktrees: [seed, { ...leaf, hostId: undefined }] }],
+  [
+    'execution host alone',
+    { worktrees: [seed, { ...leaf, hostId: undefined, identity: { executionHostId: paired[0] } }] },
+  ],
+  ['missing execution host', { worktrees: [seed, { ...leaf, identity: {} }] }],
+  [
+    'disagreeing paired hosts',
+    { worktrees: [seed, { ...leaf, hostId: paired[0], identity: { executionHostId: paired[1] } }] },
   ],
   ['malformed identity', { worktrees: [seed, { ...leaf, identity: null }] }],
   [
@@ -655,7 +680,7 @@ it.for([
       type: 'assistant',
       sessionId: 'private-fixture',
       timestamp: new Date().toISOString(),
-      cwd: nested + '/src',
+      cwd: nested + '/fr-456/src',
       message: { id: 'turn', usage: { input_tokens: 3, output_tokens: 5 } },
     }) + '\n',
   );
@@ -681,6 +706,15 @@ it.for([
     docket: { post: (_: string, body: UsageSyncBody) => posts.push(body) },
   });
   expect(posts).toHaveLength(1);
+  // Base could prove the child. The stricter rule below requires anonymity
+  // for contradictions. Neither interpretation may charge the parent.
+  if (name === 'B never substitutes the parent') {
+    expect(posts[0]?.records.map((r) => r.workspace)).toEqual(
+      posts[0]?.records.length ? [nested] : [],
+    );
+    expect(posts[0]?.outside_totals).toHaveLength(posts[0]?.records.length ? 0 : 1);
+    return;
+  }
   if (name === 'complete') {
     expect(posts[0]).toMatchObject({
       records: [{ workspace: nested }],
