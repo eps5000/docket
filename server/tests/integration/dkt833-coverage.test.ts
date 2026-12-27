@@ -265,3 +265,32 @@ it('Q3 requires a reservation for the exact reported generation', ({ onTestFinis
   post(witness(2));
   expect(result().resolved).toBe(false);
 });
+
+it.for(['12', '21'])(
+  'Q4 two successes on one snapshot select attempt 2 in order %s',
+  (order, { onTestFinished }) => {
+    const { post, reserve, witness, result } = inventoryFixture(onTestFinished);
+    const scans = [witness(1), witness(2)];
+    scans.forEach(reserve);
+    for (const index of order) post(scans[Number(index) - 1]);
+    expect(result()).toEqual({ floor: 2, resolved: true });
+  },
+);
+
+it.for(['123', '132', '213', '231', '312', '321'])(
+  'Q4 mixed outcomes respect the latest generation in order %s',
+  (order, { onTestFinished }) => {
+    const { post, reserve, witness, result } = inventoryFixture(onTestFinished);
+    for (const latestFails of [false, true]) {
+      const offset = latestFails ? 3 : 0;
+      const scans = [witness(offset + 1), witness(offset + 2), witness(offset + 3, 'b')];
+      scans.forEach(reserve);
+      for (const index of order)
+        post(
+          scans[Number(index) - 1],
+          index === '1' || (index === '3' ? !latestFails : latestFails),
+        );
+      expect.soft(result()).toEqual({ floor: offset + 3, resolved: !latestFails });
+    }
+  },
+);
