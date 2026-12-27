@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-833 adds an optional inventory snapshot to usage settings and an optional attempt witness to the final usage upload. New helpers send the witness only when advertised. Older modern uploads still leave coverage unknown and helpers without outside totals retain legacy coverage.",
+  "sources": ["api/usage.ts"]
+}
