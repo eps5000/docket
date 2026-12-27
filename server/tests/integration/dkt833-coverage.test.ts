@@ -235,7 +235,7 @@ it('requires a later attempt against the current registration and inventory snap
 
 const repo = '11111111-1111-1111-1111-111111111111';
 const child = 'C:/orchard/dkt-7-review';
-const tree = { id: repo + '::' + child, path: child, branch: null };
+const tree = { id: repo + '::' + child, path: child, branch: null, hostId: 'local' };
 it.each([
   ['conflicting embedded root', { worktrees: [{ ...tree, id: repo + '::C:/grove' }] }],
   ['invalid repository', { worktrees: [{ ...tree, id: 'invalid' }] }],
@@ -621,6 +621,11 @@ it.for([
     { hostScope: { hostIds: ['local'], omittedHostIds: [] }, worktrees: [seed, conflicting] },
   ],
   ['truncated', { truncated: true, worktrees: [seed] }],
+  ['overlapping host claims', { hostScope: { ...hostScope, hostIds: ['local', paired[0]] } }],
+  [
+    'inconsistent selector',
+    { hostScope: { ...hostScope, omittedHostSelectors: [{ hostId: 'local', selector: null }] } },
+  ],
   ['missing child', { worktrees: [seed] }],
   ['undercount', { totalCount: 1 }],
   ['string count', { totalCount: '2' }],
@@ -731,3 +736,19 @@ it.for([
     expect(JSON.stringify([posts, log.mock.calls])).not.toMatch(/orchard|private-fixture|runtime:/);
   }
 });
+
+it.for([false, true])(
+  'round 5 excludes an unequivocal paired child, identity present = %s',
+  (withIdentity) => {
+    const hostId = paired[0];
+    const remote = {
+      ...leaf,
+      hostId,
+      ...(withIdentity ? { identity: { executionHostId: hostId } } : {}),
+    };
+    const result = { ...fullPage, worktrees: [seed, remote] };
+    const known = registry([parent], { reply: { ok: true, result } });
+    expect(known.ambiguous).toBe(false);
+    expect(known.worktrees).toEqual([]);
+  },
+);

@@ -14,27 +14,48 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const display = ({ root, parts }) => root + (root === '/' ? '' : '/') + parts.join('/');
 
+// Selectors are optional CLI hints, never authority for paired status.
+// When supplied they must describe exactly the omitted hosts.
+function consistentSelectors(selectors, omitted) {
+  if (selectors === undefined) return true;
+  if (!Array.isArray(selectors) || selectors.length !== omitted.size) return false;
+  const remaining = new Set(omitted);
+  return selectors.every(
+    (row) =>
+      remaining.delete(row?.hostId) &&
+      (row.selector === null ||
+        (typeof row.selector === 'string' && row.selector.trim().length > 0)),
+  );
+}
+
 function worktrees(reply, registered, reject) {
   if (reply == null) return [];
   const rows = reply?.result?.worktrees;
-  const { hostIds, omittedHostIds } = reply?.result?.hostScope ?? {};
-  // A paired runtime owns its own logs. Local and SSH omissions, unknown
-  // host kinds and unresolved owners cannot certify this runtime's pass.
+  const scope = reply?.result?.hostScope;
+  const { hostIds, omittedHostIds } = scope ?? {};
+  const legacy =
+    scope === undefined ||
+    (scope && typeof scope === 'object' && !Array.isArray(scope) && !Object.keys(scope).length);
   const paired = (id) => typeof id === 'string' && /^runtime:/.test(id) && uuid.test(id.slice(8));
-  if (!Array.isArray(omittedHostIds) || !omittedHostIds.every(paired)) {
+  const covered = (id) =>
+    id === 'local' || paired(id) || (typeof id === 'string' && /^ssh:[^|\s]+$/.test(id));
+  const hosts = new Set(Array.isArray(hostIds) ? hostIds : []);
+  const omitted = new Set(Array.isArray(omittedHostIds) ? omittedHostIds : []);
+  if (legacy) {
+    // Only a wholly hostless page may supply legacy dedicated roots.
     reject();
-    if (omittedHostIds !== undefined) return [];
-  }
-  if (
+  } else if (
     !Array.isArray(hostIds) ||
-    !hostIds.includes('local') ||
-    !hostIds.every(
-      (id) => id === 'local' || paired(id) || (typeof id === 'string' && /^ssh:[^|\s]+$/.test(id)),
-    )
+    hosts.size !== hostIds.length ||
+    !hosts.has('local') ||
+    !hostIds.every(covered) ||
+    !Array.isArray(omittedHostIds) ||
+    omitted.size !== omittedHostIds.length ||
+    !omittedHostIds.every((id) => paired(id) && !hosts.has(id)) ||
+    !consistentSelectors(scope.omittedHostSelectors, omitted)
   ) {
     reject();
-    // Legacy replies can still supply individually verified placements.
-    if (hostIds !== undefined) return [];
+    return [];
   }
   if (
     reply?.ok !== true ||
@@ -49,32 +70,42 @@ function worktrees(reply, registered, reject) {
   const seeds = new Set(),
     validated = [];
   for (const row of rows) {
-    // Filter before seeding as well as deriving dedicated worktrees.
-    if (paired(row?.hostId) || paired(row?.identity?.executionHostId)) continue;
-    if (row?.hostId !== undefined && !hostIds?.includes(row.hostId)) {
+    // Check both claims before excluding a paired row. A contradiction
+    // could otherwise hide a local child or authorize a foreign seed.
+    const host = row?.hostId;
+    const execution = row?.identity?.executionHostId;
+    if (
+      (legacy ? host !== undefined : typeof host !== 'string') ||
+      (row?.identity !== undefined && (typeof execution !== 'string' || execution !== host))
+    ) {
       reject();
-      continue;
+      return [];
+    }
+    if (paired(host)) continue;
+    if (!legacy && !hosts.has(host)) {
+      reject();
+      return [];
     }
     const [id, embedded, extra] = typeof row?.id === 'string' ? row.id.split('::') : [];
     if (!uuid.test(id) || extra !== undefined) {
       reject();
-      continue;
+      return [];
     }
 
     const raw = row.path;
     if (!isWithin(raw, raw, undefined, embedded)) {
       reject();
-      continue;
+      return [];
     }
     if (raw.length > 500) {
       reject();
-      continue;
+      return [];
     }
     const [form] = readings(raw);
     const text = display(form);
     if (row.branch !== null && typeof row.branch !== 'string') {
       reject();
-      continue;
+      return [];
     }
     if (registered.has(text)) seeds.add(id);
     validated.push({ id, token: { raw, form, text, embedded }, branch: row.branch });
