@@ -166,3 +166,12 @@ it('round 3 Q4 matches the set model at every prefix of every delivery order', (
   for (const packets of orders) visit([], packets);
   expect(prefixes).toBe(5 * 325 + 64);
 });
+
+it('round 3 Q3 stale inventory without outside totals cannot certify a pending reservation', async ({
+  onTestFinished,
+}) => {
+  const { old, reservations, reserve, route, state } = fixture(onTestFinished);
+  for (const r of reservations) await route(reserve(r));
+  await route({ records: [], inventory: old, run: success });
+  expect(state()).toEqual({ floor: 2, complete: false });
+});
