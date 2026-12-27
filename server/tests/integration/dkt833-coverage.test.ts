@@ -906,3 +906,18 @@ for (const [label, claims, scope] of [
     expect(registry([parent], { reply: { ok: true, result } }).ambiguous).toBe(false);
   });
 }
+
+it('M1 an SSH-only partial page cannot prove an exact local registration', async ({
+  onTestFinished,
+}) => {
+  const { posts } = await usagePost(onTestFinished, parent, {
+    hostScope: covered,
+    worktrees: [remoteSeed],
+    truncated: true,
+  });
+  expect(posts[0]).toMatchObject({
+    records: [],
+    outside_totals: [{ responses: 1 }],
+    run: { coverage_complete: false },
+  });
+});

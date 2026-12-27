@@ -63,68 +63,72 @@ function ownership(row, hosts, legacy) {
   return host === 'local' ? 'local' : 'excluded';
 }
 
-// Partition once, before consulting registrations or repository IDs.
-// No prefix of an invalid page may supply placement authority.
-function partition(reply) {
-  if (reply == null) return { local: [], legacy: false };
-  const result = reply.result;
-  const rows = result?.worktrees;
+// A remote path need not have a local Windows reading.
+function validRow(row) {
+  if (typeof row?.id !== 'string') return false;
+  const [repo, embedded, extra] = row.id.split('::');
+  const clean = (value) => typeof value === 'string' && !/\p{Cc}/u.test(value);
   if (
-    reply.ok !== true ||
-    result?.truncated !== false ||
-    !Array.isArray(rows) ||
-    rows.length > worktreeLimit ||
-    (Object.hasOwn(result, 'totalCount') && result.totalCount !== rows.length)
+    !uuid.test(repo) ||
+    extra !== undefined ||
+    !clean(row.path) ||
+    (row.branch !== null && !clean(row.branch))
   )
-    return null;
+    return false;
+  // Keep the original fourth argument, including a missing embedded
+  // path, at the locked comparison boundary for drive registrations.
+  if (readings(row.path).length)
+    return isWithin(row.path, row.path, undefined, embedded) && clean(embedded);
+  return (
+    clean(embedded) &&
+    ['posix', 'win32'].some(
+      (platform) => canonicalize(row.path, platform) && canonicalize(embedded, platform),
+    )
+  );
+}
 
-  const scope = result.hostScope;
-  const legacy =
+function hostless(scope) {
+  return (
     scope === undefined ||
     (scope !== null &&
       typeof scope === 'object' &&
       !Array.isArray(scope) &&
-      !Object.keys(scope).length);
+      !Object.keys(scope).length)
+  );
+}
+
+// Partition once, before consulting registrations or repository IDs.
+// No prefix of an invalid page may supply placement authority.
+function partition(reply, legacy) {
+  if (reply == null) return [];
+  const result = reply.result;
+  const rows = result?.worktrees;
+  if (reply.ok !== true || !Array.isArray(rows) || rows.length > worktreeLimit) return null;
+
+  const scope = result.hostScope;
   const hosts = coveredHosts(scope);
   if (!legacy && !hosts) return null;
   const local = [];
   for (const row of rows) {
-    const raw = row?.path;
-    if (
-      typeof row?.id !== 'string' ||
-      !row.id ||
-      typeof raw !== 'string' ||
-      !raw ||
-      (row.branch !== null && typeof row.branch !== 'string')
-    )
-      return null;
+    if (!validRow(row)) return null;
     const owner = ownership(row, hosts, legacy);
     if (owner === 'ambiguous') return null;
     if (owner === 'local') local.push(row);
   }
-  return { local, legacy };
+  return local;
 }
 
 function worktrees(local, registered, reject) {
   const seeds = new Set(),
     validated = [];
   for (const row of local) {
-    const [id, embedded, extra] = row.id.split('::');
-    if (!uuid.test(id) || extra !== undefined) {
-      reject();
-      return [];
-    }
-
+    const [id, embedded] = row.id.split('::');
     const raw = row.path;
-    if (!isWithin(raw, raw, undefined, embedded)) {
-      reject();
-      return [];
-    }
-    if (raw.length > 500) {
-      reject();
-      return [];
-    }
     const [form] = readings(raw);
+    if (!form || raw.length > 500) {
+      reject();
+      return [];
+    }
     const text = display(form);
     if (registered.has(text)) seeds.add(id);
     validated.push({ id, token: { raw, form, text, embedded }, branch: row.branch });
@@ -150,8 +154,21 @@ function worktrees(local, registered, reject) {
 export function registry(rows, { reply, log } = {}) {
   const registered = new Map(),
     basis = new Set();
-  const page = partition(reply);
-  let ambiguous = page === null;
+  // A partial page must never restore authority absent on a full page.
+  const result = reply?.result;
+  const legacy = result != null && hostless(result.hostScope);
+  const partial =
+    result != null &&
+    (result.truncated !== false ||
+      (Object.hasOwn(result, 'totalCount') && result.totalCount !== result.worktrees?.length));
+  const page = partition(reply, legacy);
+  const exact = new Set();
+  if (partial)
+    for (const row of page ?? []) {
+      const [form] = readings(row.path);
+      if (form) exact.add(display(form));
+    }
+  let ambiguous = partial || page === null;
   const reject = () => {
     ambiguous = true;
   };
@@ -164,9 +181,9 @@ export function registry(rows, { reply, log } = {}) {
     }
     const text = display(form);
     basis.add(text);
-    if (!page?.legacy) registered.set(text, { raw: row, form, text });
+    if (!legacy && (!partial || exact.has(text))) registered.set(text, { raw: row, form, text });
   }
-  const extra = worktrees(page?.local ?? [], registered, reject);
+  const extra = partial ? [] : worktrees(page ?? [], registered, reject);
   for (const token of extra) if (!registered.has(token.text)) registered.set(token.text, token);
   if (ambiguous) log?.('usage_registration_ambiguous', {});
   // Only the locked module decides containment. Ordering selects the
