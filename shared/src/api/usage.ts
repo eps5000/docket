@@ -341,9 +341,14 @@ export const usageSyncBody = input({
   plan_limits: z.array(usagePlanLimitSchema).max(100).optional(),
   reservation: inventoryWitness.optional(),
   inventory: inventoryWitness.optional(),
+  /** Zero-based position within a reserved scan, including an empty scan. */
+  batch: z
+    .strictObject({ index: count, total: z.number().int().min(1).max(1000) })
+    .refine((b) => b.index < b.total)
+    .optional(),
   outside_totals: z.array(usageOutsideTotalSchema).max(500).optional(),
   session_check: usageSessionCheckSchema.optional(),
-  /** How the pass went. The last batch of a pass has `ok: true` and no `partial`. */
+  /** A modern pass reports success separately after saving the cursor. */
   run: z.strictObject({
     ok: z.boolean(),
     partial: z.boolean().optional(),
@@ -357,17 +362,27 @@ export const usageSyncBody = input({
       .optional(),
     interval_ms: z.number().int().min(1000).max(86_400_000),
   }),
-}).refine(
-  (body) =>
-    !body.reservation ||
-    (body.records.length === 0 &&
-      !body.run.ok &&
-      body.run.partial === true &&
-      !body.inventory &&
-      !body.outside_totals &&
-      !body.plan_limits &&
-      !body.session_check),
-);
+})
+  .refine(
+    (body) =>
+      !body.batch ||
+      (!!body.inventory &&
+        !body.reservation &&
+        body.run.partial === true &&
+        !body.run.ok &&
+        body.outside_totals !== undefined),
+  )
+  .refine(
+    (body) =>
+      !body.reservation ||
+      (body.records.length === 0 &&
+        !body.run.ok &&
+        body.run.partial === true &&
+        !body.inventory &&
+        !body.outside_totals &&
+        !body.plan_limits &&
+        !body.session_check),
+  );
 export type UsageSyncBody = z.infer<typeof usageSyncBody>;
 
 export const usageSyncResponse = jsonResponse({

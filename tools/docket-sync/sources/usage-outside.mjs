@@ -684,6 +684,7 @@ export async function deliver({
   capabilities,
   size,
   forServer,
+  confirm,
   error,
 }) {
   const send = (body) => docket.post(source.name, body, { signal });
@@ -710,6 +711,28 @@ export async function deliver({
       ? result.records.map((record) => forServer(record, source.name, capabilities)).filter(Boolean)
       : [];
 
+  const witness = usage && result.inventory;
+  const metadata =
+    usage && capabilities.usageRunMetadata
+      ? {
+          coverage_complete: result.coverage_complete === true,
+          backlog_files: result.backlog_files ?? 0,
+        }
+      : {};
+  if (confirm) {
+    if (!witness) throw Error('missing_inventory');
+    return send({
+      records: [],
+      inventory: witness,
+      outside_totals: [],
+      run: {
+        ok: true,
+        interval_ms: source.intervalMs,
+        provider_scan: result.provider_scan ?? [],
+        ...metadata,
+      },
+    });
+  }
   const total = source.local === true ? 0 : Math.max(1, Math.ceil(records.length / size));
   for (let i = 0; i < total; i += 1) {
     const batch = records.slice(i * size, (i + 1) * size);
@@ -719,26 +742,21 @@ export async function deliver({
     const usageExtras = source.name === 'usage' && last && Object.hasOwn(settings, 'session_check');
     await send({
       records: batch,
+      ...(witness ? { inventory: witness, batch: { index: i, total }, outside_totals: [] } : {}),
       ...(usageExtras
         ? {
             plan_limits: result.plan_limits ?? [],
-            ...(result.inventory ? { inventory: result.inventory } : {}),
             outside_totals: result.outside_totals ?? [],
             ...(result.session_check ? { session_check: result.session_check } : {}),
           }
         : {}),
-      // The last batch closes the run, so a run cut short never looks finished.
+      // A modern batch proves only receipt. Success follows durable save.
       run: {
-        ok: last,
-        partial: !last,
+        ok: last && !witness,
+        partial: !last || !!witness,
         interval_ms: source.intervalMs,
-        ...(usageExtras ? { provider_scan: result.provider_scan ?? [] } : {}),
-        ...(source.name === 'usage' && capabilities.usageRunMetadata && i === total - 1
-          ? {
-              coverage_complete: result.coverage_complete === true,
-              backlog_files: result.backlog_files ?? 0,
-            }
-          : {}),
+        ...(usageExtras && !witness ? { provider_scan: result.provider_scan ?? [] } : {}),
+        ...(last && !witness ? metadata : {}),
       },
     });
   }

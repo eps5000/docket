@@ -70,12 +70,20 @@ const putSql = `INSERT INTO settings(key,value,created_at,updated_at) VALUES (?,
 
 const inventoryKey = 'usage_radar_scope:inventory';
 
+// Only the maximum reserved attempt is live. Supersession discards its
+// predecessor's receipts: no packet for that predecessor can count again.
+type Receipts = {
+  total?: number;
+  batches: Record<number, string>;
+  success?: UsageSyncBody['run'];
+  failed?: true;
+};
 type Inventory = Scope & {
   basis?: string;
-  // The floor at the last unwitnessed pass. Repeating a gap without
-  // intervening reservations is idempotent, even across upload retries.
   gap?: number;
-  pending?: boolean;
+  receipts?: Receipts;
+  since?: string;
+  previousSeen?: string | null;
 };
 
 function currentInventory(db: Db): Inventory | undefined {
@@ -86,8 +94,6 @@ function currentInventory(db: Db): Inventory | undefined {
   return value ? JSON.parse(value) : undefined;
 }
 
-// Concurrent reservations may share a snapshot. Their sequence, never the
-// first completion, selects the current reader generation.
 export function inventoryBasis(db: Db, workspaces: string[], current = currentInventory(db)) {
   return {
     floor: current?.attempt ?? 0,
@@ -95,56 +101,117 @@ export function inventoryBasis(db: Db, workspaces: string[], current = currentIn
   };
 }
 
-export function admitInventory(db: Db, body: UsageSyncBody, now: string, workspaces: string[]) {
-  if (!body.reservation && body.outside_totals === undefined) return;
+// Union by position, with an absorbing failure for inconsistent evidence.
+// Retain digests only. An identical retry cannot fill a missing position.
+function join(receipts: Receipts, body: UsageSyncBody): Receipts {
+  if (receipts.failed) return receipts;
+  const failed = { batches: {}, failed: true } as const;
+  const { batch, run } = body;
+  if (run.error) return failed;
+  if (batch) {
+    const { index, total } = batch;
+    if (run.ok || !run.partial || (receipts.total !== undefined && receipts.total !== total))
+      return failed;
+    const digest = hash(JSON.stringify(body));
+    const prior = receipts.batches[index];
+    if (prior) return prior === digest ? receipts : failed;
+    return { batches: { ...receipts.batches, [index]: digest }, total, success: receipts.success };
+  }
+  if (!run.ok || run.partial || body.records.length || body.outside_totals?.length) return failed;
+  if (receipts.success)
+    return JSON.stringify(receipts.success) === JSON.stringify(run) ? receipts : failed;
+  return { ...receipts, success: run };
+}
+
+function projectInventory(inventory: Inventory) {
+  const facts = inventory.receipts;
+  const finished =
+    facts?.total !== undefined && Object.keys(facts.batches).length === facts.total
+      ? facts.success
+      : undefined;
+  const complete = finished?.coverage_complete === true && finished.backlog_files === 0;
+  const at = new Date(inventory.time).toISOString();
+  return {
+    finished: !!finished,
+    seenAt: finished ? at : (inventory.previousSeen ?? null),
+    pass: {
+      at,
+      inventory_attempt: inventory.attempt,
+      state: facts?.failed ? 'failed' : complete ? 'complete' : 'partial',
+      coverage_start_at: complete ? (inventory.since ?? at) : null,
+      backlog_files: finished?.backlog_files ?? null,
+      provider_scan: finished?.provider_scan ?? null,
+    },
+  };
+}
+
+// undefined selects the original legacy contract. null leaves the projection
+// alone. Otherwise the transaction publishes exactly the folded pass.
+export function admitInventory(
+  db: Db,
+  body: UsageSyncBody,
+  now: string,
+  workspaces: string[],
+  since?: string,
+  seenAt?: string | null,
+) {
   const current = currentInventory(db);
   const { floor, basis } = inventoryBasis(db, workspaces, current);
-  const save = (fact: Inventory) =>
+  const save = (fact: Inventory) => {
+    const result = projectInventory(fact);
+    fact.outcome = result.pass.state === 'complete' ? 'resolved' : 'unresolved';
     db.sqlite.prepare(putSql).run(inventoryKey, JSON.stringify(fact), now, now);
+    return result;
+  };
   const unresolved = { scope: 'inventory', time: Date.parse(now), outcome: 'unresolved' } as const;
+  const interrupt = (gap?: number) =>
+    save({
+      ...unresolved,
+      time: current?.time ?? unresolved.time,
+      attempt: floor,
+      generation: null,
+      gap,
+      previousSeen: current?.previousSeen,
+    });
   const reservation = body.reservation;
   if (reservation) {
     if (reservation.basis !== basis || reservation.attempt < floor) return null;
     if (reservation.attempt === floor) {
-      // Replaying a reservation never reopens a consumed attempt. Tied
-      // readers disagreeing about the generation invalidate both.
       if (!current?.generation || reservation.generation === current.generation) return null;
-      save({ ...unresolved, attempt: floor, generation: null, gap: current.gap });
-    } else {
-      save({ ...unresolved, ...reservation, gap: current?.gap, pending: true });
+      return interrupt(current.gap);
     }
-    return false;
+    return save({
+      ...unresolved,
+      ...reservation,
+      gap: current?.gap,
+      receipts: { batches: {} },
+      since,
+      previousSeen: seenAt,
+    });
   }
+  if (body.outside_totals === undefined && !body.inventory)
+    return floor || body.batch ? null : undefined;
   const witness = body.inventory;
   if (!witness) {
-    save({ ...unresolved, attempt: floor || null, generation: null, gap: floor });
-    return false;
+    // Before the first reservation keep old helper diagnostics, without
+    // certifying outside totals as evidence of complete inventory.
+    if (!floor) return 'unwitnessed' as const;
+    // A modern unwitnessed upload closes the entire reservation epoch.
+    if (current?.gap === floor && !current.generation) return null;
+    return interrupt(floor);
   }
   if (
-    !current ||
+    !current?.receipts ||
     witness.attempt !== floor ||
     witness.generation !== current.generation ||
     witness.basis !== current.basis
   )
     return null;
-  const { run } = body;
-  const success =
-    witness.basis === basis &&
-    run.ok &&
-    !run.partial &&
-    !run.error &&
-    run.coverage_complete === true &&
-    run.backlog_files === 0;
-  // A failure at this attempt dominates every success at the same number.
-  if (!current.pending && (success || current.outcome === 'unresolved')) return null;
-  const fact: Inventory = {
-    ...current,
-    pending: false,
-    time: Date.parse(now),
-    outcome: success ? 'resolved' : 'unresolved',
-  };
-  save(fact);
-  return success;
+  if (witness.basis !== basis) return interrupt(floor);
+  if (body.outside_totals === undefined && body.run.ok && !body.run.error) return null;
+  const receipts = join(current.receipts, body);
+  if (receipts === current.receipts) return null;
+  return save({ ...current, receipts });
 }
 
 // Immutable numeric observations, with the keys and counts actually sent

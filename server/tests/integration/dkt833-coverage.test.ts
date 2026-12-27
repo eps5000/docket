@@ -104,10 +104,17 @@ it('finishes reading mixed registrations and checks notices after a full coverag
     const pass = posts.at(-1)!;
     expect(pass.run).toMatchObject({ coverage_complete: true, backlog_files: 0 });
     expect(pass.inventory).toMatchObject({ attempt: elapsed / usage.intervalMs + 1 });
-    expect(posts.at(-2)?.reservation).toEqual(pass.inventory);
+    expect(posts.at(-3)?.reservation).toEqual(pass.inventory);
+    expect(posts.at(-2)).toMatchObject({
+      inventory: pass.inventory,
+      batch: { index: 0, total: 1 },
+    });
     if (!elapsed) {
       expect(health().state).toBe('unknown');
-      expect(pass).toMatchObject({ records: [], outside_totals: [{ responses: 1, output: 2 }] });
+      expect(posts.at(-2)).toMatchObject({
+        records: [],
+        outside_totals: [{ responses: 1, output: 2 }],
+      });
     }
   }
   expect(JSON.stringify([posts, log.mock.calls])).not.toMatch(/plum|fruit|orchard/);
@@ -131,6 +138,20 @@ it('finishes reading mixed registrations and checks notices after a full coverag
   });
   expect(health().state).toBe('unknown');
 });
+
+// DKT-833 round 3: the runner posts every batch before its save confirmation.
+function receipt(
+  d: ReturnType<typeof startDomain>,
+  inventory: NonNullable<UsageSyncBody['inventory']>,
+) {
+  d.services.usage.ingest(d.read(), {
+    records: [],
+    inventory,
+    batch: { index: 0, total: 1 },
+    outside_totals: [],
+    run: { ok: false, partial: true, interval_ms: 300000 },
+  });
+}
 
 it('requires a later attempt against the current registration and inventory snapshot', ({
   onTestFinished,
@@ -156,6 +177,7 @@ it('requires a later attempt against the current registration and inventory snap
     inventory?: UsageSyncBody['inventory'],
     change: Partial<UsageSyncBody['run']> = {},
   ) => {
+    if (inventory) receipt(d, inventory);
     d.services.usage.ingest(d.read(), {
       records: [],
       outside_totals: [],
@@ -253,6 +275,7 @@ function inventoryFixture(cleanup: (fn: () => Promise<void>) => void) {
     d.services.usage.ingest(d.read(), body);
   };
   const post = (inventory?: Witness, ok = true) => {
+    if (inventory) receipt(d, inventory);
     d.services.usage.ingest(d.read(), {
       inventory,
       records: [],

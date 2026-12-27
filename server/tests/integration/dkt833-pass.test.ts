@@ -3,7 +3,7 @@ import type { UsageSyncBody } from '@docket/shared';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { startDomain } from '../us1-helpers.js';
 
-type Packet = UsageSyncBody & { batch?: { index: number; total: number } };
+type Packet = UsageSyncBody;
 type Reservation = NonNullable<Packet['reservation']>;
 const partial = { ok: false, partial: true, interval_ms: 300000 };
 const success = { ok: true, coverage_complete: true, backlog_files: 0, interval_ms: 300000 };
@@ -118,6 +118,8 @@ it.for(['PSF', 'SPF'])(
         await route({ records: Array.from({ length: 200 }, (_, i) => record(i)), run: partial });
       if (event === 'F') await route({ ...finish(old), records: [record(200)] });
       if (event === 'S') {
+        // DKT-833 round 3: even an empty scan has a receipt before success.
+        await route(batch(current, 0, 1));
         await route(finish(current));
       }
     }
@@ -145,6 +147,8 @@ it('round 3 Q4 matches the set model at every prefix of every delivery order', (
     [a, b, s, { ...legacy, outside_totals: [] }, failure],
     [a, b, s, batch(current, 0, 1)],
   ];
+  // Equal sets also have to agree on the notice input, not just the bit.
+  const projections = new Map<string, string>();
   let prefixes = 0;
   function visit(seen: Packet[], rest: Packet[]) {
     for (const [index, p] of rest.entries()) {
@@ -153,6 +157,16 @@ it('round 3 Q4 matches the set model at every prefix of every delivery order', (
         send(p);
         const history = [...seen, p];
         expect(state()).toEqual(model(reservations, history));
+        const set = JSON.stringify(
+          [...new Set(history.map((packet) => JSON.stringify(packet)))].sort(),
+        );
+        const view = JSON.stringify(
+          d.rows(
+            "SELECT key,value FROM settings WHERE key IN ('usage_helper_pass','usage_helper_seen_at','usage_radar_scope:inventory') ORDER BY key",
+          ),
+        );
+        if (!projections.has(set)) projections.set(set, view);
+        expect(view).toBe(projections.get(set));
         prefixes++;
         visit(
           history,

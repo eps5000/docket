@@ -595,6 +595,7 @@ export interface UsageService {
     r: ReadContext,
     body: UsageSyncBody,
     onTouchedQuarters?: UsageQuarterHandoff,
+    onFinished?: () => void,
   ): UsageSyncResponse;
 }
 
@@ -1003,7 +1004,8 @@ export function createUsageService(
       };
     },
 
-    ingest(r, body, onTouchedQuarters) {
+    ingest(r, body, onTouchedQuarters, onFinished) {
+      let finished = false;
       const { records, run } = body;
       const db = r.db;
       const out: UsageSyncResponse = { accepted: 0, changed: 0, ignored: 0 };
@@ -1075,26 +1077,27 @@ export function createUsageService(
       db.sqlite
         .transaction(() => {
           const attribution = attributionOf(db);
-          const readerCoverage = admitInventory(db, body, r.now, knownWorkspaces(attribution));
-          if (body.reservation) {
-            if (readerCoverage !== null) {
-              const previous = readSettingValue(db, PASS_KEY) as {
-                coverage_start_at?: string | null;
-              } | null;
-              writeSettingValue(
-                db,
-                PASS_KEY,
-                {
-                  at: r.now,
-                  state: 'partial',
-                  backlog_files: null,
-                  coverage_start_at: previous?.coverage_start_at ?? null,
-                },
-                r.now,
-              );
-            }
-            return;
+          const previousPass = readSettingValue(db, PASS_KEY) as {
+            state: string;
+            coverage_start_at?: string | null;
+          } | null;
+          const projection = admitInventory(
+            db,
+            body,
+            r.now,
+            knownWorkspaces(attribution),
+            previousPass?.state === 'complete'
+              ? (previousPass.coverage_start_at ?? undefined)
+              : undefined,
+            body.reservation ? (readSettingValue(db, SEEN_KEY) as string | null) : undefined,
+          );
+          if (projection && projection !== 'unwitnessed') {
+            writeSettingValue(db, PASS_KEY, projection.pass, r.now);
+            finished = projection.finished;
+            if (projection.seenAt) writeSettingValue(db, SEEN_KEY, projection.seenAt, r.now);
+            else db.sqlite.prepare('DELETE FROM settings WHERE key=?').run(SEEN_KEY);
           }
+          if (body.reservation) return;
           for (const record of records) {
             // Preserve excluded chat evidence outside the legacy usage and
             // budget paths. Corrections stay with the original durable source.
@@ -1139,17 +1142,11 @@ export function createUsageService(
           // This packet can revoke placement for its own session reply.
           quarters.emit(onTouchedQuarters);
           ingestUsageExtras(db, body, r.now);
-          // Keep historical evidence, but a stale batch cannot replace the
-          // current attempt's pass, diagnostics or notice coverage.
-          if (readerCoverage === null) return;
-          // "Last read" is the last pass that finished, so a failing helper can't look healthy.
-          if (run.ok && !run.partial) writeSettingValue(db, SEEN_KEY, r.now, r.now);
-          const previousPass = readSettingValue(db, PASS_KEY) as {
-            coverage_start_at?: string | null;
-          } | null;
-          // Legacy pre-Radar uploads retain their task-usage contract.
-          const complete =
-            run.ok && !run.partial && run.coverage_complete === true && readerCoverage !== false;
+          // Legacy helpers without reservations retain the original pass contract.
+          if (projection !== undefined && projection !== 'unwitnessed') return;
+          finished = run.ok && !run.partial;
+          if (finished) writeSettingValue(db, SEEN_KEY, r.now, r.now);
+          const complete = projection === undefined && finished && run.coverage_complete === true;
           writeSettingValue(
             db,
             PASS_KEY,
@@ -1174,6 +1171,7 @@ export function createUsageService(
           );
         })
         .immediate();
+      if (finished) onFinished?.();
       return out;
     },
   };

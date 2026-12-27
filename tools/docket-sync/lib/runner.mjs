@@ -142,9 +142,15 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
     entry.last_error = code;
     entry.next_at = now() + backoffMs(entry.failures, code);
     log('source_failed', { source: source.name, error: code, failures: entry.failures });
-    store.save();
+    try {
+      store.save();
+    } catch (saveError) {
+      if (!key) throw saveError;
+      // Loss of the cursor must not suppress a reserved attempt's failure.
+      log('usage_state_unavailable', {});
+    }
     // Tell Settings why, unless the failure is that Docket can't be told.
-    if (DOCKET_CODES.has(code) || source.local === true) return;
+    if ((!key && DOCKET_CODES.has(code)) || source.local === true) return;
     try {
       await deliver({ docket, source, signal, key, error: code });
     } catch (postErr) {
@@ -223,11 +229,12 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
         settings,
         docket: docket.reader(),
       });
+      const key = deliveryKey(source, result);
       const sent = await deliver({
         docket,
         source,
         signal,
-        key: deliveryKey(source, result),
+        key,
         settings,
         capabilities,
         size: batchOf(source),
@@ -245,6 +252,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       entry.records_sent += sent;
       entry.next_at = now() + source.intervalMs;
       store.save();
+      if (reservation) await deliver({ docket, source, signal, key, capabilities, confirm: true });
       if (source.name === 'usage') result?.afterUsageSave?.();
       log('source_ok', { source: source.name, records: sent });
       return 'ran';
