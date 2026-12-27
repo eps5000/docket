@@ -600,3 +600,100 @@ it.for([undefined, null, false, 'local', {}, [null]])(
     expect(registry(workspaces, { reply: { ok: true, result } }).ambiguous).toBe(true);
   },
 );
+
+const parent = 'c:/orchard';
+const nested = parent + '/fr-123';
+const localRow = (path: string) => ({
+  path,
+  id: repo + '::' + path,
+  branch: null,
+  hostId: 'local',
+});
+const seed = localRow(parent);
+const leaf = localRow(nested);
+const conflicting = { ...leaf, identity: { executionHostId: paired[0] } };
+const fullPage = { hostScope, truncated: false, totalCount: 2, worktrees: [seed, leaf] };
+
+it.for([
+  ['complete', {}],
+  ['truncated', { truncated: true, worktrees: [seed] }],
+  ['missing child', { worktrees: [seed] }],
+  ['undercount', { totalCount: 1 }],
+  ['string count', { totalCount: '2' }],
+  ['null count', { totalCount: null }],
+  ['failed CLI', null],
+  [
+    'contradictory child',
+    { hostScope: { hostIds: ['local'], omittedHostIds: [] }, worktrees: [seed, conflicting] },
+  ],
+  [
+    'contradictory seed',
+    { worktrees: [{ ...seed, hostId: paired[0], identity: { executionHostId: 'local' } }, leaf] },
+  ],
+  [
+    'non-string execution host',
+    { worktrees: [seed, { ...leaf, identity: { executionHostId: 42 } }] },
+  ],
+  ['malformed identity', { worktrees: [seed, { ...leaf, identity: null }] }],
+  [
+    'undeclared execution host',
+    {
+      worktrees: [
+        seed,
+        { ...leaf, hostId: undefined, identity: { executionHostId: 'ssh:missing' } },
+      ],
+    },
+  ],
+] as const)('round 4 nested worktree POST with %s', async ([name, patch], { onTestFinished }) => {
+  const temp = mkdtempSync(join(tmpdir(), 'nested-'));
+  onTestFinished(() => rmSync(temp, { recursive: true, force: true }));
+  const roots = { claude: join(temp, 'claude'), codex: join(temp, 'codex') };
+  for (const dir of Object.values(roots)) mkdirSync(dir);
+  writeFileSync(
+    join(roots.claude, 'usage.jsonl'),
+    JSON.stringify({
+      type: 'assistant',
+      sessionId: 'private-fixture',
+      timestamp: new Date().toISOString(),
+      cwd: nested + '/src',
+      message: { id: 'turn', usage: { input_tokens: 3, output_tokens: 5 } },
+    }) + '\n',
+  );
+  const settings = {
+    enabled: true,
+    workspaces: [parent],
+    orca_worktrees: true,
+    session_check: null,
+  };
+  const log = vi.fn();
+  const result = await usage.collect(
+    { settings, log },
+    { roots, orcaReply: patch ? { ok: true, result: { ...fullPage, ...patch } } : { ok: false } },
+  );
+  const { deliver, deliveryKey } = await helper('usage-outside');
+  const posts: UsageSyncBody[] = [];
+  await deliver({
+    source: usage,
+    key: deliveryKey(usage, result),
+    settings,
+    size: 200,
+    capabilities: { usageRunMetadata: true },
+    docket: { post: (_: string, body: UsageSyncBody) => posts.push(body) },
+  });
+  expect(posts).toHaveLength(1);
+  if (name === 'complete') {
+    expect(posts[0]).toMatchObject({
+      records: [{ workspace: nested }],
+      outside_totals: [],
+      run: { coverage_complete: true },
+    });
+  } else {
+    expect(posts[0]).toMatchObject({
+      records: [],
+      outside_totals: [{ responses: 1, output: 5 }],
+      run: { coverage_complete: false },
+    });
+    expect(log).toHaveBeenCalledWith('usage_registration_ambiguous', {});
+    expect(JSON.stringify([posts, log.mock.calls])).not.toMatch(/orchard|private-fixture|runtime:/);
+  }
+});
