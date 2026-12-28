@@ -114,6 +114,7 @@ import {
   assertStaleTriageAllowed,
   canLeadReviewEpic,
   isClaimantRecordedProducer,
+  returnsToReadyOnRelease,
   takeOver,
   takeOverForEpicClaim,
 } from './claim-takeover.js';
@@ -225,7 +226,7 @@ export function releaseLostWorkerLead(
   if (!holder || holder.id !== runId) return false;
   const lead = endLeadForOwner(w, item, 'released', { reason: evidence });
   if (!lead) return false;
-  if (item.status === 'progress') {
+  if (returnsToReadyOnRelease(requireItem(w.db, item.id))) {
     const inverse = releaseStatusProjection(w, item.id, {
       status_pin: null,
       status_pin_at: null,
@@ -241,7 +242,7 @@ export function releaseLostWorkerLead(
     });
     if (config.engineWrites.includes('build'))
       applyTransitions(w, [item.id], { event_seq: statusSeq }, w.now, config);
-  }
+  } else w.update('items', item.id, {});
   return true;
 }
 
@@ -374,8 +375,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     });
     endChildrenForParent(w, run.id);
     if (item.status === 'progress' && !hold) {
-      if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
-        applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
+      if (!returnsToReadyOnRelease(item)) w.update('items', item.id, {});
       else {
         const buildWriter = deps.config.engineWrites.includes('build');
         const inverse = releaseStatusProjection(w, item.id, {
@@ -1799,8 +1799,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       }
       if (handoff) w.update('items', item.id, {});
       else if (item.status === 'progress') {
-        if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
-          applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
+        if (!returnsToReadyOnRelease(item)) w.update('items', item.id, {});
         else if (deps.config.engineWrites.includes('build')) {
           // Project away the working-status fact after the lead ends. The
           // engine then chooses Ready, Progress or Done from the remaining
@@ -2613,6 +2612,10 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           data: { run_id: run.id, end_reason: 'producer_hold_expired' },
           objects: [{ kind: 'run', id: run.id }],
         });
+        if (!returnsToReadyOnRelease(item)) {
+          w.update('items', item.id, {});
+          continue;
+        }
         const inverse = releaseStatusProjection(w, item.id, {
           status_pin: null,
           status_pin_at: null,

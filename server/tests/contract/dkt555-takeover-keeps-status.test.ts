@@ -1,7 +1,7 @@
 import { evaluate } from '../../src/domain/workflow/engine.js';
 import { releaseLostWorkerLead } from '../../src/domain/runs.js';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { OWNER_ACTOR, SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
@@ -154,4 +154,17 @@ it.each(['lease', 'lost worker', 'release'])('preserves Build after %s', async (
   }
   unchanged();
   expectOk(await h.call('claim_lead', claim, h.b));
+});
+
+it('still allows the owner to restart a started epic at Planning', async () => {
+  expectOk(await h.call('claim_lead', claim));
+  const rt = h.server.runtime;
+  unchanged();
+  rt.write.run({ actor: OWNER_ACTOR, operation: 'items.ownerPatch', args: {} }, (w) =>
+    rt.services.items.ownerPatch(w, { id, expected_version: version(), status: 'planning' }),
+  );
+  expect(sql().prepare('SELECT status FROM items WHERE id=?').get(id)).toEqual({
+    status: 'planning',
+  });
+  expect(evaluate(rt.db, id, rt.clock().toISOString()).status).toBe('planning');
 });
