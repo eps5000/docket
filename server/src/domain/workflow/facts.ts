@@ -1,4 +1,5 @@
 import {
+  finishDisposition,
   WORKFLOW_FACT_NAMES,
   OPEN_STATUSES,
   parseSwitches,
@@ -6,6 +7,7 @@ import {
   type WorkflowFactName,
   type WorkflowState,
 } from '@docket/shared';
+import { parseJson, workspaceFacts } from '../recovery-model.js';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { waiverView } from '../packet-check-waivers.js';
@@ -27,6 +29,7 @@ import {
   checkRows,
   requireItem,
   type ItemRow,
+  type RunRow,
 } from '../model.js';
 import {
   decisionsOf,
@@ -266,6 +269,125 @@ export interface FactOptions {
   open_build?: { value: boolean };
 }
 
+// Both readers must use the same evidence for document-only delivery.
+const DOCUMENT_OUTPUT = `CASE WHEN i.type IN ('Exploration','Design')
+  AND (i.type='Exploration' OR EXISTS (SELECT 1 FROM documents d WHERE d.item_id=i.id))
+  THEN (SELECT coalesce(group_concat(a.text, char(10)), '') FROM acceptance_criteria a WHERE a.item_id=i.id)
+  END`;
+
+function documentOnly(criteria: string | null): boolean {
+  return criteria !== null && !/\b(?:code|PRs?|pull requests?)\b/i.test(criteria);
+}
+
+/** The ending is recorded on run.ended, which already wakes the producer once per event. */
+export interface TicketEnding {
+  disposition: ReturnType<typeof finishDisposition>;
+  restarts: number;
+  head: string | null;
+  action: string;
+}
+
+/** Read the last lead ending only. Child runs and later sync events cannot replay it. */
+const LAST_LEAD_EVENT = `SELECT json_extract(e.data, '$.ticket_ending')
+  FROM events e WHERE e.item_id=i.id AND
+  (e.type='claim.granted' OR (e.type='run.ended' AND json_extract(e.data,'$.is_lead')=1))
+  ORDER BY e.seq DESC LIMIT 1`;
+
+export function ticketEnding(db: Db, id: string): TicketEnding | null {
+  const row = db.sqlite
+    .prepare(`SELECT (${LAST_LEAD_EVENT}) AS ending FROM items i WHERE i.id=?`)
+    .get(id) as { ending: string | null };
+  return parseJson<TicketEnding>(row.ending);
+}
+
+/** Compute once while the claimed run and its evidence are still available. */
+export function finishWithoutPr(
+  db: Db,
+  item: ItemRow,
+  run: RunRow,
+  now: string,
+  restartLimit: number,
+): TicketEnding | null {
+  if (
+    !run.is_lead ||
+    item.status !== 'progress' ||
+    !['Implementation', 'Bug', 'Design', 'Exploration'].includes(item.type)
+  )
+    return null;
+  const facts = computeFacts(db, item.id, now);
+  if (facts.pr_open || facts.pr_merged || facts.open_current_packet) return null;
+
+  const work = workspaceFacts(db, [run], new Map());
+  const unpushed = work.merged.dirty === true || (work.unpushed_commits ?? 0) > 0;
+  const head = work.merged.pushed_sha ?? null;
+  const previous = db.sqlite
+    .prepare(
+      `SELECT json_extract(data,'$.ticket_ending') AS ending
+    FROM events WHERE item_id=? AND type='run.ended' AND json_extract(data,'$.is_lead')=1
+    ORDER BY seq DESC LIMIT 1`,
+    )
+    .get(item.id) as { ending: string | null } | undefined;
+  const prior = parseJson<TicketEnding>(previous?.ending);
+  const restarts =
+    prior && prior.disposition === 'back_to_ready' && prior.head === head ? prior.restarts + 1 : 0;
+
+  const question = facts.owner_question_open
+    ? holding({ db, now }, item.id)[0]?.question
+    : undefined;
+  const dependency = facts.blocker_open
+    ? new BlockIndex(db, item.id, now).state(item.id, now).blocked_by[0]
+    : undefined;
+  const resource = db.sqlite
+    .prepare(
+      'SELECT label FROM run_resources WHERE run_id=? AND released_at IS NULL ORDER BY started_at,id LIMIT 1',
+    )
+    .get(run.id) as { label: string } | undefined;
+  const blocker = question
+    ? `The producer must follow up on question ${question.id}.`
+    : dependency
+      ? `The producer must wait for ${dependency} to clear.`
+      : resource
+        ? `The producer must arrange release of ${resource.label}.`
+        : null;
+  const outputComplete =
+    (item.type === 'Exploration' || item.type === 'Design') &&
+    facts.reached_review_env &&
+    facts.agent_checks_evidenced &&
+    facts.no_undecided_human_review &&
+    (!facts.checkpoint_named || facts.checkpoint_decided);
+  const disposition = finishDisposition({
+    outputComplete,
+    unpushed,
+    restartLimitReached: restarts >= restartLimit,
+    blocker,
+  });
+  const action = {
+    closes: 'The recorded output completes the ticket.',
+    problem: unpushed
+      ? 'The producer must recover and push the remaining work.'
+      : 'The restart limit was reached. The producer must review the stalled work.',
+    waits: blocker,
+    back_to_ready: 'The producer can assign another worker.',
+  }[disposition];
+  if (!action) throw new Error('A waiting ticket needs a recorded blocker.');
+  return { disposition, restarts, head, action };
+}
+
+/** Dropping the Progress fact lets the normal Ready and dependency rules decide. */
+function applyEnding(facts: FactSet, ending: TicketEnding | null, standalone: boolean): number {
+  if (!ending || facts.lead_active || !facts.work_in_progress || facts.pr_open || facts.pr_merged)
+    return 0;
+  if (ending.disposition === 'problem') return 1;
+  if (
+    ending.disposition === 'back_to_ready' ||
+    (ending.disposition === 'waits' && facts.blocker_open)
+  ) {
+    facts.work_in_progress = false;
+    if (standalone) facts.standalone_ready = true;
+  }
+  return 0;
+}
+
 export interface TicketFactSnapshot {
   item: Pick<ItemRow, 'id' | 'type' | 'status' | 'epic_id' | 'project_key'>;
   facts: FactSet;
@@ -296,6 +418,8 @@ export function pageTicketFacts(
     .prepare(
       `
     SELECT i.id, i.type, i.status, i.epic_id, i.project_key, i.outcome_md, i.regression_gate,
+      ${DOCUMENT_OUTPUT} AS document_output,
+      CASE WHEN i.status='progress' THEN (${LAST_LEAD_EVENT}) END AS ending,
       i.estimate, i.estimate_gate,
       i.shared_none_at, i.archived_at, i.split_from, i.status_pin,
       i.midflight_reason, i.from_review, i.known_gaps,
@@ -352,6 +476,8 @@ export function pageTicketFacts(
     estimate_gate: number;
     has_acceptance: number;
     has_shared: number;
+    document_output: string | null;
+    ending: string | null;
     has_commit: number;
     has_pr_link: number;
     lead_state: string | null;
@@ -649,7 +775,7 @@ export function pageTicketFacts(
     facts.pr_merged = !facts.pr_open && pr.merged;
     const reviewEnv = pageReviewEnv(row.project_key);
     facts.reached_review_env =
-      (row.type === 'Exploration' && !row.has_commit && !row.has_pr_link) ||
+      (documentOnly(row.document_output) && !row.has_commit && !row.has_pr_link) ||
       (facts.pr_merged &&
         (reviewEnv === 'merge' || observedDeploys.get(row.id)?.has(reviewEnv) === true));
     facts.bug_regression_incomplete = !regressionDone;
@@ -733,7 +859,7 @@ export function pageTicketFacts(
       first_declared_review: row.first_declared_review
         ? (JSON.parse(row.first_declared_review) as { id: string; text: string })
         : null,
-      problems: 0,
+      problems: applyEnding(facts, parseJson<TicketEnding>(row.ending), !row.epic_id),
       ...(blockerId ? { blocker_id: blockerId } : {}),
       ...(row.lead_state === 'parked'
         ? {
@@ -883,7 +1009,14 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.pr_merged = !facts.pr_open && pr.merged;
     const reviewEnv = reviewEnvFor(db, item.project_key);
     const noCodeChange =
-      item.type === 'Exploration' &&
+      (item.type === 'Exploration' || item.type === 'Design') &&
+      documentOnly(
+        (
+          db.sqlite
+            .prepare(`SELECT ${DOCUMENT_OUTPUT} AS criteria FROM items i WHERE i.id=?`)
+            .get(itemId) as { criteria: string | null }
+        ).criteria,
+      ) &&
       !db.sqlite.prepare('SELECT 1 FROM commits WHERE item_id = ? LIMIT 1').get(itemId) &&
       !db.sqlite
         .prepare("SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'pr' LIMIT 1")
@@ -955,6 +1088,8 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
         epic?.status === 'progress' ||
         (epic?.status === 'review' && !!epic.open_bug);
     }
+    if (!lead && facts.work_in_progress)
+      applyEnding(facts, ticketEnding(db, itemId), !item.epic_id);
   } else {
     facts.grandfathered = !!db.sqlite
       .prepare('SELECT 1 FROM workflow_grandfathered WHERE epic_id = ?')

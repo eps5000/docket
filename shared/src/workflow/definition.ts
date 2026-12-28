@@ -641,3 +641,19 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
     },
   ],
 };
+
+/** DKT-609, List A. First match wins. A wait never hides unsafe work or exhausted restarts. */
+export function finishDisposition(input: {
+  outputComplete: boolean;
+  unpushed: boolean;
+  restartLimitReached: boolean;
+  blocker: string | null;
+}) {
+  const rules = [
+    ['closes', input.outputComplete],
+    ['problem', input.unpushed || input.restartLimitReached],
+    ['waits', !!input.blocker],
+    ['back_to_ready', true],
+  ] as const;
+  return rules.find(([, matches]) => matches)![0];
+}
