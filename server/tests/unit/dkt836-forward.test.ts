@@ -5,6 +5,7 @@ import {
   renameSync,
   rmSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { open, opendir, stat } from 'node:fs/promises';
@@ -153,6 +154,9 @@ it('uses bounded complete Codex context behind the snapshot', async () => {
   expect(next.coverage_complete).toBe(true);
 });
 
+// Simulate a filesystem without usable device and file identity. The
+// existing verification and retry tests must exercise the open fallback.
+const noIdentity = async (path: string) => ({ size: (await stat(path)).size });
 it('cannot certify a partial metadata scan or a partial recheck', async () => {
   const settings = {
     enabled: true,
@@ -163,7 +167,10 @@ it('cannot certify a partial metadata scan or a partial recheck', async () => {
   };
   writeFileSync(join(roots.claude, 'next.jsonl'), ' '.repeat(100000) + '\n');
   for (const limits of [{ maxFiles: 1 }, { maxBytes: 1024 }]) {
-    const result = await reader.collect({ settings, reserve: () => {} }, { roots, limits });
+    const result = await reader.collect(
+      { settings, reserve: () => {} },
+      { roots, limits, io: { open, opendir, stat: noIdentity } },
+    );
     expect(result.coverage_complete).toBe(false);
   }
 });
@@ -299,7 +306,7 @@ it.each([45, 65])(
     const timer = vi.spyOn(Date, 'now').mockImplementation(() => clock);
     const io = {
       opendir,
-      stat,
+      stat: noIdentity,
       open: async (path: string) => {
         clock += delay;
         return open(path, 'r');
@@ -402,4 +409,59 @@ it('retires pre-prefix fingerprints once without making large unchanged history 
   settings.inventory.floor = 2;
   settings.coverage_start_at = '2026-12-01T12:05:00Z';
   expect(await read(upgrade.state)).toMatchObject({ coverage_complete: true, backlog_files: 0 });
+});
+
+it('at 65 ms per open uses stat for unchanged files and fingerprints a change after reservation', async () => {
+  for (let i = 0; i < 64; i++)
+    writeFileSync(join(roots.claude, i + '.jsonl'), ' '.repeat(1024) + '\n');
+  let clock = 0;
+  const timer = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  const io = {
+    opendir,
+    stat,
+    open: async (path: string) => {
+      clock += 65;
+      return open(path, 'r');
+    },
+  };
+  const settings = {
+    enabled: true,
+    workspaces: [cwd],
+    session_check: null,
+    inventory: { basis: 'b'.repeat(64), floor: 0 },
+    coverage_start_at: null as string | null,
+  };
+  const log = vi.fn();
+  try {
+    const first = await reader.collect({ settings, log, reserve: () => {} }, { roots, io });
+    expect(first).toMatchObject({ coverage_complete: true, backlog_files: 0 });
+    expect(clock).toBeLessThan(8000);
+    expect(log).toHaveBeenCalledWith(
+      'usage_recheck',
+      expect.objectContaining({ files: 65, stat_files: 65, bytes: 0 }),
+    );
+    settings.inventory.floor = first.state.inventory.attempt;
+    settings.coverage_start_at = '2026-12-01T12:00:00Z';
+    log.mockClear();
+    const began = clock;
+    const changed = await reader.collect(
+      {
+        settings,
+        log,
+        state: first.state,
+        reserve: () => {
+          writeFileSync(file, 'x' + ' '.repeat(99999) + '\n');
+          utimesSync(file, 100000, 100000);
+        },
+      },
+      { roots, io },
+    );
+    expect(clock - began).toBeLessThan(8000);
+    expect(changed.coverage_complete).toBe(false);
+    const check = log.mock.calls.find(([event]) => event === 'usage_recheck')?.[1];
+    expect(check).toMatchObject({ files: 64, stat_files: 64 });
+    expect(check.bytes).toBeGreaterThan(0);
+  } finally {
+    timer.mockRestore();
+  }
 });
