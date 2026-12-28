@@ -47,7 +47,11 @@ export async function recoverContext(handle, entry, known, budget) {
     context.observe(data.subarray(from, end));
     from = end + 1;
   }
-  context.apply(entry);
+  // A malformed lookback cannot authorize placement. Its ambiguity belongs
+  // to the historical bytes, not the append whose cursor must still advance.
+  const recovered = {};
+  context.apply(recovered);
+  if (!recovered.ambiguous) Object.assign(entry, recovered);
 }
 
 async function splitAt(handle, size, budget) {
@@ -65,11 +69,21 @@ async function splitAt(handle, size, budget) {
   return 0;
 }
 
+// At most five samples per file, including the prefix for same-inode
+// truncate-and-regrow. Unsampled interiors still assume append-only writers.
+const sampleBytes = 128;
+const boundaryBytes = 5 * sampleBytes;
 async function boundary(handle, entry, budget) {
   const hash = createHash('sha256');
-  for (const end of new Set([entry.split, entry.o, entry.s, entry.history])) {
+  for (const end of new Set([
+    Math.min(entry.s, sampleBytes),
+    entry.split,
+    entry.o,
+    entry.s,
+    entry.history,
+  ])) {
     if (!end) continue;
-    const n = Math.min(128, end);
+    const n = Math.min(sampleBytes, end);
     hash.update(await bytes(handle, end - n, n, budget));
   }
   return hash.digest('hex');
@@ -134,6 +148,7 @@ export async function forwardPass({
         forward: true,
       });
       let entry = intact ? indexed[id] : null;
+      let unchanged = entry?.s === info.size;
       if (
         entry &&
         (entry.i !== i ||
@@ -144,6 +159,7 @@ export async function forwardPass({
         entry = null;
       }
       if (!entry) {
+        unchanged = false;
         const split = intact ? 0 : await splitAt(handle, info.size, budget);
         entry =
           split < 0
@@ -151,12 +167,13 @@ export async function forwardPass({
             : { i, o: split, split, history: 0, pathVersion: 4 };
       }
       if (entry.receipt && !outside.bound(entry, id)) {
+        unchanged = false;
         // Registry changes invalidate placement, not physical read offsets.
         // Revisit the old prefix as background work using today's registry.
         entry = { i, o: entry.o, split: entry.o, history: 0, pathVersion: 4, x: entry.x };
       }
       entry.s = info.size;
-      entry.boundary = await boundary(handle, entry, budget);
+      if (!unchanged) entry.boundary = await boundary(handle, entry, budget);
       files[id] = entry;
     } finally {
       await handle.close();
@@ -200,7 +217,7 @@ export async function forwardPass({
     const turns = ledger.begin();
     // Keep room to bind a checkpoint even when a read fills the pass.
     const ceiling = budget.byteEnd;
-    budget.byteEnd -= 1024;
+    budget.byteEnd -= 2 * boundaryBytes;
     try {
       await readNew({ ...file, size: end }, entry, known, turns, budget, io);
     } finally {
@@ -255,14 +272,17 @@ export async function forwardPass({
   const spent = budget.spent.bind(budget);
   budget.spent = (...args) =>
     Date.now() >= until || pendingTurns + outside.size() >= limits.maxRecords || spent(...args);
-  const spare = Math.min(limits.maxBytes / 2, 512 * candidates.length + 512);
+  const spare = Math.min(limits.maxBytes / 2, boundaryBytes * (candidates.length + 1));
   budget.byteEnd = limits.maxBytes - spare;
   if (ready)
     for (const history of [false, true]) {
+      // One missed sweep buys a pass without optional backfill. Only the
+      // scheduling hint survives. Every file is verified from scratch.
+      if (history && prior?.retryCheck) break;
       for (const candidate of history ? recent : forward) {
         const e = files[candidate.id];
         if (history ? e.history >= e.split : e.o >= e.s) continue;
-        if (budget.spent(ledger.keys) || budget.byteEnd - budget.bytes <= 1024) break;
+        if (budget.spent(ledger.keys) || budget.byteEnd - budget.bytes <= 2 * boundaryBytes) break;
         budget.recordEnd = limits.maxRecords - pendingTurns;
         try {
           await read(candidate, history);
@@ -325,6 +345,7 @@ export async function forwardPass({
     history_files: Object.values(files).filter((e) => e.history < e.split).length,
   });
   const state = ready ? saved() : { ...previous, inventory };
+  if (ready && !checked) state.forward.retryCheck = true;
   state.inventory = { ...inventory, outcome: complete ? 'resolved' : 'unresolved' };
   if (session.state) state.session = session.state;
   return ledger.publish(

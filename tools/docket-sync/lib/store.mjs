@@ -121,7 +121,12 @@ function usageState(state) {
     out.v = 1;
     const f = state.forward;
     if (opaque(f?.seal) && opaque(f.generation) && number(f.attempt))
-      out.forward = { seal: f.seal, generation: f.generation, attempt: f.attempt };
+      out.forward = {
+        seal: f.seal,
+        generation: f.generation,
+        attempt: f.attempt,
+        ...(f.retryCheck === true ? { retryCheck: true } : {}),
+      };
     out.files = {};
     for (const [id, value] of Object.entries(state.files)) {
       const clean = cursor(value);

@@ -161,7 +161,7 @@ it('cannot certify a partial metadata scan or a partial recheck', async () => {
     coverage_start_at: null,
   };
   writeFileSync(join(roots.claude, 'next.jsonl'), ' '.repeat(100000) + '\n');
-  for (const limits of [{ maxFiles: 1 }, { maxBytes: 600 }]) {
+  for (const limits of [{ maxFiles: 1 }, { maxBytes: 1024 }]) {
     const result = await reader.collect({ settings, reserve: () => {} }, { roots, limits });
     expect(result.coverage_complete).toBe(false);
   }
@@ -316,9 +316,12 @@ it('gives a missed recheck the next pass before spending on history', async () =
     expect(first.coverage_complete).toBe(false);
     settings.inventory.floor = 1;
     settings.coverage_start_at = '2026-12-01T12:00:00Z';
+    const store = openStore(home);
+    store.source('usage').state = first.state;
+    store.save();
     const log = vi.fn();
     const next = await reader.collect(
-      { settings, log, state: first.state, reserve: () => {} },
+      { settings, log, state: openStore(home).source('usage').state, reserve: () => {} },
       { roots, io },
     );
     expect(log).toHaveBeenCalledWith('usage_recheck', expect.objectContaining({ files: 65 }));
