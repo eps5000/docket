@@ -131,6 +131,13 @@ describe.each([EPIC, TICKET])('DKT-540 recovery of %s', (id) => {
         agent,
       ),
     );
+    if (id === EPIC) {
+      const copied = await h.connect({ name: 'copy', version: '1' });
+      expectToolError(
+        await h.call('claim_lead', { id, agent_label: 'producer' }, copied),
+        'takeover_risky',
+      );
+    }
     expectOk(await retry());
     expect(err.message).toContain('start_run');
     expect(err.message).toContain('no worktree facts');
@@ -250,3 +257,40 @@ it.each(['live', 'recorded', 'review'])(
     expect((await hostRelease()).status).toBe(400);
   },
 );
+
+it('directs a configured project without reports to its helper and accepts the next fresh scan', async () => {
+  await hold(EPIC);
+  sql().prepare("UPDATE projects SET repo_path='C:/repo' WHERE key='RCP'").run();
+  h.server.clock.advance(QUIET);
+  const retry = claimant(EPIC);
+  const err = expectToolError(await retry(), 'takeover_needs_triage');
+  expect(err.message).toContain('host coordinator');
+  expect(err.message).not.toContain('set the project');
+  hostFacts(0, 0);
+  expectOk(await retry());
+});
+
+it('a branch on the claim still requires verification even without a workspace', async () => {
+  const holder = runId(await h.call('claim_lead', { id: EPIC, branch: BRANCH }, h.b));
+  expectOk(await h.call('park_run', { run_id: holder, reason: 'Stopped.' }, h.b));
+  h.server.clock.advance(QUIET);
+  const refusal = await hostRelease();
+  expect(refusal.status).toBe(409);
+  expect(await refusal.json()).toMatchObject({
+    error: { details: { next: 'triage', worktree: { branch: BRANCH } } },
+  });
+  const run_id = runId(
+    await h.call('start_run', { id: EPIC, parent_run_id: holder, triage: true }),
+  );
+  expectOk(
+    await h.call('report_commit', {
+      id: EPIC,
+      run_id,
+      sha: SHA,
+      branch: BRANCH,
+      clean: true,
+      pushed: true,
+    }),
+  );
+  expect((await hostRelease()).status).toBe(200);
+});
