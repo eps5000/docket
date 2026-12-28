@@ -383,6 +383,7 @@ it('retires pre-prefix fingerprints once without making large unchanged history 
     .sort()
     .map((id) => {
       const e = state.files[id];
+      delete e.stableId;
       delete e.fileId;
       delete e.stamp;
       e.boundary = legacy;
@@ -654,3 +655,45 @@ it('delivers four successive turns when libuv substitutes ctime for birth time',
     expect(Object.values(result.state.files)).toMatchObject([{ o: end, s: end }]);
   }
 });
+
+it.each(['missing', 'changed'])(
+  'fingerprints %s birth evidence without declaring replacement',
+  async (mode) => {
+    let reserved = false;
+    const inspect = async () => {
+      const info = await stat(file, { bigint: true });
+      info.birthtimeNs = mode === 'missing' ? 0n : reserved ? 200n : 100n;
+      return info;
+    };
+    const io = {
+      opendir,
+      stat: inspect,
+      open: async (path: string) => {
+        const handle = await open(path, 'r');
+        return { read: handle.read.bind(handle), close: () => handle.close(), stat: inspect };
+      },
+    };
+    const log = vi.fn();
+    const settings = {
+      enabled: true,
+      workspaces: [cwd],
+      session_check: null,
+      inventory: { basis: 'b'.repeat(64), floor: 0 },
+      coverage_start_at: null,
+    };
+    const result = await reader.collect(
+      {
+        settings,
+        log,
+        reserve: () => {
+          reserved = true;
+        },
+      },
+      { roots, io, limits: { maxBytes: 8192 } },
+    );
+    expect(result).toMatchObject({ coverage_complete: true, backlog_files: 0 });
+    const check = log.mock.calls.find(([event]) => event === 'usage_recheck')?.[1];
+    expect(check).toMatchObject({ files: 1, stat_files: 0 });
+    expect(check.bytes).toBeGreaterThan(0);
+  },
+);

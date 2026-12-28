@@ -67,7 +67,10 @@ function cursor(entry) {
   const out = { o: entry.o, i: String(entry.i) };
   for (const field of ['s', 'x', 'replayUntil', 'split', 'history', 'skipHistory'])
     if (number(entry[field])) out[field] = entry[field];
-  if (opaque(entry.fileId) && opaque(entry.stamp)) {
+  if (opaque(entry.stableId) && opaque(entry.stamp)) {
+    out.stableId = entry.stableId;
+    out.stamp = entry.stamp;
+  } else if (opaque(entry.fileId) && opaque(entry.stamp)) {
     out.fileId = entry.fileId;
     out.stamp = entry.stamp;
   }

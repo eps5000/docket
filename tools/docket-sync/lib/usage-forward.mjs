@@ -19,15 +19,17 @@ function checkpoint(files, { generation, attempt, preparing }) {
       e.x,
       e.boundary,
       e.receipt?.generation,
-      ...(e.fileId ? [e.fileId, e.stamp] : []),
+      // Recognize the pre-split seal for migration only. It cannot
+      // authorize a stat shortcut or prove replacement.
+      ...(e.stableId ? ['stable', e.stableId, e.stamp] : e.fileId ? [e.fileId, e.stamp] : []),
     ]);
   if (preparing) rows.push(['preparing']);
   return { generation, attempt, seal: digest([generation, attempt, rows]) };
 }
 
-// Keep native 64-bit device and inode/file IDs out of JS Number. A zero
-// birth time denotes an unavailable timestamp. ctime also catches metadata
-// changes on filesystems where a writer can restore mtime.
+// Keep native-width device and file IDs separate from change evidence.
+// Some POSIX builds of libuv report ctime as birth time. A timestamp
+// difference requires a byte check and cannot alone establish replacement.
 function evidence(info) {
   const { dev, ino, birthtimeNs, mtimeNs, ctimeNs, size } = info;
   if (
@@ -41,17 +43,23 @@ function evidence(info) {
     !info.isFile?.()
   )
     return {};
-  const fileId = digest([String(dev), String(ino), birthtimeNs > 0n ? String(birthtimeNs) : null]);
-  return { fileId, stamp: digest([fileId, String(size), String(mtimeNs), String(ctimeNs)]) };
+  const stableId = digest([String(dev), String(ino)]);
+  const birth = typeof birthtimeNs === 'bigint' && birthtimeNs > 0n ? String(birthtimeNs) : null;
+  return {
+    stableId,
+    birthAvailable: birth !== null,
+    stamp: digest([stableId, birth, String(size), String(mtimeNs), String(ctimeNs)]),
+  };
 }
 
 async function unchangedStat(io, file, entry) {
-  if (!entry?.stamp || !entry.fileId || !entry.boundary) return false;
+  if (!entry?.stamp || !entry.stableId || !entry.boundary) return false;
   try {
     const info = await io.stat(file.path, { bigint: true });
     const proof = evidence(info);
     if (
-      proof.fileId !== entry.fileId ||
+      !proof.birthAvailable ||
+      proof.stableId !== entry.stableId ||
       proof.stamp !== entry.stamp ||
       info.size !== BigInt(entry.s) ||
       entry.s < entry.o
@@ -205,7 +213,7 @@ export async function forwardPass({
       const info = { size: file.size };
       // The legacy cursor also serves the independent session reader.
       const i = String(Number(raw.ino));
-      const replaced = entry?.fileId && proof.fileId && entry.fileId !== proof.fileId;
+      const replaced = entry?.stableId && proof.stableId && entry.stableId !== proof.stableId;
       let unchanged = entry?.s === info.size;
       if (
         entry &&
@@ -243,7 +251,8 @@ export async function forwardPass({
         entry = { i, o: entry.o, split: entry.o, history: 0, pathVersion: 4, x: entry.x };
       }
       entry.s = info.size;
-      entry.fileId = proof.fileId;
+      delete entry.fileId;
+      entry.stableId = proof.stableId;
       entry.stamp = proof.stamp;
       if (!unchanged) entry.boundary = await boundary(handle, entry, budget);
       files[id] = entry;
@@ -401,7 +410,7 @@ export async function forwardPass({
         const info = await handle.stat({ bigint: true });
         const proof = evidence(info);
         if (
-          (proof.fileId && e.fileId && proof.fileId !== e.fileId) ||
+          (proof.stableId && e.stableId && proof.stableId !== e.stableId) ||
           String(Number(info.ino)) !== e.i ||
           Number(info.size) < e.s ||
           (await boundary(handle, e, budget)) !== e.boundary
@@ -412,7 +421,7 @@ export async function forwardPass({
         // A later append belongs to the next pass. Never pin its size
         // to a fingerprint of the shorter snapshot.
         if (Number(info.size) === e.s) {
-          e.fileId = proof.fileId;
+          e.stableId = proof.stableId;
           e.stamp = proof.stamp;
         }
         verifiedFiles[id] = e;
