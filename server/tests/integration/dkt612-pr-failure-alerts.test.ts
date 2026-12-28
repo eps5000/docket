@@ -129,3 +129,32 @@ it('queues one Docket message for the claimed dispatch even after a check retry'
   ]);
   expect(notes()).toHaveLength(1);
 });
+
+it('reports each push cancellation even when no check failed (#1378)', async () => {
+  const queued = { ...pr, number: 1378, key: REPO + '#1378', ci: 'passed' };
+  await post([queued]);
+  // Mergify skipped the queue check. Sync records the exit and new head, no failed CI.
+  const canceled = {
+    ...queued,
+    head_sha: 'bd5840f90bdac8d8707ae4cf3e8b1fcb9eb974a0',
+    queue_events: [entered, left],
+  };
+  await post([canceled]);
+  await post([canceled]);
+  const alert = {
+    type: 'producer_note.added',
+    recipient: 'producer',
+    summary: expect.stringMatching(/#1378.*new commits.*no longer queued.*request.*again/i),
+  };
+  expect(notes()).toEqual([alert]);
+  const requested = [entered, left, { ...entered, at: '2026-10-02T03:00:00Z' }];
+  await post([{ ...canceled, queue_events: requested }]);
+  const again = {
+    ...canceled,
+    head_sha: 'c'.repeat(40),
+    queue_events: [...requested, { ...left, at: '2026-10-02T04:00:00Z' }],
+  };
+  await post([again]);
+  await post([again]);
+  expect(notes()).toEqual([alert, alert]);
+});
