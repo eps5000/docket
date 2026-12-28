@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { open, opendir, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -289,21 +290,72 @@ it('does not borrow a placed identity across malformed Codex history', async () 
   });
 });
 
-it('gives a missed recheck the next pass before spending on history', async () => {
-  // Two 65-file sweeps fit. A third sweep of optional history crowds
-  // out verification. No incomplete verification may count across passes.
+it.each([45, 65])(
+  'bounds verification across five disk restarts at %i ms per open',
+  async (delay) => {
+    for (let n = 0; n < 64; n++)
+      writeFileSync(join(roots.claude, n + '.jsonl'), ' '.repeat(1024) + '\n');
+    let clock = 0;
+    const timer = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const io = {
+      opendir,
+      stat,
+      open: async (path: string) => {
+        clock += delay;
+        return open(path, 'r');
+      },
+    };
+    const settings = {
+      enabled: true,
+      workspaces: [cwd],
+      session_check: null,
+      inventory: { basis: 'b'.repeat(64), floor: 0 },
+      coverage_start_at: null as string | null,
+    };
+    const step = async () => {
+      const store = openStore(home);
+      const log = vi.fn();
+      const result = await reader.collect(
+        { settings, log, state: store.source('usage').state, reserve: () => {} },
+        { roots, io },
+      );
+      store.source('usage').state = result.state;
+      store.save();
+      settings.inventory.floor = result.state.inventory.attempt;
+      settings.coverage_start_at = '2026-12-01T12:00:00Z';
+      return {
+        checked: log.mock.calls.find(([event]) => event === 'usage_recheck')?.[1].files,
+        complete: result.coverage_complete,
+        catchUp: result.catchUp,
+        records: result.records.length,
+      };
+    };
+    try {
+      const passes = [];
+      for (let i = 0; i < 5; i++) passes.push(await step());
+      if (delay === 45) {
+        expect(passes.slice(1)).toEqual(
+          Array(4).fill({ checked: 65, complete: true, catchUp: false, records: 0 }),
+        );
+      } else {
+        expect(passes.map((p) => p.checked)).toEqual([32, 32, 0, 0, 0]);
+        expect(passes.map((p) => p.catchUp)).toEqual([true, false, false, false, false]);
+        expect(passes.every((p) => !p.complete)).toBe(true);
+        appendFileSync(file, line('still-live'));
+        expect(await step()).toEqual({ checked: 1, complete: false, catchUp: false, records: 1 });
+        delay = 20;
+        expect(await step()).toMatchObject({ checked: 65, complete: true, catchUp: false });
+      }
+    } finally {
+      timer.mockRestore();
+    }
+  },
+);
+
+it('retires pre-prefix fingerprints once without making large unchanged history blocking', async () => {
+  // A pre-prefix reader hashed the tail only for these untouched files.
   for (let n = 0; n < 64; n++)
-    writeFileSync(join(roots.claude, n + '.jsonl'), ' '.repeat(1024) + '\n');
-  let clock = 0;
-  const timer = vi.spyOn(Date, 'now').mockImplementation(() => clock);
-  const io = {
-    opendir,
-    stat,
-    open: async (path: string) => {
-      clock += 45;
-      return open(path, 'r');
-    },
-  };
+    writeFileSync(join(roots.claude, n + '.jsonl'), ' '.repeat(100000) + '\n');
   const settings = {
     enabled: true,
     workspaces: [cwd],
@@ -311,22 +363,41 @@ it('gives a missed recheck the next pass before spending on history', async () =
     inventory: { basis: 'b'.repeat(64), floor: 0 },
     coverage_start_at: null as string | null,
   };
-  try {
-    const first = await reader.collect({ settings, reserve: () => {} }, { roots, io });
-    expect(first.coverage_complete).toBe(false);
-    settings.inventory.floor = 1;
-    settings.coverage_start_at = '2026-12-01T12:00:00Z';
-    const store = openStore(home);
-    store.source('usage').state = first.state;
-    store.save();
-    const log = vi.fn();
-    const next = await reader.collect(
-      { settings, log, state: openStore(home).source('usage').state, reserve: () => {} },
-      { roots, io },
+  const read = (state?: unknown) =>
+    reader.collect(
+      { settings, state, reserve: () => {} },
+      { roots, limits: { maxBytes: 128 * 1024 } },
     );
-    expect(log).toHaveBeenCalledWith('usage_recheck', expect.objectContaining({ files: 65 }));
-    expect(next.coverage_complete).toBe(true);
-  } finally {
-    timer.mockRestore();
-  }
+  const { state } = await read();
+  const legacy = createHash('sha256')
+    .update(' '.repeat(127) + '\n')
+    .digest('hex');
+  const rows = Object.keys(state.files)
+    .sort()
+    .map((id) => {
+      const e = state.files[id];
+      e.boundary = legacy;
+      return [
+        id,
+        e.i,
+        e.s,
+        e.o,
+        e.split,
+        e.history,
+        e.skipHistory,
+        e.x,
+        e.boundary,
+        e.receipt?.generation,
+      ];
+    });
+  state.forward.seal = createHash('sha256')
+    .update(JSON.stringify([state.forward.generation, state.forward.attempt, rows]))
+    .digest('hex');
+  settings.inventory.floor = 1;
+  settings.coverage_start_at = '2026-12-01T12:00:00Z';
+  const upgrade = await read(state);
+  expect(upgrade).toMatchObject({ coverage_complete: false, backlog_files: 0 });
+  settings.inventory.floor = 2;
+  settings.coverage_start_at = '2026-12-01T12:05:00Z';
+  expect(await read(upgrade.state)).toMatchObject({ coverage_complete: true, backlog_files: 0 });
 });
