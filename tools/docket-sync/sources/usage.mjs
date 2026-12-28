@@ -39,6 +39,7 @@ import { orcaExecutable } from './orca-presence.mjs';
 import { collectLimits } from './usage-limits.mjs';
 import {
   registry,
+  worktreeLimit,
   reservationKey,
   attempt,
   collectOutside,
@@ -105,12 +106,12 @@ async function listOrcaWorktrees() {
   return new Promise((resolve) => {
     execFile(
       exe,
-      ['worktree', 'list', '--json'],
+      ['worktree', 'list', '--json', '--limit', String(worktreeLimit)],
       {
         shell: false,
         windowsHide: true,
         timeout: 15_000,
-        maxBuffer: 2 * 1024 * 1024,
+        maxBuffer: 16 * 1024 * 1024,
         env,
       },
       (error, stdout) => {
