@@ -1,0 +1,341 @@
+// The inventory and receipts remain local. The existing reservation digest
+// commits to the GET and the last successfully saved generation, or null.
+import { createHash, randomUUID } from 'node:crypto';
+import { reservationKey, sanitizeFiles } from '../sources/usage-outside.mjs';
+import { sessionRevision, sealPlacement, validPlacement } from '../sources/usage-session.mjs';
+
+const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function checkpoint(files, { generation, attempt }) {
+  const rows = Object.entries(files)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, e]) => [
+      id,
+      e.i,
+      e.s,
+      e.o,
+      e.split,
+      e.history,
+      e.skipHistory,
+      e.x,
+      e.boundary,
+      e.receipt?.generation,
+    ]);
+  return { generation, attempt, seal: digest([generation, attempt, rows]) };
+}
+
+async function bytes(handle, offset, length, budget) {
+  if (budget.expired() || budget.bytes + length > budget.byteEnd) throw Error('budget');
+  budget.bytes += length;
+  const data = Buffer.allocUnsafe(length);
+  if ((await handle.read(data, 0, length, offset)).bytesRead !== length) throw Error('short');
+  return data;
+}
+
+// Only complete lines ending at the cursor are context evidence. Never
+// restore a raw identity or workspace from the persisted checkpoint.
+export async function recoverContext(handle, entry, known, budget) {
+  if (entry.x) return;
+  const length = Math.min(entry.o, 512 * 1024, Math.floor((budget.byteEnd - budget.bytes) / 3));
+  if (!length) return;
+  const data = await bytes(handle, entry.o - length, length, budget);
+  const context = budget.ledger.context(known);
+  let from = entry.o === length ? 0 : data.indexOf(10) + 1;
+  if (!from && length < entry.o) return;
+  while (from < length) {
+    const end = data.indexOf(10, from);
+    if (end < 0) break;
+    context.observe(data.subarray(from, end));
+    from = end + 1;
+  }
+  context.apply(entry);
+}
+
+async function splitAt(handle, size, budget) {
+  let end = size;
+  while (end) {
+    const chunk = Math.min(65536, Math.max(128, budget.limits.maxBytes >> 3));
+    const start = Math.max(0, end - (end === size ? 128 : chunk));
+    const data = await bytes(handle, start, end - start, budget);
+    for (let i = data.length - 1; i >= 0; i--) if (data.at(i) === 10) return start + i + 1;
+    end = start;
+    // The split line already exceeds the maximum accepted length. Keep
+    // its unclassifiable suffix out of the blocking historical prefix.
+    if (size - end > budget.limits.maxLineBytes) return -1;
+  }
+  return 0;
+}
+
+async function boundary(handle, entry, budget) {
+  const hash = createHash('sha256');
+  for (const end of new Set([entry.split, entry.o, entry.s, entry.history])) {
+    if (!end) continue;
+    const n = Math.min(128, end);
+    hash.update(await bytes(handle, end - n, n, budget));
+  }
+  return hash.digest('hex');
+}
+
+async function visit(items, budget, action) {
+  let done = 0;
+  for (let i = 0; i < items.length && !budget.expired(); i += 32) {
+    await Promise.all(
+      items.slice(i, i + 32).map(async (item) => {
+        try {
+          await action(item);
+          done++;
+        } catch {
+          /* An incomplete scan cannot certify. */
+        }
+      }),
+    );
+  }
+  return done === items.length && !budget.expired();
+}
+
+export async function forwardPass({
+  ctx,
+  inventory,
+  previous,
+  known,
+  candidates,
+  indexed,
+  budget,
+  now,
+  io,
+  readNew,
+  listed,
+  collector,
+}) {
+  const { settings, log } = ctx;
+  const { ledger, limits } = budget;
+  const { outside } = known;
+  const { floor, basis: base } = settings.inventory;
+  const start = settings.coverage_start_at;
+  inventory.attempt = floor + 1;
+  const prior = previous.forward;
+  const intact =
+    prior && prior.attempt === floor && checkpoint(previous.files, prior).seal === prior.seal;
+  let gap = !!start && !intact;
+  const files = {};
+  const seen = new Set(candidates.map((c) => c.id));
+  if (intact && listed)
+    for (const [id, e] of Object.entries(previous.files)) {
+      if (!seen.has(id) && e.o < e.s) gap = true;
+    }
+  const scanned = await visit(candidates, budget, async ({ file, id }) => {
+    const handle = await io.open(file.path, 'r');
+    try {
+      const info = await handle.stat();
+      const i = String(info.ino);
+      Object.assign(file, {
+        size: info.size,
+        mtime: info.mtimeMs,
+        revision: sessionRevision(info),
+        forward: true,
+      });
+      let entry = intact ? indexed[id] : null;
+      if (
+        entry &&
+        (entry.i !== i ||
+          info.size < entry.s ||
+          entry.boundary !== (await boundary(handle, entry, budget)))
+      ) {
+        gap = true;
+        entry = null;
+      }
+      if (!entry) {
+        const split = intact ? 0 : await splitAt(handle, info.size, budget);
+        entry =
+          split < 0
+            ? { i, o: info.size, split: info.size, history: 0, pathVersion: 4, x: 1 }
+            : { i, o: split, split, history: 0, pathVersion: 4 };
+      }
+      if (entry.receipt && !outside.bound(entry, id)) {
+        // Registry changes invalidate placement, not physical read offsets.
+        // Revisit the old prefix as background work using today's registry.
+        entry = { i, o: entry.o, split: entry.o, history: 0, pathVersion: 4, x: entry.x };
+      }
+      entry.s = info.size;
+      entry.boundary = await boundary(handle, entry, budget);
+      files[id] = entry;
+    } finally {
+      await handle.close();
+    }
+  });
+  const ready = listed && scanned;
+  const generation = intact && !gap && start ? prior.generation : null;
+  const basis = digest(['forward', base, floor, start, generation]);
+  inventory.generation = digest([inventory.generation, randomUUID()]);
+  const saved = () => ({
+    v: 1,
+    files: sanitizeFiles(files, known),
+    inventory,
+    forward: checkpoint(files, inventory),
+  });
+  await ctx.reserve(reservationKey(inventory, basis), ready ? saved() : undefined);
+
+  const verifiedFiles = {};
+  const pending = [];
+  const originals = new Map();
+  let pendingTurns = 0;
+  async function read({ file, id }, history) {
+    const current = files[id];
+    const end = history ? current.split : file.size;
+    const offset = history ? current.history : current.o;
+    const entry = { ...current, o: offset, x: history ? current.skipHistory : current.x };
+    if (!offset) {
+      entry.placed = [];
+      entry.anchor = '';
+    } else if (
+      validPlacement(entry.proof, entry.i, offset, known.hashes) &&
+      entry.proof.size === offset
+    ) {
+      entry.placed = entry.proof.placed;
+      entry.anchor = entry.proof.anchor;
+    } else {
+      entry.placed = null;
+      entry.anchor = null;
+    }
+    outside.begin(current);
+    const turns = ledger.begin();
+    // Keep room to bind a checkpoint even when a read fills the pass.
+    const ceiling = budget.byteEnd;
+    budget.byteEnd -= 1024;
+    try {
+      await readNew({ ...file, size: end }, entry, known, turns, budget, io);
+    } finally {
+      budget.byteEnd = ceiling;
+    }
+    if (entry.ambiguous) {
+      // Unclassifiable historical bytes have no authority over a later
+      // interval. Never admit their turns or advance a forward cursor.
+      if (!history) gap = true;
+      return;
+    }
+    if (entry.o === offset) return;
+    const next = history
+      ? { ...entry, history: entry.o, skipHistory: entry.x, x: current.x, o: current.o }
+      : entry;
+    if (entry.placed?.length && entry.anchor && !entry.u?.length)
+      next.proof = sealPlacement({
+        inode: entry.i,
+        size: entry.o,
+        anchor: entry.anchor,
+        placed: entry.placed,
+      });
+    else next.proof = null;
+    delete next.anchor;
+    delete next.placed;
+    next.receipt = outside.receipt(next, id);
+    const handle = await io.open(file.path, 'r');
+    try {
+      if ((await boundary(handle, current, budget)) !== current.boundary) {
+        gap = true;
+        return;
+      }
+      next.boundary = await boundary(handle, next, budget);
+    } finally {
+      await handle.close();
+    }
+    if (!originals.has(id)) originals.set(id, current);
+    files[id] = next;
+    pendingTurns += turns.size;
+    pending.push({ id, turns });
+    if (!history && next.o > offset) budget.providerScan[file.client].logs_grew++;
+  }
+  const recent = candidates.sort((a, b) => b.file.mtime - a.file.mtime);
+  // A large new transcript must not take the byte allowance ahead of
+  // every small append. Break ties by recency, as for history.
+  const forward = ready
+    ? [...recent].sort((a, b) => a.file.size - files[a.id].o - (b.file.size - files[b.id].o))
+    : [];
+  // Leave the final verification its own time and byte allowance.
+  const expired = budget.expired;
+  const until = budget.started + limits.maxMs * 0.7;
+  const spent = budget.spent.bind(budget);
+  budget.spent = (...args) =>
+    Date.now() >= until || pendingTurns + outside.size() >= limits.maxRecords || spent(...args);
+  const spare = Math.min(limits.maxBytes / 2, 512 * candidates.length + 512);
+  budget.byteEnd = limits.maxBytes - spare;
+  if (ready)
+    for (const history of [false, true]) {
+      for (const candidate of history ? recent : forward) {
+        const e = files[candidate.id];
+        if (history ? e.history >= e.split : e.o >= e.s) continue;
+        if (budget.spent(ledger.keys) || budget.byteEnd - budget.bytes <= 1024) break;
+        budget.recordEnd = limits.maxRecords - pendingTurns;
+        try {
+          await read(candidate, history);
+        } catch {
+          /* Retry from the last verified offset. */
+        }
+      }
+      if (Object.values(files).some((e) => e.o < e.s)) break;
+    }
+  budget.byteEnd = limits.maxBytes;
+  const before = budget.bytes;
+  const began = Date.now();
+  const checked =
+    ready &&
+    (await visit(candidates, budget, async ({ file, id }) => {
+      const handle = await io.open(file.path, 'r');
+      try {
+        const e = files[id];
+        const info = await handle.stat();
+        if (
+          String(info.ino) !== e.i ||
+          info.size < e.s ||
+          (await boundary(handle, e, budget)) !== e.boundary
+        ) {
+          gap = true;
+          return;
+        }
+        verifiedFiles[id] = e;
+      } finally {
+        await handle.close();
+      }
+    }));
+  log?.('usage_recheck', {
+    files: Object.keys(verifiedFiles).length,
+    bytes: budget.bytes - before,
+    ms: Date.now() - began,
+  });
+  for (const { id, turns } of pending) if (verifiedFiles[id]) ledger.admit(turns);
+  for (const [id, original] of originals) if (!verifiedFiles[id]) files[id] = original;
+  const session = ledger.check(collector, settings.session_check, {
+    previous: previous.session,
+    indexed,
+    candidates,
+    files: verifiedFiles,
+    known,
+    now,
+  });
+  Object.assign(files, verifiedFiles);
+  const anonymous = ledger.project(outside, verifiedFiles, files);
+  for (const [id, due] of anonymous.remaining) if (checked) files[id].receipt.due = due;
+  const backlog = Object.values(files).filter((e) => e.o < e.s).length;
+  const complete =
+    checked && !gap && !expired() && !known.ambiguous && anonymous.complete && !backlog;
+  log?.('usage_read', {
+    files: pending.length,
+    turns: ledger.keys.size,
+    long_lines: budget.longLines,
+    bytes: budget.bytes,
+    backlog_files: backlog,
+    history_files: Object.values(files).filter((e) => e.history < e.split).length,
+  });
+  const state = ready ? saved() : { ...previous, inventory };
+  state.inventory = { ...inventory, outcome: complete ? 'resolved' : 'unresolved' };
+  if (session.state) state.session = session.state;
+  return ledger.publish(
+    { budget, now, acceptsExtras: true, basis },
+    {
+      ...(session.afterUsageSave ? { afterUsageSave: session.afterUsageSave } : {}),
+      sampled_at: new Date(now).toISOString(),
+      coverage_complete: complete,
+      backlog_files: backlog + (checked ? 0 : 1),
+      catchUp: !complete,
+      state,
+    },
+  );
+}

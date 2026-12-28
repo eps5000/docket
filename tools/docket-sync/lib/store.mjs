@@ -65,8 +65,9 @@ function proof(p) {
 function cursor(entry) {
   if (!isMap(entry) || !number(entry.o) || !/^\d+$/.test(entry.i)) return;
   const out = { o: entry.o, i: String(entry.i) };
-  for (const field of ['s', 'x', 'replayUntil'])
+  for (const field of ['s', 'x', 'replayUntil', 'split', 'history', 'skipHistory'])
     if (number(entry[field])) out[field] = entry[field];
+  if (opaque(entry.boundary)) out.boundary = entry.boundary;
   if (entry.attempts === 1) out.attempts = 1;
   if (entry.ambiguous === true) out.ambiguous = true;
   if (entry.needsBytes === true) out.needsBytes = true;
@@ -118,6 +119,9 @@ function usageState(state) {
   const out = {};
   if (state?.v === 1 && isMap(state.files)) {
     out.v = 1;
+    const f = state.forward;
+    if (opaque(f?.seal) && opaque(f.generation) && number(f.attempt))
+      out.forward = { seal: f.seal, generation: f.generation, attempt: f.attempt };
     out.files = {};
     for (const [id, value] of Object.entries(state.files)) {
       const clean = cursor(value);

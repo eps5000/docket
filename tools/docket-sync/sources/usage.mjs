@@ -29,6 +29,7 @@
  *   is the key, in any file, so subagent logs and resumed sessions count once.
  *   The largest value of each field wins, here and on the server.
  */
+import { forwardPass, recoverContext } from '../lib/usage-forward.mjs';
 import { canonicalize } from '../lib/usage-paths.mjs';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -130,9 +131,15 @@ async function listOrcaWorktrees() {
 async function readNew(file, entry, known, records, budget, io) {
   const handle = await io.open(file.path, 'r');
   try {
+    if (file.forward) {
+      const info = await handle.stat();
+      if (String(info.ino) !== entry.i || info.size < file.size) throw Error('changed_file');
+    }
     if (file.client === 'codex') {
       budget.ledger.reset(entry);
-      if (entry.o && !entry.ambiguous) {
+      if (entry.o && file.forward) {
+        await recoverContext(handle, entry, known, budget);
+      } else if (entry.o && !entry.ambiguous) {
         const receipt = entry.receipt ?? { offset: entry.o, inode: entry.i };
         const context = budget.ledger.context(known);
         // Leave room for the append. A second missed opportunity ends
@@ -158,11 +165,15 @@ async function readNew(file, entry, known, records, budget, io) {
     let parts = [];
     let held = 0;
     let skipping = entry.x === 1;
-    while (!budget.spent(records)) {
+    while (!budget.spent(records) && (!file.forward || position < file.size)) {
       const { bytesRead } = await handle.read(
         chunk,
         0,
-        Math.min(chunk.length, budget.byteEnd - budget.bytes),
+        Math.min(
+          chunk.length,
+          budget.byteEnd - budget.bytes,
+          file.forward ? file.size - position : Infinity,
+        ),
         position,
       );
       if (bytesRead === 0) break;
@@ -241,7 +252,11 @@ async function readNew(file, entry, known, records, budget, io) {
       delete entry.x;
     }
     if (entry.replayUntil !== undefined && entry.o >= entry.replayUntil) delete entry.replayUntil;
-    if (file.client === 'codex' && sessionRevision(await handle.stat()) !== file.revision)
+    if (
+      !file.forward &&
+      file.client === 'codex' &&
+      sessionRevision(await handle.stat()) !== file.revision
+    )
       throw Error('changed_context');
     return observedEnd;
   } finally {
@@ -332,7 +347,10 @@ async function findLogs(root, client, limits, out, io) {
     } catch {
       complete = false;
     }
-    if (out.length >= limits.maxFiles) break;
+    if (out.length >= limits.maxFiles && stack.length) {
+      complete = false;
+      break;
+    }
   }
   return complete;
 }
@@ -357,7 +375,7 @@ function becameKnown(entry, known) {
  */
 export async function collect(ctx, options = {}) {
   const { state, log, signal, settings } = ctx;
-  const previous = state && state.v === 1 && state.files ? state : { v: 1, files: {} };
+  let previous = state && state.v === 1 && state.files ? state : { v: 1, files: {} };
 
   // Checked before anything touches the disk. Off, no log file is opened or even listed.
   if (!enabled(settings)) return emptyRead(previous);
@@ -376,7 +394,9 @@ export async function collect(ctx, options = {}) {
     generation: known.inventory(reserved.reader, settings.orca_worktrees),
   };
   const basis = ctx.reserve ? settings.inventory?.basis : undefined;
-  if (basis) await ctx.reserve(reservationKey(inventory, basis));
+  const forward = basis && outside && Object.hasOwn(settings, 'coverage_start_at');
+  if (!forward && previous.forward) previous = { v: 1, files: {} };
+  if (basis && !forward) await ctx.reserve(reservationKey(inventory, basis));
   if (!acceptsExtras && known.set.size === 0)
     return emptyRead({ ...previous, files: sanitizeFiles(previous.files, known) });
 
@@ -394,6 +414,7 @@ export async function collect(ctx, options = {}) {
   const files = { ...indexed };
   const budget = {
     ledger,
+    started,
     checked: new Map(),
     expired: () => signal?.aborted || Date.now() - started >= limits.maxMs,
     planLimits: Object.hasOwn(settings, 'session_check') ? collectLimits(now) : null,
@@ -429,6 +450,21 @@ export async function collect(ctx, options = {}) {
   const candidates = logs.map((file) => ({ file, id: shortHash(file.path) }));
   candidates.sort((a, b) => a.id.localeCompare(b.id));
   const seen = new Set(candidates.map(({ id }) => id));
+  if (forward)
+    return forwardPass({
+      ctx,
+      inventory,
+      previous,
+      known,
+      candidates,
+      indexed,
+      budget,
+      now,
+      io,
+      readNew,
+      listed: completeCodex && completeClaude,
+      collector: options.collectSession ?? collectSession,
+    });
   const work = [];
   const waitingDone = new Set();
   const prefixes = [];

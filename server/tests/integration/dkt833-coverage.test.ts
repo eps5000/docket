@@ -6,6 +6,7 @@ import {
   rmSync,
   appendFileSync,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -319,7 +320,18 @@ function inventoryFixture(cleanup: (fn: () => Promise<void>) => void) {
         "SELECT json_extract(value,'$.state') AS state FROM settings WHERE key='usage_helper_pass'",
       ).state === 'complete',
   });
-  return { reserve, witness, post, result };
+  const start = () => d.services.usage.syncConfig(d.read()).settings.coverage_start_at;
+  const forward = (generation: string, predecessor: string | null = null) => {
+    const { floor, basis } = snapshot();
+    return {
+      attempt: floor + 1,
+      generation: generation.repeat(64),
+      basis: createHash('sha256')
+        .update(JSON.stringify(['forward', basis, floor, start(), predecessor]))
+        .digest('hex'),
+    };
+  };
+  return { reserve, witness, post, result, forward, start, clock: d.clock };
 }
 
 it('Q3 A rejects a delayed success when an unwitnessed pass follows its reservation between gaps', ({
@@ -1007,4 +1019,32 @@ it('a paired child with a distinct worktree ID leaves the local child eligible',
     outside_totals: [],
     run: { coverage_complete: true },
   });
+});
+
+it('binds forward reservations to a single saved predecessor and GET', ({ onTestFinished }) => {
+  const { reserve, post, result, forward, start, clock } = inventoryFixture(onTestFinished);
+  const a = forward('a');
+  reserve(a);
+  post(a);
+  const initial = start();
+  expect(initial).toBeTruthy();
+  clock.advance(60000);
+  const b = forward('b', a.generation);
+  const overlap = forward('c', a.generation);
+  reserve(b);
+  post(b);
+  expect(start()).toBe(initial);
+  reserve(overlap);
+  post(overlap);
+  expect(result().resolved).toBe(false);
+  expect(start()).toBeNull();
+  const fresh = forward('d');
+  reserve(fresh);
+  post(fresh);
+  expect(start()).not.toBe(initial);
+  expect(result().resolved).toBe(true);
+  const stale = forward('e', a.generation);
+  reserve(stale);
+  post(stale);
+  expect(result().resolved).toBe(false);
 });
