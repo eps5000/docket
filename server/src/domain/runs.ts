@@ -102,6 +102,7 @@ import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { WaitReader } from './wait.js';
 import { resumesWaiting } from './questions/delivery.js';
 import { waitingFor } from './questions/state.js';
+import { openPacketOf } from './packets.js';
 import { assertDesignCleared } from './design-review.js';
 import {
   checkProducerClaim,
@@ -1435,7 +1436,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (item.type !== 'Epic') assertNoCrossEpicTicketLinks(w.db, item, 'work');
       // Decision 53: no new claim in a paused project, including on In progress with no lead.
       assertNotPaused(w.db, item.project_key);
-      const reviewEpic = item.type === 'Epic' && item.status === 'review';
+      const reviewEpic =
+        item.type === 'Epic' && item.status === 'review' && !!openPacketOf(w.db, item.id);
       if (reviewEpic && !canLeadReviewEpic(w, item, input.agent_label ?? w.actor.label ?? null)) {
         throw new ToolError(
           'forbidden',
