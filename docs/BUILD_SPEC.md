@@ -508,7 +508,7 @@ Owner decision 26, after an Orca crash pruned worktrees that held in-flight work
   - A person wait requires a current Needs You `owner_actions` entry for the run's item or epic. `park_run` checks the completed routing in its write transaction and refuses an unmatched wait with the computed Planning substatus and next action. A stale readiness pass does not create owner duty. Existing unmatched person waits appear under `handled_by_others` for the producer and coordinator, with that same next action; an aged person label alone never routes a problem to the owner.
   - **Only work resumes it (decision 42).** A later call to a mutating tool with the `run_id`, such as `heartbeat`, resumes it (events `run.parked` and `run.resumed`). The rule reads each tool's registered kind, so a new tool can't get it wrong by being left off a list. Read tools, including `get_item`, leave its state, lease and park alone and write no event. `park_run` re-parks.
   - **A coordinator can park it for a limited time (decision 44, §5.25).** The run's own park has no time limit, and its own later `park_run` replaces a coordinator's.
-  - `resume_ready` is true when every `waiting_on.items` entry is done or cleared, or `until` has passed.
+  - Unless the owner holds the run, `resume_ready` becomes true when all awaited items clear (cancellation ends the wait without satisfying a dependency), `until` passes, the awaited answers become readable or the review is decided, or the named coordinator posts the matching event type or exact note on the wake source item (defaulting to the parked item).
   - **Problems:**
     - "Parked for 24h" after `PARK_MAX`;
     - "Ready to resume, unattended" after `RESUME_UNATTENDED` with `resume_ready` true.
