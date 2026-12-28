@@ -8,7 +8,7 @@ const marker = 'synthetic-private-cookie';
 const foreign = 'docket_csrf_' + 'a'.repeat(24);
 
 function send(method: 'GET' | 'POST', bytes: number) {
-  const url = new URL('/work', baseURL);
+  const url = new URL(method === 'POST' ? '/work' : '/api/bootstrap', baseURL);
   // Keep POST overhead constant across disposable ports. With Node 22's
   // default limit the measured 16,234 -> 16,238 step crosses the POST boundary.
   const headers = {
@@ -45,4 +45,40 @@ test('an accepted page can prune after POST overflow, but a rejected page needs 
   ).toBe(true);
   expect(await send('GET', 16384)).toEqual({ status: 431, cookies: [] });
   await expect.poll(diagnostics).toBe(before + 2);
+});
+
+test('accepted bootstraps drain a large jar in both Chromium and curl', async ({ page }) => {
+  assertDisposable();
+  const url = new URL('/api/bootstrap', baseURL);
+  const stale = Array.from({ length: 146 }, (_, i) => ({
+    name: 'docket_csrf_' + i.toString(16).padStart(24, '0'),
+    value: 'x'.repeat(54),
+    url: baseURL,
+  }));
+  await page.context().addCookies(stale);
+  let jar =
+    stale
+      .map(({ name, value }) => [url.hostname, 'FALSE', '/', 'FALSE', 0, name, value].join('\t'))
+      .join('\n') + '\n';
+  const markerValue = stale[0]!.value;
+  expect((await page.context().cookies()).filter((c) => c.value === markerValue)).toHaveLength(146);
+  for (const remaining of [106, 66, 26, 0]) {
+    expect((await page.goto(url.href))?.status()).toBe(200);
+    const browserCookies = await page.context().cookies();
+    expect(browserCookies.filter((c) => c.value === markerValue).length).toBe(remaining);
+    expect(
+      browserCookies.some((c) => c.name.startsWith('docket_csrf_') && c.value !== markerValue),
+    ).toBe(true);
+    const curl = spawnSync('curl', ['-qfsS', '-b', '-', '-c', '-', '-o', '/dev/null', url.href], {
+      input: jar,
+      encoding: 'utf8',
+    });
+    expect(curl.status).toBe(0);
+    jar = curl.stdout;
+    const lines = jar.split('\n');
+    expect(lines.filter((line) => line.endsWith(markerValue)).length).toBe(remaining);
+    expect(lines.some((line) => line.includes('docket_csrf_') && !line.endsWith(markerValue))).toBe(
+      true,
+    );
+  }
 });
