@@ -598,3 +598,59 @@ it('opens and verifies the fingerprint when path stat cannot establish identity'
   expect(check.bytes).toBeGreaterThan(0);
   expect(result.coverage_complete).toBe(true);
 });
+
+it('delivers four successive turns when libuv substitutes ctime for birth time', async () => {
+  // Supply a deterministic ten-millisecond ctime tick per append even
+  // on a filesystem whose native timestamp precision is coarser.
+  let tick = 1700000000000000000n;
+  function substitute<T extends { ctimeNs: bigint; birthtimeNs: bigint }>(info: T) {
+    info.ctimeNs = tick;
+    info.birthtimeNs = info.ctimeNs;
+    return info;
+  }
+  const io = {
+    opendir,
+    stat: async (path: string) => substitute(await stat(path, { bigint: true })),
+    open: async (path: string) => {
+      const handle = await open(path, 'r');
+      return {
+        read: handle.read.bind(handle),
+        close: () => handle.close(),
+        stat: async (options?: { bigint?: boolean }) =>
+          options?.bigint ? substitute(await handle.stat({ bigint: true })) : handle.stat(),
+      };
+    },
+  };
+  const step = async (floor: number) => {
+    const store = openStore(home);
+    const settings = {
+      enabled: true,
+      workspaces: [cwd],
+      session_check: null,
+      inventory: { basis: 'b'.repeat(64), floor },
+      coverage_start_at: floor ? '2026-12-01T12:00:00Z' : null,
+    };
+    const result = await reader.collect(
+      { settings, state: store.source('usage').state, reserve: () => {} },
+      { roots, io, limits: { maxBytes: 8192 } },
+    );
+    store.source('usage').state = result.state;
+    store.save();
+    return result;
+  };
+  expect((await step(0)).coverage_complete).toBe(true);
+  let end = 100001;
+  for (let floor = 1; floor <= 4; floor++) {
+    tick += 10000000n;
+    const text = line('append' + floor);
+    appendFileSync(file, text);
+    end += Buffer.byteLength(text);
+    const result = await step(floor);
+    expect(result).toMatchObject({
+      coverage_complete: true,
+      backlog_files: 0,
+      records: [{ key: 'claude-code:append' + floor }],
+    });
+    expect(Object.values(result.state.files)).toMatchObject([{ o: end, s: end }]);
+  }
+});
