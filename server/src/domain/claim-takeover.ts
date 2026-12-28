@@ -125,7 +125,7 @@ interface Worktree {
 
 /**
  * The holder's worktree. The host helper's fresh facts decide (docket-sync's
- * worktrees source reads `git status` and unpushed commits every 3 minutes);
+ * worktrees source reads `git status` and unpushed commits on the host);
  * the run's workspace record counts only when there are none, and shows it
  * clean only when written after the holder's last signal (a triage agent's
  * `report_commit { clean: true }`), never the holder's own old report.
