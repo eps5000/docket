@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { request } from 'node:http';
 import { expect, test } from '@playwright/test';
 import { baseURL } from './container';
-import { assertDisposable } from './fixtures/container';
+import { assertDisposable, ownerKey } from './fixtures/container';
 
 const marker = 'synthetic-private-cookie';
 const foreign = 'docket_csrf_' + 'a'.repeat(24);
@@ -47,38 +47,63 @@ test('an accepted page can prune after POST overflow, but a rejected page needs 
   await expect.poll(diagnostics).toBe(before + 2);
 });
 
-test('accepted bootstraps drain a large jar in both Chromium and curl', async ({ page }) => {
-  assertDisposable();
-  const url = new URL('/api/bootstrap', baseURL);
-  const stale = Array.from({ length: 146 }, (_, i) => ({
-    name: 'docket_csrf_' + i.toString(16).padStart(24, '0'),
-    value: 'x'.repeat(54),
-    url: baseURL,
-  }));
-  await page.context().addCookies(stale);
-  let jar =
-    stale
-      .map(({ name, value }) => [url.hostname, 'FALSE', '/', 'FALSE', 0, name, value].join('\t'))
-      .join('\n') + '\n';
-  const markerValue = stale[0]!.value;
-  expect((await page.context().cookies()).filter((c) => c.value === markerValue)).toHaveLength(146);
-  for (const remaining of [106, 66, 26, 0]) {
-    expect((await page.goto(url.href))?.status()).toBe(200);
-    const browserCookies = await page.context().cookies();
-    expect(browserCookies.filter((c) => c.value === markerValue).length).toBe(remaining);
-    expect(
-      browserCookies.some((c) => c.name.startsWith('docket_csrf_') && c.value !== markerValue),
-    ).toBe(true);
-    const curl = spawnSync('curl', ['-qfsS', '-b', '-', '-c', '-', '-o', '/dev/null', url.href], {
-      input: jar,
-      encoding: 'utf8',
-    });
-    expect(curl.status).toBe(0);
-    jar = curl.stdout;
-    const lines = jar.split('\n');
-    expect(lines.filter((line) => line.endsWith(markerValue)).length).toBe(remaining);
-    expect(lines.some((line) => line.includes('docket_csrf_') && !line.endsWith(markerValue))).toBe(
-      true,
+for (const existing of [false, true]) {
+  test(`accepted bootstraps drain Chromium and curl jars with ${existing ? 'an existing pair' : 'no session'}`, async ({
+    page,
+  }) => {
+    assertDisposable();
+    const url = new URL('/api/bootstrap', baseURL);
+    if (existing) {
+      const res = await page.request.post('/api/session/unlock', { data: { key: ownerKey() } });
+      expect(res.status()).toBe(200);
+      await page
+        .context()
+        .addCookies(
+          ['docket_owner', 'docket_csrf'].map((name) => ({ name, value: 'legacy', url: baseURL })),
+        );
+    }
+    const keep = await page.context().cookies();
+    if (existing) {
+      for (const base of ['docket_owner', 'docket_csrf']) {
+        expect(keep.some((c) => c.name.startsWith(base + '_'))).toBe(true);
+      }
+    }
+    const stale = Array.from({ length: 146 }, (_, i) => ({
+      name: 'docket_csrf_' + i.toString(16).padStart(24, '0'),
+      value: 'x'.repeat(existing ? 5 : 54),
+      url: baseURL,
+    }));
+    await page.context().addCookies(stale);
+    let jar =
+      [...keep, ...stale]
+        .map(({ name, value }) => [url.hostname, 'FALSE', '/', 'FALSE', 0, name, value].join('\t'))
+        .join('\n') + '\n';
+    const markerValue = stale[0]!.value;
+    expect((await page.context().cookies()).filter((c) => c.value === markerValue)).toHaveLength(
+      146,
     );
-  }
-});
+    for (const remaining of [106, 66, 26, 0]) {
+      expect((await page.goto(url.href))?.status()).toBe(200);
+      const browserCookies = await page.context().cookies();
+      expect(browserCookies.filter((c) => c.value === markerValue).length).toBe(remaining);
+      expect(
+        browserCookies.some((c) => c.name.startsWith('docket_csrf_') && c.value !== markerValue),
+      ).toBe(true);
+      const curl = spawnSync('curl', ['-qfsS', '-b', '-', '-c', '-', '-o', '/dev/null', url.href], {
+        input: jar,
+        encoding: 'utf8',
+      });
+      expect(curl.status).toBe(0);
+      jar = curl.stdout;
+      const lines = jar.split('\n');
+      for (const { name, value } of keep) {
+        expect(browserCookies.some((c) => c.name === name && c.value === value)).toBe(true);
+        expect(lines.some((line) => line.endsWith('\t' + name + '\t' + value))).toBe(true);
+      }
+      expect(lines.filter((line) => line.endsWith(markerValue)).length).toBe(remaining);
+      expect(
+        lines.some((line) => line.includes('docket_csrf_') && !line.endsWith(markerValue)),
+      ).toBe(true);
+    }
+  });
+}

@@ -230,12 +230,16 @@ function pruneForeignCookies(c: Context, sessions: OwnerSessions): void {
   const header = c.req.header('cookie');
   if (!header) return;
   const keep = new Set([sessions.cookieName(SESSION_COOKIE), sessions.cookieName(CSRF_COOKIE)]);
+  // curl 8.5 applied only 50 of 89 Set-Cookie fields. Reserve room for
+  // the current and legacy cookies; later accepted requests drain the rest.
+  let remaining = 40;
   const scopedNames = /(?:^|;)[ \t]*(docket_(?:owner|csrf)_[a-f0-9]{24})[ \t]*=/g;
   for (const match of header.matchAll(scopedNames)) {
     const name = match[1]!;
     if (keep.has(name)) continue;
     setCookie(c, name, '', { path: '/', maxAge: 0, sameSite: 'Strict' });
     keep.add(name);
+    if (--remaining === 0) break;
   }
 }
 
