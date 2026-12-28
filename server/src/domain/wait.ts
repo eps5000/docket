@@ -611,7 +611,7 @@ export class WaitReader {
         id,
         status: this.index.status(id) ?? 'canceled',
         clears_when: this.index.rule(link),
-        cleared: w === null,
+        cleared: w === null || this.index.status(id) === 'canceled',
         waiting: w,
         waited_since: first.get(id) ?? parkedAt,
         moves: w === null ? { id, cycle: false } : this.movesFrom(id, new Set([run.item_id])),
@@ -677,7 +677,7 @@ export class WaitReader {
           : { kind: 'owner', name: 'the owner' };
     const who: Pick<WaitCard['next_owner'], 'kind' | 'name'> = held_by
       ? { kind: 'owner', name: 'the owner' }
-      : personWait?.discussing && !blocker
+      : info.reason || (personWait?.discussing && !blocker)
         ? { kind: 'lead', name: actorName({ kind: 'agent', client: run.client, label: run.label }) }
         : waiting.orchestrator && waiting.wake && !blocker
           ? { kind: 'orchestrator', name: waiting.wake.actor }
@@ -692,7 +692,9 @@ export class WaitReader {
       : waiting.orchestrator && this.wakeCycle(run)
         ? `${run.item_id}: revise the wake; it depends on itself`
         : info.resume_ready
-          ? `tell run ${run.id} to continue`
+          ? info.reason && personWait?.wakesWhen === info.reason
+            ? personWait.step
+            : `tell run ${run.id} to continue`
           : blocker
             ? this.stepFor(blocker.moves, blocker.waiting)
             : waiting.person
@@ -756,6 +758,7 @@ export class WaitReader {
             info.resume_ready,
             this.now,
             personWait?.wakesWhen,
+            info.reason,
           ),
       resume_ready: info.resume_ready,
       flags: flagsNow,
@@ -903,6 +906,13 @@ function relayText(run: RunRow, orchestrator: OrchestratorRef | null, now: strin
     : `${orchestrator.name} tells ${same} to continue`;
 }
 
+/** A cleared wait is for the worker. Keep the custody check for recorded dispatches. */
+function readyRelay(run: RunRow, orchestrator: OrchestratorRef | null, now: string): string {
+  if (orchestrator) return relayText(run, orchestrator, now);
+  const holder = actorName({ kind: 'agent', client: run.client, label: run.label });
+  return `${holder} can continue under the same run ${run.id}`;
+}
+
 /** The exact sentence: what clears it, and who continues under which run. */
 function resumeSentence(
   run: RunRow,
@@ -912,8 +922,10 @@ function resumeSentence(
   ready: boolean,
   now: string,
   personWakesWhen?: string,
+  reason?: string,
 ): string {
   const relay = relayText(run, orchestrator, now);
+  if (ready && reason) return `Ready to resume: ${reason}. ${readyRelay(run, orchestrator, now)}.`;
   if (ready)
     return `${(waiting.items?.length ?? 0) > 1 ? 'Every listed item cleared. ' : ''}Ready to resume: ${relay}.`;
   const items = open
@@ -974,7 +986,7 @@ export interface WaitChange {
   next: StoredWait | null;
   raised: StoredWaitFlag[];
   cleared: StoredWaitFlag[];
-  resume: { key: string; items: string[] } | null;
+  resume: { key: string; items: string[]; reason?: string } | null;
 }
 
 /** What the current key of a ready run is: the items and when the last one cleared. */
@@ -1043,9 +1055,12 @@ export function planWaitCheck(db: Db, now: string): WaitChange[] {
         }
       }
       for (const [key, f] of Object.entries(stored.flags)) if (!flags[key]) cleared.push(f);
-      if (parkInfo(db, run, now, reader.index).resume_ready) {
+      const info = parkInfo(db, run, now, reader.index);
+      if (info.resume_ready) {
         const waiting = parseJson<WaitingOn>(run.waiting_on) ?? {};
-        const base = resumeKey(db, run, reader.index, waiting, now);
+        const base = info.reason
+          ? `${info.reason}@${info.ready_since}`
+          : resumeKey(db, run, reader.index, waiting, now);
         // Decision 53: a run that sat through a pause gets its one event when the pause lifts.
         const lifted = liftedAt(run.project_key);
         const key =
@@ -1053,7 +1068,11 @@ export function planWaitCheck(db: Db, now: string): WaitChange[] {
             ? `${base}|lifted:${lifted}`
             : base;
         if (key && key !== stored.resume_key) {
-          resume = { key, items: waiting.items ?? [] };
+          resume = {
+            key,
+            items: waiting.items ?? [],
+            ...(info.reason ? { reason: info.reason } : {}),
+          };
           resumeAt = key;
         }
       }
@@ -1146,10 +1165,13 @@ export function applyWaitCheck(
     }
     if (c.resume) {
       const what =
-        c.resume.items.length > 0 ? `${c.resume.items.join(', ')} cleared` : 'its wait time passed';
+        c.resume.reason ??
+        (c.resume.items.length > 0
+          ? `${c.resume.items.join(', ')} cleared`
+          : 'its wait time passed');
       w.event({
         type: 'run.resume_ready',
-        summary: `${run.item_id} can resume: ${what}. ${relayText(run, orchestrator, w.now)}. Docket can't message a session`,
+        summary: `${run.item_id} can resume: ${what}. ${c.resume.reason ? readyRelay(run, orchestrator, w.now) : relayText(run, orchestrator, w.now)}. Docket can't message a session`,
         item_id: run.item_id,
         project_key: c.project,
         data: {
