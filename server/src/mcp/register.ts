@@ -57,6 +57,7 @@ import {
   isNotImplemented,
   readContext,
   type ReadContext,
+  type ResumePurpose,
   type Services,
 } from '../domain/contracts.js';
 import { newId } from '../domain/ids.js';
@@ -186,14 +187,14 @@ export function resumeIfParked(
   runtime: Runtime,
   actor: Actor,
   runId: string,
-  allowDoneClose = false,
+  purpose: ResumePurpose = 'work',
 ): void {
   if (!isParked(runtime, runId)) return;
   // Decision 53: the call still records its work, and the run stays parked.
   const read = readContext(runtime.db, actor, runtime.clock());
   if (runtime.services.runs.pausedParkNote(read, runId)) return;
   runtime.write.run({ actor, operation: 'run.resume', args: { run_id: runId } }, (w) =>
-    runtime.services.runs.resume(w, { run_id: runId, allowDoneClose }),
+    runtime.services.runs.resume(w, { run_id: runId, purpose }),
   );
 }
 
@@ -323,7 +324,11 @@ export async function callTool(
           runtime,
           actor,
           signal.run_id,
-          ['heartbeat', 'finish_run', 'release_lead'].includes(tool.name),
+          tool.name === 'finish_run' || tool.name === 'release_lead'
+            ? 'exit'
+            : tool.name === 'heartbeat'
+              ? 'heartbeat'
+              : 'work',
         );
       }
       runtime.services.runs.recordSignal(read, {
