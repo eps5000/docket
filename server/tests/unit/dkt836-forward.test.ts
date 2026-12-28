@@ -7,9 +7,10 @@ import {
   truncateSync,
   writeFileSync,
 } from 'node:fs';
+import { open, opendir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const reader = await import(
   /* @vite-ignore */ new URL('../../../tools/docket-sync/sources/usage.mjs', import.meta.url).href
@@ -71,7 +72,7 @@ it('splits mid-write exactly once and prioritizes appends over history', async (
   expect(next.coverage_complete).toBe(true);
   expect((await pass(next.state)).records).toEqual([]);
 });
-it.each(['truncate', 'replace', 'rewrite', 'lost cursor'])(
+it.each(['truncate', 'replace', 'rewrite', 'prefix', 'lost cursor'])(
   'breaks continuity after %s',
   async (change) => {
     const first = await pass();
@@ -79,8 +80,9 @@ it.each(['truncate', 'replace', 'rewrite', 'lost cursor'])(
     if (change === 'truncate') truncateSync(file, 0);
     if (change === 'replace') {
       renameSync(file, file + '.old');
-      writeFileSync(file, '');
+      writeFileSync(file, ' '.repeat(100000) + '\n');
     }
+    if (change === 'prefix') writeFileSync(file, 'x' + ' '.repeat(99999) + '\n');
     if (change === 'rewrite') writeFileSync(file, 'x'.repeat(100000) + '\n');
     if (change === 'lost cursor') first.state.files = {};
     expect((await pass(first.state)).coverage_complete).toBe(false);
@@ -221,6 +223,10 @@ it('schedules 30 seconds start-to-start while blocked and five minutes after com
     coverage_start_at: null as string | null,
   };
   appendFileSync(file, line('pending').slice(0, -1));
+  const source = {
+    ...reader,
+    collect: (ctx: unknown) => reader.collect(ctx, { roots, limits: { maxBytes: 8192 } }),
+  };
   const runner = createRunner({
     store,
     now: () => now,
@@ -233,19 +239,91 @@ it('schedules 30 seconds start-to-start while blocked and five minutes after com
         now += 1000;
       },
     },
-    sources: [
-      {
-        ...reader,
-        collect: (ctx: unknown) => reader.collect(ctx, { roots, limits: { maxBytes: 8192 } }),
-      },
-    ],
+    sources: [source],
   });
-  expect(await runner.once()).toEqual({ usage: 'ran' });
+  expect(await runner.runSource(source, {})).toBe('ran');
   expect(entry.next_at).toBe(start + 30000);
+  now = entry.next_at - 1;
+  expect(await runner.runSource(source, {})).toBe('skipped');
   settings.inventory.floor = 1;
   settings.coverage_start_at = new Date(start).toISOString();
   now = entry.next_at;
   appendFileSync(file, '\n');
-  expect(await runner.once()).toEqual({ usage: 'ran' });
+  expect(await runner.runSource(source, {})).toBe('ran');
   expect(entry.next_at).toBe(now - 1000 + 300000);
+  now = entry.next_at - 1;
+  expect(await runner.runSource(source, {})).toBe('skipped');
+});
+
+it('consumes a forward append even when the Codex history ends in malformed JSON', async () => {
+  rmSync(file);
+  const log = join(roots.codex, 'broken.jsonl');
+  writeFileSync(log, 'bad\n');
+  const initial = await pass();
+  appendFileSync(log, '{}\n');
+  const next = await pass(initial.state);
+  expect(Object.values(next.state.files)).toMatchObject([{ o: 7, s: 7 }]);
+  expect(next).toMatchObject({ backlog_files: 0, coverage_complete: true, records: [] });
+});
+
+it('does not borrow a placed identity across malformed Codex history', async () => {
+  rmSync(file);
+  const log = join(roots.codex, 'broken.jsonl');
+  writeFileSync(
+    log,
+    JSON.stringify({ type: 'session_meta', payload: { id: 'prior', cwd } }) + '\nbad\n',
+  );
+  const initial = await pass();
+  appendFileSync(
+    log,
+    JSON.stringify({
+      type: 'event_msg',
+      timestamp: '2026-12-01T12:00:00Z',
+      payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 20 } } },
+    }) + '\n',
+  );
+  expect(await pass(initial.state)).toMatchObject({
+    backlog_files: 0,
+    coverage_complete: true,
+    records: [],
+  });
+});
+
+it('gives a missed recheck the next pass before spending on history', async () => {
+  // Two 65-file sweeps fit. A third sweep of optional history crowds
+  // out verification. No incomplete verification may count across passes.
+  for (let n = 0; n < 64; n++)
+    writeFileSync(join(roots.claude, n + '.jsonl'), ' '.repeat(1024) + '\n');
+  let clock = 0;
+  const timer = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  const io = {
+    opendir,
+    stat,
+    open: async (path: string) => {
+      clock += 45;
+      return open(path, 'r');
+    },
+  };
+  const settings = {
+    enabled: true,
+    workspaces: [cwd],
+    session_check: null,
+    inventory: { basis: 'b'.repeat(64), floor: 0 },
+    coverage_start_at: null as string | null,
+  };
+  try {
+    const first = await reader.collect({ settings, reserve: () => {} }, { roots, io });
+    expect(first.coverage_complete).toBe(false);
+    settings.inventory.floor = 1;
+    settings.coverage_start_at = '2026-12-01T12:00:00Z';
+    const log = vi.fn();
+    const next = await reader.collect(
+      { settings, log, state: first.state, reserve: () => {} },
+      { roots, io },
+    );
+    expect(log).toHaveBeenCalledWith('usage_recheck', expect.objectContaining({ files: 65 }));
+    expect(next.coverage_complete).toBe(true);
+  } finally {
+    timer.mockRestore();
+  }
 });
