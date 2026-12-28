@@ -441,7 +441,8 @@ describe('a safe takeover (DKT-158)', () => {
       end_reason: 'released',
       summary: 'Ended: taken over by claude · new-producer: Recover parked epic.',
     });
-    expect(status('RCP-1')).toBe('ready');
+    // DKT-555: a taken-over epic keeps its stage instead of dropping to Ready.
+    expect(status('RCP-1')).toBe('progress');
     expect(JSON.parse(events('claim.released', 'RCP-1').at(-1)!.data)).toMatchObject({
       takeover: true,
       run_id: oldEpicLead,
