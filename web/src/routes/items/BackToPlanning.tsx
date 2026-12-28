@@ -44,6 +44,7 @@ export function BackToPlanningConfirm({
   }, []);
 
   const submit = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       const result = await runOwnerMutation(
@@ -75,7 +76,7 @@ export function BackToPlanningConfirm({
       aria-label={`Move ${item.id} back to Planning`}
       data-back-to-planning=""
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
+        if (!busy && event.key === 'Escape') {
           event.preventDefault();
           onDone();
         }
@@ -102,22 +103,40 @@ export function BackToPlanningConfirm({
           <li>Any live planner or verifier runs on this item also end.</li>
           {packet && <li>The open review packet is withdrawn; its checks return to pending.</li>}
           {item.type === 'Epic' && (
-            <li>
-              Its {data.children.length} children keep their statuses. No child can start again
-              until this epic is Ready.
-            </li>
+            <>
+              <li>Open questions on this epic are withdrawn.</li>
+              <li>
+                You’ll need to confirm the outcomes and approve every planning document again,
+                including unchanged documents. Docket keeps all versions.
+              </li>
+              <li>A verifier must check the tickets again.</li>
+              <li>
+                Its {data.children.length} children keep their statuses. No child can start again
+                until this epic is Ready.
+              </li>
+            </>
           )}
           <li>Ready acceptance and known gap approval will need a fresh review.</li>
           <li>
-            Undo restores the previous status and packet, but ended runs stay ended. Agents must
-            claim again.
+            Undo restores{' '}
+            {item.type === 'Epic'
+              ? 'the previous status, packet, approvals and questions'
+              : 'the previous status and packet'}
+            , but ended runs stay ended. Agents must claim again.
           </li>
         </ul>
         <div className="row">
-          <Button ref={keep} size="sm" disabled={busy} onClick={onDone}>
+          <Button
+            ref={keep}
+            size="sm"
+            aria-disabled={busy}
+            onClick={() => {
+              if (!busy) onDone();
+            }}
+          >
             Keep item
           </Button>
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => void submit()}>
+          <Button size="sm" variant="primary" aria-disabled={busy} onClick={() => void submit()}>
             Move to Planning
           </Button>
         </div>

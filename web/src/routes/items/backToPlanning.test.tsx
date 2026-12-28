@@ -72,6 +72,24 @@ describe('Back to Planning confirmation', () => {
     );
   });
 
+  it('previews the full epic reset before sending anything', () => {
+    show('review', true);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Planning' }));
+    const panel = screen.getByRole('group').textContent;
+    for (const effect of [
+      'confirm the outcomes',
+      'approve every planning document again',
+      'including unchanged documents',
+      'A verifier must check the tickets again',
+      'Open questions on this epic are withdrawn',
+      'open review packet is withdrawn',
+      'planner or verifier runs',
+      'approvals and questions',
+    ])
+      expect(panel).toContain(effect);
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
   it('explains the epic child gate before confirmation', () => {
     show('ready', true);
     fireEvent.click(screen.getByRole('button', { name: 'Back to Planning' }));
