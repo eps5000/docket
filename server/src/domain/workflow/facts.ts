@@ -283,16 +283,32 @@ function documentOnly(criteria: string | null): boolean {
 /** The ending is recorded on run.ended, which already wakes the producer once per event. */
 export interface TicketEnding {
   disposition: ReturnType<typeof finishDisposition>;
+  problem?: 'worker_restart_exhausted' | 'unpushed_work';
   restarts: number;
   head: string | null;
   action: string;
 }
 
 /** Read the last lead ending only. Child runs and later sync events cannot replay it. */
+const LEAD_EVENT = `(e.type='claim.granted' OR (e.type='run.ended' AND json_extract(e.data,'$.is_lead')=1))`;
 const LAST_LEAD_EVENT = `SELECT json_extract(e.data, '$.ticket_ending')
-  FROM events e WHERE e.item_id=i.id AND
-  (e.type='claim.granted' OR (e.type='run.ended' AND json_extract(e.data,'$.is_lead')=1))
-  ORDER BY e.seq DESC LIMIT 1`;
+  FROM events e WHERE e.item_id=i.id AND ${LEAD_EVENT} ORDER BY e.seq DESC LIMIT 1`;
+
+/** A subsequent claim supersedes the Problem even if both events have the same timestamp. */
+export function exhaustedRestarts(db: Db, ids: string[]) {
+  if (!ids.length) return [];
+  return db.sqlite
+    .prepare(
+      `
+    SELECT latest.item_id, latest.at, json_extract(latest.data,'$.run_id') AS run_id
+    FROM json_each(?) wanted JOIN events latest ON latest.seq = (
+      SELECT e.seq FROM events e WHERE e.item_id = wanted.value AND ${LEAD_EVENT}
+      ORDER BY e.seq DESC LIMIT 1)
+    WHERE json_extract(latest.data,'$.ticket_ending.problem')='worker_restart_exhausted'
+  `,
+    )
+    .all(JSON.stringify(ids)) as { item_id: string; at: string; run_id: string }[];
+}
 
 export function ticketEnding(db: Db, id: string): TicketEnding | null {
   const row = db.sqlite
@@ -370,7 +386,15 @@ export function finishWithoutPr(
     back_to_ready: 'The producer can assign another worker.',
   }[disposition];
   if (!action) throw new Error('A waiting ticket needs a recorded blocker.');
-  return { disposition, restarts, head, action };
+  return {
+    disposition,
+    restarts,
+    head,
+    action,
+    ...(disposition === 'problem'
+      ? { problem: unpushed ? 'unpushed_work' : 'worker_restart_exhausted' }
+      : {}),
+  };
 }
 
 /** Dropping the Progress fact lets the normal Ready and dependency rules decide. */

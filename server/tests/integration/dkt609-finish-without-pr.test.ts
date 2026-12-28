@@ -229,3 +229,35 @@ it('routes an exhausted restart budget to the producer without a second wake', (
     producerWakeProblem({ kind, item_id: id } as Parameters<typeof producerWakeProblem>[0]),
   ).toBe(false);
 });
+
+it('publishes a finished lead at its restart ceiling only while the ticket is stalled', () => {
+  const actor = claim();
+  d.write(actor, (w) => {
+    w.update('runs', actor.run_id, { state: 'finished', end_reason: 'finished' });
+    w.event({
+      type: 'run.ended',
+      item_id: id,
+      project_key: 'RCP',
+      summary: 'The producer must review the work.',
+      data: {
+        is_lead: true,
+        run_id: actor.run_id,
+        ticket_ending: { disposition: 'problem', problem: 'worker_restart_exhausted', restarts: 2 },
+      },
+    });
+  });
+  const problems = () =>
+    d.services.views
+      .needsYou(d.read(), { scope: 'RCP' })
+      .agent_problems?.filter((p) => p.kind === 'worker_restart_exhausted' && p.item_id === id) ??
+    [];
+  expect(problems()).toMatchObject([
+    {
+      run_id: actor.run_id,
+      explanation: { who: 'agent', who_text: expect.stringMatching(/producer/i) },
+    },
+  ]);
+  expect(d.row('SELECT state FROM runs WHERE id=?', actor.run_id)).toEqual({ state: 'finished' });
+  forceStatus(d, id, 'ready');
+  expect(problems()).toHaveLength(0);
+});
