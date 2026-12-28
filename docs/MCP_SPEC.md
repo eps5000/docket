@@ -1838,3 +1838,7 @@ Orca launches the installed Codex or Claude, so the configurations above apply a
 
 ### Settings snippets
 The Client setup card in Settings (UI_SPEC §6.7) shows exactly the Codex TOML and the user-scope Claude command above, with the token as `$DOCKET_TOKEN`, never the value.
+
+### Epic connections after a restart (DKT-623)
+
+When the named producer claims its epic, Docket binds the connection without changing the appointment time. A same-name `update_item` refresh succeeds but leaves the producer record and grace period unchanged unless the connection is empty or matches, the owner released the last lead, or the last lead since appointment matches both connection and normalized name. The same proof protects a claim that would replace a recorded connection. After a restart, use `recover_run_session` on the active lead before refreshing. A coordinator recovers its own dispatch on a held run with its previous session and dispatch ID before replacing a silent producer.
