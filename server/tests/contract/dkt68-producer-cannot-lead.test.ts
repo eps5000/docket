@@ -246,6 +246,9 @@ describe('the claim check (FR-113)', () => {
       await claim({ id: release.id, agent_label: 'rcp-1-producer' }, h.b),
     );
     expect(err.message).toContain(`${release.id} is blocked by`);
+    // DKT-623: the other connection needs an owner handoff before it can bind.
+    expectToolError(await claim({ id: 'RCP-1', agent_label: 'rcp-1-producer' }, h.b), 'forbidden');
+    ownerSet('RCP-1', 'rcp-1-producer');
     expectOk(await claim({ id: 'RCP-1', agent_label: 'rcp-1-producer' }, h.b));
   });
 
@@ -263,6 +266,8 @@ describe('the claim check (FR-113)', () => {
     h = await startHarness();
     startable('RCP-16', 'RCP-22');
     expectOk(await record('RCP-1', 'rcp-1-producer'));
+    // DKT-623: the producer holds the parent from its own connection.
+    expectOk(await claim({ id: 'RCP-1', agent_label: 'rcp-1-producer' }));
     expectOk(
       await claim({ id: 'RCP-16', agent_label: 'rcp-1-impl-1', producer: 'rcp-1-producer' }, h.b),
     );
