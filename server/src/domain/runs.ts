@@ -2246,7 +2246,10 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       const item = requireItem(w.db, run.item_id);
       checkExit(w.db, input.exit);
       const ending =
-        input.result === 'finished' && deps.config.engineWrites.includes('build')
+        // System budget stops already record their own producer handoff.
+        w.actor.kind === 'agent' &&
+        input.result === 'finished' &&
+        deps.config.engineWrites.includes('build')
           ? finishWithoutPr(w.db, item, run, w.now)
           : null;
       // A producer hold is for a handoff, not a ticket returned to the dispatch queue.
