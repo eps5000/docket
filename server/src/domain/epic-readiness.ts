@@ -725,7 +725,10 @@ export function ticketStartRefusal(
   if (config?.engineWrites.length === 0) return null;
   const epic = requireItem(db, ticket.epic_id);
   const state = evaluate(db, ticket.id, now ?? new Date().toISOString(), { config });
-  if (state.phase === 'build' || state.phase === 'release') return null;
+  // A parked or active lead puts the ticket in Build even after its epic
+  // returns to Planning. The lead alone cannot authorize further work.
+  const beforeBuild = epic.status === 'planning' || epic.status === 'inbox';
+  if (!beforeBuild && (state.phase === 'build' || state.phase === 'release')) return null;
   const verificationReason =
     epic.status === 'planning'
       ? epicPlanningOf(db, epic, config)?.steps.find((step) => step.key === 'verification')?.reason
@@ -737,10 +740,12 @@ export function ticketStartRefusal(
     state,
     next_action: nextAction,
     message:
-      `${ticket.id} cannot start while its workflow phase is ${state.phase}. ${nextAction ?? 'Read the epic workflow state.'}.`.replace(
-        /\.\.$/,
-        '.',
-      ),
+      beforeBuild && state.phase === 'build'
+        ? `${ticket.id} cannot start while epic ${epic.id} is in ${epic.status}. Return the epic to Build first.`
+        : `${ticket.id} cannot start while its workflow phase is ${state.phase}. ${nextAction ?? 'Read the epic workflow state.'}.`.replace(
+            /\.\.$/,
+            '.',
+          ),
     details: {
       epic: epic.id,
       epic_status: epic.status,
