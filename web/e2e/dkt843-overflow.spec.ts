@@ -47,10 +47,9 @@ test('an accepted page can prune after POST overflow, but a rejected page needs 
   await expect.poll(diagnostics).toBe(before + 2);
 });
 
-for (const existing of [false, true]) {
-  test(`accepted bootstraps drain Chromium and curl jars with ${existing ? 'an existing pair' : 'no session'}`, async ({
-    page,
-  }) => {
+for (const mode of ['no session', 'an existing pair', 'an existing pair @protected']) {
+  const existing = mode !== 'no session';
+  test(`accepted bootstraps drain Chromium and curl jars with ${mode}`, async ({ page }) => {
     assertDisposable();
     const url = new URL('/api/bootstrap', baseURL);
     if (existing) {
@@ -82,8 +81,18 @@ for (const existing of [false, true]) {
     expect((await page.context().cookies()).filter((c) => c.value === markerValue)).toHaveLength(
       146,
     );
-    for (const remaining of [106, 66, 26, 0]) {
-      expect((await page.goto(url.href))?.status()).toBe(200);
+    // In protected mode each bootstrap also proves the retained session is
+    // usable. curl -f rejects a 401 instead of accepting its cookie jar.
+    for (let count = 146; count > 0; count -= 40) {
+      const expected = Math.min(count, 40);
+      const remaining = count - expected;
+      const response = await page.goto(url.href);
+      expect(response?.status()).toBe(200);
+      const expired = (await response!.headerValues('set-cookie')).filter((line) =>
+        line.includes('Max-Age=0'),
+      );
+      expect(expired.length).toBe(expected);
+      expect(new Set(expired.map((line) => line.split('=')[0])).size).toBe(expected);
       const browserCookies = await page.context().cookies();
       expect(browserCookies.filter((c) => c.value === markerValue).length).toBe(remaining);
       expect(
@@ -104,6 +113,14 @@ for (const existing of [false, true]) {
       expect(
         lines.some((line) => line.includes('docket_csrf_') && !line.endsWith(markerValue)),
       ).toBe(true);
+    }
+    if (existing) {
+      // Both clients retain the same pair. Exercise it on a CSRF-checked write.
+      const csrf = keep.find((c) => c.name.startsWith('docket_csrf_'))!.value;
+      const lock = await page.request.post('/api/session/lock', {
+        headers: { 'X-Docket-CSRF': csrf },
+      });
+      expect(lock.status()).toBe(200);
     }
   });
 }
