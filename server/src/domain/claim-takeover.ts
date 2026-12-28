@@ -31,7 +31,7 @@
 import { ToolError, type ErrorCode, type ItemSummary, type OrcaAuditRecord } from '@docket/shared';
 import type { In } from './contracts.js';
 import { epicProducer, normaliseLabel, sessionFingerprint } from './epic-producer.js';
-import { hostChecks } from './host-worktrees.js';
+import { hostChecks, hostFactsFor, isFresh } from './host-worktrees.js';
 import {
   activeLead,
   actorName,
@@ -85,7 +85,7 @@ export function assertStaleTriageAllowed(
   const lastSignal = lastSignalOf(w, holder);
   const live = holder.state !== 'parked' && !leaseExpired(holder, w.now) && !sessionGone;
   const waitMs = orcaSaysGone(holder, w.now) ? 0 : takeoverAfterMs;
-  const tree = worktreeOf(w, holder, item, lastSignal);
+  const tree = worktreeOf(w, holder, item, lastSignal, 'triage');
   const failed = [
     ...(live ? ['live_holder'] : []),
     ...(item.status === 'review' ? ['in_review'] : []),
@@ -130,7 +130,13 @@ interface Worktree {
  * clean only when written after the holder's last signal (a triage agent's
  * `report_commit { clean: true }`), never the holder's own old report.
  */
-function worktreeOf(w: WriteContext, holder: RunRow, item: ItemRow, lastSignal: string): Worktree {
+function worktreeOf(
+  w: WriteContext,
+  holder: RunRow,
+  item: ItemRow,
+  lastSignal: string,
+  route: 'triage' | 'host' | 'producer',
+): Worktree {
   const facts = workspaceFacts(w.db, [holder], new Map());
   const ws = facts.merged;
   const path = ws.path ?? null;
@@ -173,6 +179,30 @@ function worktreeOf(w: WriteContext, holder: RunRow, item: ItemRow, lastSignal: 
       source: 'host',
       checked_at: host.checked_at,
     };
+  }
+  // hostChecks needs merge metadata for other consumers. On the new epic routes,
+  // a positive count alone can veto recovery, but an incomplete row cannot prove safety.
+  if (item.type === 'Epic' && route !== 'producer' && path && project?.repo_path) {
+    const facts = hostFactsFor(w.db, {
+      key: item.project_key,
+      repo_path: project.repo_path,
+      main_branch: project.main_branch,
+    });
+    const key = treeKey(path);
+    const row = facts?.trees.find((t) => treeKey(t.path) === key);
+    if (row?.read === 'ok' && isFresh(row.checked_at, ms(w.now))) {
+      const dirty = (row.uncommitted_files ?? 0) > 0;
+      if (dirty || (row.unpushed_commits ?? 0) > 0) {
+        return {
+          state: dirty ? 'dirty' : 'unpushed',
+          path,
+          branch,
+          head_sha: row.head,
+          source: 'host',
+          checked_at: row.checked_at,
+        };
+      }
+    }
   }
   const head = ws.head_sha ?? null;
   // Only a triage agent's clean report stamps this; a plain report_commit moving the record doesn't.
@@ -493,7 +523,13 @@ function releaseStaleHolder(
   const silentMs = ms(w.now) - ms(lastSignal);
   const waitMs = gone ? 0 : opts.takeoverAfterMs;
   const live = holder.state !== 'parked' && !leaseExpired(holder, w.now) && !opts.sessionGone;
-  const tree = worktreeOf(w, holder, item, lastSignal);
+  const tree = worktreeOf(
+    w,
+    holder,
+    item,
+    lastSignal,
+    w.actor.kind === 'system' ? 'host' : 'producer',
+  );
   // Recover the producer of an open review without releasing a ticket or changing the round.
   const packet = openPacketOf(w.db, item.id);
   const reviewEpic = item.type === 'Epic' && item.status === 'review' && !!packet;
