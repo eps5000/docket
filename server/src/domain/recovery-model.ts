@@ -23,7 +23,6 @@ import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { agingFrom, decisionHold, heldByOwner } from './decision-hold.js';
 import { BlockIndex, ms, runView, type RunRow, type RunWindows } from './model.js';
-
 import { factsOf, stateOf, type StoredQuestion } from './questions/state.js';
 
 // ---- Stored JSON ----
@@ -436,10 +435,13 @@ function ownerClearing(db: Db, item: string, since: string, now: string): Cleari
       .all(id, since, since) as { state: string; updated_at: string }[];
     const resolved: Clearing[] = [];
     for (const q of questions) {
-      const status = stateOf(q, factsOf({ db, now }, q), now);
-      if (status.state === 'waiting') continue;
-      if (!status.ready || !status.ready_at) return;
-      resolved.push({ at: status.ready_at, reason: 'the saved answer is ready' });
+      // The delivery job can stamp a later send time after the answer was
+      // already readable. Keep the first deadline for deduplication and aging.
+      const automatic = stateOf({ ...q, answer_ready_at: null }, factsOf({ db, now }, q), now);
+      if (automatic.state === 'waiting') continue;
+      const at = [q.answer_ready_at, automatic.ready_at].filter((a) => a !== null).sort()[0];
+      if (!at || ms(at) > ms(now)) return;
+      resolved.push({ at, reason: 'the saved answer is ready' });
     }
     for (const packet of packets) {
       if (packet.state === 'open') return;
