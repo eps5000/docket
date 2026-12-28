@@ -192,3 +192,61 @@ it('distinguishes a missing workspace from missing project facts and rejects a c
     end_reason: 'released',
   });
 });
+
+const hostRelease = (key = KEY) =>
+  h.server.app.request(`${ORIGIN}/agent/standalone-lead-release`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-docket-host-capability': key },
+    body: JSON.stringify({ id: EPIC, reason: 'Producer devbox is gone.' }),
+  });
+
+it('recovers an unrecorded producer on another machine without its run credential', async () => {
+  const holder = await hold(EPIC, { recorded: false, workspace: false });
+  expect((await hostRelease()).status).toBe(409);
+  h.server.clock.advance(QUIET);
+  hostFacts(0, 0);
+  const retry = claimant(EPIC);
+  const err = expectToolError(await retry(), 'conflict');
+  expect(err.message).toContain('docket-lead-release.mjs RCP-1');
+  expect(err.message).toContain('no workspace');
+  expect((await hostRelease('invalid')).status).toBe(403);
+  const released = await hostRelease();
+  expect(released.status).toBe(200);
+  expect(await released.json()).toMatchObject({ released_run_id: holder });
+  expectOk(await retry());
+});
+
+it('requires host triage when a fallback epic lead did record a workspace', async () => {
+  const holder = await hold(EPIC, { recorded: false });
+  h.server.clock.advance(QUIET);
+  const response = await hostRelease();
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({
+    error: { details: { next: 'triage', run_id: holder } },
+  });
+  const run_id = runId(
+    await h.call('start_run', { id: EPIC, parent_run_id: holder, triage: true }),
+  );
+  expectOk(
+    await h.call('report_commit', {
+      id: EPIC,
+      run_id,
+      sha: SHA,
+      branch: BRANCH,
+      clean: true,
+      pushed: true,
+    }),
+  );
+  expect((await hostRelease()).status).toBe(200);
+  expectOk(await claimant(EPIC)());
+});
+
+it.each(['live', 'recorded', 'review'])(
+  'does not extend host release to a %s epic',
+  async (kind) => {
+    await hold(EPIC, { recorded: kind === 'recorded', workspace: false, park: kind !== 'live' });
+    if (kind === 'review') sql().prepare("UPDATE items SET status='review' WHERE id=?").run(EPIC);
+    h.server.clock.advance(QUIET);
+    expect((await hostRelease()).status).toBe(400);
+  },
+);
