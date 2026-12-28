@@ -23,12 +23,47 @@ async function review(parked: boolean) {
     const run_id = expectOk(
       await h.call('claim_lead', { ...claim, branch, workspace: { path: '/work/review', branch } }),
     ).structured.run_id;
-    expectOk(
-      await h.call('report_commit', { id, run_id, branch, sha: 'a'.repeat(40), pushed: true }),
-    );
-    expectOk(await h.call('heartbeat', { run_id, workspace: { dirty: false } }));
     expectOk(await h.call('park_run', { run_id, reason: 'Waiting for owner review' }));
     h.server.clock.advance(121 * 60_000);
+    sql()
+      .prepare("UPDATE projects SET repo_path='C:/repo',main_branch='main' WHERE key='RCP'")
+      .run();
+    const scan_id = 'scan546';
+    const rt = h.server.runtime;
+    rt.services.sync.ingest(rt.write, 'worktrees', {
+      records: [
+        {
+          key: `tree:RCP:${scan_id}:/work/review`,
+          kind: 'tree',
+          project: 'RCP',
+          scan_id,
+          path: '/work/review',
+          branch,
+          head: 'a'.repeat(40),
+          is_main: false,
+          locked: false,
+          read: 'ok',
+          uncommitted_files: 0,
+          unpushed_commits: 0,
+          merged: false,
+          last_git_at: null,
+        },
+        {
+          key: `scan:RCP:${scan_id}`,
+          kind: 'scan',
+          project: 'RCP',
+          scan_id,
+          repo_path: 'C:/repo',
+          main_branch: 'main',
+          status: 'ok',
+          complete: true,
+          tree_count: 1,
+          checked_at: rt.clock().toISOString(),
+          main_path: null,
+        },
+      ] as unknown as { key: string }[],
+      run: { ok: true, interval_ms: 180_000 },
+    });
   }
   const now = h.server.runtime.clock().toISOString();
   sql().prepare("UPDATE items SET status='review' WHERE id=?").run(id);
@@ -43,11 +78,24 @@ async function review(parked: boolean) {
     .run(JSON.stringify({ item_id: id, round: 1, hr_item_id: 'hr_546' }));
 }
 
-it.each(['claim', 'takeover', 'owner handoff'])(
+it.each(['claim', 'takeover', 'explicit takeover', 'owner handoff'])(
   'preserves the open round on %s and lets a worker claim its Bug',
   async (route) => {
     await review(route !== 'claim');
     const original = packet();
+    if (route === 'explicit takeover') {
+      const run_id = expectOk(await h.call('claim_lead', { id: 'RCP-2', agent_label: producer }))
+        .structured.run_id;
+      expectOk(
+        await h.call('release_lead', {
+          id,
+          run_id,
+          take_over: true,
+          reason: 'Recover parked producer',
+        }),
+      );
+      expect(packet()).toEqual(original);
+    }
     if (route === 'owner handoff') {
       const rt = h.server.runtime;
       const { result } = rt.write.run(
@@ -57,7 +105,10 @@ it.each(['claim', 'takeover', 'owner handoff'])(
       expect(result).toMatchObject({ status: 'review', lead: null });
       expect(packet()).toEqual(original);
     }
-    expect(expectOk(await h.call('claim_lead', claim)).structured.item).toMatchObject({
+    expect(
+      expectOk(await h.call('claim_lead', claim, route === 'owner handoff' ? h.b : h.a)).structured
+        .item,
+    ).toMatchObject({
       status: 'review',
     });
     expect(packet()).toEqual(original);
