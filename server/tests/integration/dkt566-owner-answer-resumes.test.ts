@@ -1,7 +1,7 @@
 import type { WaitingOn } from '@docket/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
-import { waitCheckOnce } from '../../src/jobs/sweeper.js';
+import { answersOnce, waitCheckOnce } from '../../src/jobs/sweeper.js';
 import { askForm } from '../helpers.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { decide, declare, newTicket, submit, type Ticket } from '../us3-helpers.js';
@@ -82,6 +82,16 @@ it('raises the unattended Problem exactly one limit after the answer becomes rea
   expect(unattended()).toMatchObject([
     { item_id: ticket.id, reason: expect.stringContaining('the saved answer is ready') },
   ]);
+});
+it('keeps the original readiness time and event when delivery runs late', () => {
+  answer();
+  d.clock.advance(120_000);
+  expectReady('the saved answer is ready');
+  d.clock.advance(1_000);
+  expect(answersOnce(d.server.runtime)).toBe(1);
+  expectReady('the saved answer is ready');
+  d.clock.advance(d.server.runtime.config.resumeUnattendedMs - 1_000);
+  expect(unattended()).toHaveLength(1);
 });
 it('preserves an active owner hold even after delivery', () => {
   const hold = d.write(OWNER_ACTOR, (w, s) =>
