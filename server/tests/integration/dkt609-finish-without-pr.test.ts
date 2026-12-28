@@ -150,20 +150,65 @@ it('allows two restarts and makes the next no-progress finish a Problem', () => 
   expect(pageTicketFacts(d.server.runtime.db, [id]).get(id)?.problems).toBe(1);
 });
 
-it('closes a no-code Exploration with findings before evaluating lower-priority waits', () => {
-  d.sql.prepare("UPDATE items SET type='Exploration' WHERE id=?").run(id);
-  d.sql.prepare('DELETE FROM hr_items WHERE item_id=?').run(id);
-  const actor = claim();
-  block();
-  d.services.runs.heartbeat(d.read(actor), { run_id: actor.run_id, workspace: { dirty: true } });
+function recordOutput() {
   d.sql.prepare('DELETE FROM agent_checks WHERE item_id=?').run(id);
   d.sql
     .prepare(
       "INSERT INTO agent_checks (id,item_id,position,text,state,evidence,added_by,created_at,updated_at) VALUES ('chk_609',?,1,'Record findings','pass','Exports use UTF-8','builder',?,?)",
     )
     .run(id, now(), now());
+}
+
+it('closes a no-code Exploration with findings before evaluating lower-priority waits', () => {
+  d.sql.prepare("UPDATE items SET type='Exploration' WHERE id=?").run(id);
+  d.sql.prepare('DELETE FROM hr_items WHERE item_id=?').run(id);
+  const actor = claim();
+  block();
+  d.services.runs.heartbeat(d.read(actor), { run_id: actor.run_id, workspace: { dirty: true } });
+  recordOutput();
   finish(actor);
   expect(status()).toBe('done');
   expect(notices()).toHaveLength(1);
   expect(notices()[0]!.reason).not.toMatch(/push|restart|RCP-12/i);
+});
+
+it('sends a single digest note when the epic producer has no hosted chat', () => {
+  d.sql.prepare("DELETE FROM chat_turns WHERE id='ct_hosted'").run();
+  const actor = claim();
+  finish(actor);
+  expect(notices()).toHaveLength(0);
+  const notes = d.services.digest.get(d.read(d.agent('hosted')), { project: 'RCP' }).producer_notes;
+  expect(notes?.total).toBe(1);
+  expect(notes?.rows[0]?.text).toContain('Checked the export');
+  expect(notes?.rows[0]?.text).toMatch(/pull request/i);
+});
+
+it('does not close an Exploration whose acceptance requires a PR', () => {
+  d.sql.prepare("UPDATE items SET type='Exploration' WHERE id=?").run(id);
+  d.sql.prepare('DELETE FROM hr_items WHERE item_id=?').run(id);
+  d.sql
+    .prepare(
+      "INSERT INTO acceptance_criteria (id,item_id,position,text,created_at,updated_at) VALUES ('acc_609',?,1,'Merge the pull request',?,?)",
+    )
+    .run(id, now(), now());
+  const actor = claim();
+  recordOutput();
+  finish(actor);
+  expect(status()).toBe('ready');
+  expect(notices()).toHaveLength(1);
+});
+
+it('closes a Design with a recorded document and evidenced output', () => {
+  d.sql.prepare("UPDATE items SET type='Design' WHERE id=?").run(id);
+  d.sql.prepare('DELETE FROM hr_items WHERE item_id=?').run(id);
+  const actor = claim();
+  d.sql
+    .prepare(
+      "INSERT INTO documents (id,project_key,item_id,name,kind,created_at,updated_at) VALUES ('doc_609','RCP',?,'proposal.md','planning',?,?)",
+    )
+    .run(id, now(), now());
+  recordOutput();
+  finish(actor);
+  expect(status()).toBe('done');
+  expect(notices()).toHaveLength(1);
 });
