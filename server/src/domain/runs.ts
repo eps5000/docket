@@ -102,6 +102,7 @@ import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { WaitReader } from './wait.js';
 import { resumesWaiting } from './questions/delivery.js';
 import { waitingFor } from './questions/state.js';
+import { openPacketOf } from './packets.js';
 import { assertDesignCleared } from './design-review.js';
 import {
   checkProducerClaim,
@@ -111,6 +112,7 @@ import {
 } from './epic-producer.js';
 import {
   assertStaleTriageAllowed,
+  canLeadReviewEpic,
   isClaimantRecordedProducer,
   takeOver,
   takeOverForEpicClaim,
@@ -1434,6 +1436,14 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (item.type !== 'Epic') assertNoCrossEpicTicketLinks(w.db, item, 'work');
       // Decision 53: no new claim in a paused project, including on In progress with no lead.
       assertNotPaused(w.db, item.project_key);
+      const reviewEpic =
+        item.type === 'Epic' && item.status === 'review' && !!openPacketOf(w.db, item.id);
+      if (reviewEpic && !canLeadReviewEpic(w, item, input.agent_label ?? w.actor.label ?? null)) {
+        throw new ToolError(
+          'forbidden',
+          `${item.id} is in Review. Ask the recorded producer to claim it from their connection.`,
+        );
+      }
       const lead = activeLead(w.db, item.id);
       if (lead && leaseExpired(lead, w.now)) {
         // The lease ran out before the sweeper got to it: end it now, then claim.
@@ -1524,7 +1534,11 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         // Decisions 36 and 39 (FR-160, FR-179): overlaps that can safely run together let the
         // claim go on; the rest refuse it, sequenced by Docket or asked of the owner.
         settleClaim(w, deps.services().links, item);
-      } else if (status !== 'progress' && !(status === 'planning' && !item.epic_id)) {
+      } else if (
+        !reviewEpic &&
+        status !== 'progress' &&
+        !(status === 'planning' && !item.epic_id)
+      ) {
         throw new ToolError(
           'validation',
           `${item.id} is ${status}; only senior-most Planning items, Ready items, or In progress items with no lead can be claimed. Pick one from search_items "ready_to_start" or "resumable".`,
@@ -1850,10 +1864,13 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     ownerHandoffEpic(w, input) {
       const item = w.checkVersion('items', input.id, input.expected_version) as unknown as ItemRow;
       requireItem(w.db, item.id);
-      if (item.type !== 'Epic' || !['planning', 'ready', 'progress'].includes(item.status)) {
+      if (
+        item.type !== 'Epic' ||
+        !['planning', 'ready', 'progress', 'review'].includes(item.status)
+      ) {
         throw new ToolError(
           'validation',
-          `${item.id} must be a Planning, Ready or In progress Epic to hand off its lead.`,
+          `${item.id} cannot be handed off. Choose an epic in Planning, Ready, In progress or Review.`,
         );
       }
       const lead = endLeadForOwner(w, item, 'owner_released', {
