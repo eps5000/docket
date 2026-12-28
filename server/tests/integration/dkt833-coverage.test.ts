@@ -1,4 +1,11 @@
-import { writeFileSync, mkdirSync, mkdtempSync, rmSync, appendFileSync } from 'node:fs';
+import {
+  truncateSync,
+  writeFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  appendFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -43,6 +50,14 @@ it('finishes reading mixed registrations and checks notices after a full coverag
   onTestFinished(() => rmSync(temp, { recursive: true, force: true }));
   const roots = { claude: join(temp, 'claude'), codex: join(temp, 'codex') };
   for (const dir of Object.values(roots)) mkdirSync(dir);
+  // DKT-836. Sparse historical files exceed both the real cap and the entire
+  // simulated notice window. Only the live file can supply the expected fact.
+  for (let i = 0; i < 4; i++) {
+    const old = join(roots.claude, 'old-' + i + '.jsonl');
+    writeFileSync(old, '');
+    truncateSync(old, 70 * 1024 * 1024);
+    appendFileSync(old, '\n');
+  }
   const observe = () =>
     appendFileSync(
       join(roots.claude, 'fruit.jsonl'),
@@ -78,6 +93,7 @@ it('finishes reading mixed registrations and checks notices after a full coverag
         collect: async (ctx: unknown) => {
           const result = await usage.collect(ctx, {
             roots,
+            limits: { maxBytes: 65536 },
             now: d.clock.now().getTime(),
             orcaReply: {
               ok: true,
