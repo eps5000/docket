@@ -148,7 +148,7 @@ Copy the prototype's `.tl` token block. Light and dark values below; the prototy
 
 **Control sizes:** buttons 30px tall (small: 28px); icon buttons 32×32; inputs 30px tall; nav items 32px; filter chips 28px. Minimum target: 28px.
 
-**Focus:** a 2px `--brand` outline with 2px offset on every focusable element (`:focus-visible`).
+**Focus:** a 2px `--brand` outline with 2px offset on every focusable element (`:focus-visible`). View tabs use a −2px offset at every width to keep the outline inside the strip.
 
 ---
 
@@ -644,7 +644,7 @@ For epics, DKT-470 moves this complete panel to the top of Activity. Tickets kee
 - **From review:** "Created from your human review of RCP-12 (…)".
 - **Out of scope:** "RCP-21 belongs to Recipe App, outside the project you're viewing.", with *Switch to Recipe App*.
 
-**View tabs** (`ViewTabs`, §4). One column of `Section`s per tab.
+**View tabs** (`ViewTabs`, §4). One column of `Section`s per tab. On narrow screens, ticket rows in epic Details and long status chips wrap to keep the page within the viewport.
 
 | Tab | Ticket | Epic | Label extras |
 |---|---|---|---|

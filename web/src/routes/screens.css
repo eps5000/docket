@@ -1513,6 +1513,21 @@
 .tl .ticketrow .chip {
   flex: none;
 }
+@media (max-width: 700px) {
+  .tl .ticketrow {
+    flex-wrap: wrap;
+  }
+  /* Reserve room for the title before placing status chips on the same line. */
+  .tl .ticketrow .grow {
+    flex-basis: 10rem;
+  }
+  .tl .ticketrow .chip {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border-radius: 10px;
+  }
+}
 
 /* B20: "Waiting · n · Show" is one button, the full column width. */
 .tl button.subtog {
