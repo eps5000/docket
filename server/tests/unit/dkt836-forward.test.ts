@@ -465,3 +465,66 @@ it('at 65 ms per open uses stat for unchanged files and fingerprints a change af
     timer.mockRestore();
   }
 });
+
+it('verifies 1,101 unchanged files within budget at 65 ms per open and reopens a changed file', async () => {
+  for (let i = 0; i < 1100; i++)
+    writeFileSync(join(roots.claude, i + '.jsonl'), ' '.repeat(1024) + '\n');
+  const settings = {
+    enabled: true,
+    workspaces: [cwd],
+    session_check: null,
+    inventory: { basis: 'b'.repeat(64), floor: 0 },
+    coverage_start_at: null as string | null,
+  };
+  const log = vi.fn();
+  let clock = 0;
+  const timer = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  const io = {
+    opendir,
+    stat,
+    open: async (path: string) => {
+      clock += 65;
+      return open(path, 'r');
+    },
+  };
+  const step = async (reserve = () => {}) => {
+    log.mockClear();
+    const store = openStore(home);
+    const result = await reader.collect(
+      { settings, log, state: store.source('usage').state, reserve },
+      { roots, io },
+    );
+    store.source('usage').state = result.state;
+    store.save();
+    settings.inventory.floor = result.state.inventory.attempt;
+    settings.coverage_start_at = '2026-12-01T12:00:00Z';
+    return result;
+  };
+  try {
+    // Start with real persisted fingerprints, then charge every open on
+    // both the snapshot and the completing recheck.
+    const initial = await reader.collect({ settings, reserve: () => {} }, { roots });
+    const store = openStore(home);
+    store.source('usage').state = initial.state;
+    store.save();
+    settings.inventory.floor = 1;
+    settings.coverage_start_at = '2026-12-01T12:00:00Z';
+    const stable = await step();
+    expect(stable).toMatchObject({ coverage_complete: true, backlog_files: 0 });
+    expect(clock).toBeLessThan(8000);
+    expect(log).toHaveBeenCalledWith(
+      'usage_recheck',
+      expect.objectContaining({ files: 1101, stat_files: 1101, bytes: 0 }),
+    );
+    const changed = await step(() => {
+      writeFileSync(file, 'x' + ' '.repeat(99999) + '\n');
+      utimesSync(file, 100000, 100000);
+    });
+    expect(changed.coverage_complete).toBe(false);
+    const check = log.mock.calls.find(([event]) => event === 'usage_recheck')?.[1];
+    expect(check).toMatchObject({ files: 1100, stat_files: 1100 });
+    expect(check.bytes).toBeGreaterThan(0);
+  } finally {
+    timer.mockRestore();
+  }
+});
