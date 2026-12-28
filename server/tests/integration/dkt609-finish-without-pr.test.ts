@@ -1,3 +1,9 @@
+import { PROBLEM_KINDS } from '@docket/shared';
+import {
+  HANDLING_LIMIT_MS,
+  PROBLEM_RESOLVERS,
+  producerWakeProblem,
+} from '../../src/domain/needs-you-routing.js';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { startDomain, forceStatus, type Domain } from '../us1-helpers.js';
 import { pageTicketFacts } from '../../src/domain/workflow/facts.js';
@@ -211,4 +217,15 @@ it('closes a Design with a recorded document and evidenced output', () => {
   finish(actor);
   expect(status()).toBe('done');
   expect(notices()).toHaveLength(1);
+});
+
+it('routes an exhausted restart budget to the producer without a second wake', () => {
+  const kind = 'worker_restart_exhausted';
+  expect(PROBLEM_KINDS).toContain(kind);
+  expect(PROBLEM_RESOLVERS[kind][0]).toBe('producer');
+  expect(PROBLEM_RESOLVERS[kind][1]).not.toMatch(/redispatch|return .*ready/i);
+  expect(HANDLING_LIMIT_MS[kind]).toBe(4 * 60 * 60 * 1000);
+  expect(
+    producerWakeProblem({ kind, item_id: id } as Parameters<typeof producerWakeProblem>[0]),
+  ).toBe(false);
 });

@@ -47,6 +47,10 @@ const problemRowsFor = (view: NeedsYouResponse) => [
 export const PROBLEM_RESOLVERS = {
   stale_run: ['producer', 'Verify custody, then use the safe takeover path.'],
   failed_run: ['producer', 'Read the failure and redispatch or return the ticket to Ready.'],
+  worker_restart_exhausted: [
+    'producer',
+    'Review the last report and resolve the cause of the stalled work.',
+  ],
   cleanup_failed: ['coordinator', 'Inspect the named cleanup failure and correct its cause.'],
   github_sync: ['coordinator', 'Restart Docket Sync, or run gh auth login on its host.'],
   merge_queue_failure: ['coordinator', 'Inspect the named queue runs and fix the required job.'],
@@ -140,6 +144,7 @@ export const producerWakeProblem = (problem: Problem): boolean =>
   !!problem.item_id &&
   problem.kind !== 'check_in_overdue' &&
   problem.kind !== 'missed_pickup' &&
+  problem.kind !== 'worker_restart_exhausted' &&
   problemResolver(problem)[0] === 'producer';
 
 const target = (itemId: string | null, problemId?: string) =>
@@ -153,6 +158,7 @@ const HOUR = 60 * 60_000;
 export const HANDLING_LIMIT_MS: Record<Problem['kind'], number> = {
   stale_run: 2 * HOUR,
   failed_run: 4 * HOUR,
+  worker_restart_exhausted: 4 * HOUR,
   cleanup_failed: 2 * HOUR,
   github_sync: 2 * HOUR,
   merge_queue_failure: 2 * HOUR,

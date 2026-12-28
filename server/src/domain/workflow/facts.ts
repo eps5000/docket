@@ -1,5 +1,6 @@
 import {
   finishDisposition,
+  MAX_RESTARTS,
   WORKFLOW_FACT_NAMES,
   OPEN_STATUSES,
   parseSwitches,
@@ -306,7 +307,6 @@ export function finishWithoutPr(
   item: ItemRow,
   run: RunRow,
   now: string,
-  restartLimit: number,
 ): TicketEnding | null {
   if (
     !run.is_lead ||
@@ -358,7 +358,7 @@ export function finishWithoutPr(
   const disposition = finishDisposition({
     outputComplete,
     unpushed,
-    restartLimitReached: restarts >= restartLimit,
+    restartLimitReached: restarts >= MAX_RESTARTS,
     blocker,
   });
   const action = {
