@@ -1085,7 +1085,9 @@ function recoveryProblems(
       !!waiting.wake?.source_item &&
       (!s.index.status(waiting.wake.source_item) ||
         s.index.status(waiting.wake.source_item) === 'canceled');
+    const info = parkInfo(db, run, now, s.index);
     const missingWake =
+      !info.resume_ready &&
       waiting.orchestrator &&
       (!waiting.wake || cycle || sourceMissing || ms(waiting.wake.due_at) < ms(now));
     if (custody) {
@@ -1143,7 +1145,6 @@ function recoveryProblems(
         },
       });
     }
-    const info = parkInfo(db, run, now, s.index);
     if (
       !custody &&
       !missingWake &&
@@ -1152,11 +1153,12 @@ function recoveryProblems(
     ) {
       const items2 = waiting.items ?? [];
       const why =
-        items2.length > 0 && items2.every((id) => s.index.status(id) === 'done')
+        info.reason ??
+        (items2.length > 0 && items2.every((id) => s.index.status(id) === 'done')
           ? `${items2.join(', ')} ${items2.length === 1 ? 'is' : 'are'} done`
           : items2.length > 0
             ? `${items2.join(', ')} cleared`
-            : 'its wait time has passed';
+            : 'its wait time has passed');
       const parked = durationLabel(ms(now) - ms(since));
       push({
         ...base,
