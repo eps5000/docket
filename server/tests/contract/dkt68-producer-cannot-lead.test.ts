@@ -107,9 +107,8 @@ describe('recording an epic producer (FR-112)', () => {
     // DKT-623: a restart proves control with recover_run_session before a refresh
     // records anything. A matching name alone cannot move the connection or extend grace.
     const previous_session_id = expectOk(await h.call('whoami')).structured.session_id;
-    const target_run_id = expectOk(
-      await claim({ id: 'RCP-1', agent_label: 'rcp-1-producer' }),
-    ).structured.run_id;
+    const target_run_id = expectOk(await claim({ id: 'RCP-1', agent_label: 'rcp-1-producer' }))
+      .structured.run_id;
     await h.server.runtime.mcp.close();
     const restarted = await h.connect({ name: 'claude-code', version: '1.0.1' });
     expectOk(await record('RCP-1', 'RCP_1-Producer', restarted));
