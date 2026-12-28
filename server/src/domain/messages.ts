@@ -38,6 +38,10 @@ import {
   type QuestionForm,
   proposedQuestionGrantSchema,
 } from '@docket/shared';
+import type { GithubPrRecord } from '@docket/shared';
+import { dispatchesService } from './dispatches.js';
+import { claimedRunSql } from './requested-workers.js';
+import type { WriteContext } from './write.js';
 import type { MessagesService, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { evaluateGrant } from './owner-grants.js';
@@ -514,4 +518,43 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
     recordRelayAttempt: (w, input) => recordRelayAttempt(w, deps, input),
     recordRelayDiscard: (w, input) => recordRelayDiscard(w, deps, input),
   };
+}
+
+/** A ticket note is also the durable receipt if a collector loses and rediscovers a fact. */
+export function alertPrFailure(
+  w: WriteContext,
+  itemId: string,
+  pr: GithubPrRecord,
+  kind: 'checks' | 'queue',
+  exitAt?: string,
+) {
+  const key = JSON.stringify([pr.repo, pr.number, kind, exitAt ?? pr.head_sha]);
+  if (
+    w.db.sqlite
+      .prepare(
+        "SELECT 1 FROM events WHERE item_id=? AND type IN ('note.added','producer_note.added') AND json_extract(data,'$.pr_failure')=? LIMIT 1",
+      )
+      .get(itemId, key)
+  )
+    return;
+  const item = requireItem(w.db, itemId);
+  const lead = activeLead(w.db, itemId);
+  const dispatch =
+    lead &&
+    (w.db.sqlite
+      .prepare(
+        `SELECT d.id FROM dispatches d WHERE d.item_id=? AND ${claimedRunSql('d')}=? AND d.state NOT IN ('queued','ending','ended','lost') AND d.end_outcome IS NULL LIMIT 1`,
+      )
+      .get(itemId, lead.id) as { id: string } | undefined);
+  const reason = kind === 'checks' ? 'checks failed' : 'left the merge queue without merging';
+  const next = lead ? 'Please investigate' : 'Producer, assign someone to investigate';
+  const text = `PR #${pr.number} ${reason}. ${next} before retrying. https://github.com/${pr.repo}/pull/${pr.number}${kind === 'checks' ? '/checks' : ''}`;
+  if (dispatch) dispatchesService.queueMessage(w, itemId, text, 'docket', dispatch.id);
+  w.event({
+    type: lead ? 'note.added' : 'producer_note.added',
+    item_id: itemId,
+    project_key: item.project_key,
+    summary: text,
+    data: { text, to: lead ? 'worker' : 'producer', pr_failure: key },
+  });
 }

@@ -107,3 +107,25 @@ it('Docket Sync refuses a requeue mutation before invoking GitHub', () => {
     'not_read_only',
   );
 });
+
+it('queues one Docket message for the claimed dispatch even after a check retry', async () => {
+  const claim = expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'worker' }));
+  const db = h.server.runtime.db.sqlite;
+  db.prepare(
+    "INSERT INTO dispatches (id,project_key,item_id,role,run_id,agent,state,reason,requested_by,created_at) VALUES ('dp_test','RCP','RCP-17','implementer',?,'codex','parked','Ready','docket',?)",
+  ).run(claim.structured.run_id, entered.at);
+  const failed = { ...pr, ci: 'failed' };
+  await post([failed]);
+  await post([pr]);
+  await post([failed]);
+  expect(
+    db.prepare("SELECT dispatch_id,body,state FROM worker_messages WHERE `from`='docket'").all(),
+  ).toEqual([
+    {
+      dispatch_id: 'dp_test',
+      body: expect.stringContaining('#612 checks failed'),
+      state: 'queued',
+    },
+  ]);
+  expect(notes()).toHaveLength(1);
+});
