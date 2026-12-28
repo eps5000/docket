@@ -73,10 +73,10 @@ async function splitAt(handle, size, budget) {
 // truncate-and-regrow. Unsampled interiors still assume append-only writers.
 const sampleBytes = 128;
 const boundaryBytes = 5 * sampleBytes;
-async function boundary(handle, entry, budget) {
+async function boundary(handle, entry, budget, prefix = true) {
   const hash = createHash('sha256');
   for (const end of new Set([
-    Math.min(entry.s, sampleBytes),
+    prefix ? Math.min(entry.s, sampleBytes) : 0,
     entry.split,
     entry.o,
     entry.s,
@@ -156,7 +156,17 @@ export async function forwardPass({
           entry.boundary !== (await boundary(handle, entry, budget)))
       ) {
         gap = true;
-        entry = null;
+        // The first forward reader had no prefix sample. Matching that
+        // format can only recover a read position, never coverage or
+        // placement. Keep the unread suffix blocking in the new interval.
+        const legacy =
+          entry.i === i &&
+          info.size >= entry.s &&
+          entry.boundary === (await boundary(handle, entry, budget, false));
+        entry = legacy
+          ? { i, o: entry.o, split: entry.o, history: 0, pathVersion: 4, x: entry.x }
+          : null;
+        unchanged = false;
       }
       if (!entry) {
         unchanged = false;
@@ -180,6 +190,13 @@ export async function forwardPass({
     }
   });
   const ready = listed && scanned;
+  const scanMs = Date.now() - budget.started;
+  // A single retry is allowed for a missed sweep. A held inventory only
+  // gets another attempt when smaller or at least a quarter faster to scan.
+  // Keep the original benchmark during the hold so jitter cannot reset it.
+  const hold = prior?.hold;
+  const held =
+    !!hold && candidates.length >= hold.files && (hold.ms === 0 || scanMs > hold.ms * 0.75);
   const generation = intact && !gap && start ? prior.generation : null;
   const basis = digest(['forward', base, floor, start, generation]);
   inventory.generation = digest([inventory.generation, randomUUID()]);
@@ -187,7 +204,10 @@ export async function forwardPass({
     v: 1,
     files: sanitizeFiles(files, known),
     inventory,
-    forward: checkpoint(files, inventory),
+    forward: {
+      ...checkpoint(files, inventory),
+      ...(held ? { hold } : prior?.retryCheck ? { retryCheck: true } : {}),
+    },
   });
   await ctx.reserve(reservationKey(inventory, basis), ready ? saved() : undefined);
 
@@ -269,16 +289,21 @@ export async function forwardPass({
   // Leave the final verification its own time and byte allowance.
   const expired = budget.expired;
   const until = budget.started + limits.maxMs * 0.7;
+  // Budget history against the observed cost of sweeping this inventory.
+  // The margin covers per-file work already in progress at the deadline.
+  const historyUntil = Math.min(until, budget.started + limits.maxMs - scanMs * 1.1);
+  let readUntil = until;
   const spent = budget.spent.bind(budget);
   budget.spent = (...args) =>
-    Date.now() >= until || pendingTurns + outside.size() >= limits.maxRecords || spent(...args);
+    Date.now() >= readUntil || pendingTurns + outside.size() >= limits.maxRecords || spent(...args);
   const spare = Math.min(limits.maxBytes / 2, boundaryBytes * (candidates.length + 1));
   budget.byteEnd = limits.maxBytes - spare;
   if (ready)
     for (const history of [false, true]) {
       // One missed sweep buys a pass without optional backfill. Only the
       // scheduling hint survives. Every file is verified from scratch.
-      if (history && prior?.retryCheck) break;
+      if (history && (prior?.retryCheck || held)) break;
+      if (history) readUntil = historyUntil;
       for (const candidate of history ? recent : forward) {
         const e = files[candidate.id];
         if (history ? e.history >= e.split : e.o >= e.s) continue;
@@ -295,9 +320,12 @@ export async function forwardPass({
   budget.byteEnd = limits.maxBytes;
   const before = budget.bytes;
   const began = Date.now();
-  const checked =
+  // Even while held, verify newly read files so live turns can be sent.
+  // This subset is never a coverage witness.
+  const targets = held ? candidates.filter(({ id }) => originals.has(id)) : candidates;
+  const verified =
     ready &&
-    (await visit(candidates, budget, async ({ file, id }) => {
+    (await visit(targets, budget, async ({ file, id }) => {
       const handle = await io.open(file.path, 'r');
       try {
         const e = files[id];
@@ -315,7 +343,10 @@ export async function forwardPass({
         await handle.close();
       }
     }));
+  const checked = !held && verified;
+  const exhausted = held || (ready && !checked && prior?.retryCheck === true);
   log?.('usage_recheck', {
+    held: Number(exhausted),
     files: Object.keys(verifiedFiles).length,
     bytes: budget.bytes - before,
     ms: Date.now() - began,
@@ -345,7 +376,11 @@ export async function forwardPass({
     history_files: Object.values(files).filter((e) => e.history < e.split).length,
   });
   const state = ready ? saved() : { ...previous, inventory };
-  if (ready && !checked) state.forward.retryCheck = true;
+  if (ready) {
+    delete state.forward.retryCheck;
+    if (exhausted) state.forward.hold = held ? hold : { files: candidates.length, ms: scanMs };
+    else if (!checked) state.forward.retryCheck = true;
+  }
   state.inventory = { ...inventory, outcome: complete ? 'resolved' : 'unresolved' };
   if (session.state) state.session = session.state;
   return ledger.publish(
@@ -355,7 +390,7 @@ export async function forwardPass({
       sampled_at: new Date(now).toISOString(),
       coverage_complete: complete,
       backlog_files: backlog + (checked ? 0 : 1),
-      catchUp: !complete,
+      catchUp: !complete && !exhausted,
       state,
     },
   );

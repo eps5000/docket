@@ -395,7 +395,9 @@ it('retires pre-prefix fingerprints once without making large unchanged history 
     .digest('hex');
   settings.inventory.floor = 1;
   settings.coverage_start_at = '2026-12-01T12:00:00Z';
+  appendFileSync(file, line('upgrade-probe'));
   const upgrade = await read(state);
+  expect(upgrade.records).toMatchObject([{ key: 'claude-code:upgrade-probe' }]);
   expect(upgrade).toMatchObject({ coverage_complete: false, backlog_files: 0 });
   settings.inventory.floor = 2;
   settings.coverage_start_at = '2026-12-01T12:05:00Z';

@@ -125,7 +125,11 @@ function usageState(state) {
         seal: f.seal,
         generation: f.generation,
         attempt: f.attempt,
-        ...(f.retryCheck === true ? { retryCheck: true } : {}),
+        ...(number(f.hold?.ms) && number(f.hold.files)
+          ? { hold: { ms: f.hold.ms, files: f.hold.files } }
+          : f.retryCheck === true
+            ? { retryCheck: true }
+            : {}),
       };
     out.files = {};
     for (const [id, value] of Object.entries(state.files)) {
