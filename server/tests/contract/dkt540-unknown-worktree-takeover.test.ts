@@ -64,7 +64,7 @@ function claimant(id: string) {
       reason: 'Recover stale work.',
     });
 }
-function hostFacts(uncommitted: number, unpushed: number) {
+function hostFacts(uncommitted: number, unpushed: number, merged: boolean | null = false) {
   sql()
     .prepare("UPDATE projects SET repo_path = 'C:/repo', main_branch = 'main' WHERE key = 'RCP'")
     .run();
@@ -84,7 +84,7 @@ function hostFacts(uncommitted: number, unpushed: number) {
         read: 'ok',
         uncommitted_files: uncommitted,
         unpushed_commits: unpushed,
-        merged: false,
+        merged,
         last_git_at: null,
       },
       {
@@ -293,4 +293,51 @@ it('a branch on the claim still requires verification even without a workspace',
     }),
   );
   expect((await hostRelease()).status).toBe(200);
+});
+
+describe.each([
+  ['dirty', 1, 0],
+  ['unpushed', 0, 1],
+] as const)('fresh %s evidence without main refs', (state, dirty, unpushed) => {
+  it('blocks epic triage before any clean report', async () => {
+    const holder = await hold(EPIC);
+    h.server.clock.advance(QUIET);
+    hostFacts(dirty, unpushed, null);
+    const err = expectToolError(
+      await h.call('start_run', { id: EPIC, parent_run_id: holder, triage: true }),
+      'validation',
+    );
+    expect(err.details?.failed).toEqual(['worktree_not_unknown']);
+  });
+
+  it('overrides an earlier clean report on host epic release', async () => {
+    const holder = await hold(EPIC, { recorded: false });
+    h.server.clock.advance(QUIET);
+    const run_id = runId(
+      await h.call('start_run', { id: EPIC, parent_run_id: holder, triage: true }),
+    );
+    expectOk(
+      await h.call('report_commit', {
+        id: EPIC,
+        run_id,
+        sha: SHA,
+        branch: BRANCH,
+        clean: true,
+        pushed: true,
+      }),
+    );
+    h.server.clock.advance(1000);
+    hostFacts(dirty, unpushed, null);
+    const refused = await hostRelease();
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({
+      error: { details: { failed: [`${state}_worktree`], worktree: { state, source: 'host' } } },
+    });
+    expect(sql().prepare('SELECT state FROM runs WHERE id=?').get(holder)).toEqual({
+      state: 'parked',
+    });
+    h.server.clock.advance(1000);
+    hostFacts(0, 0);
+    expect((await hostRelease()).status).toBe(200);
+  });
 });
