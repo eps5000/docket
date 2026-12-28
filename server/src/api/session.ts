@@ -230,8 +230,9 @@ function pruneForeignCookies(c: Context, sessions: OwnerSessions): void {
   const header = c.req.header('cookie');
   if (!header) return;
   const keep = new Set([sessions.cookieName(SESSION_COOKIE), sessions.cookieName(CSRF_COOKIE)]);
-  // curl 8.5 applied only 50 of 89 Set-Cookie fields. Reserve room for
-  // the current and legacy cookies; later accepted requests drain the rest.
+  // Client application cap, not a transport limit: curl 8.5 captured all 146
+  // expiry fields but applied only 50. Chromium applied all 146. Reserve ten
+  // slots for current and legacy cookies; later requests drain the rest.
   let remaining = 40;
   const scopedNames = /(?:^|;)[ \t]*(docket_(?:owner|csrf)_[a-f0-9]{24})[ \t]*=/g;
   for (const match of header.matchAll(scopedNames)) {
