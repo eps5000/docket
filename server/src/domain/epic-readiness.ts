@@ -728,24 +728,26 @@ export function ticketStartRefusal(
   // A parked or active lead puts the ticket in Build even after its epic
   // returns to Planning. The lead alone cannot authorize further work.
   const beforeBuild = epic.status === 'planning' || epic.status === 'inbox';
-  if (!beforeBuild && (state.phase === 'build' || state.phase === 'release')) return null;
+  if (state.phase === 'release' || (state.phase === 'build' && !beforeBuild)) return null;
   const verificationReason =
     epic.status === 'planning'
       ? epicPlanningOf(db, epic, config)?.steps.find((step) => step.key === 'verification')?.reason
       : null;
-  const nextAction = verificationReason?.startsWith('Readiness is stale:')
-    ? verificationReason
-    : state.next_action;
+  const parentBlocksBuild = beforeBuild && state.phase === 'build';
+  const nextAction = parentBlocksBuild
+    ? `Return epic ${epic.id} to Build first`
+    : verificationReason?.startsWith('Readiness is stale:')
+      ? verificationReason
+      : state.next_action;
   return {
     state,
     next_action: nextAction,
-    message:
-      beforeBuild && state.phase === 'build'
-        ? `${ticket.id} cannot start while epic ${epic.id} is in ${epic.status}. Return the epic to Build first.`
-        : `${ticket.id} cannot start while its workflow phase is ${state.phase}. ${nextAction ?? 'Read the epic workflow state.'}.`.replace(
-            /\.\.$/,
-            '.',
-          ),
+    message: parentBlocksBuild
+      ? `${ticket.id} cannot start while epic ${epic.id} is in ${epic.status}. ${nextAction}.`
+      : `${ticket.id} cannot start while its workflow phase is ${state.phase}. ${nextAction ?? 'Read the epic workflow state.'}.`.replace(
+          /\.\.$/,
+          '.',
+        ),
     details: {
       epic: epic.id,
       epic_status: epic.status,
