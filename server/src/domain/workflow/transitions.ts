@@ -1,5 +1,6 @@
 import { ToolError, type Status } from '@docket/shared';
 import type { Config } from '../../config.js';
+import { openPartialExit } from '../exit-reports.js';
 import { requireItem } from '../model.js';
 import { onItemClosed } from '../shared-changes.js';
 import type { WriteContext } from '../write.js';
@@ -331,6 +332,9 @@ export function applyTransitions(
     if (!engineWrites(config, group)) continue;
     if (item.type === 'Bug' && to === 'ready' && !bugRegressionOf(w.db, id).ready) continue;
     if (item.type === 'Bug' && to === 'done' && !bugRegressionOf(w.db, id).done) continue;
+    // recordExit already addressed run.finished_partly to the producer once
+    // per exit sequence. Reconciliation must neither repeat it nor settle it.
+    if (to === 'done' && item.type !== 'Epic' && openPartialExit(w.db, id)) continue;
     const firstReady = to === 'ready' && (from === 'inbox' || from === 'planning');
     // DKT-365: the epic's Ready refusal names these; a later one waits for its estimate.
     if (firstReady && estimateMissing(item)) continue;
