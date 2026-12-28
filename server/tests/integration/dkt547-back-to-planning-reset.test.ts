@@ -189,7 +189,8 @@ async function restart() {
   const setup = await plannedEpic();
   const { epic, ticket, runId, owner } = setup;
   await passReadiness(epic, ticket, runId);
-  expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+  const builder = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
+    .structured.run_id as string;
   expect(row(epic).status).toBe('progress');
   expect(facts(epic)).toMatchObject({
     owner_outcomes_confirmed: true,
@@ -218,12 +219,12 @@ async function restart() {
     status: 'planning',
   });
   expect(reset.status).toBe(200);
-  return { ...setup, question, mutation: reset.body.mutation_id };
+  return { ...setup, builder, question, mutation: reset.body.mutation_id };
 }
 it.each([false, true])(
   'revise spec: %s — ends every approval on a started epic and requires fresh verification even with unchanged versions',
   async (revise) => {
-    const { epic, ticket, owner, documents, question } = await restart();
+    const { epic, builder, ticket, owner, documents, question } = await restart();
     expect(row(epic)).toMatchObject({ status: 'planning', status_pin: null });
     expect(facts(epic)).toMatchObject({
       owner_outcomes_confirmed: false,
@@ -241,8 +242,21 @@ it.each([false, true])(
     expect(
       sql().prepare('SELECT withdrawn_at FROM questions WHERE id=?').get(question),
     ).toMatchObject({ withdrawn_at: expect.any(String) });
-    expect(reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 100 }).complete).toBe(true);
+    let after = '';
+    for (;;) {
+      const batch = reconcileWorkflowBatch(h.server.runtime, { after, limit: 100 });
+      if (batch.complete) break;
+      expect(batch.after).not.toBe(after);
+      after = batch.after;
+    }
     expect(row(epic).status).toBe('planning');
+    expectOk(
+      await h.call(
+        'release_lead',
+        { id: ticket, run_id: builder, reason: 'Return for planning.' },
+        h.b,
+      ),
+    );
     const runId = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'new-producer' }))
       .structured.run_id as string;
     async function approve(form: Record<string, unknown>, option: string) {

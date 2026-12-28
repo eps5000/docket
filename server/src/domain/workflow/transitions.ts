@@ -16,7 +16,7 @@ import {
   routinePlanningPin,
 } from './epic-ready.js';
 export { heldEpicPlanningChild, heldEpicPlanningChildAction } from './epic-ready.js';
-import { resetPlanningSetOnReturn } from './planning-approval.js';
+import { resetPlanningApprovals } from './planning-approval.js';
 import { midflightTicketOf } from '../midflight.js';
 import { cutoverBlocksTransition } from './cutover.js';
 import { assertEpicTicketKnockOnsReady, assertKnockOnsReady } from '../readiness.js';
@@ -414,13 +414,25 @@ export function ownerManualStatusMove(
 ): InverseOp[] {
   const before = requireItem(w.db, id);
   const from = before.status;
-  const approvalReset =
-    before.type === 'Epic' && to === 'planning' && from !== 'inbox'
-      ? resetPlanningSetOnReturn(w, id)
-      : null;
+  if (before.type === 'Epic' && to === 'planning' && from !== 'inbox') {
+    const inverse = resetPlanningApprovals(w, id);
+    const moved = manualStatusMove(
+      w,
+      id,
+      to,
+      {
+        ...otherFields,
+        status_pin: null,
+        status_pin_at: null,
+        status_pin_by: null,
+      },
+      overrideReason,
+    );
+    return [...inverse, moved];
+  }
   const moved = manualStatusMove(w, id, to, otherFields, overrideReason);
   if (from === 'inbox' && to === 'planning') return [moved];
   const pin = ownerStatusPinFields(w, id, to, config, group);
-  const inverse = approvalReset ? [approvalReset, moved] : [moved];
+  const inverse = [moved];
   return pin ? [...inverse, w.update('items', id, pin)] : inverse;
 }
