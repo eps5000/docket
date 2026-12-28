@@ -104,8 +104,22 @@ describe('recording an epic producer (FR-112)', () => {
     expect(ev.at(-1)!.data).not.toContain(first.producer_session!);
 
     h.server.clock.advance(5 * MIN);
-    // A new session of the same producer (a restart) refreshes it, normalised.
+    // DKT-623: a restart proves control with recover_run_session before a refresh
+    // records anything. A matching name alone cannot move the connection or extend grace.
+    const previous_session_id = expectOk(await h.call('whoami')).structured.session_id;
+    const target_run_id = expectOk(await claim({ id: 'RCP-1', agent_label: 'rcp-1-producer' }))
+      .structured.run_id;
+    await h.server.runtime.mcp.close();
     const restarted = await h.connect({ name: 'claude-code', version: '1.0.1' });
+    expectOk(await record('RCP-1', 'RCP_1-Producer', restarted));
+    expect(producerOf('RCP-1')).toEqual(first);
+    expectOk(
+      await h.call(
+        'recover_run_session',
+        { target_run_id, role: 'implementer', agent_label: 'rcp-1-producer', previous_session_id },
+        restarted,
+      ),
+    );
     expectOk(await record('RCP-1', 'RCP_1-Producer', restarted));
     const next = producerOf('RCP-1');
     expect(next.producer).toBe('RCP_1-Producer');
@@ -231,6 +245,9 @@ describe('the claim check (FR-113)', () => {
       await claim({ id: release.id, agent_label: 'rcp-1-producer' }, h.b),
     );
     expect(err.message).toContain(`${release.id} is blocked by`);
+    // DKT-623: the other connection needs an owner handoff before it can bind.
+    expectToolError(await claim({ id: 'RCP-1', agent_label: 'rcp-1-producer' }, h.b), 'forbidden');
+    ownerSet('RCP-1', 'rcp-1-producer');
     expectOk(await claim({ id: 'RCP-1', agent_label: 'rcp-1-producer' }, h.b));
   });
 
@@ -248,6 +265,8 @@ describe('the claim check (FR-113)', () => {
     h = await startHarness();
     startable('RCP-16', 'RCP-22');
     expectOk(await record('RCP-1', 'rcp-1-producer'));
+    // DKT-623: the producer holds the parent from its own connection.
+    expectOk(await claim({ id: 'RCP-1', agent_label: 'rcp-1-producer' }));
     expectOk(
       await claim({ id: 'RCP-16', agent_label: 'rcp-1-impl-1', producer: 'rcp-1-producer' }, h.b),
     );
