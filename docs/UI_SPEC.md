@@ -644,7 +644,7 @@ For epics, DKT-470 moves this complete panel to the top of Activity. Tickets kee
 - **From review:** "Created from your human review of RCP-12 (…)".
 - **Out of scope:** "RCP-21 belongs to Recipe App, outside the project you're viewing.", with *Switch to Recipe App*.
 
-**View tabs** (`ViewTabs`, §4). One column of `Section`s per tab. On narrow screens, ticket rows in epic Details and long status chips wrap to keep the page within the viewport.
+**View tabs** (`ViewTabs`, §4). One column of `Section`s per tab. On narrow screens, decision actions, ticket rows and long status chips in epic Details wrap to keep the page within the viewport.
 
 | Tab | Ticket | Epic | Label extras |
 |---|---|---|---|

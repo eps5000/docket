@@ -1456,6 +1456,9 @@
 .tl .decrow:first-child {
   border-top: 0;
 }
+.tl .decrow .row > .row {
+  flex-wrap: wrap;
+}
 .tl .decrow .dt {
   font-weight: 650;
 }
