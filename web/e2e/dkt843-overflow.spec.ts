@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { request } from 'node:http';
+import { request, maxHeaderSize } from 'node:http';
 import { expect, test } from '@playwright/test';
 import { baseURL } from './container';
 import { assertDisposable, ownerKey } from './fixtures/container';
@@ -49,7 +49,9 @@ test('an accepted page can prune after POST overflow, but a rejected page needs 
 
 for (const mode of ['no session', 'an existing pair', 'an existing pair @protected']) {
   const existing = mode !== 'no session';
-  test(`accepted bootstraps drain Chromium and curl jars with ${mode}`, async ({ page }) => {
+  test(`accepted bootstraps reduce pressure in Chromium and curl jars with ${mode}`, async ({
+    page,
+  }) => {
     assertDisposable();
     const url = new URL('/api/bootstrap', baseURL);
     if (existing) {
@@ -69,7 +71,7 @@ for (const mode of ['no session', 'an existing pair', 'an existing pair @protect
     }
     const stale = Array.from({ length: 146 }, (_, i) => ({
       name: 'docket_csrf_' + i.toString(16).padStart(24, '0'),
-      value: 'x'.repeat(existing ? 5 : 54),
+      value: 'x'.repeat(existing ? 13 : 54),
       url: baseURL,
     }));
     await page.context().addCookies(stale);
@@ -83,18 +85,32 @@ for (const mode of ['no session', 'an existing pair', 'an existing pair @protect
     );
     // In protected mode each bootstrap also proves the retained session is
     // usable. curl -f rejects a 401 instead of accepting its cookie jar.
-    for (let count = 146; count > 0; count -= 40) {
-      const expected = Math.min(count, 40);
-      const remaining = count - expected;
+    const threshold = Math.floor((maxHeaderSize * 7) / 16);
+    let browserCount = 146;
+    let curlCount = 146;
+    const size = (pairs: string[]) => Buffer.byteLength(pairs.join('; '));
+    let browserBytes = size([...keep, ...stale].map((c) => c.name + '=' + c.value));
+    let curlBytes = browserBytes;
+    expect(browserBytes).toBeGreaterThan(threshold);
+    for (let hop = 0; hop < 12; hop++) {
       const response = await page.goto(url.href);
       expect(response?.status()).toBe(200);
       const expired = (await response!.headerValues('set-cookie')).filter((line) =>
         line.includes('Max-Age=0'),
       );
+      const expected = Math.min(
+        40,
+        Math.max(
+          0,
+          Math.ceil((browserBytes - threshold) / (stale[0]!.name.length + markerValue.length + 3)),
+        ),
+      );
       expect(expired.length).toBe(expected);
       expect(new Set(expired.map((line) => line.split('=')[0])).size).toBe(expected);
       const browserCookies = await page.context().cookies();
-      expect(browserCookies.filter((c) => c.value === markerValue).length).toBe(remaining);
+      browserCount -= expected;
+      expect(browserCookies.filter((c) => c.value === markerValue).length).toBe(browserCount);
+      browserBytes = size(browserCookies.map((c) => c.name + '=' + c.value));
       expect(
         browserCookies.some((c) => c.name.startsWith('docket_csrf_') && c.value !== markerValue),
       ).toBe(true);
@@ -109,11 +125,24 @@ for (const mode of ['no session', 'an existing pair', 'an existing pair @protect
         expect(browserCookies.some((c) => c.name === name && c.value === value)).toBe(true);
         expect(lines.some((line) => line.endsWith('\t' + name + '\t' + value))).toBe(true);
       }
-      expect(lines.filter((line) => line.endsWith(markerValue)).length).toBe(remaining);
+      const next = lines.filter((line) => line.endsWith(markerValue)).length;
+      // curl can send a subset of its jar. Check actual progress per hop.
+      if (curlBytes > threshold) expect(next).toBeLessThan(curlCount);
+      else expect(next).toBe(curlCount);
+      expect(curlCount - next).toBeLessThanOrEqual(40);
+      curlCount = next;
+      curlBytes = size(
+        lines
+          .filter((line) => line.includes('\t'))
+          .map((line) => line.split('\t').slice(-2).join('=')),
+      );
       expect(
         lines.some((line) => line.includes('docket_csrf_') && !line.endsWith(markerValue)),
       ).toBe(true);
+      if (browserBytes <= threshold && curlBytes <= threshold) break;
     }
+    expect(browserBytes).toBeLessThanOrEqual(threshold);
+    expect(curlBytes).toBeLessThanOrEqual(threshold);
     if (existing) {
       // Both clients retain the same pair. Exercise it on a CSRF-checked write.
       const csrf = keep.find((c) => c.name.startsWith('docket_csrf_'))!.value;
