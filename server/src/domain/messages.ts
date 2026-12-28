@@ -525,10 +525,10 @@ export function alertPrFailure(
   w: WriteContext,
   itemId: string,
   pr: GithubPrRecord,
-  kind: 'checks' | 'queue',
+  kind: 'checks' | 'queue' | 'push',
   exitAt?: string,
 ) {
-  const key = JSON.stringify([pr.repo, pr.number, kind, exitAt ?? pr.head_sha]);
+  const key = JSON.stringify([pr.repo, pr.number, exitAt ? 'queue' : kind, exitAt ?? pr.head_sha]);
   if (
     w.db.sqlite
       .prepare(
@@ -546,9 +546,18 @@ export function alertPrFailure(
         `SELECT d.id FROM dispatches d WHERE d.item_id=? AND ${claimedRunSql('d')}=? AND d.state NOT IN ('queued','ending','ended','lost') AND d.end_outcome IS NULL LIMIT 1`,
       )
       .get(itemId, lead.id) as { id: string } | undefined);
-  const reason = kind === 'checks' ? 'checks failed' : 'left the merge queue without merging';
-  const next = lead ? 'Please investigate' : 'Producer, assign someone to investigate';
-  const text = `PR #${pr.number} ${reason}. ${next} before retrying. https://github.com/${pr.repo}/pull/${pr.number}${kind === 'checks' ? '/checks' : ''}`;
+  const reason =
+    kind === 'checks'
+      ? 'checks failed'
+      : kind === 'push'
+        ? 'has new commits and is no longer queued'
+        : 'left the merge queue without merging';
+  const action =
+    kind === 'checks'
+      ? 'investigate before retrying'
+      : 'review the changes and request the queue again';
+  const next = lead ? 'Please' : 'Producer, assign someone to';
+  const text = `PR #${pr.number} ${reason}. ${next} ${action}. https://github.com/${pr.repo}/pull/${pr.number}${kind === 'checks' ? '/checks' : ''}`;
   if (dispatch) dispatchesService.queueMessage(w, itemId, text, 'docket', dispatch.id);
   w.event({
     type: lead ? 'note.added' : 'producer_note.added',

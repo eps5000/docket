@@ -800,7 +800,11 @@ const PR_FIELDS = [
   'remote_updated_at',
 ] as const;
 
-function storePr(w: WriteContext, id: string, record: GithubPrRecord): boolean | 'failed' {
+function storePr(
+  w: WriteContext,
+  id: string,
+  record: GithubPrRecord,
+): boolean | 'failed' | 'pushed' {
   const before = w.get('github_prs', id);
   const failed =
     record.ci === 'failed' && (before?.ci !== 'failed' || before.head_sha !== record.head_sha);
@@ -819,7 +823,8 @@ function storePr(w: WriteContext, id: string, record: GithubPrRecord): boolean |
   });
   if (changed.length === 0) return false;
   w.update('github_prs', id, Object.fromEntries(changed.map((f) => [f, fact(f)])));
-  return failed ? 'failed' : true;
+  if (failed) return 'failed';
+  return before.head_sha && record.head_sha && changed.includes('head_sha') ? 'pushed' : true;
 }
 
 /**
@@ -1134,7 +1139,13 @@ const githubHandler: SyncHandler<GithubRecord> = {
           if (rowChanged === 'failed' && record.state === 'open')
             alertPrFailure(w, links.primary, canonical, 'checks');
           if (typeof queueChanged === 'string')
-            alertPrFailure(w, links.primary, canonical, 'queue', queueChanged);
+            alertPrFailure(
+              w,
+              links.primary,
+              canonical,
+              rowChanged === 'pushed' ? 'push' : 'queue',
+              queueChanged,
+            );
         }
         for (const row of w.db.sqlite
           .prepare('SELECT item_id FROM github_pr_links WHERE pr_id = ?')
