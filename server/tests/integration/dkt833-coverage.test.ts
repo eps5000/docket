@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, appendFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync, mkdtempSync, rmSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -81,7 +81,11 @@ it('finishes reading mixed registrations and checks notices after a full coverag
             now: d.clock.now().getTime(),
             orcaReply: {
               ok: true,
-              result: { truncated: false, worktrees: [], hostScope: { omittedHostIds: [] } },
+              result: {
+                truncated: false,
+                worktrees: [],
+                hostScope: { hostIds: ['local'], omittedHostIds: [] },
+              },
             },
           });
           if (failScan) throw Error('scan_failed');
@@ -231,7 +235,7 @@ it('requires a later attempt against the current registration and inventory snap
 
 const repo = '11111111-1111-1111-1111-111111111111';
 const child = 'C:/orchard/dkt-7-review';
-const tree = { id: repo + '::' + child, path: child, branch: null };
+const tree = { id: repo + '::' + child, path: child, branch: null, hostId: 'local' };
 it.each([
   ['conflicting embedded root', { worktrees: [{ ...tree, id: repo + '::C:/grove' }] }],
   ['invalid repository', { worktrees: [{ ...tree, id: 'invalid' }] }],
@@ -242,11 +246,21 @@ it.each([
   ['invalid branch', { worktrees: [{ ...tree, branch: 42 }] }],
   ['malformed list', { worktrees: {} }],
   ['truncated list', { worktrees: [], truncated: true }],
-  ['omitted host', { worktrees: [], hostScope: { omittedHostIds: ['orchard'] } }],
+  [
+    'omitted host',
+    { worktrees: [], hostScope: { hostIds: ['local'], omittedHostIds: ['orchard'] } },
+  ],
   ['over-limit list', { worktrees: Array(5001).fill(tree) }],
 ] as const)('blocks coverage for an Orca %s', (_, result) => {
   const known = registry([child, cwd], {
-    reply: { ok: true, result: { truncated: false, hostScope: { omittedHostIds: [] }, ...result } },
+    reply: {
+      ok: true,
+      result: {
+        truncated: false,
+        hostScope: { hostIds: ['local'], omittedHostIds: [] },
+        ...result,
+      },
+    },
   });
   expect(known.ambiguous).toBe(true);
   expect(known.worktrees).toEqual([]);
@@ -383,7 +397,11 @@ it.for([true, false])(
 it.for([42, false, null, '', {}, { length: 0 }, undefined, ['grove']])(
   'Q1 rejects omittedHostIds %j',
   (omittedHostIds) => {
-    const result = { truncated: false, worktrees: [], hostScope: { omittedHostIds } };
+    const result = {
+      truncated: false,
+      worktrees: [],
+      hostScope: { hostIds: ['local'], omittedHostIds },
+    };
     expect(registry([child], { reply: { ok: true, result } }).ambiguous).toBe(true);
   },
 );
@@ -391,17 +409,24 @@ it.for([42, false, null, '', {}, { length: 0 }, undefined, ['grove']])(
 it.for([null, 0, undefined, 'false', true])(
   'Q1 requires literal false for truncated, received %j',
   (truncated) => {
-    const result = { truncated, worktrees: [], hostScope: { omittedHostIds: [] } };
+    const result = {
+      truncated,
+      worktrees: [],
+      hostScope: { hostIds: ['local'], omittedHostIds: [] },
+    };
     expect(registry([child], { reply: { ok: true, result } }).ambiguous).toBe(true);
   },
 );
 
-it('Q1 requires an explicit host scope for complete coverage', () => {
+it('DKT-833 ruling 307571 allows complete empty inventories with or without host scope', () => {
   const result = { truncated: false, worktrees: [] };
-  expect(registry([child], { reply: { ok: true, result } }).ambiguous).toBe(true);
+  expect(registry([child], { reply: { ok: true, result } }).ambiguous).toBe(false);
   expect(
     registry([child], {
-      reply: { ok: true, result: { ...result, hostScope: { omittedHostIds: [] } } },
+      reply: {
+        ok: true,
+        result: { ...result, hostScope: { hostIds: ['local'], omittedHostIds: [] } },
+      },
     }).ambiguous,
   ).toBe(false);
 });
@@ -469,7 +494,11 @@ it.for(['saved', 'save error', 'persistent error', 'missing batch', 'missing con
               now: d.clock.now().getTime(),
               orcaReply: {
                 ok: true,
-                result: { truncated: false, hostScope: { omittedHostIds: [] }, worktrees: [] },
+                result: {
+                  truncated: false,
+                  hostScope: { hostIds: ['local'], omittedHostIds: [] },
+                  worktrees: [],
+                },
               },
             }),
         },
@@ -494,3 +523,472 @@ it.for(['saved', 'save error', 'persistent error', 'missing batch', 'missing con
     await new Promise<void>((resolve) => setImmediate(resolve));
   },
 );
+
+const paired = [1, 2, 3].map((i) => 'runtime:00000000-0000-4000-8000-00000000000' + i);
+const hostScope = {
+  hostIds: ['local'],
+  omittedHostIds: paired,
+  omittedHostSelectors: paired.map((hostId, i) => ({ hostId, selector: '--environment box-' + i })),
+};
+const localTrees = Array.from({ length: 201 }, (_, i) => {
+  const path = 'C:/orchard/tree-' + i;
+  return { id: repo + '::' + path, path, branch: null, hostId: 'local' };
+});
+
+it('round 4 covers 201 local trees with omitted paired environments and excludes their placements', () => {
+  const result = {
+    truncated: false,
+    hostScope,
+    worktrees: [...localTrees, { ...tree, hostId: 'local' }],
+  };
+  const read = () => registry(workspaces, { reply: { ok: true, result } });
+  expect(read().ambiguous).toBe(false);
+  expect(read().worktrees).toContain(child.toLowerCase());
+  result.worktrees[201]!.hostId = paired[0]!;
+  expect(read().worktrees).not.toContain(child.toLowerCase());
+  result.worktrees = [
+    { ...localTrees[0]!, hostId: paired[1]! },
+    { ...tree, hostId: 'local' },
+  ];
+  expect(read().worktrees).toEqual([]);
+});
+
+it.for(['local', 'ssh:orchard', 'runtime:', 'runtime:unresolved-owner', 'runtime:bad|id', 1, null])(
+  'round 4 refuses mixed omissions including %j',
+  (host) => {
+    const scope = { ...hostScope, omittedHostIds: [...paired, host] };
+    const result = { truncated: false, hostScope: scope, worktrees: localTrees };
+    expect(registry(workspaces, { reply: { ok: true, result } }).ambiguous).toBe(true);
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'round 4 requests the full Orca page',
+  async ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'orca-page-'));
+    const cli = join(dir, 'orca');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const reply = {
+      ok: true,
+      result: { totalCount: localTrees.length, truncated: false, hostScope, worktrees: localTrees },
+    };
+    writeFileSync(
+      cli,
+      `#!/bin/sh
+[ "$*" = "worktree list --json --limit 5000" ] || exit 1
+echo '${JSON.stringify(reply)}'
+`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv('DOCKET_SYNC_ORCA', cli);
+    const log = vi.fn();
+    await usage.collect(
+      { settings: { enabled: true, workspaces, orca_worktrees: true }, log },
+      { roots: { codex: dir, claude: dir } },
+    );
+    expect(log).not.toHaveBeenCalledWith('usage_registration_ambiguous', {});
+  },
+);
+
+it.for([undefined, null, false, 'local', {}, [null]])(
+  'round 4 refuses malformed hostIds %j',
+  (hostIds) => {
+    const result = { truncated: false, hostScope: { hostIds, omittedHostIds: [] }, worktrees: [] };
+    expect(registry(workspaces, { reply: { ok: true, result } }).ambiguous).toBe(true);
+  },
+);
+
+const parent = 'c:/orchard';
+const nested = parent + '/fr-123';
+const localRow = (path: string) => ({
+  path,
+  id: repo + '::' + path,
+  branch: null,
+  hostId: 'local',
+});
+const seed = localRow(parent);
+const leaf = localRow(nested);
+const conflicting = { ...leaf, identity: { executionHostId: paired[0] } };
+const fullPage = { hostScope, truncated: false, totalCount: 2, worktrees: [seed, leaf] };
+
+it.for([
+  ['complete', {}],
+  [
+    'B never substitutes the parent',
+    { hostScope: { hostIds: ['local'], omittedHostIds: [] }, worktrees: [seed, conflicting] },
+  ],
+  ['truncated', { truncated: true, worktrees: [seed] }],
+  ['row claims without scope', { hostScope: undefined }],
+  [
+    'mixed hostless and local rows',
+    { hostScope: {}, worktrees: [{ ...seed, hostId: undefined }, leaf] },
+  ],
+  [
+    'identity in otherwise hostless inventory',
+    {
+      hostScope: {},
+      worktrees: [
+        { ...seed, hostId: undefined },
+        { ...leaf, hostId: undefined, identity: { executionHostId: 'local' } },
+      ],
+    },
+  ],
+  ['malformed legacy row', { hostScope: {}, worktrees: [null], totalCount: 1 }],
+  ['overlapping host claims', { hostScope: { ...hostScope, hostIds: ['local', paired[0]] } }],
+  [
+    'inconsistent selector',
+    { hostScope: { ...hostScope, omittedHostSelectors: [{ hostId: 'local', selector: null }] } },
+  ],
+  ['missing child', { worktrees: [seed] }],
+  ['undercount', { totalCount: 1 }],
+  ['string count', { totalCount: '2' }],
+  ['null count', { totalCount: null }],
+  ['failed CLI', null],
+  [
+    'contradictory child',
+    { hostScope: { hostIds: ['local'], omittedHostIds: [] }, worktrees: [seed, conflicting] },
+  ],
+  [
+    'contradictory seed',
+    { worktrees: [{ ...seed, hostId: paired[0], identity: { executionHostId: 'local' } }, leaf] },
+  ],
+  [
+    'non-string execution host',
+    { worktrees: [seed, { ...leaf, identity: { executionHostId: 42 } }] },
+  ],
+  [
+    'malformed grandchild',
+    {
+      totalCount: 3,
+      worktrees: [
+        seed,
+        leaf,
+        { ...localRow(nested + '/fr-456'), identity: { executionHostId: 42 } },
+      ],
+    },
+  ],
+  ['missing host', { worktrees: [seed, { ...leaf, hostId: undefined }] }],
+  [
+    'execution host alone',
+    { worktrees: [seed, { ...leaf, hostId: undefined, identity: { executionHostId: paired[0] } }] },
+  ],
+  ['missing execution host', { worktrees: [seed, { ...leaf, identity: {} }] }],
+  [
+    'disagreeing paired hosts',
+    { worktrees: [seed, { ...leaf, hostId: paired[0], identity: { executionHostId: paired[1] } }] },
+  ],
+  ['malformed identity', { worktrees: [seed, { ...leaf, identity: null }] }],
+  [
+    'undeclared execution host',
+    {
+      worktrees: [
+        seed,
+        { ...leaf, hostId: undefined, identity: { executionHostId: 'ssh:missing' } },
+      ],
+    },
+  ],
+] as const)('round 4 nested worktree POST with %s', async ([name, patch], { onTestFinished }) => {
+  const { posts, log } = await usagePost(onTestFinished, nested + '/fr-456/src', patch);
+  // Base could prove the child. The stricter rule below requires anonymity
+  // for contradictions. Neither interpretation may charge the parent.
+  if (name === 'B never substitutes the parent') {
+    expect(posts[0]?.records.map((r) => r.workspace)).toEqual(
+      posts[0]?.records.length ? [nested] : [],
+    );
+    expect(posts[0]?.outside_totals).toHaveLength(posts[0]?.records.length ? 0 : 1);
+    return;
+  }
+  if (name === 'complete') {
+    expect(posts[0]).toMatchObject({
+      records: [{ workspace: nested }],
+      outside_totals: [],
+      run: { coverage_complete: true },
+    });
+  } else {
+    expect(posts[0]).toMatchObject({
+      records: [],
+      outside_totals: [{ responses: 1, output: 5 }],
+      run: { coverage_complete: false },
+    });
+    expect(log).toHaveBeenCalledWith('usage_registration_ambiguous', {});
+    expect(JSON.stringify([posts, log.mock.calls])).not.toMatch(/orchard|private-fixture|runtime:/);
+  }
+});
+
+it.for([false, true])(
+  'round 5 excludes an unequivocal paired child, identity present = %s',
+  (withIdentity) => {
+    const hostId = paired[0];
+    const remote = {
+      ...leaf,
+      hostId,
+      ...(withIdentity ? { identity: { executionHostId: hostId } } : {}),
+    };
+    const result = { ...fullPage, worktrees: [seed, remote] };
+    const known = registry([parent], { reply: { ok: true, result } });
+    expect(known.ambiguous).toBe(false);
+    expect(known.worktrees).toEqual([]);
+  },
+);
+
+async function usagePost(
+  onTestFinished: (cleanup: () => void) => void,
+  cwd: string,
+  patch: object | null,
+) {
+  const temp = mkdtempSync(join(tmpdir(), 'nested-'));
+  onTestFinished(() => rmSync(temp, { recursive: true, force: true }));
+  const roots = { claude: join(temp, 'claude'), codex: join(temp, 'codex') };
+  for (const dir of Object.values(roots)) mkdirSync(dir);
+  writeFileSync(
+    join(roots.claude, 'usage.jsonl'),
+    JSON.stringify({
+      type: 'assistant',
+      sessionId: 'private-fixture',
+      timestamp: new Date().toISOString(),
+      cwd,
+      message: { id: 'turn', usage: { input_tokens: 3, output_tokens: 5 } },
+    }) + '\n',
+  );
+  const settings = {
+    enabled: true,
+    workspaces: [parent],
+    orca_worktrees: true,
+    session_check: null,
+  };
+  const log = vi.fn();
+  const result = await usage.collect(
+    { settings, log },
+    { roots, orcaReply: patch ? { ok: true, result: { ...fullPage, ...patch } } : { ok: false } },
+  );
+  const { deliver, deliveryKey } = await helper('usage-outside');
+  const posts: UsageSyncBody[] = [];
+  await deliver({
+    source: usage,
+    key: deliveryKey(usage, result),
+    settings,
+    size: 200,
+    capabilities: { usageRunMetadata: true },
+    docket: { post: (_: string, body: UsageSyncBody) => posts.push(body) },
+  });
+  expect(posts).toHaveLength(1);
+  return { posts, log };
+}
+
+const ssh = 'ssh:orchard';
+const remoteRow = (path: string) => ({
+  ...localRow(path),
+  hostId: ssh,
+  identity: { executionHostId: ssh },
+});
+const elsewhere = 'c:/elsewhere/fr-123';
+const remoteSeed = remoteRow(parent);
+const remoteChild = remoteRow(elsewhere);
+const independent = {
+  ...seed,
+  id: 'bbbbbbbb-bbbb-4000-8000-bbbbbbbbbbbb::' + parent,
+  identity: { executionHostId: 'local' },
+};
+
+it.for([
+  ['separate repositories', [independent, remoteSeed, remoteChild]],
+  ['SSH seed only', [remoteSeed, localRow(elsewhere)]],
+  ['SSH child only', [seed, remoteChild]],
+  ['SSH rows only', [remoteSeed, remoteChild]],
+] as const)(
+  'covered SSH cannot place local usage: %s',
+  async ([, worktrees], { onTestFinished }) => {
+    const { posts, log } = await usagePost(onTestFinished, elsewhere + '/src', {
+      hostScope: { ...hostScope, hostIds: ['local', ssh] },
+      worktrees,
+      totalCount: worktrees.length,
+    });
+    expect(posts[0]).toMatchObject({
+      records: [],
+      outside_totals: [{ responses: 1, output: 5 }],
+      run: { coverage_complete: true },
+    });
+    expect(JSON.stringify([posts, log.mock.calls])).not.toMatch(
+      /orchard|elsewhere|private-fixture|ssh:|runtime:/,
+    );
+  },
+);
+
+// DKT-833 ruling 307571: hostless legacy pages count usage anonymously.
+it.for([undefined, {}])(
+  'DKT-833 legacy scope %j grants no placement',
+  async (scope, { onTestFinished }) => {
+    const worktrees = [parent, nested].map((path) => ({
+      id: repo + '::' + path,
+      path,
+      branch: null,
+    }));
+    const { posts, log } = await usagePost(onTestFinished, nested + '/src', {
+      hostScope: scope,
+      worktrees,
+    });
+    expect(posts).toMatchObject([
+      {
+        records: [],
+        outside_totals: [{ responses: 1, output: 5 }],
+        run: { coverage_complete: true },
+      },
+    ]);
+    expect(log).not.toHaveBeenCalledWith('usage_registration_ambiguous', {});
+  },
+);
+
+const legacySeed = { id: seed.id, path: parent, branch: null };
+it.for([undefined, {}])(
+  'M1 hostless scope %j never places exact usage',
+  async (scope, { onTestFinished }) => {
+    for (const patch of [{}, { truncated: true }, { totalCount: 2 }]) {
+      const { posts } = await usagePost(onTestFinished, parent, {
+        hostScope: scope,
+        worktrees: [legacySeed],
+        totalCount: 1,
+        ...patch,
+      });
+      expect.soft(posts[0]).toMatchObject({
+        records: [],
+        outside_totals: [{ responses: 1, output: 5 }],
+        run: { coverage_complete: !Object.keys(patch).length },
+      });
+    }
+  },
+);
+
+it('M1 scoped exact local match survives truncation', async ({ onTestFinished }) => {
+  const { posts } = await usagePost(onTestFinished, parent, { truncated: true, worktrees: [seed] });
+  expect.soft(posts[0]).toMatchObject({
+    records: [{ workspace: parent }],
+    run: { coverage_complete: false },
+  });
+});
+
+const covered = { hostIds: ['local', ssh, paired[0]], omittedHostIds: [] };
+for (const [label, claims, scope] of [
+  ['hostless', {}, {}],
+  ['SSH', { hostId: ssh }, covered],
+  ['paired', { hostId: paired[0] }, covered],
+] as const) {
+  it.for([
+    ['bad ID', parent, 'not-a-worktree'],
+    ['NUL', 'c:/bad\0path'],
+    ['control', '/tmp/bad\npath'],
+    ['relative', 'relative/path'],
+  ] as const)(
+    `M2 ${label} invalid %s blocks coverage`,
+    async ([, path, id], { onTestFinished }) => {
+      const { posts, log } = await usagePost(onTestFinished, elsewhere, {
+        hostScope: scope,
+        totalCount: 1,
+        worktrees: [{ ...claims, path, branch: null, id: id ?? repo + '::' + path }],
+      });
+      expect.soft(posts[0]).toMatchObject({
+        records: [],
+        outside_totals: [{ responses: 1, output: 5 }],
+        run: { coverage_complete: false },
+      });
+      expect(log).toHaveBeenCalledWith('usage_registration_ambiguous', {});
+    },
+  );
+  it.for([
+    ['POSIX mismatch', '/srv/project', '/srv/other', false],
+    ['POSIX match', '/srv/project', '/srv/project', true],
+    ['POSIX normalized', '/srv/project', '/srv/tmp/../project', true],
+    ['UNC mismatch', '\\\\box\\share\\project', '\\\\box\\share\\other', false],
+    ['UNC match', '\\\\box\\share\\project', '\\\\box\\share\\project', true],
+    ['UNC normalized', '\\\\box\\share\\project', '\\\\box\\share\\tmp\\..\\PROJECT', true],
+  ] as const)(
+    `M2 ${label} embedded path %s`,
+    async ([, path, embedded, complete], { onTestFinished }) => {
+      const { posts, log } = await usagePost(onTestFinished, elsewhere, {
+        hostScope: scope,
+        totalCount: 1,
+        worktrees: [{ ...claims, path, branch: null, id: repo + '::' + embedded }],
+      });
+      expect(posts).toMatchObject([
+        {
+          records: [],
+          outside_totals: [{ responses: 1, output: 5 }],
+          run: { coverage_complete: complete },
+        },
+      ]);
+      expect(log.mock.calls.some(([event]) => event === 'usage_registration_ambiguous')).toBe(
+        !complete,
+      );
+    },
+  );
+  it(`M2 ${label} accepts a POSIX path`, () => {
+    const path = '/srv/project';
+    const result = {
+      hostScope: scope,
+      truncated: false,
+      worktrees: [{ ...claims, path, branch: null, id: repo + '::' + path }],
+    };
+    expect(registry([parent], { reply: { ok: true, result } }).ambiguous).toBe(false);
+  });
+}
+
+it('M1 an SSH-only partial page cannot prove an exact local registration', async ({
+  onTestFinished,
+}) => {
+  const { posts } = await usagePost(onTestFinished, parent, {
+    hostScope: covered,
+    worktrees: [remoteSeed],
+    truncated: true,
+  });
+  expect(posts[0]).toMatchObject({
+    records: [],
+    outside_totals: [{ responses: 1 }],
+    run: { coverage_complete: false },
+  });
+});
+
+const localInstance = { ...leaf, identity: { executionHostId: 'local', instanceId: 'one' } };
+it.for([
+  ['same ID with a different path', { ...leaf, path: elsewhere }, false],
+  ['path', { ...localInstance, ...localRow(elsewhere) }, true],
+  ['repo in ID', { ...localInstance, id: independent.id.replace(parent, nested) }, true],
+  ['explicit repo', { ...localInstance, repoId: independent.id.split('::')[0] }, true],
+  ['host', { ...leaf, hostId: ssh }, true],
+  ['paired host', { ...leaf, hostId: paired[0] }, true],
+] as const)(
+  'conflicting %s cannot fall through to a parent',
+  async ([, other, complete], { onTestFinished }) => {
+    const { posts } = await usagePost(onTestFinished, nested + '/src', {
+      hostScope: covered,
+      worktrees: [seed, localInstance, other],
+      totalCount: 3,
+    });
+    expect(posts[0]).toMatchObject({
+      records: [],
+      outside_totals: [{ responses: 1 }],
+      // DKT-833 note 310912: a mismatched embedded root invalidates even a shared ID.
+      run: { coverage_complete: complete },
+    });
+  },
+);
+
+it('a paired child with a distinct worktree ID leaves the local child eligible', async ({
+  onTestFinished,
+}) => {
+  const { posts } = await usagePost(onTestFinished, nested + '/src', {
+    hostScope: covered,
+    worktrees: [
+      seed,
+      leaf,
+      { ...leaf, hostId: paired[0], id: independent.id.replace(parent, nested) },
+    ],
+    totalCount: 3,
+  });
+  expect(posts[0]).toMatchObject({
+    records: [{ workspace: nested }],
+    outside_totals: [],
+    run: { coverage_complete: true },
+  });
+});
