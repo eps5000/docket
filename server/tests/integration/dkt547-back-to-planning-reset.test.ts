@@ -185,7 +185,7 @@ async function passReadiness(epic: string, ticket: string, runId: string) {
 
 const facts = (id: string) =>
   computeFacts(h.server.runtime.db, id, h.server.runtime.clock().toISOString());
-async function restart() {
+async function restart(pending = false) {
   const setup = await plannedEpic();
   const { epic, ticket, runId, owner } = setup;
   await passReadiness(epic, ticket, runId);
@@ -214,17 +214,27 @@ async function restart() {
       },
     }),
   ).structured.question_id as string;
+  const pendingId = pending
+    ? await ask(
+        epic,
+        runId,
+        { kind: 'approve_planning_set', documents: setup.documents },
+        'Approve planning set',
+      )
+    : null;
+  if (pendingId) expect(row(epic).status).toBe('progress');
   const reset = await owner('PATCH', '/api/items/' + epic, {
     expected_version: row(epic).version,
     status: 'planning',
   });
   expect(reset.status).toBe(200);
-  return { ...setup, builder, question, mutation: reset.body.mutation_id };
+  return { ...setup, builder, question, pendingId, mutation: reset.body.mutation_id };
 }
 it.each([false, true])(
   'revise spec: %s — ends every approval on a started epic and requires fresh verification even with unchanged versions',
   async (revise) => {
-    const { epic, builder, ticket, owner, documents, question } = await restart();
+    const setup = await restart();
+    const { epic, question } = setup;
     expect(row(epic)).toMatchObject({ status: 'planning', status_pin: null });
     expect(facts(epic)).toMatchObject({
       owner_outcomes_confirmed: false,
@@ -242,58 +252,7 @@ it.each([false, true])(
     expect(
       sql().prepare('SELECT withdrawn_at FROM questions WHERE id=?').get(question),
     ).toMatchObject({ withdrawn_at: expect.any(String) });
-    let after = '';
-    for (;;) {
-      const batch = reconcileWorkflowBatch(h.server.runtime, { after, limit: 100 });
-      if (batch.complete) break;
-      expect(batch.after).not.toBe(after);
-      after = batch.after;
-    }
-    expect(row(epic).status).toBe('planning');
-    expectOk(
-      await h.call(
-        'release_lead',
-        { id: ticket, run_id: builder, reason: 'Return for planning.' },
-        h.b,
-      ),
-    );
-    const runId = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'new-producer' }))
-      .structured.run_id as string;
-    async function approve(form: Record<string, unknown>, option: string) {
-      expectOk(await h.call('get_item', { id: epic, run_id: runId }));
-      const question_id = await ask(epic, runId, form, option);
-      expect(
-        (
-          await owner(
-            'POST',
-            '/api/items/' + epic + '/answer',
-            asRead(sql(), { question_id, option }),
-          )
-        ).status,
-      ).toBe(200);
-    }
-    await approve(
-      { kind: 'confirm_outcomes', outcomes: 'Deliver a bounded result.' },
-      'Confirm outcomes',
-    );
-    expectOk(await h.call('get_item', { id: epic, run_id: runId }));
-    if (revise) {
-      const revised = expectOk(
-        await h.call('put_document', {
-          item_id: epic,
-          name: 'spec.md',
-          kind: 'planning',
-          content_text: '# Revised spec',
-          run_id: runId,
-        }),
-      );
-      documents[0]!.document_version_id = revised.structured.document_version_id as string;
-    }
-    await approve({ kind: 'approve_planning_set', documents }, 'Approve planning set');
-    expect(row(epic).status).toBe('planning');
-    await passReadiness(epic, ticket, runId);
-    expect(row(epic)).toMatchObject({ status: 'ready', status_pin: null });
-    expect(row(ticket).status).toBe('ready');
+    await verifyRestart(setup, revise);
   },
 );
 it('undo restores the started status and approved planning records', async () => {
@@ -307,3 +266,77 @@ it('undo restores the started status and approved planning records', async () =>
     verifier_pass_current: true,
   });
 });
+
+it('withdraws a pending request without recording a revoked approval or blocking Ready', async () => {
+  const setup = await restart(true);
+  const { pendingId, epic } = setup;
+  expect(
+    sql()
+      .prepare(
+        'SELECT approved_at, invalidated_at, invalidated_reason FROM planning_approvals WHERE question_id=?',
+      )
+      .get(pendingId),
+  ).toEqual({ approved_at: null, invalidated_at: null, invalidated_reason: null });
+  expect(
+    sql().prepare('SELECT withdrawn_at FROM questions WHERE id=?').get(pendingId),
+  ).toMatchObject({ withdrawn_at: expect.any(String) });
+  expect(facts(epic)).toMatchObject({ planning_set_submitted: false, approval_current: false });
+  await verifyRestart(setup, false);
+});
+async function verifyRestart(
+  { epic, builder, ticket, owner, documents }: Awaited<ReturnType<typeof restart>>,
+  revise: boolean,
+) {
+  let after = '';
+  for (;;) {
+    const batch = reconcileWorkflowBatch(h.server.runtime, { after, limit: 100 });
+    if (batch.complete) break;
+    expect(batch.after).not.toBe(after);
+    after = batch.after;
+  }
+  expect(row(epic).status).toBe('planning');
+  expectOk(
+    await h.call(
+      'release_lead',
+      { id: ticket, run_id: builder, reason: 'Return for planning.' },
+      h.b,
+    ),
+  );
+  const runId = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'new-producer' }))
+    .structured.run_id as string;
+  async function approve(form: Record<string, unknown>, option: string) {
+    expectOk(await h.call('get_item', { id: epic, run_id: runId }));
+    const question_id = await ask(epic, runId, form, option);
+    expect(
+      (
+        await owner(
+          'POST',
+          '/api/items/' + epic + '/answer',
+          asRead(sql(), { question_id, option }),
+        )
+      ).status,
+    ).toBe(200);
+  }
+  await approve(
+    { kind: 'confirm_outcomes', outcomes: 'Deliver a bounded result.' },
+    'Confirm outcomes',
+  );
+  expectOk(await h.call('get_item', { id: epic, run_id: runId }));
+  if (revise) {
+    const revised = expectOk(
+      await h.call('put_document', {
+        item_id: epic,
+        name: 'spec.md',
+        kind: 'planning',
+        content_text: '# Revised spec',
+        run_id: runId,
+      }),
+    );
+    documents[0]!.document_version_id = revised.structured.document_version_id as string;
+  }
+  await approve({ kind: 'approve_planning_set', documents }, 'Approve planning set');
+  expect(row(epic).status).toBe('planning');
+  await passReadiness(epic, ticket, runId);
+  expect(row(epic)).toMatchObject({ status: 'ready', status_pin: null });
+  expect(row(ticket).status).toBe('ready');
+}
