@@ -250,6 +250,10 @@ function pruneForeignCookies(c: Context, sessions: OwnerSessions): void {
 }
 
 function setSessionCookies(c: Context, sessions: OwnerSessions, session: OwnerSession): void {
+  // pruneForeignCookies relies on SameSite=Strict. Cross-site requests carry
+  // no Docket cookies, leaving no names to prune. Relaxing this could let any
+  // site the owner visits trigger a logout. See session.test.ts:176 and
+  // trust-mode.test.ts:369.
   const common = {
     path: '/',
     sameSite: 'Strict' as const,
