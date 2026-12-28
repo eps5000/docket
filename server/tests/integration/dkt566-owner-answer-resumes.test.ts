@@ -39,21 +39,34 @@ function expectReady(reason: string) {
   expect(card().resume_ready).toBe(true);
 }
 
-function answer(reason?: string) {
-  const { question_id } = d.write(ticket.agent, (w, s) =>
-    s.messages.askOwner(w, {
-      id: ticket.id,
-      ...askForm('Which unit belongs on the card?'),
-      reach: 'ticket',
-      run_id: ticket.run_id,
-    }),
-  );
+function answer(reason?: string, batch = true) {
+  const ask = (text: string) =>
+    d.write(ticket.agent, (w, s) =>
+      s.messages.askOwner(w, {
+        id: ticket.id,
+        ...askForm(text),
+        reach: 'ticket',
+        run_id: ticket.run_id,
+      }),
+    );
+  const questions = [ask('Which unit belongs on the card?')];
+  if (batch) questions.push(ask('Which unit belongs on the label?'));
   park({ person: true }, reason);
-  d.write(OWNER_ACTOR, (w, s) =>
-    s.questions.answer(w, { question_id: question_id!, expected_version: 1, option: 'Per 100 g' }),
-  );
-  expect(card().resume_ready).toBe(false);
+  for (const { question_id } of questions) {
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.questions.answer(w, {
+        question_id: question_id!,
+        expected_version: 1,
+        option: 'Per 100 g',
+      }),
+    );
+    if (batch) expect(card().resume_ready).toBe(false);
+  }
 }
+it('marks a single answer ready immediately', () => {
+  answer(undefined, false);
+  expectReady('the saved answer is ready');
+});
 it('waits for delivery and signals the owner answer once', () => {
   answer();
   d.write(OWNER_ACTOR, (w, s) => s.questions.sendNow(w, { item_id: ticket.id }));
@@ -114,6 +127,8 @@ it('matches a named coordinator wake by actor, event and source after parking', 
   expect(card().resume_ready).toBe(false);
   note('coordinator');
   expectReady('the coordinator wake arrived');
+  d.clock.advance(d.server.runtime.config.resumeUnattendedMs);
+  expect(unattended()).toHaveLength(1);
 });
 it('names the canceled ticket without requiring the host to resume the run', () => {
   park({ items: ['RCP-17'] });
