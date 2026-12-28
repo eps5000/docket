@@ -5,7 +5,7 @@ import { reservationKey, sanitizeFiles } from '../sources/usage-outside.mjs';
 import { sessionRevision, sealPlacement, validPlacement } from '../sources/usage-session.mjs';
 
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-function checkpoint(files, { generation, attempt }) {
+function checkpoint(files, { generation, attempt, preparing }) {
   const rows = Object.entries(files)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([id, e]) => [
@@ -19,8 +19,60 @@ function checkpoint(files, { generation, attempt }) {
       e.x,
       e.boundary,
       e.receipt?.generation,
+      ...(e.fileId ? [e.fileId, e.stamp] : []),
     ]);
+  if (preparing) rows.push(['preparing']);
   return { generation, attempt, seal: digest([generation, attempt, rows]) };
+}
+
+// Keep native 64-bit device and inode/file IDs out of JS Number. A zero
+// birth time denotes an unavailable timestamp. ctime also catches metadata
+// changes on filesystems where a writer can restore mtime.
+function evidence(info) {
+  const { dev, ino, birthtimeNs, mtimeNs, ctimeNs, size } = info;
+  if (
+    typeof dev !== 'bigint' ||
+    dev <= 0n ||
+    typeof ino !== 'bigint' ||
+    ino <= 0n ||
+    typeof mtimeNs !== 'bigint' ||
+    typeof ctimeNs !== 'bigint' ||
+    typeof size !== 'bigint' ||
+    !info.isFile?.()
+  )
+    return {};
+  const fileId = digest([String(dev), String(ino), birthtimeNs > 0n ? String(birthtimeNs) : null]);
+  return { fileId, stamp: digest([fileId, String(size), String(mtimeNs), String(ctimeNs)]) };
+}
+
+async function unchangedStat(io, file, entry) {
+  if (!entry?.stamp || !entry.fileId || !entry.boundary) return false;
+  try {
+    const info = await io.stat(file.path, { bigint: true });
+    const proof = evidence(info);
+    if (
+      proof.fileId !== entry.fileId ||
+      proof.stamp !== entry.stamp ||
+      info.size !== BigInt(entry.s) ||
+      entry.s < entry.o
+    )
+      return false;
+    return info;
+  } catch {
+    return false;
+  }
+}
+
+function describe(file, info) {
+  const size = Number(info.size);
+  if (!Number.isSafeInteger(size)) throw Error('file_size');
+  const times = { mtimeMs: Number(info.mtimeMs), ctimeMs: Number(info.ctimeMs) };
+  Object.assign(file, {
+    size,
+    mtime: times.mtimeMs,
+    revision: sessionRevision(times),
+    forward: true,
+  });
 }
 
 async function bytes(handle, offset, length, budget) {
@@ -132,26 +184,33 @@ export async function forwardPass({
   let gap = !!start && !intact;
   const files = {};
   const seen = new Set(candidates.map((c) => c.id));
-  if (intact && listed)
+  if (intact && !prior.preparing && listed)
     for (const [id, e] of Object.entries(previous.files)) {
       if (!seen.has(id) && e.o < e.s) gap = true;
     }
   const scanned = await visit(candidates, budget, async ({ file, id }) => {
+    let entry = intact ? indexed[id] : null;
+    const same = await unchangedStat(io, file, entry);
+    if (same && (!entry.receipt || outside.bound(entry, id))) {
+      describe(file, same);
+      files[id] = entry;
+      return;
+    }
+    if (budget.expired()) throw Error('budget');
     const handle = await io.open(file.path, 'r');
     try {
-      const info = await handle.stat();
-      const i = String(info.ino);
-      Object.assign(file, {
-        size: info.size,
-        mtime: info.mtimeMs,
-        revision: sessionRevision(info),
-        forward: true,
-      });
-      let entry = intact ? indexed[id] : null;
+      const raw = await handle.stat({ bigint: true });
+      describe(file, raw);
+      const proof = evidence(raw);
+      const info = { size: file.size };
+      // The legacy cursor also serves the independent session reader.
+      const i = String(Number(raw.ino));
+      const replaced = entry?.fileId && proof.fileId && entry.fileId !== proof.fileId;
       let unchanged = entry?.s === info.size;
       if (
         entry &&
-        (entry.i !== i ||
+        (replaced ||
+          entry.i !== i ||
           info.size < entry.s ||
           entry.boundary !== (await boundary(handle, entry, budget)))
       ) {
@@ -160,6 +219,7 @@ export async function forwardPass({
         // format can only recover a read position, never coverage or
         // placement. Keep the unread suffix blocking in the new interval.
         const legacy =
+          !replaced &&
           entry.i === i &&
           info.size >= entry.s &&
           entry.boundary === (await boundary(handle, entry, budget, false));
@@ -170,7 +230,7 @@ export async function forwardPass({
       }
       if (!entry) {
         unchanged = false;
-        const split = intact ? 0 : await splitAt(handle, info.size, budget);
+        const split = intact && !prior.preparing ? 0 : await splitAt(handle, info.size, budget);
         entry =
           split < 0
             ? { i, o: info.size, split: info.size, history: 0, pathVersion: 4, x: 1 }
@@ -183,6 +243,8 @@ export async function forwardPass({
         entry = { i, o: entry.o, split: entry.o, history: 0, pathVersion: 4, x: entry.x };
       }
       entry.s = info.size;
+      entry.fileId = proof.fileId;
+      entry.stamp = proof.stamp;
       if (!unchanged) entry.boundary = await boundary(handle, entry, budget);
       files[id] = entry;
     } finally {
@@ -197,7 +259,7 @@ export async function forwardPass({
   const hold = prior?.hold;
   const held =
     !!hold && candidates.length >= hold.files && (hold.ms === 0 || scanMs > hold.ms * 0.75);
-  const generation = intact && !gap && start ? prior.generation : null;
+  const generation = intact && !prior.preparing && !gap && start ? prior.generation : null;
   const basis = digest(['forward', base, floor, start, generation]);
   inventory.generation = digest([inventory.generation, randomUUID()]);
   const saved = () => ({
@@ -205,7 +267,8 @@ export async function forwardPass({
     files: sanitizeFiles(files, known),
     inventory,
     forward: {
-      ...checkpoint(files, inventory),
+      ...checkpoint(files, { ...inventory, preparing: !ready }),
+      ...(!ready ? { preparing: true } : {}),
       ...(held ? { hold } : prior?.retryCheck ? { retryCheck: true } : {}),
     },
   });
@@ -323,20 +386,34 @@ export async function forwardPass({
   // Even while held, verify newly read files so live turns can be sent.
   // This subset is never a coverage witness.
   const targets = held ? candidates.filter(({ id }) => originals.has(id)) : candidates;
+  let statFiles = 0;
   const verified =
     ready &&
     (await visit(targets, budget, async ({ file, id }) => {
+      const e = files[id];
+      if (await unchangedStat(io, file, e)) {
+        statFiles++;
+        verifiedFiles[id] = e;
+        return;
+      }
       const handle = await io.open(file.path, 'r');
       try {
-        const e = files[id];
-        const info = await handle.stat();
+        const info = await handle.stat({ bigint: true });
+        const proof = evidence(info);
         if (
-          String(info.ino) !== e.i ||
-          info.size < e.s ||
+          (proof.fileId && e.fileId && proof.fileId !== e.fileId) ||
+          String(Number(info.ino)) !== e.i ||
+          Number(info.size) < e.s ||
           (await boundary(handle, e, budget)) !== e.boundary
         ) {
           gap = true;
           return;
+        }
+        // A later append belongs to the next pass. Never pin its size
+        // to a fingerprint of the shorter snapshot.
+        if (Number(info.size) === e.s) {
+          e.fileId = proof.fileId;
+          e.stamp = proof.stamp;
         }
         verifiedFiles[id] = e;
       } finally {
@@ -347,6 +424,7 @@ export async function forwardPass({
   const exhausted = held || (ready && !checked && prior?.retryCheck === true);
   log?.('usage_recheck', {
     held: Number(exhausted),
+    stat_files: statFiles,
     files: Object.keys(verifiedFiles).length,
     bytes: budget.bytes - before,
     ms: Date.now() - began,
@@ -375,7 +453,11 @@ export async function forwardPass({
     backlog_files: backlog,
     history_files: Object.values(files).filter((e) => e.history < e.split).length,
   });
-  const state = ready ? saved() : { ...previous, inventory };
+  // Cold discovery may span passes on slow disks. This cache grants no
+  // coverage: the first complete inventory must reserve a fresh interval
+  // and verify every file again, including all previously prepared rows.
+  const preparing = listed && !ready && (!intact || prior.preparing);
+  const state = ready || preparing ? saved() : { ...previous, inventory };
   if (ready) {
     delete state.forward.retryCheck;
     if (exhausted) state.forward.hold = held ? hold : { files: candidates.length, ms: scanMs };

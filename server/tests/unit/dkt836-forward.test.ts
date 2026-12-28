@@ -383,6 +383,8 @@ it('retires pre-prefix fingerprints once without making large unchanged history 
     .sort()
     .map((id) => {
       const e = state.files[id];
+      delete e.fileId;
+      delete e.stamp;
       e.boundary = legacy;
       return [
         id,
@@ -527,4 +529,72 @@ it('verifies 1,101 unchanged files within budget at 65 ms per open and reopens a
   } finally {
     timer.mockRestore();
   }
+});
+
+it('prepares 1101 cold fingerprints across slow passes and requires one complete stat sweep', async () => {
+  for (let i = 0; i < 1100; i++)
+    writeFileSync(join(roots.claude, i + '.jsonl'), ' '.repeat(256) + '\n');
+  const settings = {
+    enabled: true,
+    workspaces: [cwd],
+    session_check: null,
+    inventory: { basis: 'b'.repeat(64), floor: 0 },
+    coverage_start_at: null as string | null,
+  };
+  let clock = 0;
+  const timer = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  const io = {
+    opendir,
+    stat,
+    open: async (path: string) => {
+      clock += 65;
+      return open(path, 'r');
+    },
+  };
+  try {
+    for (let i = 0; i < 14; i++) {
+      const store = openStore(home);
+      const log = vi.fn();
+      const result = await reader.collect(
+        { settings, log, state: store.source('usage').state, reserve: () => {} },
+        { roots, io },
+      );
+      if (result.coverage_complete) {
+        expect(i).toBeGreaterThan(0);
+        expect(log).toHaveBeenCalledWith(
+          'usage_recheck',
+          expect.objectContaining({ files: 1101, stat_files: 1101 }),
+        );
+        return;
+      }
+      expect(result.state.forward.preparing).toBe(true);
+      store.source('usage').state = result.state;
+      store.save();
+      settings.inventory.floor = result.state.inventory.attempt;
+      settings.coverage_start_at = '2026-12-01T12:00:00Z';
+    }
+    throw Error('cold preparation did not converge');
+  } finally {
+    timer.mockRestore();
+  }
+});
+
+it('opens and verifies the fingerprint when path stat cannot establish identity', async () => {
+  const first = await pass();
+  const log = vi.fn();
+  const settings = {
+    enabled: true,
+    workspaces: [cwd],
+    session_check: null,
+    inventory: { basis: 'b'.repeat(64), floor: 1 },
+    coverage_start_at: '2026-12-01T12:00:00Z',
+  };
+  const result = await reader.collect(
+    { settings, state: first.state, log, reserve: () => {} },
+    { roots, io: { open, opendir, stat: noIdentity } },
+  );
+  const check = log.mock.calls.find(([event]) => event === 'usage_recheck')?.[1];
+  expect(check).toMatchObject({ files: 1, stat_files: 0 });
+  expect(check.bytes).toBeGreaterThan(0);
+  expect(result.coverage_complete).toBe(true);
 });
