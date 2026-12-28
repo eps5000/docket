@@ -210,7 +210,15 @@ it('collects numeric fixture logs from dedicated Orca planning, design, review a
       branch: 'refs/heads/eps5000/dkt-9-foreign',
     },
   ];
-  const reply = { ok: true, result: { truncated: false, worktrees, hostScope: {} } };
+  // DKT-833: only explicitly local rows can prove dedicated worktrees.
+  const reply = {
+    ok: true,
+    result: {
+      truncated: false,
+      worktrees: worktrees.map((row) => ({ ...row, hostId: 'local' })),
+      hostScope: { hostIds: ['local'], omittedHostIds: [] },
+    },
+  };
   expect(registeredWorktrees(reply, [WORK])).toEqual(folders.map((f) => `c:/work/${f}`));
   for (const folder of folders) {
     const cwd = `C:/work/${folder}`;
