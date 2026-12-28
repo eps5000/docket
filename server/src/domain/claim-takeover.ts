@@ -216,6 +216,28 @@ export function isClaimantRecordedProducer(
   return !!producer.session && !!sessionId && sessionFingerprint(sessionId) === producer.session;
 }
 
+/** A Review claim needs a recorded connection, a prior lead claim or the owner's handoff. */
+export function canLeadReviewEpic(w: WriteContext, item: ItemRow, label: string | null): boolean {
+  const session = w.actor.session_id;
+  const producer = epicProducer(w.db, item.id);
+  if (!session || producer?.source !== 'recorded') return false;
+  if (producer.session === sessionFingerprint(session)) return true;
+  if (!label || normaliseLabel(label) !== normaliseLabel(producer.name)) return false;
+  const last = w.db.sqlite
+    .prepare(
+      `SELECT r.session_id, r.label, r.end_reason FROM runs r JOIN items i ON i.id = r.item_id
+     WHERE r.item_id = ? AND r.is_lead = 1 AND r.created_at >= coalesce(i.producer_at, '')
+     ORDER BY r.created_at DESC, r.id DESC LIMIT 1`,
+    )
+    .get(item.id) as Pick<RunRow, 'session_id' | 'label' | 'end_reason'> | undefined;
+  return (
+    last?.end_reason === 'owner_released' ||
+    (last?.session_id === session &&
+      !!last.label &&
+      normaliseLabel(last.label) === normaliseLabel(producer.name))
+  );
+}
+
 function isRecordedProducer(w: WriteContext, epicId: string | null, requester: RunRow): boolean {
   return (
     !!requester.is_lead &&
@@ -313,7 +335,11 @@ export function takeOver(
 
   return releaseStaleHolder(w, item, holder, {
     producerScope: item.type === 'Epic' ? item.id : item.epic_id,
-    producerOk: isRecordedProducer(w, item.type === 'Epic' ? item.id : item.epic_id, requester),
+    producerOk:
+      isRecordedProducer(w, item.type === 'Epic' ? item.id : item.epic_id, requester) &&
+      (item.type !== 'Epic' ||
+        item.status !== 'review' ||
+        canLeadReviewEpic(w, item, requester.label)),
     byRunId: requester.id,
     who: callerName(w.db, w.actor),
     reason: input.reason,
@@ -393,6 +419,9 @@ function releaseStaleHolder(
   const waitMs = gone ? 0 : opts.takeoverAfterMs;
   const live = holder.state !== 'parked' && !leaseExpired(holder, w.now) && !opts.sessionGone;
   const tree = worktreeOf(w, holder, item, lastSignal);
+  // Recover the producer of an open review without releasing a ticket or changing the round.
+  const packet = openPacketOf(w.db, item.id);
+  const reviewEpic = item.type === 'Epic' && item.status === 'review' && !!packet;
   const failed = TAKEOVER_FAILURES.filter((f) => {
     switch (f) {
       case 'not_epic_producer':
@@ -400,9 +429,9 @@ function releaseStaleHolder(
       case 'live_holder':
         return live;
       case 'in_review':
-        return item.status === 'review';
+        return item.status === 'review' && !reviewEpic;
       case 'open_packet':
-        return !!openPacketOf(w.db, item.id);
+        return !!packet && !reviewEpic;
       case 'recent_activity':
         return silentMs < waitMs;
       case 'dirty_worktree':
@@ -432,9 +461,11 @@ function releaseStaleHolder(
     const triage = failed.every((f) => WORKTREE_FAILURES.includes(f));
     const code: ErrorCode = triage ? 'takeover_needs_triage' : 'takeover_risky';
     const where = `${tree.path ?? 'unknown path'} on ${tree.branch ?? 'unknown branch'}`;
-    const next = triage
-      ? `Send a triage agent to commit and push its ticket work there, then retry; ask the owner only if triage can't.`
-      : 'Ask the owner to release it, quoting this.';
+    const next = reviewEpic
+      ? 'Ask the owner to hand off the epic.'
+      : triage
+        ? `Send a triage agent to commit and push its ticket work there, then retry; ask the owner only if triage can't.`
+        : 'Ask the owner to release it, quoting this.';
     throw new TakeoverRefused(
       code,
       `${item.id} is held by ${holderName} since ${utcTime(holder.created_at, w.now)} (${state}${stateSince ? ` since ${utcTime(stateSince, w.now)}` : ''}), last signal ${utcTime(lastSignal, w.now)}, worktree ${where}. Takeover refused: ${failed.map((f) => FAILURE_TEXT[f]).join('; ')}. ${next}`,
@@ -449,7 +480,7 @@ function releaseStaleHolder(
         orca_gone: gone,
         worktree: tree,
         failed,
-        next: triage ? 'triage' : 'ask_owner',
+        next: triage && !reviewEpic ? 'triage' : 'ask_owner',
       },
       item,
       failed,

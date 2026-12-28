@@ -5,7 +5,7 @@ description: Hand work to the owner for human review in Docket. Covers declaring
 
 # Review packets the owner can clear in minutes
 
-The packet is the most expensive moment in the loop, because it costs the owner's time. A good one lets them verify without asking you anything. A vague one costs a round trip and a second packet.
+Give the owner enough detail to verify the work in one pass.
 
 ## 1. Declare human review items early
 
@@ -61,7 +61,7 @@ Call `submit_packet` with these fields:
 4. Keyboard only: Tab to a recipe, Space to lift, arrows to move, Enter to drop.
 ```
 
-**After submitting,** the item moves to Review. Call `finish_run { result: "finished", summary }` and stop. Don't wait in the session for the decision.
+**After submitting**, epic producers call `park_run` with `reason: "Waiting for the owner to decide", waiting_on: { person: true }`. Ticket leads call `finish_run { result: "finished", summary }`.
 
 ## 4. Later rounds
 
