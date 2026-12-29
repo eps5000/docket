@@ -2203,6 +2203,18 @@ The owner puts a question that is needed now off until a ticket of its epic that
 - **Counting.** `entries.ts` (§5.83) lists it under `waiting` and doesn't count it; once needed again it counts, and its needed line carries `waits_for`, so Needs you and the window say "This could wait until RCP-19 Print a list. The last thing before that ticket is being built now." (`neededWords`, `web/src/routes/needs-you/QuestionEntry.tsx`). Facts come through the read's `QuestionFactsCache` (DKT-756).
 - **Web.** `AnswerLater` (`web/src/routes/questions/AnswerLater.tsx`) in the window's footer; the window's reducer moves a question the owner put off under *Can wait* after picking the next question in its old group, and its *Undo* back (`regroup`, `windowState.ts`); no read moves an entry between groups.
 
+### 5.87 Next steps when nothing is declared (DKT-878, epic DKT-628)
+
+When no human review item is eligible, `submit_packet` refuses with `validation` and `details.reason: nothing_declared`. Docket selects one next step from the item and the current workflow settings.
+
+**Tie-break.** Take the first matching row. Keep the lead while completing engine checks before considering manual closure. No route needs an owner decision. With both writers enabled, the epic uses Release and its tickets use their own Done guard.
+
+| Next step | **Use when** | **Don't use when** |
+| --- | --- | --- |
+| 1. Pass an agent check with evidence from the review environment or a disposable instance and finish the release checks. | The item is an epic and the engine writes Release. | The item is a ticket or Release writes are off. |
+| 2. Complete remaining Build checks and delivery gates and follow `workflow_state.next_action`. | The ticket's `set_status` guard reports `engine_owned` for Done. | The item is an epic or the guard allows manual closure, including standalone tickets. |
+| 3. Close with `set_status "done"` once the Done gates pass. | Neither engine route applies. | The engine owns closure. |
+
 ## 6. MCP tool contract
 
 **Overview only.** [MCP_SPEC.md](MCP_SPEC.md) is authoritative for the server instructions, every tool's description text, input and output schemas, error messages and worked flows. It defines 51 tools (`get_digest` from decision 40 and `propose_resolution` from decision 37 bring it from 48; 38, plus `get_step` from decision 33, plus `get_agent_files` and `propose_agent_file_change` from decision 30, `onboard_project` and `finish_onboarding` from decision 31, `apply_batch` from decision 34, and `declare_shared_changes`, `list_shared_parts`, `take_lease` and `release_lease` from decision 36), and one prompt (`onboard`), including `unlink_items`, `update_check` and `update_human_review`, which are paired with their siblings below.
