@@ -555,7 +555,11 @@ it('prepares 1101 cold fingerprints across slow passes and requires one complete
     },
   };
   try {
-    for (let i = 0; i < 14; i++) {
+    // Keep the 14-pass preparation bound. Previously listed files that
+    // missed that first snapshot now also need a read and a binding open.
+    const readsPerPass = Math.floor(5600 / (2 * 65));
+    let backlog = Infinity;
+    for (let i = 0; i < 14 + Math.ceil(1101 / readsPerPass); i++) {
       const store = openStore(home);
       const log = vi.fn();
       const result = await reader.collect(
@@ -563,14 +567,24 @@ it('prepares 1101 cold fingerprints across slow passes and requires one complete
         { roots, io },
       );
       if (result.coverage_complete) {
-        expect(i).toBeGreaterThan(0);
+        expect(backlog).toBeLessThan(Infinity);
         expect(log).toHaveBeenCalledWith(
           'usage_recheck',
           expect.objectContaining({ files: 1101, stat_files: 1101 }),
         );
         return;
       }
-      expect(result.state.forward.preparing).toBe(true);
+      if (result.state.forward.preparing) {
+        expect(i).toBeLessThan(14);
+        expect(backlog).toBe(Infinity);
+        expect(result.state.forward.replay).toHaveLength(
+          1101 - Object.keys(result.state.files).length,
+        );
+      } else {
+        expect(result.backlog_files).toBeGreaterThan(0);
+        expect(result.backlog_files).toBeLessThan(backlog);
+        backlog = result.backlog_files;
+      }
       store.source('usage').state = result.state;
       store.save();
       settings.inventory.floor = result.state.inventory.attempt;
@@ -908,7 +922,7 @@ it.each(interruptions)('keeps replay blocking through disk reloads after %s', as
     const state = doc.sources.usage.state;
     const live = 'e417f8696e4c2097';
     if (damage === 'row') {
-      expect(state.forward.replay).toBeUndefined();
+      expect(state.forward.replay ?? []).not.toContain(live);
       state.files[live].o = 'bad';
     } else if (pair) {
       expect(state.files).toEqual({});
@@ -956,4 +970,240 @@ it.each(interruptions)('keeps replay blocking through disk reloads after %s', as
     backlog_files: 0,
     records: [{ key: 'claude-code:replacement' }],
   });
+});
+
+// Exercise persisted state, including normalization on both sides of a restart.
+function diskReader() {
+  let floor = 0;
+  return async (fault = '', maxBytes = 8192) => {
+    const store = openStore(home);
+    const source = store.source('usage');
+    let triggered = false;
+    function fail(point: string) {
+      if (point === fault) {
+        triggered = true;
+        throw Error(point);
+      }
+    }
+    let opens = 0;
+    const io = {
+      opendir(path: string) {
+        if (path === roots.codex) fail('list');
+        return opendir(path);
+      },
+      stat: async (path: string) => {
+        fail('path stat');
+        // Force handle verification when testing the final sweep.
+        if (fault.startsWith('verify')) throw Error('no stat shortcut');
+        return stat(path, { bigint: true });
+      },
+      async open(path: string) {
+        const stage = ['snapshot', 'read', 'bind', 'verify'][opens++];
+        fail(stage + ' open');
+        const handle = await open(path, 'r');
+        let reads = 0;
+        return {
+          stat: () => {
+            fail(stage + ' stat');
+            return handle.stat({ bigint: true });
+          },
+          read(buffer: Buffer, offset: number, length: number, position: number) {
+            fail(stage + ' sample ' + ++reads);
+            return handle.read(buffer, offset, length, position);
+          },
+          close: () => handle.close(),
+        };
+      },
+    };
+    const settings = {
+      enabled: true,
+      workspaces: [cwd],
+      session_check: null,
+      inventory: { floor, basis: 'a'.repeat(64) },
+      coverage_start_at: floor ? '2026-12-01T12:00:00Z' : null,
+    };
+    const result = await reader.collect(
+      {
+        settings,
+        state: source.state,
+        reserve(_key: unknown, snapshot: unknown) {
+          if (snapshot) {
+            source.state = snapshot;
+            store.save();
+          }
+          fail('reserve');
+        },
+      },
+      { roots, io, limits: { maxBytes, chunkBytes: 512 } },
+    );
+    if (fault) expect(triggered, fault).toBe(true);
+    source.state = result.state;
+    store.save();
+    floor++;
+    return result;
+  };
+}
+
+const unread = () => ' '.repeat(50000) + '\n' + line('unread');
+async function expectReplay(step: ReturnType<typeof diskReader>) {
+  for (let i = 0; i < 3; i++) {
+    const result = await step();
+    expect(result).toMatchObject({ coverage_complete: false, records: [] });
+    expect(result.backlog_files).toBeGreaterThan(0);
+  }
+  expect(await step('', 262144)).toMatchObject({
+    coverage_complete: true,
+    backlog_files: 0,
+    records: [{ key: 'claude-code:unread' }],
+  });
+}
+
+const initialFailures = [
+  'carry',
+  'reissue',
+  'newAfterSeal',
+  'budget',
+  'snapshot stat',
+  'snapshot sample 1',
+  'snapshot sample 2',
+  'snapshot sample 3',
+  'list',
+  'reserve',
+];
+it.each(initialFailures)('listed obligation survives initial %s', async (failure) => {
+  const step = diskReader();
+  if (failure === 'reserve') {
+    await expect(step('reserve', 180)).rejects.toThrow('reserve');
+  } else if (failure === 'newAfterSeal') {
+    rmSync(file);
+    await step();
+  } else {
+    const fault = failure === 'carry' || failure === 'reissue' ? 'snapshot open' : failure;
+    const first = failure === 'budget' ? await step('', 180) : await step(fault);
+    expect(first.coverage_complete).toBe(false);
+    if (failure === 'reissue') await step(fault);
+  }
+  appendFileSync(file, unread());
+  await expectReplay(step);
+});
+
+const laterFailures = [
+  'path stat',
+  'snapshot open',
+  'snapshot stat',
+  'read open',
+  'read stat',
+  'read sample 1',
+  'read sample 2',
+  'bind open',
+  'verify open',
+  'verify stat',
+  ...Object.entries({ snapshot: 5, bind: 7, verify: 4 }).flatMap(([stage, length]) =>
+    Array.from({ length }, (_, n) => stage + ' sample ' + (n + 1)),
+  ),
+];
+it.each(laterFailures)('verified offset survives %s during append', async (fault) => {
+  const step = diskReader();
+  expect((await step()).coverage_complete).toBe(true);
+  appendFileSync(file, line('unread') + ' '.repeat(50000) + '\n');
+  const pass = await step(fault);
+  expect(pass.coverage_complete).toBe(false);
+  expect(Object.values(pass.state.files)).toMatchObject([
+    { o: pass.records.length ? 100001 + Buffer.byteLength(line('unread')) : 100001 },
+  ]);
+  const drained = await step('', 262144);
+  expect(drained.coverage_complete).toBe(true);
+  expect([...pass.records, ...drained.records]).toMatchObject([{ key: 'claude-code:unread' }]);
+});
+
+const checkpointFields = {
+  state:
+    'v files forward inventory listed_ids pending_new waiting scan_after urgent_after next session',
+  forward: 'seal generation attempt preparing replay cold hold retryCheck',
+  inventory: 'scope generation reader attempt time outcome',
+  row: 'i o s split history skipHistory x replayUntil stableId fileId stamp boundary revision receipt proof pin attempts ambiguous needsBytes sid code pathVersion workspaceCode u',
+  receipt: 'source interpretation generation offset inode anchor members due misses',
+  proof: 'inode size anchor seal placed',
+  pin: 'at observedSize proof',
+  session: 'key at',
+  hold: 'ms files',
+};
+const fields = Object.entries(checkpointFields).flatMap(([name, keys]) =>
+  keys.split(' ').map((key) => name + '.' + key),
+);
+const structural = [
+  'residual',
+  'legacyNoSplit',
+  'missingBoth',
+  'badInventory',
+  'legacyNext',
+  'sibling',
+  'nullSibling',
+];
+it.each([...fields, ...structural])('keeps unread bytes after damage to %s', async (damage) => {
+  const step = diskReader();
+  await step();
+  if (structural.includes(damage) && !['residual', 'legacyNoSplit'].includes(damage)) {
+    await step('list');
+    await step('snapshot open');
+  }
+  const path = join(home, 'state.json');
+  const doc = JSON.parse(readFileSync(path, 'utf8'));
+  const state = doc.sources.usage.state;
+  const [id] = Object.keys(state.files);
+  const row = state.files[id!];
+  if (damage === 'sibling' || damage === 'nullSibling') {
+    doc.sources.other = damage === 'sibling' ? { state: null } : null;
+    expect(state.forward.replay).toHaveLength(1);
+  } else if (structural.includes(damage)) {
+    delete state.forward;
+    if (damage === 'badInventory') state.inventory = null;
+    else if (damage.startsWith('legacy')) state.next = 'recent';
+    else delete state.inventory;
+    if (row) delete row.split;
+  } else {
+    const [section, key] = damage.split('.');
+    // For optional objects construct only the parent under test, leaving
+    // its other fields well formed and every unrelated section untouched.
+    const digest = 'a'.repeat(64);
+    const proof = { inode: row.i, size: row.o, anchor: digest, seal: digest, placed: [id] };
+    const targets = {
+      state,
+      row,
+      forward: state.forward,
+      inventory: state.inventory,
+      get receipt() {
+        return (row.receipt ??= {
+          source: id,
+          interpretation: digest,
+          generation: digest,
+          offset: row.o,
+          inode: row.i,
+          anchor: null,
+          members: {},
+          due: [],
+          misses: 0,
+        });
+      },
+      get proof() {
+        return (row.proof ??= proof);
+      },
+      get pin() {
+        return (row.pin ??= { at: 1, observedSize: row.s, proof });
+      },
+      get session() {
+        return (state.session ??= { key: digest, at: 1 });
+      },
+      get hold() {
+        return (state.forward.hold ??= { ms: 20, files: 2 });
+      },
+    };
+    targets[section as keyof typeof targets][key!] = 'bad';
+  }
+  writeFileSync(path, JSON.stringify(doc));
+  appendFileSync(file, unread());
+  await expectReplay(step);
+  if (damage === 'sibling' || damage === 'nullSibling') {
+    expect(openStore(home).state.sources.other).toBeUndefined();
+  }
 });

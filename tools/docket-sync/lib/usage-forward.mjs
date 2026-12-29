@@ -198,16 +198,20 @@ export async function forwardPass({
   let gap = migrating || (!!start && !intact);
   const files = {};
   const seen = new Set(candidates.map((c) => c.id));
-  // Knowledge of a file survives loss of offset authority. Only a new
-  // cold file may split at EOF. A stale checkpoint can demand more work,
-  // never authorize skipping bytes or inheriting the previous interval.
-  const required = new Set(prior?.replay ?? []);
-  for (const [id, entry] of Object.entries(previous.files))
-    if (prior || entry.split !== undefined) required.add(id);
-  // Preparation alone proves nothing about a missing ID. Only an explicit,
-  // sealed record of a never-opened file permits a later cold split.
-  const cold = new Set(intact && prior.preparing ? prior.cold : []);
-  if (prior) for (const id of seen) if (!cold.has(id)) required.add(id);
+  // Only the first snapshot of a fresh source can establish a historical
+  // prefix. The runner may already have allocated its inventory attempt.
+  const initial = Object.keys(ctx.state ?? {}).every((key) => key === 'inventory');
+  // Every listed or previously known ID starts outstanding, including the
+  // old preparation format's "cold" IDs. Only verified rows discharge work.
+  const required = new Set([
+    ...seen,
+    ...Object.keys(previous.files),
+    ...(prior?.replay ?? []),
+    ...(prior?.cold ?? []),
+    ...(previous.listed_ids ?? []),
+    ...(previous.pending_new ?? []),
+    ...(previous.waiting ?? []),
+  ]);
   const restart = new Set(required);
   if (intact && !prior.preparing && listed)
     for (const [id, e] of Object.entries(previous.files)) {
@@ -269,10 +273,10 @@ export async function forwardPass({
           : null;
         unchanged = false;
       }
-      if (entry) restart.delete(id);
-      else {
+      const verifiedPosition = !!entry;
+      if (!entry) {
         unchanged = false;
-        const split = restart.has(id) ? 0 : await splitAt(handle, info.size, budget);
+        const split = initial ? await splitAt(handle, info.size, budget) : 0;
         entry =
           split < 0
             ? { i, o: info.size, split: info.size, history: 0, pathVersion: 4, x: 1 }
@@ -289,6 +293,7 @@ export async function forwardPass({
       entry.stamp = proof.stamp;
       if (!unchanged) entry.boundary = await boundary(handle, entry, budget);
       files[id] = entry;
+      if (verifiedPosition || initial) restart.delete(id);
     } finally {
       await handle.close();
     }
@@ -306,19 +311,33 @@ export async function forwardPass({
   inventory.generation = digest([inventory.generation, randomUUID()]);
   // When a listed row has no trustworthy cursor, persist only its
   // opaque ID. Never bless a floor-stale offset with a fresh seal.
-  const saved = (replay = [], unopened = []) => ({
+  const saved = (replay = []) => ({
     v: 1,
     files: sanitizeFiles(files, known),
     inventory,
     forward: {
-      ...checkpoint(files, { ...inventory, preparing: !ready, replay, cold: unopened }),
-      ...(unopened.length ? { cold: unopened } : {}),
+      ...checkpoint(files, { ...inventory, preparing: !ready, replay }),
       ...(replay.length ? { replay } : {}),
       ...(!ready ? { preparing: true } : {}),
       ...(held ? { hold } : prior?.retryCheck ? { retryCheck: true } : {}),
     },
   });
-  await ctx.reserve(reservationKey(inventory, basis), ready ? saved() : undefined);
+  // Persist obligations before the reservation can fail. Only a full
+  // listing can retire missing IDs. An interrupted listing keeps the old
+  // rows without renewing their authority at the new floor.
+  function snapshotState() {
+    if (!listed)
+      return { ...previous, inventory, forward: { preparing: true, replay: [...required] } };
+    if (ready) return saved();
+    // Retry from the last authenticated position on a transient failure.
+    // These rows still need revalidation before they can supply coverage.
+    if (intact)
+      for (const [id, entry] of Object.entries(previous.files))
+        if (seen.has(id) && !files[id]) files[id] = entry;
+    return saved([...required].filter((id) => seen.has(id) && !files[id]));
+  }
+  const snapshot = snapshotState();
+  await ctx.reserve(reservationKey(inventory, basis), snapshot);
 
   const verifiedFiles = {};
   const pending = [];
@@ -506,18 +525,7 @@ export async function forwardPass({
     backlog_files: backlog,
     history_files: Object.values(files).filter((e) => e.history < e.split).length,
   });
-  // Cold discovery may span passes on slow disks. This cache grants no
-  // coverage: the first complete inventory must reserve a fresh interval
-  // and verify every file again, including all previously prepared rows.
-  const preparing = listed && !ready && (!intact || prior.preparing);
-  // A transient open failure must not erase a known position from a
-  // partial cache. Retain only sealed rows still listed, for revalidation.
-  if (preparing && intact)
-    for (const [id, entry] of Object.entries(previous.files))
-      if (seen.has(id) && !files[id]) files[id] = entry;
-  const replay = preparing ? [...required].filter((id) => seen.has(id) && !files[id]) : [];
-  const unopened = preparing ? [...seen].filter((id) => !files[id] && !required.has(id)) : [];
-  const state = ready || preparing ? saved(replay, unopened) : { ...previous, inventory };
+  const state = ready ? saved() : snapshot;
   if (ready) {
     delete state.forward.retryCheck;
     if (exhausted) state.forward.hold = held ? hold : { files: candidates.length, ms: scanMs };

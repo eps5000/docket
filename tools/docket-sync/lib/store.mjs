@@ -164,13 +164,7 @@ function usageState(state) {
       };
     // Even an empty set here signals uncertain membership. This marker
     // survives another save but grants no offset or predecessor authority.
-    // Legacy inventory readers write a scheduling direction instead of a
-    // forward envelope. A missing envelope without that evidence is damage.
-    else if (
-      damaged ||
-      Object.hasOwn(state, 'forward') ||
-      (state.inventory && !['old', 'recent'].includes(state.next))
-    )
+    else if (damaged || Object.hasOwn(state, 'forward'))
       out.forward = { preparing: true, replay: [...new Set(replay)] };
     for (const field of ['listed_ids', 'pending_new', 'waiting']) out[field] = hashes(state[field]);
     for (const field of ['scan_after', 'urgent_after'])
@@ -249,7 +243,10 @@ function parseState(text) {
     const usage = parsed.sources.usage;
     parsed.sources.usage = { ...(isMap(usage) ? usage : {}), state: { forward: null } };
   }
-  if (!Object.values(parsed.sources).every((s) => isMap(s) && isMap(s.state))) return null;
+  // Sources own independent checkpoints. Isolate a damaged sibling before
+  // serialization so its failure cannot reset a readable usage inventory.
+  for (const [name, source] of Object.entries(parsed.sources))
+    if (!isMap(source) || !isMap(source.state)) delete parsed.sources[name];
   const sources = Object.fromEntries(
     Object.entries(parsed.sources).map(([name, s]) => [name, { ...emptySource(), ...s }]),
   );
