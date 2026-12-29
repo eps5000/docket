@@ -231,6 +231,7 @@ export const usageSyncConfigResponse = jsonResponse({
     /** Registered Orca worktrees in the same repository can supply dedicated review folders. */
     orca_worktrees: z.boolean(),
     coverage_start_at: z.iso.datetime().nullable().optional(),
+    codex_parse_status: z.literal(true).optional(),
     inventory: z.strictObject({ floor: count, basis: inventoryDigest }).optional(),
     /** Present even when null on a server that accepts the optional upload fields. */
     session_check: z
@@ -306,11 +307,15 @@ export const usageSessionCheckSchema = z
     }),
   );
 
-export const usageProviderScanSchema = z.strictObject({
-  client: z.enum(USAGE_CLIENTS),
-  logs_grew: count.max(20_000),
-  usage_lines: count.max(1_000_000),
-});
+export const usageProviderScanSchema = z
+  .strictObject({
+    client: z.enum(USAGE_CLIENTS),
+    logs_grew: count.max(20_000),
+    usage_lines: count.max(1_000_000),
+    /** Forward Codex bytes only. Omitted by helpers without parse status. */
+    malformed: z.boolean().optional(),
+  })
+  .refine((scan) => scan.client === 'codex' || scan.malformed === undefined);
 
 /** One model response. Strict: a field that isn't a number or an identifier is refused. */
 export const usageRecordSchema = z.strictObject({
