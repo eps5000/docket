@@ -1128,6 +1128,26 @@ const SAMPLES: Record<ToolName, { result: unknown; args?: Record<string, unknown
   release_lease: {
     result: { part: 'model:Token', item_id: 'GF-240', released: true },
   },
+  save_worker_machine: {
+    result: {
+      machine: {
+        id: 'wm_A',
+        name: 'Local',
+        kind: 'local',
+        config: {},
+        version: 1,
+        sort: 0,
+        slots: 2,
+        project_key: null,
+        hourly_price_usd: null,
+        weekly_cap_usd: null,
+        state: 'unknown',
+        facts: {},
+        last_seen: null,
+      },
+    },
+  },
+  list_worker_machines: { result: { machines: [] } },
   propose_resolution: {
     result: {
       resolution: {

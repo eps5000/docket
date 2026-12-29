@@ -192,6 +192,8 @@ Declarations shown: in flight (Ready, In progress or Review); Planning declarati
 - file:src/Gameflow.Api/Data/Migrations/GameflowDbContextModelSnapshot.cs · single-writer · lease GF-240 until 12:40Z · paths src/Gameflow.Api/Data/Migrations/GameflowDbContextModelSnapshot.cs · One migration at a time"
 `;
 
+exports[`every tool has a renderer > list_worker_machines 1`] = `"Worker machines (0)"`;
+
 exports[`every tool has a renderer > log_subagent 1`] = `"Logged relayed explorer on wst_b"`;
 
 exports[`every tool has a renderer > onboard_project 1`] = `
@@ -253,6 +255,8 @@ exports[`every tool has a renderer > release_lease 1`] = `"Released lease on mod
 exports[`every tool has a renderer > report_commit 1`] = `"Recorded c71e002 on RCP-19 · pushed · out of date: RCP-19 round 1"`;
 
 exports[`every tool has a renderer > reserve_grant_action 1`] = `"Reserved grant gr_2 · gru_2 · reserved"`;
+
+exports[`every tool has a renderer > save_worker_machine 1`] = `"Saved wm_A v1"`;
 
 exports[`every tool has a renderer > search_items 1`] = `
 "Items: 2 · next_cursor cur_2

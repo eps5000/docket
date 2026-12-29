@@ -2425,6 +2425,12 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
       renewed: r.renewed ? `${SEP}renewed` : '',
     }),
   release_lease: (r) => s('release_lease', { part: r.part, id: r.item_id }),
+  save_worker_machine: (r) => s('save_worker_machine', r.machine),
+  list_worker_machines: (r) =>
+    [
+      s('list_worker_machines', { count: r.machines.length }),
+      ...r.machines.map((m) => JSON.stringify(m)),
+    ].join('\n'),
   propose_resolution: (r) =>
     s('propose_resolution', {
       kind: r.resolution.kind,
