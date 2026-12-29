@@ -20,11 +20,32 @@ export function declaredOwnerSteps(item: ItemRow): OwnerStep[] {
 }
 
 /** Historical production close declarations remain in storage, not active asks. */
-export function obsoleteProductionOwnerStep(step: Pick<OwnerStep, 'kind' | 'target'>): boolean {
+function obsoleteProductionOwnerStep(step: Pick<OwnerStep, 'kind' | 'target'>): boolean {
   return (
     step.target === 'production_smoke' &&
     (step.kind === 'release_review' || step.kind === 'owner_decision')
   );
+}
+
+// Strip only recognizable production instructions at clause boundaries. Unknown prose
+// may contain a separate owner action, so keep it. Never rewrite the audit record.
+const productionActions = [
+  'accept the production release',
+  'update production(?: and verify there)?',
+  '(?:(?:run|perform) (?:the )?)?production smoke(?: test| check)?',
+  'verify (?:in|on) production',
+];
+const productionClause = new RegExp(
+  String.raw`(^|(?<=[.!?;\n])\s*)(?:please\s+)?(?:${productionActions.join('|')})(?:[.!?;:,]\s*|\s+(?:and|then)\s+|$)`,
+  'gi',
+);
+
+export function visibleOwnerSteps(steps: OwnerStep[]): OwnerStep[] {
+  return steps.flatMap((step) => {
+    if (!obsoleteProductionOwnerStep(step)) return [step];
+    const text = step.text.trim().replace(productionClause, '$1').trim();
+    return text ? [{ ...step, text }] : [];
+  });
 }
 
 /** Host-installed roots touched by the item's registered shared-change paths. */
@@ -72,7 +93,7 @@ export function missingHostInstallSteps(db: Db, item: ItemRow): string[] {
 
 /** Open human-review and question records are already declarations in their own right. */
 export function ownerStepsOf(db: Db, item: ItemRow): OwnerStep[] {
-  const steps = declaredOwnerSteps(item).filter((step) => !obsoleteProductionOwnerStep(step));
+  const steps = visibleOwnerSteps(declaredOwnerSteps(item));
   const review = db.sqlite
     .prepare(
       `SELECT id, text FROM hr_items
