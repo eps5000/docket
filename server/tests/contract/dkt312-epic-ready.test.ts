@@ -312,8 +312,9 @@ describe('DKT-312 epic Ready boundary', () => {
       }),
     ).toMatchObject({ flags: { grandfathered: true, disagrees: true } });
     reconcileCycle();
+    // DKT-621 replaces the old Ready expectation because the sweep now catches the missed claim on grandfathered epics.
     expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
-      status: 'ready',
+      status: 'progress',
     });
     db.prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
     putHistoricalClaimBeforeApproval(epic, ticket);
