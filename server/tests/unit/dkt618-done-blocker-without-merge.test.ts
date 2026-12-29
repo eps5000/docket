@@ -16,9 +16,10 @@ it.each([
   { name: 'closed only', states: ['closed', 'closed'], strict: false, blocked: false },
   { name: 'open', states: ['open'], strict: false, blocked: true },
   { name: 'merged and open', states: ['merged', 'open'], strict: false, blocked: true },
+  { name: 'merged related only', states: [], related: true, strict: false, blocked: true },
   { name: 'merged only', states: ['merged'], strict: false, blocked: false },
   { name: 'Docket sequence without PR', states: [], strict: true, blocked: true },
-])('$name agrees across link, scoped and bulk reads', ({ states, strict, blocked }) => {
+])('$name agrees across link, scoped and bulk reads', ({ states, strict, blocked, related }) => {
   const agent = d.agent('codex');
   const create = (title: string) =>
     d.write(agent, (w, s) =>
@@ -38,6 +39,21 @@ it.each([
       s.evidence.linkArtifact(w, { id: a, kind: 'pr', label: 'PR #' + (i + 1), state }),
     ),
   );
+  if (related) {
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        `INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, ci, opened_at, remote_updated_at, created_at, updated_at)
+      VALUES ('other', 'synthetic/repo', 1, 'Related', 'other', 'merged', 0, 'passed', ?, ?, ?, ?)`,
+      )
+      .run(now, now, now, now);
+    d.sql
+      .prepare(
+        `INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at)
+      VALUES ('mention','other',?,'related',?,?)`,
+      )
+      .run(a, now, now);
+  }
   if (strict) {
     const [itemA, itemB] = [a, b].sort();
     const now = d.clock.now().toISOString();
@@ -69,6 +85,6 @@ it.each([
     expect(clearedSince(db, { item_id: b }, { items: [a] }, since, new BlockIndex(db))).toEqual([
       a,
     ]);
-  } else if (!strict && !states.includes('merged'))
+  } else if (!blocked && !states.includes('merged'))
     expect(link).toMatchObject({ merge_detail: 'cleared_no_merge' });
 });
