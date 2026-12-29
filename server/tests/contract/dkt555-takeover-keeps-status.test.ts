@@ -99,6 +99,8 @@ it('changes the session of a stale producer without resetting planning', async (
   expect(refusal.message).toContain('recover_run_session');
   expect(session()).toEqual(old);
   expectToolError(await h.call('claim_lead', claim, h.b), 'forbidden');
+  // DKT-623 requires proof of producer identity in all six takeover cases.
+  // DKT-555 expected a new connection to take over by reusing the producer name alone.
   // The owner reappoints the same producer, allowing a new connection to bind.
   rt.write.run({ actor: OWNER_ACTOR, operation: 'items.ownerPatch', args: {} }, (w) =>
     rt.services.items.ownerPatch(w, { id, expected_version: version(), producer }),
