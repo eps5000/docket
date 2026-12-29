@@ -111,7 +111,12 @@ describe('recording an epic producer (FR-112)', () => {
       .structured.run_id;
     await h.server.runtime.mcp.close();
     const restarted = await h.connect({ name: 'claude-code', version: '1.0.1' });
-    expectOk(await record('RCP-1', 'RCP_1-Producer', restarted));
+    const refusal = expectToolError(
+      await record('RCP-1', 'RCP_1-Producer', restarted),
+      'forbidden',
+    );
+    expect(refusal.message).toContain('recover_run_session');
+    expect(refusal.message).toContain('owner');
     expect(producerOf('RCP-1')).toEqual(first);
     expectOk(
       await h.call(

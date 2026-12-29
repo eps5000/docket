@@ -6,7 +6,7 @@
  * - **Recorded:** `update_item { id: <epic>, producer }` stores the name, the
  *   time and a fingerprint of the caller's MCP session in `items.producer`,
  *   `producer_at` and `producer_session`. An agent may set it while it is
- *   empty, when it names itself again (a refresh), or, for a recorded
+ *   empty, when it proves continuity (a refresh), or, for a recorded
  *   coordinator on the epic's active run, once the producer has been silent
  *   past the grace (a takeover). The owner may always set or clear it.
  * - **Fallbacks** when nothing is recorded: the label of an open lead run on
@@ -264,6 +264,13 @@ function isRecordedCoordinator(w: WriteContext, epicId: string): boolean {
     .get(epicId, epicId, w.actor.session_id, w.actor.session_id, w.actor.client);
 }
 
+function producerConnectionError(id: string): ToolError {
+  return new ToolError(
+    'forbidden',
+    `Use ${id}'s recorded producer connection. After reconnecting, use recover_run_session on your active lead run, or ask the owner to hand off the producer role.`,
+  );
+}
+
 export function setEpicProducer(w: WriteContext, input: SetEpicProducerInput): void {
   const epic = requireItem(w.db, input.id) as ItemRow & ProducerColumns;
   if (epic.type !== 'Epic') {
@@ -304,9 +311,10 @@ export function setEpicProducer(w: WriteContext, input: SetEpicProducerInput): v
     if (owner)
       how = normaliseLabel(epic.producer) === normaliseLabel(next) ? 'refreshed' : 'recorded';
     else if (normaliseLabel(epic.producer) === normaliseLabel(next)) {
-      // An unproven refresh is a no-op. Even moving producer_at alone would
+      // Refuse before writing. Even moving producer_at alone would
       // extend the grace period and hide the prior lead from the continuity check.
-      if (epic.producer_session && !canLeadReviewEpic(w, epic, next)) return;
+      if (epic.producer_session && !canLeadReviewEpic(w, epic, next))
+        throw producerConnectionError(epic.id);
       how = 'refreshed';
     } else {
       const seen = lastSeen(w.db, epic, w.now);
@@ -416,10 +424,7 @@ export function checkProducerClaim(
     const fingerprint = sessionFingerprint(session);
     if (producer.session === fingerprint) return null;
     if (producer.session && !canLeadReviewEpic(w, item, label)) {
-      throw new ToolError(
-        'forbidden',
-        `Use ${item.id}'s recorded producer connection. After reconnecting, use recover_run_session on your active lead run, or ask the owner to hand off the producer role.`,
-      );
+      throw producerConnectionError(item.id);
     }
     // The claim transaction records claim.granted. Binding its session does
     // not change the appointment or move the cutoff for prior lead evidence.
