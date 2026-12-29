@@ -1,0 +1,5 @@
+web/e2e/dkt589-limits.spec.ts
+web/e2e/dkt593-notices.spec.ts
+web/e2e/dkt595-efficiency.spec.ts
+web/e2e/dkt596-notifications.spec.ts
+web/e2e/dkt603-investigation.spec.ts

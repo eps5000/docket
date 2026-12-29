@@ -1,0 +1,199 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 4.70kB done
+#1 DONE 0.0s
+
+#2 resolve image config for docker-image://docker.io/docker/dockerfile:1
+#2 DONE 0.1s
+
+#3 docker-image://docker.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+#3 resolve docker.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183 done
+#3 CACHED
+
+#4 [internal] load metadata for docker.io/library/node:22-bookworm-slim
+#4 DONE 0.1s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 1.10kB done
+#5 DONE 0.0s
+
+#6 [build  1/16] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+#6 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 34.24MB 0.2s done
+#7 DONE 0.2s
+
+#8 [build  3/16] WORKDIR /src
+#8 CACHED
+
+#9 [build  2/16] RUN npm install --global --no-fund --no-audit pnpm@9.15.0
+#9 CACHED
+
+#10 [build  4/16] COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+#10 CACHED
+
+#11 [build  5/16] COPY shared/ shared/
+#11 DONE 0.0s
+
+#12 [build  6/16] COPY server/package.json server/
+#12 DONE 0.0s
+
+#13 [build  7/16] COPY web/package.json web/
+#13 DONE 0.0s
+
+#14 [build  8/16] RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store     pnpm install --frozen-lockfile --store-dir /pnpm/store
+#14 0.433 Scope: all 4 workspace projects
+#14 0.465 Lockfile is up to date, resolution step is skipped
+#14 0.495 Progress: resolved 1, reused 0, downloaded 0, added 0
+#14 0.530 Packages: +484
+#14 0.530 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+#14 1.178 Progress: resolved 484, reused 484, downloaded 0, added 484, done
+#14 1.689 
+#14 1.689 devDependencies:
+#14 1.689 + @eslint/js 9.39.5
+#14 1.689 + @types/node 22.20.5
+#14 1.689 + eslint 9.39.5
+#14 1.689 + eslint-config-prettier 10.1.8
+#14 1.689 + eslint-plugin-react-hooks 7.1.1
+#14 1.689 + globals 17.14.0
+#14 1.689 + prettier 3.10.1
+#14 1.689 + typescript 6.0.3
+#14 1.689 + typescript-eslint 8.72.2
+#14 1.689 
+#14 1.695 . postinstall$ node shared/scripts/generate-compatibility.mjs
+#14 1.977 . postinstall: Done
+#14 1.998 Done in 1.8s
+#14 DONE 2.1s
+
+#15 [build  9/16] COPY server/ server/
+#15 DONE 0.1s
+
+#16 [build 10/16] COPY web/ web/
+#16 DONE 0.0s
+
+#17 [build 11/16] COPY docs/help/ docs/help/
+#17 DONE 0.0s
+
+#18 [build 12/16] COPY docs/templates/WORKFLOW-starter.md docs/templates/WORKFLOW-starter.md
+#18 DONE 0.0s
+
+#19 [build 13/16] RUN pnpm -r build
+#19 0.335 Scope: 3 of 4 workspace projects
+#19 0.336 shared prebuild$ node scripts/generate-compatibility.mjs
+#19 0.587 shared prebuild: Done
+#19 0.587 shared build$ tsc -p tsconfig.build.json
+#19 5.410 shared build: Done
+#19 5.411 server prebuild$ node ../shared/scripts/generate-compatibility.mjs
+#19 5.411 web prebuild$ node ../shared/scripts/generate-compatibility.mjs
+#19 5.666 server prebuild: Done
+#19 5.666 server build$ tsc -p tsconfig.build.json
+#19 5.686 web prebuild: Done
+#19 5.687 web build$ node scripts/build-work-early.mjs && vite build && node scripts/stamp-bundle.mjs
+#19 5.787 web build: [36mvite v8.3.8 [32mbuilding client environment for production...[36m[39m
+#19 5.798 web build: transforming...
+#19 5.812 web build: ✓ 9 modules transformed.
+#19 5.816 web build: rendering chunks...
+#19 5.819 web build: computing gzip size...
+#19 5.820 web build: public/work-early.js  6.86 kB │ gzip: 2.61 kB
+#19 5.820 web build: [32m✓ built in 32ms[39m
+#19 5.961 web build: [36mvite v8.3.8 [32mbuilding client environment for production...[36m[39m
+#19 5.971 web build: transforming...
+#19 6.111 web build: ✓ 1421 modules transformed.
+#19 6.266 web build: rendering chunks...
+#19 7.005 web build: computing gzip size...
+#19 7.048 web build: dist/index.html                     0.99 kB │ gzip:   0.54 kB
+#19 7.048 web build: dist/assets/index-DZcI7Dxs.css    158.66 kB │ gzip:  29.94 kB
+#19 7.048 web build: dist/assets/index-DU9aQuHo.js   2,442.88 kB │ gzip: 735.83 kB │ map: 9,491.31 kB
+#19 7.053 web build: [33m[plugin builtin:vite-reporter] 
+#19 7.054 web build: (!) Some chunks are larger than 500 kB after minification. Consider:
+#19 7.054 web build: - Using dynamic import() to code-split the application
+#19 7.054 web build: - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+#19 7.054 web build: - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+#19 7.059 web build: [33m[33m[INEFFECTIVE_DYNAMIC_IMPORT] [0msrc/routes/chats/ChatView.tsx is dynamically imported by src/routes/items/ItemPage.tsx but also statically imported by src/routes/chats/AdvisorPanel.tsx, dynamic import will not move module into another chunk.
+#19 7.059 web build: [39m
+#19 7.060 web build: [32m✓ built in 1.10s[39m
+#19 7.144 web build: Done
+#19 19.60 server build: Done
+#19 DONE 19.7s
+
+#20 [build 14/16] RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store     pnpm --filter @docket/server deploy --prod --store-dir /pnpm/store /out/server
+#20 0.609 Packages are copied from the content-addressable store to the virtual store.
+#20 0.609   Content-addressable store is at: /pnpm/store/v3
+#20 0.609   Virtual store is at:             ../out/server/node_modules/.pnpm
+#20 0.624 Progress: resolved 1, reused 0, downloaded 0, added 0
+#20 0.675 .                                        |  WARN  deprecated eslint@9.39.5
+#20 1.592  WARN  3 deprecated subdependencies found: @esbuild-kit/core-utils@3.3.2, @esbuild-kit/esm-loader@2.6.5, prebuild-install@7.1.3
+#20 1.596 .                                        | +133 +++++++++++++
+#20 1.624 Progress: resolved 462, reused 367, downloaded 0, added 25
+#20 1.912 Progress: resolved 462, reused 367, downloaded 0, added 133, done
+#20 1.966  WARN  Failed to create bin at /src/out/server/node_modules/.bin/vite. ENOENT: no such file or directory, open '/out/server/node_modules/.pnpm/vite@8.3.8_@types+node@22.20.5_esbuild@0.28.2_tsx@4.23.15/node_modules/vite/bin/vite.js'
+#20 1.966  WARN  Failed to create bin at /src/out/server/node_modules/.bin/esbuild. ENOENT: no such file or directory, open '/out/server/node_modules/.pnpm/esbuild@0.28.2/node_modules/esbuild/bin/esbuild'
+#20 1.966  WARN  Failed to create bin at /src/out/server/node_modules/.bin/tsx. ENOENT: no such file or directory, open '/out/server/node_modules/.pnpm/tsx@4.23.15/node_modules/tsx/dist/cli.mjs'
+#20 1.994 . postinstall$ node shared/scripts/generate-compatibility.mjs
+#20 2.304 . postinstall: Done
+#20 DONE 2.4s
+
+#21 [build 15/16] COPY scripts/release-manifest.mjs scripts/release-manifest.mjs
+#21 DONE 0.0s
+
+#22 [build 16/16] RUN node scripts/release-manifest.mjs manifest --version "0.6.1-dev.639+g4351366"       --commit "43513666ae704044db331c82fd1ab48487cdf20b" --out /out/release.json
+#22 0.561 {"version":"0.6.1-dev.639+g4351366","commit":"43513666ae704044db331c82fd1ab48487cdf20b","migrations":99,"tools":62,"min_updater":"0.1.1","relay_tools":["whoami","list_projects","search_items","get_item","get_context","dependency_subgraph","deferred_reviews","get_changes","get_digest","create_item","update_item","set_status","link_items","unlink_items","upsert_label","claim_lead","release_lead","start_run","recover_run_session","heartbeat","finish_run","park_run","update_run_status","set_plan","update_step","log_subagent","set_checks","update_check","declare_human_review","update_human_review","add_note","put_document","link_artifact","report_commit","submit_packet","get_review","ask_owner","ack_question_relay","record_question_relay_attempt","record_question_relay_discard","list_grants","reserve_grant_action","reconcile_grant_action","record_delegated_choice","publish_decision","set_decision_build","list_decisions","withdraw_decision","recovery_report","get_agent_files","propose_agent_file_change","onboard_project","finish_onboarding","get_step","apply_batch","declare_shared_changes","list_shared_parts","take_lease","release_lease","propose_resolution","save_worker_machine","list_worker_machines"],"ordinary_tools":["whoami","list_projects","search_items","get_item","get_context","dependency_subgraph","deferred_reviews","get_changes","get_digest","create_item","update_item","set_status","link_items","unlink_items","upsert_label","claim_lead","release_lead","start_run","recover_run_session","heartbeat","finish_run","park_run","update_run_status","set_plan","update_step","log_subagent","set_checks","update_check","declare_human_review","update_human_review","add_note","put_document","link_artifact","report_commit","submit_packet","get_review","ask_owner","ack_question_relay","record_question_relay_attempt","list_grants","reserve_grant_action","reconcile_grant_action","record_delegated_choice","publish_decision","set_decision_build","list_decisions","withdraw_decision","recovery_report","get_agent_files","propose_agent_file_change","onboard_project","finish_onboarding","get_step","apply_batch","declare_shared_changes","list_shared_parts","take_lease","release_lease","propose_resolution","save_worker_machine","list_worker_machines"]}
+#22 DONE 0.6s
+
+#23 [runtime  2/15] RUN groupadd --system --gid 10001 docket  && useradd --system --uid 10001 --gid docket --home-dir /app --no-create-home       --shell /usr/sbin/nologin docket  && mkdir -p /data  && chown docket:docket /data
+#23 CACHED
+
+#24 [runtime  3/15] WORKDIR /app
+#24 CACHED
+
+#25 [runtime  4/15] COPY --from=build --chown=root:root /out/server /app/server
+#25 DONE 0.3s
+
+#26 [runtime  5/15] COPY --from=build --chown=root:root /src/web/dist /app/web/dist
+#26 DONE 0.0s
+
+#27 [runtime  6/15] COPY --chown=root:root design/sample-data.json /app/design/sample-data.json
+#27 DONE 0.0s
+
+#28 [runtime  7/15] COPY --chown=root:root skills/ /app/skills/
+#28 DONE 0.0s
+
+#29 [runtime  8/15] COPY --chown=root:root docs/templates/AGENTS-docket.md /app/docs/templates/AGENTS-docket.md
+#29 DONE 0.0s
+
+#30 [runtime  9/15] COPY --chown=root:root docs/templates/ONBOARDING-guide.md /app/docs/templates/ONBOARDING-guide.md
+#30 DONE 0.0s
+
+#31 [runtime 10/15] COPY --chown=root:root docs/templates/WORKFLOW-starter.md /app/docs/templates/WORKFLOW-starter.md
+#31 DONE 0.0s
+
+#32 [runtime 11/15] COPY --chown=root:root docs/templates/CONSTITUTION-starter.md /app/docs/templates/CONSTITUTION-starter.md
+#32 DONE 0.0s
+
+#33 [runtime 12/15] COPY --chown=root:root docs/templates/AGENTS-paragraph.md /app/docs/templates/AGENTS-paragraph.md
+#33 DONE 0.0s
+
+#34 [runtime 13/15] COPY --chown=root:root docs/templates/RECONCILIATION.md /app/docs/templates/RECONCILIATION.md
+#34 DONE 0.0s
+
+#35 [runtime 14/15] COPY --from=build --chown=root:root /out/release.json /app/release.json
+#35 DONE 0.0s
+
+#36 [runtime 15/15] RUN printf '#!/bin/sh\nexec node /app/server/dist/cli/index.js "$@"\n' > /usr/local/bin/docket  && chmod 755 /usr/local/bin/docket
+#36 DONE 0.1s
+
+#37 exporting to image
+#37 exporting layers
+#37 exporting layers 1.4s done
+#37 exporting manifest sha256:2c75a7417d6cd4c9e9a5358fccc7ea73b651c9bb606d2c0cdfafa18a67e28d67
+#37 exporting manifest sha256:2c75a7417d6cd4c9e9a5358fccc7ea73b651c9bb606d2c0cdfafa18a67e28d67 done
+#37 exporting config sha256:76456ef87148629e0a288ef0c6c069d9960f716f926ba519ea009f31cadfa156 done
+#37 exporting attestation manifest sha256:97a5b7c196e2be466a7272bc3514dd9c29b6b68538598132e83fe7076ea3717e done
+#37 exporting manifest list sha256:16acd53bcffc55f4246f2c86264be455d891f3103100d44bfdf189a4d87bb8af done
+#37 naming to docker.io/library/journeys539:r2 done
+#37 unpacking to docker.io/library/journeys539:r2
+#37 unpacking to docker.io/library/journeys539:r2 1.5s done
+#37 DONE 2.9s

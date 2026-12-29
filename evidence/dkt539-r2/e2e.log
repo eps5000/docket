@@ -1,0 +1,44 @@
+
+Running 5 tests using 1 worker
+
+(node:6347) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+axe Usage limits [light]: 12 rules passed, 0 violations, 0 serious or critical
+axe Usage limits [dark]: 12 rules passed, 0 violations, 0 serious or critical
+  ✓  1 [chromium] › e2e/dkt589-limits.spec.ts:5:1 › plan readings reach the Overview in both themes (977ms)
+axe busy [light]: 23 rules passed, 0 violations, 0 serious or critical
+axe busy [dark]: 23 rules passed, 0 violations, 0 serious or critical
+dkt593-busy-light dad441a0fc094599e53a7f9728af826861c0fedbb745885aef35ae5270f4d5a6
+dkt593-busy-dark 243fc66ec7caa22e5d815ba9da58682793d388dc45b5f4fa2b15eac1dd6e9e91
+axe one [light]: 23 rules passed, 0 violations, 0 serious or critical
+axe one [dark]: 23 rules passed, 0 violations, 0 serious or critical
+dkt593-one-light 24bf63ed5c73334c2cfecd42488a953309fa68835f5f1481b6c48bf247bc79e7
+dkt593-one-dark edda2700ca5f41685ae28f5ba73f09b84f98287405f1292889494506085a235c
+axe gap-1 [light]: 19 rules passed, 0 violations, 0 serious or critical
+axe gap-1 [dark]: 19 rules passed, 0 violations, 0 serious or critical
+dkt593-gap-1-light 471aa71a76502ea88f44ccad5578e28018a6d5766080f29c6e48b2699611d298
+dkt593-gap-1-dark 48eba2fd034b7198d5329718b710c9e4161c120ce25697b8e2c63d8d5de7f31d
+  ✓  2 [chromium] › e2e/dkt593-notices.spec.ts:16:1 › Notice history, evidence tables, keyboard and revised feedback (2.6s)
+axe project usage [light]: 26 rules passed, 0 violations, 0 serious or critical
+axe project usage [dark]: 26 rules passed, 0 violations, 0 serious or critical
+dkt595-light.png 3f00484b0ffcc8e207ef24f64c6b291d0638cc40e3fc4fb1f8089f3ddf53f0b2
+dkt595-dark.png 0e3c9cf8bf8133c851f90ee1b652322f7e1f06102c2d2c02ea3330a97dfd4f3b
+  ✓  3 [chromium] › e2e/dkt595-efficiency.spec.ts:8:1 › Delivery explains project usage and distinguishes unavailable readings (1.4s)
+axe Settings [light]: 36 rules passed, 0 violations, 0 serious or critical
+axe Settings [dark]: 36 rules passed, 0 violations, 0 serious or critical
+  ✓  4 [chromium] › e2e/dkt596-notifications.spec.ts:18:1 › unexpected usage opens its history row without changing owner attention (2.8s)
+axe overview [light]: 31 rules passed, 0 violations, 0 serious or critical
+axe overview [dark]: 31 rules passed, 0 violations, 0 serious or critical
+dkt603-overview-light b5535a0901cca1f3b811d8201c731d0ce1159ce607d9e0677562e1e5aa594255
+dkt603-overview-dark b9b9cd5fd99ccd63db37885b847e456beef10995b17663b036745420113599a2
+axe detail [light]: 23 rules passed, 0 violations, 0 serious or critical
+axe detail [dark]: 23 rules passed, 0 violations, 0 serious or critical
+dkt603-detail-light 87b15471cde633faf3346752f0b2fbf55be385c080f869daef49c28bf82c0557
+dkt603-detail-dark 7af229d79b530f37f02cec5c4026d34b6626dcc7d9a31b456021d151aa76e8b3
+axe bug [light]: 29 rules passed, 0 violations, 0 serious or critical
+axe bug [dark]: 29 rules passed, 0 violations, 0 serious or critical
+dkt603-bug-light 1bd90a70cb0119226f82afddd9781c9a4efa4e0582a252ff4d2d620e595d926c
+dkt603-bug-dark ed665754c45511a012bb5707752d166cf6f536859f658aa2386534e7c4335d7c
+  ✓  5 [chromium] › e2e/dkt603-investigation.spec.ts:6:1 › follow the investigator from Overview through the notice to the bug (3.5s)
+
+  5 passed (11.9s)

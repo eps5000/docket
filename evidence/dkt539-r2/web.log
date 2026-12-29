@@ -1,0 +1,63 @@
+
+ RUN  v5.1.0 /home/devbox/orca/workspaces/docket/journeys539-r2/web
+
+ ✓ src/routes/usage/usage.test.tsx > formats > shortens token counts without rounding up to the wrong unit 1ms
+ ✓ src/routes/usage/usage.test.tsx > formats > writes dollars plainly 3ms
+ ✓ src/routes/usage/usage.test.tsx > formats > never shows a small share as 0% 0ms
+ ✓ src/routes/usage/usage.test.tsx > formats > says what an estimate leaves out 0ms
+ ✓ src/routes/usage/usage.test.tsx > the parts > shows all four kinds with their shares, never one total 20ms
+ ✓ src/routes/usage/usage.test.tsx > the parts > labels dollars as an estimate, and says a subscription may cost less 2ms
+ ✓ src/routes/usage/usage.test.tsx > the parts > shows "Cost not available" and no dollar figure without a price 2ms
+ ✓ src/routes/usage/usage.test.tsx > the parts > marks a row with no price in the table 119ms
+ ✓ src/routes/usage/usage.test.tsx > with the source off > shows no Overview card 21ms
+ ✓ src/routes/usage/usage.test.tsx > with the source off > shows no section on a ticket 14ms
+ ✓ src/routes/usage/usage.test.tsx > with the source on > shows the window on Overview with ticket, role and outside shares 12ms
+ ✓ src/routes/usage/usage.test.tsx > with the source on > says so when the window is empty 8ms
+ ✓ src/routes/usage/usage.test.tsx > with the source on > shows a ticket by kind, model and session 79ms
+ ✓ src/routes/usage/usage.test.tsx > with the source on > adds an epic’s tickets up and links them 35ms
+ ✓ src/routes/usage/usage.test.tsx > with the source on > says plainly when a ticket has none 10ms
+ ✓ src/routes/usage/usage.test.tsx > Settings > shows the title and the whole note before it is turned on 21ms
+ ✓ src/routes/usage/usage.test.tsx > Settings > words each status 0ms
+ ✓ src/routes/usage/usage.test.tsx > Settings > turns it on through the API and keeps focus on the switch 39ms
+ ✓ src/routes/usage/usage.test.tsx > Settings > adds a coordinator folder once on 102ms
+ ✓ src/lib/noticeNotifications.test.ts > checks on startup and each minute, then stops, without touching attention 5ms
+ ✓ src/lib/noticeNotifications.test.ts > converges across stream orders, overlapping tabs, growth and reload 2ms
+ ✓ src/lib/noticeNotifications.test.ts > rejects stale list candidates on fresh read {"kind":"expected"} 1ms
+ ✓ src/lib/noticeNotifications.test.ts > rejects stale list candidates on fresh read {"kind":"missing"} 1ms
+ ✓ src/lib/noticeNotifications.test.ts > rejects stale list candidates on fresh read {"ended_at":"now"} 0ms
+ ✓ src/lib/noticeNotifications.test.ts > rejects stale list candidates on fresh read {"acknowledged_at":"now"} 0ms
+ ✓ src/lib/noticeNotifications.test.ts > never repeats after reversal of {"acknowledged_at":"now"}, whether or not polled 1ms
+ ✓ src/lib/noticeNotifications.test.ts > never repeats after reversal of {"ended_at":"now"}, whether or not polled 1ms
+ ✓ src/lib/noticeNotifications.test.ts > uses current acknowledgement, never historical growth wording, on a first send 4ms
+ ✓ src/lib/noticeNotifications.test.ts > stays silent without permission or fresh data and rechecks opt-in after reading 1ms
+ ✓ src/lib/noticeNotifications.test.ts > ignores late lock grants and reads after the claiming tab stops 1ms
+ ✓ src/lib/noticeNotifications.test.ts > silently ignores unsupported notifications and unavailable permission 0ms
+ ✓ src/routes/notices/Notices.test.tsx > opens history, breaks the token line at a missing quarter and saves either answer at the displayed version 216ms
+ ✓ src/routes/notices/Notices.test.tsx > pages past tied starts without duplicating the deep link or turning unknown fields into zero 55ms
+ ✓ src/routes/notices/Notices.test.tsx > distinguishes off from an empty history 7ms
+ ✓ src/routes/notices/Notices.test.tsx > distinguishes ok from an empty history 6ms
+ ✓ src/routes/notices/Notices.test.tsx > labels the limit threshold separately from the typical comparison 67ms
+ ✓ src/routes/notices/Notices.test.tsx > links Overview Details to the specific record 18ms
+ ✓ src/routes/notices/Investigation.test.tsx > matches the running and unclear prototype sentences 23ms
+ ✓ src/routes/notices/Investigation.test.tsx > keeps pending explicit with the triage link 3ms
+ ✓ src/routes/notices/Investigation.test.tsx > keeps lost explicit with the triage link 2ms
+ ✓ src/routes/notices/Investigation.test.tsx > keeps never_started explicit with the triage link 3ms
+ ✓ src/routes/notices/Investigation.test.tsx > keeps stopped explicit with the triage link 2ms
+ ✓ src/routes/notices/Investigation.test.tsx > keeps failed explicit with the triage link 2ms
+ ✓ src/routes/notices/Investigation.test.tsx > keeps done explicit with the triage link 1ms
+ ✓ src/routes/notices/Investigation.test.tsx > keeps unavailable explicit with the triage link 2ms
+ ✓ src/routes/notices/Investigation.test.tsx > distinguishes unavailable, zero, overshoot and missing attribution 7ms
+ ✓ src/routes/notices/Investigation.test.tsx > keeps answers independent of state and separates missing from empty 6ms
+ ✓ src/routes/notices/Investigation.test.tsx > leaves non-bug markup byte unchanged without a query client 7ms
+ ✓ src/routes/usage/dkt589-limits.test.tsx > shows percentage, reset and reading time even without linked turns 44ms
+ ✓ src/routes/usage/dkt589-limits.test.tsx > shows the unavailable provider and explanation without inventing zero 10ms
+ ✓ src/routes/usage/dkt589-limits.test.tsx > expires cached usage at reset without a successful refetch 605ms
+
+ Test Files  5 passed (5)
+      Tests  51 passed (51)
+   Start at  23:31:22
+   Duration  7.38s (transform 32%, import 25%, tests 23%, environment 21%)
+
+    Isolate  5 workers spawned · ~349ms startup each (spawn + environment, per file)
+             at least ~1.40s faster with isolate: false — reuses workers across files instead of one per file
+

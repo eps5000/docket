@@ -1,0 +1,29 @@
+Scope: all 4 workspace projects
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +484
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 484, reused 484, downloaded 0, added 484, done
+
+devDependencies:
++ @eslint/js 9.39.5
++ @types/node 22.20.5
++ eslint 9.39.5
++ eslint-config-prettier 10.1.8
++ eslint-plugin-react-hooks 7.1.1
++ globals 17.14.0
++ prettier 3.10.1
++ typescript 6.0.3
++ typescript-eslint 8.72.2
+
+. postinstall$ node shared/scripts/generate-compatibility.mjs
+. postinstall: Done
+Done in 1.5s
+
+> @docket/shared@0.0.0 prebuild /home/devbox/orca/workspaces/docket/journeys539-r2/shared
+> node scripts/generate-compatibility.mjs
+
+
+> @docket/shared@0.0.0 build /home/devbox/orca/workspaces/docket/journeys539-r2/shared
+> tsc -p tsconfig.build.json
+

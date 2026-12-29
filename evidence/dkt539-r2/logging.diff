@@ -1,0 +1,17 @@
+--- ../r539/server/tests/unit/notice-replay.test.ts	2026-12-26 06:49:44.683340020 +0000
++++ ../h539/server/tests/unit/notice-replay.test.ts	2026-12-26 06:53:26.512234767 +0000
+@@ -79,12 +79,14 @@
+         at,
+       );
+       state = advance(state, [{ at, sample }], at);
++      if ([Date.parse("2026-12-13T02:00Z"), Date.parse("2026-12-13T07:00Z"), Date.parse("2026-12-13T11:00Z")].includes(at)) console.log(new Date(at),state.history?.length,state.latest?.opened,state.latest?.asks,state.latest?.sessions?.includes("s0806"),sample?.tokens);
+     }
+     const notices = [...(state.history ?? []), ...(state.latest ? [state.latest] : [])];
+     const asks = notices.flatMap((n) => n.asks);
+     const fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago' });
+     for (const day of new Set(asks.map((t) => fmt.format(t))))
+       expect(asks.filter((t) => fmt.format(t) === day).length).toBeLessThanOrEqual(2);
++    console.log("counts",notices.length,asks.map(t=>new Date(t).toISOString()),"end",new Date(source.end));
+     return { notices, asks };
+   };
+   const global = replay(db, Date.parse('2026-11-29T06:00Z'));
