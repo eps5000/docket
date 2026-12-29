@@ -436,13 +436,13 @@ interface ScopeResult {
   withdrawn: number;
 }
 
-// The question belongs to the epic. Only an explicit withdrawal covering this
-// result releases the owner wait. Owner dismissal remains separate (DG-1).
+// The question belongs to the epic. An explicit withdrawal or owner dismissal
+// releases the owner wait only for results covered by that question.
 const SCOPE_RESULT_SQL = `s.result, s.note_event_seq, s.owner_choice,
   CASE WHEN s.result = 'fail' AND s.owner_choice IS NULL THEN EXISTS (
     SELECT 1 FROM questions q
     WHERE q.item_id = (SELECT epic_id FROM items WHERE id = s.item_id)
-      AND q.withdrawn_at IS NOT NULL AND q.withdrawn_by NOT IN ('owner', 'Docket')
+      AND q.withdrawn_at IS NOT NULL AND q.withdrawn_by != 'Docket'
       AND q.answered_at IS NULL
       AND CASE WHEN json_valid(q.form) THEN json_extract(q.form, '$.scope_decision.ticket_id') END = s.item_id
       AND CASE WHEN json_valid(q.form) THEN json_extract(q.form, '$.scope_decision.withdrawn_through_seq') END >= s.note_event_seq

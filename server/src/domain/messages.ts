@@ -475,10 +475,11 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       });
       // The withdrawn_at guard above and the write transaction make this
       // one note per withdrawal, including when the caller retries.
-      if (!closingAnswered && item.type === 'Epic' && w.actor.kind !== 'owner') {
+      if (!closingAnswered && item.type === 'Epic') {
         const scope = parseQuestionForm(q.form)?.scope_decision;
         if (scope) {
-          const text = `The scope question for ${scope.ticket_id} was withdrawn. Ask a verifier to check scope again. Reason: ${reason}`;
+          const action = w.actor.kind === 'owner' ? 'dismissed by the owner' : 'withdrawn';
+          const text = `The scope question for ${scope.ticket_id} was ${action}. Ask a verifier to check scope again. Reason: ${reason}`;
           w.event({
             type: 'producer_note.added',
             item_id: scope.ticket_id,
