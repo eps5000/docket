@@ -105,14 +105,12 @@ describe('DKT-605 withdrawn scope questions', () => {
         .all(id),
     ).toEqual([{ result: 'fail', owner_choice: null }]);
     for (const state of await states(id))
-      expect
-        .soft(state)
-        .toMatchObject({
-          substatus: 'scope_check',
-          status: 'planning',
-          next_owner: 'verifier',
-          next_action: 'Check ' + id + ' against the approved scope',
-        });
+      expect.soft(state).toMatchObject({
+        substatus: 'scope_check',
+        status: 'planning',
+        next_owner: 'verifier',
+        next_action: 'Check ' + id + ' against the approved scope',
+      });
     await check('pass');
     for (const state of await states(id))
       expect(state).toMatchObject({ substatus: 'readiness_check', next_owner: 'verifier' });

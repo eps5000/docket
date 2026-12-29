@@ -429,6 +429,34 @@ export interface TicketFactSnapshot {
   parked_owner?: WorkflowState['next_owner'];
 }
 
+interface ScopeResult {
+  result: string;
+  note_event_seq: number;
+  owner_choice: string | null;
+  withdrawn: number;
+}
+
+// The question belongs to the epic. Only an explicit withdrawal covering this
+// result releases the owner wait. Owner dismissal remains separate (DG-1).
+const SCOPE_RESULT_SQL = `s.result, s.note_event_seq, s.owner_choice,
+  CASE WHEN s.result = 'fail' AND s.owner_choice IS NULL THEN EXISTS (
+    SELECT 1 FROM questions q
+    WHERE q.item_id = (SELECT epic_id FROM items WHERE id = s.item_id)
+      AND q.withdrawn_at IS NOT NULL AND q.withdrawn_by NOT IN ('owner', 'Docket')
+      AND q.answered_at IS NULL
+      AND CASE WHEN json_valid(q.form) THEN json_extract(q.form, '$.scope_decision.ticket_id') END = s.item_id
+      AND CASE WHEN json_valid(q.form) THEN json_extract(q.form, '$.scope_decision.withdrawn_through_seq') END >= s.note_event_seq
+  ) ELSE 0 END AS withdrawn`;
+
+function currentScopeFailure(scope: ScopeResult | undefined, lastScopeChange: number): boolean {
+  return (
+    scope?.result === 'fail' &&
+    !scope.owner_choice &&
+    !scope.withdrawn &&
+    scope.note_event_seq > lastScopeChange
+  );
+}
+
 /** Batch all ticket inputs for one visible page; the shared definition still
  * evaluates each resulting fact set. One extra batch covers outside blockers. */
 export function pageTicketFacts(
@@ -704,23 +732,15 @@ export function pageTicketFacts(
       blockerByItem.set(wait.to_id, wait.from_id);
   }
   const latestPackets = new Map<string, { id: string; state: 'open' | 'decided' | 'withdrawn' }>();
-  const scopeResults = new Map<
-    string,
-    { result: string; note_event_seq: number; owner_choice: string | null }
-  >();
+  const scopeResults = new Map<string, ScopeResult>();
   for (const result of db.sqlite
     .prepare(
-      `SELECT s.item_id, s.result, s.note_event_seq, s.owner_choice FROM json_each(?) wanted
+      `SELECT s.item_id, ${SCOPE_RESULT_SQL} FROM json_each(?) wanted
        JOIN scope_results s ON s.id = (
          SELECT latest.id FROM scope_results latest INDEXED BY scope_results_item_seq
          WHERE latest.item_id = wanted.value ORDER BY latest.note_event_seq DESC LIMIT 1)`,
     )
-    .all(JSON.stringify(ids)) as {
-    item_id: string;
-    result: string;
-    note_event_seq: number;
-    owner_choice: string | null;
-  }[])
+    .all(JSON.stringify(ids)) as (ScopeResult & { item_id: string })[])
     scopeResults.set(result.item_id, result);
   const readinessResults = new Map<string, { result: string; note_event_seq: number }>();
   for (const result of db.sqlite
@@ -871,11 +891,7 @@ export function pageTicketFacts(
             (scope?.result === 'pass' || scope?.owner_choice === 'add') &&
             scope.note_event_seq > lastScopeChange
           )));
-    facts.scope_failed =
-      facts.added_mid_flight &&
-      scope?.result === 'fail' &&
-      !scope.owner_choice &&
-      scope.note_event_seq > lastScopeChange;
+    facts.scope_failed = facts.added_mid_flight && currentScopeFailure(scope, lastScopeChange);
     facts.owner_scope_answered = !!scope?.owner_choice;
     out.set(row.id, {
       item: {
@@ -997,10 +1013,9 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     if (facts.added_mid_flight && !reason) facts.ticket_shaped = false;
     const scope = db.sqlite
       .prepare(
-        'SELECT result, note_event_seq, owner_choice FROM scope_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
+        `SELECT ${SCOPE_RESULT_SQL} FROM scope_results s WHERE s.item_id = ? ORDER BY s.note_event_seq DESC LIMIT 1`,
       )
-      .get(itemId) as
-      { result: string; note_event_seq: number; owner_choice: string | null } | undefined;
+      .get(itemId) as ScopeResult | undefined;
     const shape = db.sqlite
       .prepare('SELECT last_shape_change_seq AS seq FROM workflow_event_summary WHERE item_id = ?')
       .get(itemId) as { seq: number } | undefined;
@@ -1036,11 +1051,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
             (scope?.result === 'pass' || scope?.owner_choice === 'add') &&
             scope.note_event_seq > lastScopeChange
           )));
-    facts.scope_failed =
-      facts.added_mid_flight &&
-      scope?.result === 'fail' &&
-      !scope.owner_choice &&
-      scope.note_event_seq > lastScopeChange;
+    facts.scope_failed = facts.added_mid_flight && currentScopeFailure(scope, lastScopeChange);
     facts.owner_scope_answered = !!scope?.owner_choice;
     const pr = workflowPrFacts(db, itemId, now);
     if (opts.pr_source) opts.pr_source.value = pr.source;
