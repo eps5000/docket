@@ -292,16 +292,23 @@ The table shows the default workflow with all writers enabled. Docket owns the m
   | `satisfied_when` | Cleared when the blocker is… |
   |---|---|
   | `done` | in status done |
-  | `merged` | done, **and** either a `pr` artifact with state `merged` (agent-reported) or a primary `github_pr_links` PR whose `github_prs.state` is `merged` (synced from the optional GitHub connection, §5.35). A related PR alone does not clear it. |
+  | `merged` | Done with no outstanding PR on an ordinary link. Apply the sequenced overlap exception first. |
   | `verified` | done, **and** every human review item on it is approved (none deferred) |
 
-  **Sequenced overlap exception (DKT-409).** A `merged` wait created by a Docket- or owner-sequenced shared-part overlap, including an internal wait with no link row, is a merge-order fence. Before the blocker is Done, it clears only when a primary GitHub-synced PR is linked to the blocker, is merged into the repository's default branch, and has a resulting main commit SHA. The GitHub source and repository must be fresh and connected. An agent-reported artifact alone, stale or disabled sync, a non-default branch, or an unresolved Mergify draft merge cannot clear it early. Any other explicitly linked open PR keeps the overlap held; a canceled blocker never clears. Once the blocker is Done, a merged artifact or primary synced merged PR can clear the overlap as before, provided no other linked PR is open. Ordinary `merged` links keep the Done-plus-merge rule above. This changes derived facts, not the workflow definition version.
+  **Sequenced overlap exception (DKT-409).** A `merged` wait created by a Docket- or owner-sequenced shared-part overlap, including an internal wait with no link row, is a merge-order fence. Before the blocker is Done, it clears only when a primary GitHub-synced PR is linked to the blocker, is merged into the repository's default branch, and has a resulting main commit SHA. The GitHub source and repository must be fresh and connected. An agent-reported artifact alone, stale or disabled sync, a non-default branch, or an unresolved Mergify draft merge cannot clear it early. Any other explicitly linked open PR keeps the overlap held; a canceled blocker never clears. Once the blocker is Done, a merged artifact or primary synced merged PR can clear the overlap as before, provided no other linked PR is open. Ordinary links follow the rule below. This changes derived facts, not the workflow definition version.
+
+  **Ordinary merge waits (DKT-618).** Use an ordinary `merged` link when work can finish without a PR but an open PR must settle. Do not use this rule as proof of delivery or to release a sequenced overlap. Evaluate in order.
+
+  1. Apply the sequenced overlap exception above first. Otherwise require Done.
+  2. Use the newest `pr` artifact per PR and primary synced GitHub state for matching PRs. Ignore related-only GitHub links. With no PR or only closed unmerged PRs, clear with `cleared_no_merge`.
+  3. Any open PR keeps the link waiting even alongside a merged PR. Name it and direct the producer to confirm its merge or closure. An unknown PR state also waits for confirmation.
+  4. With a merged PR and no outstanding PR, clear normally. Recompute on reads, including after PRs are reported or synced after Done.
 
   - Until then the predecessor is **unresolved**.
   - `link_items` with `verified` on a blocker that has no human review items returns `validation`: "Declare human review on X, or use done."
   - **A verified blocker that closes with deferred items stays unresolved.** Problems shows "RCP-22 needs RCP-12 verified, but 1 check was deferred" with *Open* (Dependencies tab).
   - Changing a project's default or a link's value re-evaluates blocked state immediately and records an event.
-  - When an agent closes a ticket as Done with a `merged` dependant but neither merged-PR source is known, `set_status` succeeds and returns `merged_pr_missing`, naming the waiting tickets and asking for `link_artifact`. The warning does not hold the close.
+  - On a successful agent close with open `merged` dependants, return one `merged_pr_missing` warning naming the waiting tickets and the producer action, even if another PR merged. If no merge is known and all such links cleared, report the clearance and suggest `link_artifact` for missing evidence. The warning does not hold the close. The existing open-PR guard still applies.
 - **A canceled blocker stays unresolved,** and Problems shows "Blocked by canceled X" with *Remove link*. The tracker never silently unblocks.
 - **Blocked:** open and has an unresolved predecessor. Blocking crosses projects. Parent epics and `relates` links never block.
 - **Link reasons (DKT-143):** `link_items` requires a trimmed, 1–200-character reason for `relates`; it is optional for `blocks`. A new reason updates an existing link, and omission preserves its reason. Existing rows with no reason stay valid and read as "no reason given". Questions and notes claiming another ticket blocks work show the actual direct link type, direction and reason, or say no blocks link exists; a producer verifies the gate before escalation.

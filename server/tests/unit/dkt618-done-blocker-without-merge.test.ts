@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { clearedSince } from '../../src/domain/recovery-model.js';
 import { BlockIndex } from '../../src/domain/model.js';
 import { pageTicketFacts } from '../../src/domain/workflow/facts.js';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
@@ -59,6 +60,15 @@ it.each([
   if (states.includes('open')) {
     const name = 'PR #' + states.length;
     expect(link).toMatchObject({ merge_detail: expect.stringContaining(name) });
+    const since = d.clock.now().toISOString();
+    d.clock.advance(1000);
+    d.write(agent, (w, s) =>
+      s.evidence.linkArtifact(w, { id: a, kind: 'pr', label: name, state: 'closed' }),
+    );
+    expect(pageTicketFacts(db, [b]).get(b)?.facts.blocker_open).toBe(false);
+    expect(clearedSince(db, { item_id: b }, { items: [a] }, since, new BlockIndex(db))).toEqual([
+      a,
+    ]);
   } else if (!strict && !states.includes('merged'))
     expect(link).toMatchObject({ merge_detail: 'cleared_no_merge' });
 });

@@ -65,6 +65,8 @@ describe('merged PR links', () => {
       }),
     ]);
 
+    const waitingContext = expectOk(await h.call('get_context', { id: waiter, budget: 'small' }));
+    expect(waitingContext.text).toContain('https://github.com/synthetic/repo/pull/1');
     const work = async () =>
       (await (await h.server.request('/api/work?scope=RCP&layout=list')).json()) as {
         items: { id: string; wait?: { kind: string } }[];

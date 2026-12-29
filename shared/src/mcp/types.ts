@@ -209,6 +209,7 @@ export const linkRefSchema = z.object({
   satisfied_when: satisfiedWhenSchema.optional(),
   /** Blocks links only: true when this blocker no longer blocks. */
   cleared: z.boolean().optional(),
+  merge_detail: z.string().optional(),
   waiting_for: z.enum(['done', 'merge', 'verification']).nullable().optional(),
 });
 export type LinkRef = z.infer<typeof linkRefSchema>;
@@ -953,6 +954,7 @@ export const contextBundleSchema = z.object({
       title: z.string(),
       status: statusSchema,
       cleared: z.boolean(),
+      merge_detail: z.string().optional(),
       waiting_for: z.string().nullable(),
       outcome_first_line: z.string(),
     }),

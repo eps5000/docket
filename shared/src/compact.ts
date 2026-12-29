@@ -475,7 +475,7 @@ function resumeLine(resume: ItemResume): string {
 }
 
 const blockerRef = (l: LinkRef) =>
-  `${l.id} ${l.status}${l.waiting_for ? ` waiting for ${l.waiting_for}` : ''} (${l.reason || 'no reason given'})`;
+  `${l.id} ${l.status}${l.waiting_for ? ` waiting for ${l.waiting_for}` : ''}${l.merge_detail ? ' · ' + l.merge_detail : ''} (${l.reason || 'no reason given'})`;
 
 function linksLine(item: AnyItem): string | null {
   const hasLinks = item.links !== undefined;
@@ -485,6 +485,8 @@ function linksLine(item: AnyItem): string | null {
     : (item.blocked_by ?? []);
   const parts = [`blocked_by: ${blockers.length > 0 ? blockers.join(', ') : 'none'}`];
   if (hasLinks) {
+    const cleared = item.links!.blocked_by.filter((l) => l.cleared && l.merge_detail);
+    if (cleared.length) parts.push('cleared: ' + cleared.map(blockerRef).join(', '));
     if (item.links!.blocks.length > 0) {
       parts.push(
         `blocks: ${item.links!.blocks.map((l) => `${l.id} ${l.status} (${l.reason || 'no reason given'})`).join(', ')}`,
@@ -1058,6 +1060,7 @@ function contextLinkLines(
         `${b.id} ${b.title}`,
         b.status,
         b.cleared ? 'cleared' : b.waiting_for ? `waiting for ${b.waiting_for}` : null,
+        b.merge_detail,
         b.outcome_first_line ? truncate(b.outcome_first_line) : null,
       ])}`,
     );
