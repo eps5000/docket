@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { ItemType, RouteResult } from '@docket/shared';
+import { MAX_RESTARTS, type ItemType, type RouteResult } from '@docket/shared';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
@@ -927,7 +927,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
         if (history.failed_starts >= 3) return FAILED_START_WAIT;
         const prior = history.lineage;
         if (!prior) return undefined;
-        if (prior.restarts >= 2) return 'Restarted twice; waits for its producer';
+        if (prior.restarts >= MAX_RESTARTS) return 'Restarted twice; waits for its producer';
         if (!savedWorkspace(prior)) return 'Producer review: lost worker has no verified workspace';
         return undefined;
       })(),

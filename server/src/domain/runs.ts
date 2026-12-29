@@ -89,6 +89,7 @@ import {
   type RunRow,
 } from './model.js';
 import { evaluate } from './workflow/engine.js';
+import { finishWithoutPr } from './workflow/facts.js';
 import {
   assertNotPaused,
   pausedParkNote,
@@ -2245,8 +2246,23 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (!isRunOpen(run.state) || leaseExpired(run, w.now)) throw runEndedError(w.db, run, w.now);
       const item = requireItem(w.db, run.item_id);
       checkExit(w.db, input.exit);
-      // Decision 42: a worker under a producer finishing its part leaves the story held.
-      const keep = run.is_lead === 1 && !!run.producer && item.status === 'progress';
+      const ending =
+        // System budget stops already record their own producer handoff.
+        w.actor.kind === 'agent' &&
+        input.result === 'finished' &&
+        deps.config.engineWrites.includes('build')
+          ? finishWithoutPr(w.db, item, run, w.now)
+          : null;
+      // A producer hold is for a handoff, not a ticket returned to the dispatch queue.
+      const keep = !ending && run.is_lead === 1 && !!run.producer && item.status === 'progress';
+      const missing =
+        item.type === 'Implementation' || item.type === 'Bug'
+          ? 'No pull request.'
+          : 'The required output is incomplete.';
+      const notice =
+        ending && ending.disposition !== 'closes'
+          ? `${missing} “${input.summary}” ${ending.action}`
+          : null;
       const leftItems = leftOf(input.exit);
       endRun(w, run, input.result, input.result, {
         summary: endedSummary(input.summary, exitShape(input.exit, leftItems)),
@@ -2255,17 +2271,34 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       });
       const endedSeq = w.event({
         type: 'run.ended',
-        summary: `${run.is_lead ? 'Lead run' : `Child run ${run.label ?? run.id}`} ${input.result}: ${input.summary}`,
+        summary: notice
+          ? `${item.id} — ${notice}`
+          : `${run.is_lead ? 'Lead run' : `Child run ${run.label ?? run.id}`} ${input.result}: ${input.summary}`,
         item_id: item.id,
         project_key: item.project_key,
         data: {
           run_id: run.id,
           end_reason: input.result,
+          ...(ending ? { ticket_ending: ending } : {}),
           is_lead: run.is_lead === 1,
           ...(input.exit ? { exit: input.exit.outcome } : {}),
         },
         objects: [{ kind: 'run', id: run.id }],
       });
+      // The ending event wakes a hosted producer synchronously. Otherwise leave one
+      // addressed digest note in this same transaction, never a second chat wake.
+      if (
+        notice &&
+        !w.db.sqlite.prepare('SELECT 1 FROM chat_wakes WHERE event_cursor=?').get(endedSeq)
+      ) {
+        w.event({
+          type: 'producer_note.added',
+          item_id: item.id,
+          project_key: item.project_key,
+          summary: notice,
+          data: { text: notice, to: 'producer', run_id: run.id, ending_seq: endedSeq },
+        });
+      }
       endChildrenForParent(w, run.id);
       if (input.exit) {
         recordExit(
