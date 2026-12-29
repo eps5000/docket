@@ -91,17 +91,17 @@ it('DKT-571: a changes-only reply carries the changed parts, never a rejection',
 });
 
 describe('the registry', () => {
-  it('has 60 tools with unique names: 15 read, 1 delivering (get_item), 44 mutating', () => {
-    expect(TOOLS).toHaveLength(60);
-    expect(new Set(TOOLS.map((t) => t.name)).size).toBe(60);
+  it('has 62 tools with unique names: 16 read, 1 delivering (get_item), 45 mutating', () => {
+    expect(TOOLS).toHaveLength(62);
+    expect(new Set(TOOLS.map((t) => t.name)).size).toBe(62);
     const kinds = TOOLS.reduce<Record<string, number>>(
       (acc, t) => ({ ...acc, [t.kind]: (acc[t.kind] ?? 0) + 1 }),
       {},
     );
-    expect(kinds).toEqual({ read: 15, delivering: 1, mutating: 44 });
+    expect(kinds).toEqual({ read: 16, delivering: 1, mutating: 45 });
   });
 
-  it('groups tools into the thirteen server files', () => {
+  it('groups tools into the fourteen server files', () => {
     const groups = Object.fromEntries(
       [
         'read',
@@ -117,6 +117,7 @@ describe('the registry', () => {
         'batch',
         'shared',
         'problems',
+        'workers',
       ].map((g) => [g, TOOLS.filter((t) => t.group === g).length]),
     );
     expect(groups).toEqual({
@@ -133,6 +134,7 @@ describe('the registry', () => {
       batch: 1,
       shared: 4,
       problems: 1,
+      workers: 2,
     });
     expect(groups).toEqual(
       Object.fromEntries(
@@ -209,11 +211,13 @@ describe('common fields', () => {
     }
   });
 
-  it('run_id is required where §5 lists it (release_lead, heartbeat, finish_run, park_run)', () => {
+  it('run_id is required where §5 lists it (release_lead, heartbeat, finish_run, park_run, save_worker_machine)', () => {
     for (const t of TOOLS) {
       const required = (inputJsonSchema(t).required as string[] | undefined) ?? [];
       expect(required.includes('run_id'), t.name).toBe(
-        ['release_lead', 'heartbeat', 'finish_run', 'park_run'].includes(t.name),
+        ['release_lead', 'heartbeat', 'finish_run', 'park_run', 'save_worker_machine'].includes(
+          t.name,
+        ),
       );
     }
   });

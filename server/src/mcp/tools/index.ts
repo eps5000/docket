@@ -1,6 +1,6 @@
 /**
  * Every tool's handler, by group (one file per group; slices fill them in).
- * The type requires all 51: a missing handler fails the typecheck.
+ * The type requires every handler: a missing handler fails the typecheck.
  */
 import type { ToolHandlers } from '../register.js';
 import { readHandlers } from './read.js';
@@ -15,6 +15,7 @@ import { agentFilesHandlers } from './agent-files.js';
 import { onboardingHandlers } from './onboarding.js';
 import { batchHandler } from './batch.js';
 import { sharedHandlers } from './shared.js';
+import { workersHandlers } from './workers.js';
 import { problemsHandlers } from './problems.js';
 
 export const TOOL_HANDLERS: ToolHandlers = {
@@ -30,6 +31,7 @@ export const TOOL_HANDLERS: ToolHandlers = {
   ...onboardingHandlers,
   ...sharedHandlers,
   ...problemsHandlers,
+  ...workersHandlers,
   // Decision 34: each operation runs through the handlers above.
   apply_batch: batchHandler(() => TOOL_HANDLERS),
 };
@@ -48,5 +50,6 @@ export const HANDLER_GROUPS: Record<string, readonly string[]> = {
   onboarding: Object.keys(onboardingHandlers),
   batch: ['apply_batch'],
   shared: Object.keys(sharedHandlers),
+  workers: Object.keys(workersHandlers),
   problems: Object.keys(problemsHandlers),
 };

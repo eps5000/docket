@@ -147,8 +147,10 @@ export const BEFORE_TEXT = 12_990;
  * 12,752 text-only; 60-tool head: 17,480 / 12,949. Caps rise only to the measured
  * totals from 17,180 / 12,765; see docs/decisions/DKT-806.md. */
 /** DKT-816 restores ordinary client limits to the DKT-306 planning baseline. */
-const STRUCTURED_BUDGET = 17_130;
-const TEXT_BUDGET = 12_715;
+// DKT-840: even trimmed descriptions cannot fit the typed config union in
+// 16 text and 5 structured tokens. Raise 12,715 and 17,130 to measured totals.
+const STRUCTURED_BUDGET = 17_852;
+const TEXT_BUDGET = 13_324;
 const ASK_OWNER_STRUCTURED_MAX = 529;
 /** DKT-254 T93, after DKT-206: project_override and proposal_id plus trimmed
  * copy move text 12,600 → 12,594 and structured 17,000 → 17,001. Caps unchanged. */
@@ -201,6 +203,15 @@ beforeAll(async () => {
   structured = (await other.listTools()).tools;
   if (process.env.DOCKET_TOKEN_MEASURE === '1')
     console.info(`tool catalog: text ${size(text)}, structured ${size(structured)}`);
+  if (process.env.DOCKET_TOKEN_MEASURE === '1') {
+    const machines = new Set(['save_worker_machine', 'list_worker_machines']);
+    for (const list of [text, structured])
+      console.info(
+        'DKT-840 baseline',
+        size(list.filter((t) => !machines.has(t.name))),
+        list.filter((t) => machines.has(t.name)).map((t) => [t.name, tokens(JSON.stringify(t))]),
+      );
+  }
 });
 afterAll(async () => {
   await h.close();
@@ -211,7 +222,7 @@ describe('tool definition budgets (decision 40)', () => {
     const relay = await h.connect({ name: 'docket-relay', version: '1.0.0' });
     const names = (await relay.listTools()).tools.map((tool) => tool.name);
     const discard = 'record_question_relay_discard';
-    expect(names).toHaveLength(60);
+    expect(names).toHaveLength(62);
     expect(names).toContain(discard);
     for (const tools of [structured, text, codex]) {
       expect.soft(tools.map((tool) => tool.name)).toEqual(names.filter((name) => name !== discard));

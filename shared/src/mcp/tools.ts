@@ -1,5 +1,5 @@
 /**
- * The tool registry: all 51 tools in MCP_SPEC §5 order, with their group,
+ * The tool registry: all tools in MCP_SPEC §5 order, with their group,
  * kind, input and output schemas and MCP annotations (§3 Tool annotations).
  * Descriptions live in mcp-copy.ts. Shared contract file (tasks.md, Slice rules).
  */
@@ -14,6 +14,7 @@ import * as read from './read.js';
 import * as recovery from './recovery.js';
 import * as review from './review.js';
 import * as runs from './runs.js';
+import * as workers from './workers.js';
 import * as problems from './problems.js';
 import * as shared from './shared-changes.js';
 
@@ -31,7 +32,8 @@ export type ToolGroup =
   | 'onboarding'
   | 'batch'
   | 'shared'
-  | 'problems';
+  | 'problems'
+  | 'workers';
 
 /**
  * - `read`: no side effects (`readOnlyHint: true`).
@@ -297,6 +299,8 @@ export const TOOLS = [
     problems.proposeResolutionInput,
     problems.proposeResolutionOutput,
   ),
+  def('save_worker_machine', 'workers', 'mutating', workers.saveInput, workers.saveOutput),
+  def('list_worker_machines', 'workers', 'read', workers.listInput, workers.listOutput),
 ] as const;
 
 export type ToolName = (typeof TOOLS)[number]['name'];

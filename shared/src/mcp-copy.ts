@@ -144,6 +144,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   release_lease: 'Release your lease on a single-writer part as soon as your change is pushed.',
   propose_resolution:
     'Ask the owner to split, rescope, reorder or resolve otherwise. Pass plan_md, reason and problem (get_context) or id. See docket-worker shared-parts.',
+  save_worker_machine: 'Create machine or update by id and expected_version.',
+  list_worker_machines: 'List worker machines.',
 };
 
 /**
@@ -217,6 +219,8 @@ export const TOOL_SUMMARIES: Record<ToolName, string> = {
   release_lease: 'Released lease on {part} for {id}',
   propose_resolution:
     'Proposed {kind} for {target} · {resolution_id} · waiting for the owner{superseded}',
+  save_worker_machine: 'Saved {id} v{version}',
+  list_worker_machines: 'Worker machines ({count})',
 };
 
 /**
