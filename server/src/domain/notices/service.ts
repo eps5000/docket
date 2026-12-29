@@ -45,7 +45,8 @@ type Pass = {
   at: string;
   coverage_start_at: string | null;
   backlog_files: number | null;
-  provider_scan: { logs_grew: number; usage_lines: number }[] | null;
+  provider_scan:
+    { client?: string; logs_grew: number; usage_lines: number; malformed?: boolean }[] | null;
 };
 type Gap = { start: string; end: string | null };
 type Progress = { through?: number; seen?: string; gaps: Gap[] };
@@ -56,7 +57,12 @@ function setting<T>(r: ReadContext, name: string): T | undefined {
   return value ? JSON.parse(value) : undefined;
 }
 function unreadable(pass?: Pass) {
-  return pass?.provider_scan?.some((p) => p.logs_grew > 0 && p.usage_lines === 0);
+  return pass?.provider_scan?.some((scan) => {
+    // A forward read can consume only context, or stop at its byte limit.
+    // Keep the growth heuristic for helpers without an explicit parse result.
+    if (scan.client === 'codex' && scan.malformed !== undefined) return scan.malformed;
+    return scan.logs_grew > 0 && scan.usage_lines === 0;
+  });
 }
 function progress(r: ReadContext): Progress {
   return setting<Progress>(r, key) ?? { gaps: [] };

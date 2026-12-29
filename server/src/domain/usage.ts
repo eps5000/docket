@@ -995,6 +995,7 @@ export function createUsageService(
               enabled: true,
               workspaces,
               coverage_start_at: coverageStart(r.db),
+              codex_parse_status: true as const,
               inventory: inventoryBasis(r.db, workspaces),
               orca_worktrees: true,
               session_check: sessionRequest(r.db),

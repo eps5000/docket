@@ -1,5 +1,3 @@
-import { runNotices } from '../../src/domain/notices/service.js';
-import { startDomain } from '../us1-helpers.js';
 import {
   appendFileSync,
   copyFileSync,
@@ -16,8 +14,11 @@ import { open, opendir, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { UsageSyncBody } from '@docket/shared';
+import { usageSyncBody, type UsageSyncBody } from '@docket/shared';
 import { openDb } from '../../src/db/client.js';
+import { runNotices } from '../../src/domain/notices/service.js';
+import { startDomain } from '../us1-helpers.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 import {
   admitInventory,
   coverageStart,
@@ -85,6 +86,7 @@ function pass(
   reserve = () => {},
   legacy = false,
   limits = {},
+  capabilities = {},
 ) {
   return reader.collect(
     {
@@ -95,6 +97,7 @@ function pass(
         workspaces: [cwd],
         session_check: null,
         inventory: { floor: state?.inventory.attempt ?? 0, basis: 'a'.repeat(64) },
+        ...capabilities,
         ...(legacy ? {} : { coverage_start_at: state ? '2026-12-01T12:00:00Z' : null }),
       },
     },
@@ -1922,18 +1925,21 @@ async function radarPass() {
   const domain = startDomain();
   onTestFinished(() => domain.cleanup());
   const at = '2026-12-01T16:00:00.000Z';
-  domain.sql
-    .prepare(
-      "INSERT OR REPLACE INTO settings(key,value,created_at,updated_at) VALUES('usage_source',?,?,?)",
-    )
-    .run(JSON.stringify({ enabled: true }), at, at);
+  domain.write(OWNER_ACTOR, (w, services) => services.usage.setSettings(w, { enabled: true }));
+  const settings = domain.services.usage.syncConfig(domain.read()).settings;
+  const read = (state: Parameters<typeof pass>[0], limits = {}) =>
+    pass(state, undefined, false, limits, { codex_parse_status: settings.codex_parse_status });
   function check(result: Awaited<ReturnType<typeof pass>>, time = at) {
     runNotices(domain.read(), undefined, {
       at: time,
       state: result.coverage_complete ? 'complete' : 'partial',
       coverage_start_at: result.coverage_complete ? '2026-12-01T12:00:00.000Z' : null,
       backlog_files: result.backlog_files,
-      provider_scan: result.provider_scan,
+      provider_scan:
+        usageSyncBody.parse({
+          records: [],
+          run: { ok: true, interval_ms: 300000, provider_scan: result.provider_scan },
+        }).run.provider_scan ?? null,
     });
     return JSON.parse(
       domain.sql
@@ -1942,15 +1948,15 @@ async function radarPass() {
         .get() as string,
     );
   }
-  return { path, initial, check, at };
+  return { path, initial, check, at, read };
 }
 
 it.each([1, 5000])(
   'DKT-888 distinguishes %i valid forward lines from unreadable growth',
   async (count) => {
-    const { path, initial, check, at } = await radarPass();
+    const { path, initial, check, at, read } = await radarPass();
     appendFileSync(path, contextLine.repeat(count));
-    const next = await pass(initial.state);
+    const next = await read(initial.state);
     expect(next.provider_scan).toContainEqual(
       expect.objectContaining({ client: 'codex', logs_grew: 1, usage_lines: 0 }),
     );
@@ -1965,6 +1971,8 @@ it.each([1, 5000])(
     if (count === 1) {
       expect(next).toMatchObject({ coverage_complete: true, backlog_files: 0 });
       expect(entry!.o).toBe(entry!.s);
+      const [before] = Object.values(initial.state.files) as { history: number }[];
+      expect(entry!.history).toBeGreaterThan(before!.history);
       expect(check(next)).toMatchObject({ gaps: [], through: Date.parse(at) });
     } else {
       expect(next.coverage_complete).toBe(false);
@@ -1976,19 +1984,62 @@ it.each([1, 5000])(
 );
 
 it('DKT-888 opens a gap for malformed forward JSON and closes it after repair', async () => {
-  const { path, initial, check, at } = await radarPass();
+  const { path, initial, check, at, read } = await radarPass();
   const size = (await stat(path)).size;
   appendFileSync(path, 'broken\n');
-  const broken = await pass(initial.state);
+  const broken = await read(initial.state);
   expect(broken.coverage_complete).toBe(false);
   expect(check(broken).gaps).toEqual([{ start: at, end: null }]);
   truncateSync(path, size);
   appendFileSync(path, contextLine);
-  const repaired = await pass(broken.state);
+  // Replacing the damaged bytes breaks the saved boundary. A full replay
+  // verifies the replacement before the next scan can certify coverage.
+  const replay = await read(broken.state, { maxBytes: 1048576 });
+  expect(replay.coverage_complete).toBe(false);
+  const repaired = await read(replay.state);
   expect(repaired.coverage_complete).toBe(true);
   const end = '2026-12-01T16:05:00.000Z';
   expect(check(repaired, end)).toMatchObject({
     gaps: [{ start: at, end }],
     through: Date.parse(at),
   });
+});
+
+it.each([false, true])(
+  'DKT-888 sends Codex parse status only when advertised (%s)',
+  async (supported) => {
+    const { deliver, deliveryKey } = await import(
+      /* @vite-ignore */ new URL(
+        '../../../tools/docket-sync/sources/usage-outside.mjs',
+        import.meta.url,
+      ).href
+    );
+    const { path, initial, read } = await radarPass();
+    appendFileSync(path, 'broken\n');
+    const result = supported ? await read(initial.state) : await pass(initial.state);
+    const post = vi.fn();
+    await deliver({
+      docket: { post },
+      source: sourceModule,
+      key: deliveryKey(sourceModule, result),
+      capabilities: { usageRunMetadata: true },
+      confirm: true,
+    });
+    const body = usageSyncBody.parse(post.mock.calls[0]![1]);
+    expect(body.run.provider_scan).toContainEqual({
+      client: 'codex',
+      logs_grew: 0,
+      usage_lines: 0,
+      ...(supported ? { malformed: true } : {}),
+    });
+  },
+);
+
+it('DKT-888 preserves unknown for a legacy complete report with growth and no usage', async () => {
+  const { path, initial, check, at } = await radarPass();
+  appendFileSync(path, contextLine);
+  const legacy = await pass(initial.state);
+  expect(legacy.coverage_complete).toBe(true);
+  expect(legacy.provider_scan).toContainEqual({ client: 'codex', logs_grew: 1, usage_lines: 0 });
+  expect(check(legacy).gaps).toEqual([{ start: at, end: null }]);
 });

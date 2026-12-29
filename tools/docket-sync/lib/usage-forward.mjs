@@ -607,7 +607,11 @@ export async function forwardPass({
     if (entry.ambiguous) {
       // Unclassifiable historical bytes have no authority over a later
       // interval. Never admit their turns or advance a forward cursor.
-      if (!history) gap = true;
+      if (!history) {
+        gap = true;
+        const scan = budget.providerScan[file.client];
+        if (Object.hasOwn(scan, 'malformed')) scan.malformed = true;
+      }
       return;
     }
     if (entry.o === offset) return;
