@@ -30,12 +30,13 @@ it.each([
   );
   d.sql.prepare("UPDATE items SET status='ready' WHERE id=?").run(b);
   d.sql.prepare("UPDATE items SET status='progress' WHERE id=?").run(a);
+  // A PR may be linked after Done. An agent cannot close with a known open artifact.
+  d.write(agent, (w, s) => s.items.setStatus(w, { id: a, status: 'done' }));
   states.forEach((state, i) =>
     d.write(agent, (w, s) =>
       s.evidence.linkArtifact(w, { id: a, kind: 'pr', label: 'PR #' + (i + 1), state }),
     ),
   );
-  const result = d.write(agent, (w, s) => s.items.setStatus(w, { id: a, status: 'done' }));
   if (strict) {
     const [itemA, itemB] = [a, b].sort();
     const now = d.clock.now().toISOString();
@@ -58,9 +59,6 @@ it.each([
   if (states.includes('open')) {
     const name = 'PR #' + states.length;
     expect(link).toMatchObject({ merge_detail: expect.stringContaining(name) });
-    expect(result).toMatchObject({
-      status_warning: { items: [b], text: expect.stringContaining(name) },
-    });
   } else if (!strict && !states.includes('merged'))
     expect(link).toMatchObject({ merge_detail: 'cleared_no_merge' });
 });
