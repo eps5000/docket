@@ -187,7 +187,7 @@ function bindingRefusal(runtime: Runtime, runId: string, now: Date): string {
   if (run.session_id && mcp.hasStream(run.session_id))
     return prefix + ' Its stream is live. Continue there or ask that session to hand off the work.';
   const routes = [
-    'With the saved resume_token, use recover_run_session on an open stream with the original client and label, role implementer, target_run_id and a fresh next_resume_token. A previous_session_id cannot replace the token.',
+    'With the current saved resume_token (no lookup), use recover_run_session on an open stream with the original client and agent_label, role implementer, target_run_id and a fresh next_resume_token. Omit dispatch_id and previous_session_id.',
   ];
   if (!run.is_lead)
     return prefix + ' ' + routes[0] + ' Otherwise ask the lead to start a replacement child.';
@@ -209,35 +209,33 @@ function bindingRefusal(runtime: Runtime, runId: string, now: Date): string {
     );
 
   const epicId = item.type === 'Epic' ? item.id : item.epic_id;
-  const producer = epicId ? epicProducer(db, epicId) : null;
+  const producer = epicId && epicProducer(db, epicId)?.source === 'recorded';
   const claim = producer ? 'the recorded producer' : 'the coordinator';
   if (!parked && run.lease_expires_at)
     routes.push(
       `For lead duties without proof, ask ${claim} to arrange claim_lead after lease expiry (${run.lease_expires_at}) if still unclaimed.`,
     );
   const packet = openPacketOf(db, item.id);
-  if (parked && item.type === 'Epic' && item.status === 'review' && packet && producer) {
-    routes.push(
-      'For lead duties without proof, ask the recorded producer to use claim_lead after the silence and worktree checks pass, preserving the review.',
-    );
-  } else if (item.status !== 'review' && !packet) {
-    const gate = 'Only after the silence window and worktree checks pass';
-    if (item.type !== 'Epic' || parked) {
-      const options = [];
-      if (producer)
-        options.push(
-          item.type === 'Epic'
-            ? 'ask the producer to use claim_lead'
-            : 'ask the producer to use release_lead with take_over:true from its own lead run',
-        );
-      if (item.type !== 'Epic' || producer?.source !== 'recorded')
-        options.push(
-          `ask the host coordinator to run node tools/docket-lead-release.mjs ${item.id}`,
-        );
+  const review = item.status === 'review' || !!packet;
+  const epic = item.type === 'Epic';
+  if (producer && epic) {
+    if (parked && (!review || (item.status === 'review' && packet)))
       routes.push(
-        `${gate}, if the lead remains stranded, ${options.join(' or, if unavailable, ')}.`,
+        'For a parked lead, after silence and worktree checks pass, the producer can use claim_lead from the recorded connection.',
       );
-    }
+    routes.push(
+      `If producer continuity is lost, ask the host coordinator for node tools/docket-producer-replace.mjs ${item.id} NEW-PRODUCER once matching runs are parked or expired and silent. The replacement must still pass claim_lead checks. If no safe route remains, ask the owner to hand off the producer role.`,
+    );
+  } else if (!review && (!epic || parked)) {
+    const options = [];
+    if (producer)
+      options.push(
+        'ask the recorded producer to use release_lead with take_over:true from its own lead run',
+      );
+    options.push(`ask the host coordinator to run node tools/docket-lead-release.mjs ${item.id}`);
+    routes.push(
+      `For a stranded lead, only after silence and worktree checks pass, ${options.join(' or, if unavailable, ')}.`,
+    );
   } else if (parked) {
     routes.push(
       `For lead duties without proof, ask ${claim} to resolve the review before handoff.`,

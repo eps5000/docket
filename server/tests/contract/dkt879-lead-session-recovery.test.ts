@@ -1,7 +1,7 @@
 import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { expect, it } from 'vitest';
 import { newRunResumeToken, runResumeDigest } from '../../src/run-resume.js';
-import { CLIENT_A, expectForbidden, expectOk, startHarness } from './harness.js';
+import { CLIENT_A, expectForbidden, expectToolError, expectOk, startHarness } from './harness.js';
 
 it('explains how to continue after a credentialed lead session ends without renewing refused calls', async () => {
   const h = await startHarness();
@@ -62,6 +62,100 @@ it('explains how to continue after a credentialed lead session ends without rene
     expect(Date.parse(read().lease_expires_at)).toBeGreaterThan(
       Date.parse(before.lease_expires_at),
     );
+  } finally {
+    await h.close();
+  }
+});
+
+it('lets a fresh client continue under a child without the lead token or a change of lead', async () => {
+  const h = await startHarness();
+  try {
+    const id = 'RCP-17';
+    const run_id = expectOk(
+      await h.call('claim_lead', { id, agent_label: 'lead', resume_capability: true }),
+    ).structured.run_id as string;
+    const transport = h.a.transport as StreamableHTTPClientTransport;
+    const session = transport.sessionId!;
+    const refused = async () => expectForbidden(await h.call('heartbeat', { run_id }, h.b)).message;
+    const live = await refused();
+    expect(live).toContain('stream is live');
+    expect(live).not.toMatch(/recover_run_session|start_run|take_over/);
+    await transport.terminateSession();
+    await h.a.close();
+    const { db, mcp, config } = h.server.runtime;
+    expect(mcp.session(session)).toBeUndefined();
+    const lead = () =>
+      db.sqlite
+        .prepare(
+          "SELECT id, lease_expires_at FROM runs WHERE item_id = ? AND is_lead = 1 AND state = 'open'",
+        )
+        .get(id);
+    const original = lead();
+    expect(original).toMatchObject({ id: run_id });
+    h.server.clock.advance(60_000);
+    const ended = await refused();
+    expect(ended).not.toContain(session);
+    expect(ended).toContain(`parent_run_id ${run_id}`);
+    expect(ended).toMatch(/recover_run_session.*start_run.*claim_lead.*docket-lead-release/);
+    expect(ended).not.toContain('take_over');
+    expect(ended).toContain('cannot renew or take over');
+    const child = expectOk(
+      await h.call(
+        'start_run',
+        { id, parent_run_id: run_id, agent_label: 'continuation', resume_capability: true },
+        h.b,
+      ),
+    ).structured.run_id;
+    expect(child).toEqual(expect.any(String));
+    expect(child).not.toBe(run_id);
+    expectOk(await h.call('heartbeat', { run_id: child }, h.b));
+    expectOk(
+      await h.call('add_note', { id, run_id: child, text: 'Work continues under the child.' }, h.b),
+    );
+    expect(lead()).toEqual(original);
+    h.server.clock.advance(config.leaseMs);
+    const expired = await refused();
+    expect(expired).toContain('expired');
+    expect(expired).not.toMatch(/recover_run_session|start_run/);
+    const replacement = expectOk(
+      await h.call('claim_lead', { id, agent_label: 'replacement', resume_capability: true }, h.b),
+    ).structured.run_id;
+    expect(lead()).toMatchObject({ id: replacement });
+    expectOk(await h.call('heartbeat', { run_id: replacement }, h.b));
+  } finally {
+    await h.close();
+  }
+});
+
+it('routes parked epic recovery to its recorded producer without suggesting lease expiry or host release', async () => {
+  const h = await startHarness();
+  try {
+    const id = 'RCP-1';
+    const agent_label = 'rcp-1-producer';
+    const { db } = h.server.runtime;
+    const { version } = db.sqlite.prepare('SELECT version FROM items WHERE id = ?').get(id) as {
+      version: number;
+    };
+    expectOk(await h.call('update_item', { id, expected_version: version, producer: agent_label }));
+    const run_id = expectOk(
+      await h.call('claim_lead', { id, agent_label, resume_capability: true }),
+    ).structured.run_id;
+    expectOk(
+      await h.call('park_run', {
+        run_id,
+        reason: 'Awaiting coordinator relay.',
+        waiting_on: { orchestrator: true },
+      }),
+    );
+    await (h.a.transport as StreamableHTTPClientTransport).terminateSession();
+    await h.a.close();
+    const { message } = expectForbidden(await h.call('heartbeat', { run_id }, h.b));
+    expect(message).toMatch(/recover_run_session.*start_run.*silence.*producer.*claim_lead/);
+    expect(message).not.toMatch(/lease expiry|docket-lead-release|take_over/);
+    h.server.clock.advance(h.server.runtime.config.takeoverAfterMs + 1);
+    expect(message).toMatch(/recorded connection.*docket-producer-replace.*owner/);
+    // A label alone does not prove continuity for a parked epic with no checkout.
+    expectToolError(await h.call('claim_lead', { id, agent_label }, h.b), 'takeover_needs_triage');
   } finally {
     await h.close();
   }
