@@ -1241,6 +1241,31 @@ function inventoryReader() {
   };
 }
 
+it('322137 breaks the interval once when a denied bad.jsonl disappears', async () => {
+  const step = inventoryReader();
+  const bad = join(roots.claude, 'bad.jsonl');
+  writeFileSync(bad, unread());
+  const denied = await step({
+    open(path: string) {
+      if (path === bad) throw Error('denied');
+      return open(path, 'r');
+    },
+  });
+  expect(denied).toMatchObject({ coverage_complete: false, sourceGap: false });
+  expect(denied.state.forward.replay).toHaveLength(1);
+  rmSync(bad);
+  expect(await step()).toMatchObject({
+    coverage_complete: false,
+    sourceGap: true,
+    backlog_files: 1,
+  });
+  expect(await step()).toMatchObject({
+    coverage_complete: true,
+    sourceGap: false,
+    backlog_files: 0,
+  });
+});
+
 it.each(['denied', 'preparing', 'partial', 'visible', 'reused'])(
   'F1 keeps the unread identity across a rename: %s',
   async (mode) => {

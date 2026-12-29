@@ -14,7 +14,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi, type TestContext } from 'vitest';
 import { listNotices } from '../../src/domain/notices/service.js';
-import { healthWords, overviewHealthWords, type UsageSyncBody } from '@docket/shared';
+import {
+  healthWords,
+  overviewHealthWords,
+  overviewNoticeWords,
+  type UsageSyncBody,
+} from '@docket/shared';
 import { rule } from '../../src/domain/notices/rule.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { addProject, startDomain } from '../us1-helpers.js';
@@ -190,6 +195,11 @@ async function fullWindow(
     const readTime = verified
       .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
       .toLowerCase();
+    const gap = listNotices(d.read(OWNER_ACTOR), { scope: 'all', limit: 50 }).notices.find(
+      (n) => n.kind === 'missing' && !n.ended_at,
+    );
+    expect(gap?.started_at).toBe(verified.toISOString());
+    expect(overviewNoticeWords(gap!, 'all').title).toBe(`Usage isn’t known since ${readTime}.`);
     expect(overviewHealthWords(health(), d.clock.now().getTime())).toBe(
       healthWords('miss', { readTime }),
     );

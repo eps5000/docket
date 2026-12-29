@@ -206,7 +206,9 @@ export async function forwardPass({
   // The identity map also records replay membership. If an ID in the
   // array was damaged, use the redundant list only when it reproduces
   // the saved seal. This never restores offset or interval authority.
-  const identityIds = Object.keys(prior?.identities ?? {});
+  const priorIdentities = new Map(Object.entries(prior?.identities ?? {}));
+  const identityIds = [...priorIdentities.keys()];
+  const priorRows = new Map(Object.entries(previous.files));
   const replayIds =
     !intact &&
     identityIds.length &&
@@ -226,7 +228,7 @@ export async function forwardPass({
   const positions = new Map();
   if (intact)
     for (const id of required) {
-      const row = previous.files[id];
+      const row = priorRows.get(id);
       if (row?.stableId) positions.set(row.stableId, id);
     }
   function moveRow(row, from, to) {
@@ -342,7 +344,7 @@ export async function forwardPass({
   );
   for (const { id, file } of candidates) {
     if (!files[id]) {
-      const stable = file.identity ?? previous.files[id]?.stableId ?? prior?.identities?.[id];
+      const stable = file.identity ?? priorRows.get(id)?.stableId ?? priorIdentities.get(id);
       if (!stable || !observed.has(stable)) pendingIds.set(id, stable);
     }
   }
@@ -350,8 +352,8 @@ export async function forwardPass({
   // directory and disappear from the listing without leaving the root.
   // Include its obligation in the same verification gate as listed rows.
   for (const id of required) {
-    const row = previous.files[id];
-    const stable = row?.stableId ?? prior?.identities?.[id];
+    const row = priorRows.get(id);
+    const stable = row?.stableId ?? priorIdentities.get(id);
     if (stable && observed.has(stable)) continue;
     // The original name may already refer to a different file. Keep the
     // displaced row in a separate local slot until its identity returns.
@@ -400,7 +402,7 @@ export async function forwardPass({
   // Persist obligations before reservation. An interrupted listing keeps the old
   // rows without renewing their authority at the new floor.
   function snapshotState() {
-    if (!listed && !intact)
+    if (!listed)
       return {
         ...previous,
         inventory,
@@ -418,7 +420,7 @@ export async function forwardPass({
         if (
           (!listed || seen.has(id)) &&
           !files[id] &&
-          (!pendingIds.get(id) || pendingIds.get(id) === entry.stableId)
+          (!entry.stableId || !pendingIds.get(id) || pendingIds.get(id) === entry.stableId)
         )
           files[id] = entry;
     return saved();

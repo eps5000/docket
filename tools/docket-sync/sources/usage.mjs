@@ -353,7 +353,7 @@ async function findLogs(root, client, limits, out, io) {
         }
         if (item.isDirectory()) {
           if (depth < MAX_DEPTH) stack.push({ dir: join(dir, name), depth: depth + 1 });
-        } else if (item.isFile() && name.endsWith('.jsonl')) {
+        } else if (item.isFile() && /\.jsonl$/.test(name)) {
           if (out.length >= limits.maxFiles) {
             complete = false;
             break;
