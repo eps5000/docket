@@ -415,6 +415,9 @@ function applyEnding(facts: FactSet, ending: TicketEnding | null, standalone: bo
 export interface TicketFactSnapshot {
   item: Pick<ItemRow, 'id' | 'type' | 'status' | 'epic_id' | 'project_key'>;
   facts: FactSet;
+  /** Detail for next actions, never new gate facts. */
+  parent_unclaimed?: boolean;
+  checks?: Pick<RegressionCheck, 'state' | 'text' | 'evidence'>[];
   pr_fact_source: PrFactSource;
   open_pr?: string;
   owner_waits: number;
@@ -455,6 +458,7 @@ export function pageTicketFacts(
       OR EXISTS (SELECT 1 FROM github_pr_links l WHERE l.item_id = i.id AND l.kind = 'primary') AS has_pr_link,
       (SELECT r.state FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_state,
       (SELECT r.waiting_on FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_waiting_on,
+      NOT EXISTS (SELECT 1 FROM runs r WHERE r.item_id = i.epic_id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL}) AS parent_unclaimed,
       EXISTS (SELECT 1 FROM links l WHERE l.to_id = i.id AND l.type = 'blocks') AS has_link,
       EXISTS (SELECT 1 FROM part_overlaps o WHERE o.state = 'sequenced' AND o.link_id IS NULL
         AND json_extract(o.evidence, '$.internal_wait') = 1
@@ -462,6 +466,10 @@ export function pageTicketFacts(
       ${PR_INPUT_COLUMNS},
       EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id) AS has_hr,
       EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id) AS has_checks,
+      (SELECT json_object('state', c.state, 'text', c.text, 'evidence', c.evidence)
+        FROM agent_checks c WHERE c.item_id = i.id AND lower(c.text) NOT LIKE 'production smoke%'
+        ORDER BY c.state IN ('pass', 'skipped'), coalesce(trim(c.evidence), '') <> '', c.position, c.id
+        LIMIT 1) AS first_check,
       EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
         AND c.state = 'pass' AND c.evidence IS NOT NULL AND trim(c.evidence) <> '')
       AND NOT EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
@@ -512,6 +520,8 @@ export function pageTicketFacts(
     reported_prs: string;
     has_hr: number;
     has_checks: number;
+    first_check: string | null;
+    parent_unclaimed: number;
     checks_evidenced: number;
     no_undecided_review: number;
     unplaced_review_count: number;
@@ -876,6 +886,12 @@ export function pageTicketFacts(
         project_key: row.project_key,
       },
       facts,
+      parent_unclaimed: !!row.epic_id && !!row.parent_unclaimed,
+      // The highest priority check suffices for next_action; keep page reads bounded.
+      checks:
+        row.first_check && facts.pr_merged && !facts.agent_checks_evidenced
+          ? [JSON.parse(row.first_check) as Pick<RegressionCheck, 'state' | 'text' | 'evidence'>]
+          : [],
       pr_fact_source: pr.source,
       open_pr: pr.openIdentity,
       owner_waits: holds.get(row.id)?.length ?? 0,
