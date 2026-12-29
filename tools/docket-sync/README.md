@@ -87,11 +87,11 @@ The helper supports the installed production server at commit `19403f9` (reporte
 
 ## The worktrees source
 
-Docket's container runs no git (B76), and couldn't follow a worktree whose `.git` file names a Windows path anyway, so without this source the Worktree view waits for the helper. Every 3 minutes this source reads each project's worktrees with the host's git and posts the facts.
+Docket's container runs no git (B76), and couldn't follow a worktree whose `.git` file names a Windows path anyway, so without this source the Worktree view waits for the helper. This source reads each project's worktrees with the host's git and posts the facts. It runs independently and waits 2 minutes after posting before starting the next pass.
 
 - **It only reads.** `GIT_OPTIONAL_LOCKS=0`, no fetch (including a partial clone's lazy fetch), no content filters, filesystem monitor or signature checks, and no shell. Git runs from its own folder with `-C`, so a `git.exe` inside a worktree can't stand in for it. Git's `safe.directory` check stays on.
 - **It sends** paths, branch names, SHAs, counts, booleans and timestamps. `git status` output is counted and dropped, so **a file name is never kept, sent or logged**.
-- **It's bounded:** two worktrees at a time, 20 seconds each, 2 minutes per pass. A read with no answer is sent as timed out, which Docket shows as Unknown. A pass that runs out of time is marked partial, so Docket removes nothing because of it, and the next pass carries on from where it stopped.
+- **It's bounded:** two worktrees at a time, 20 seconds each, 210 seconds per pass. The budget covers a measured load of 675 trees at 438 trees per 120 seconds, with 25 seconds to spare. A read with no answer is sent as timed out, which Docket shows as Unknown. A pass that runs out of time is marked partial, so Docket removes nothing because of it, and the next pass carries on from where it stopped.
 - **UNC and device paths are never touched,** because reading one would make Windows connect to that host.
 
 Docket uses these facts only while they're under 10 minutes old. **To pick this source up on an installed helper, run the update steps below.**

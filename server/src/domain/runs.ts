@@ -114,6 +114,7 @@ import {
 import {
   assertStaleTriageAllowed,
   canLeadReviewEpic,
+  hostCanRecoverEpic,
   isClaimantRecordedProducer,
   returnsToReadyOnRelease,
   takeOver,
@@ -1472,8 +1473,11 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           const lease = lead.lease_expires_at
             ? ` (lease until ${utcTime(lead.lease_expires_at, w.now)})`
             : '';
+          const next = hostCanRecoverEpic(w, item, lead)
+            ? `${lead.workspace ? '' : 'The lead recorded no workspace. '}Ask the host coordinator to run node tools/docket-lead-release.mjs ${item.id} after the silence window, then retry.`
+            : 'Pick another item.';
           throw new ClaimConflict(
-            `${item.id} is led by ${holder}${lease}. Pick another item.`,
+            `${item.id} is led by ${holder}${lease}. ${next}`,
             current,
             (rw) => {
               rw.event({
@@ -1972,9 +1976,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           !isRunOpen(parent.state) ||
           activeLead(w.db, item.id)?.id !== parent.id
         )
-          throw new ToolError('validation', 'Triage needs the existing lead run on this ticket.');
-        if (item.type === 'Epic')
-          throw new ToolError('validation', 'Triage applies only to ticket leads.');
+          throw new ToolError('validation', 'Triage needs the existing lead run on this item.');
         const sessionGone =
           !!parent.session_id &&
           !!deps.liveSession &&
