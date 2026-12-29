@@ -60,6 +60,11 @@ import {
   type ResumePurpose,
   type Services,
 } from '../domain/contracts.js';
+import { epicProducer } from '../domain/epic-producer.js';
+import { assertTicketStartAllowed } from '../domain/epic-readiness.js';
+import { getRun, isRunOpen, leaseExpired, requireItem } from '../domain/model.js';
+import { openPacketOf } from '../domain/packets.js';
+import { projectPause } from '../domain/project-pause.js';
 import { newId } from '../domain/ids.js';
 import { mapDbError, type Actor, type WriteContext } from '../domain/write.js';
 import type { Runtime } from '../runtime.js';
@@ -168,6 +173,77 @@ export function runSignal(
   const sameSession = !!row && !!session?.session_id && row.session_id === session.session_id;
   const live = sameSession && runtime.mcp.hasStream(session!.session_id);
   return { run_id: runId, kind: live ? 'session' : 'report', known: !!row };
+}
+
+// DKT-879: explain the fence without signalling the run or disclosing private proof.
+function bindingRefusal(runtime: Runtime, runId: string, now: Date): string {
+  const prefix = 'This run is bound to another MCP session.';
+  const { db, mcp } = runtime;
+  const run = getRun(db, runId);
+  if (!run || !isRunOpen(run.state) || leaseExpired(run, now.toISOString()))
+    return (
+      prefix + ' This run ended or expired. Use get_item without run_id to find the current lead.'
+    );
+  if (run.session_id && mcp.hasStream(run.session_id))
+    return prefix + ' Its stream is live. Continue there or ask that session to hand off the work.';
+  const routes = [
+    'With the saved resume_token, use recover_run_session on an open stream with the original client and label, role implementer, target_run_id and a fresh next_resume_token. A previous_session_id cannot replace the token.',
+  ];
+  if (!run.is_lead)
+    return prefix + ' ' + routes[0] + ' Otherwise ask the lead to start a replacement child.';
+
+  const item = requireItem(db, run.item_id);
+  const parked = run.state === 'parked';
+  let childAllowed = !parked || !projectPause(db, item.project_key);
+  if (item.type !== 'Epic') {
+    try {
+      assertTicketStartAllowed(db, item, runtime.config, now.toISOString());
+    } catch (error) {
+      if (!(error instanceof ToolError)) throw error;
+      childAllowed = false;
+    }
+  }
+  if (childAllowed)
+    routes.push(
+      `Without proof, for run-labelled work only, use start_run with id ${item.id}, parent_run_id ${runId} and a new agent_label. Omit run_id, then write with the child's run_id. A child cannot renew or take over the lead.`,
+    );
+
+  const epicId = item.type === 'Epic' ? item.id : item.epic_id;
+  const producer = epicId ? epicProducer(db, epicId) : null;
+  const claim = producer ? 'the recorded producer' : 'the coordinator';
+  if (!parked && run.lease_expires_at)
+    routes.push(
+      `For lead duties without proof, ask ${claim} to arrange claim_lead after lease expiry (${run.lease_expires_at}) if still unclaimed.`,
+    );
+  const packet = openPacketOf(db, item.id);
+  if (parked && item.type === 'Epic' && item.status === 'review' && packet && producer) {
+    routes.push(
+      'For lead duties without proof, ask the recorded producer to use claim_lead after the silence and worktree checks pass, preserving the review.',
+    );
+  } else if (item.status !== 'review' && !packet) {
+    const gate = 'Only after the silence window and worktree checks pass';
+    if (item.type !== 'Epic' || parked) {
+      const options = [];
+      if (producer)
+        options.push(
+          item.type === 'Epic'
+            ? 'ask the producer to use claim_lead'
+            : 'ask the producer to use release_lead with take_over:true from its own lead run',
+        );
+      if (item.type !== 'Epic' || producer?.source !== 'recorded')
+        options.push(
+          `ask the host coordinator to run node tools/docket-lead-release.mjs ${item.id}`,
+        );
+      routes.push(
+        `${gate}, if the lead remains stranded, ${options.join(' or, if unavailable, ')}.`,
+      );
+    }
+  } else if (parked) {
+    routes.push(
+      `For lead duties without proof, ask ${claim} to resolve the review before handoff.`,
+    );
+  }
+  return prefix + ' Use the first applicable route: ' + routes.join(' ');
 }
 
 /** Whether the run is parked. */
@@ -311,7 +387,7 @@ export async function callTool(
         .get(runId) as
         { session_id: string | null; resume_token_digest: string | null } | undefined;
       if (bound?.resume_token_digest && bound.session_id !== session?.session_id) {
-        throw new ToolError('forbidden', 'This run is bound to another MCP session.');
+        throw new ToolError('forbidden', bindingRefusal(runtime, runId, now));
       }
     }
     const signal = runId ? runSignal(runtime, runId, session) : null;
