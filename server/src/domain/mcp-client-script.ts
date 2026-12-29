@@ -18,7 +18,8 @@ const isForbidden = (result) => result && result.isError &&
 
 function createClient(options = {}) {
   const url = baseUrl(options.url);
-  const token = options.token || process.env.DOCKET_TOKEN;
+  const redirect = options.gatewayKey ? 'error' : 'follow';
+  const token = options.gatewayKey ? undefined : options.token || process.env.DOCKET_TOKEN;
   let clientName = options.clientName || process.env.DOCKET_CLIENT || 'docket-worker';
   const store = options.store || path.join(process.env.DOCKET_RESUME_DIR || path.join(os.homedir(), '.docket', 'run-resume'), hash(url).slice(0, 24));
   let session = null;
@@ -93,6 +94,7 @@ function createClient(options = {}) {
   }
   const headers = (extra = {}) => ({
     'content-type': 'application/json',
+    ...(options.gatewayKey ? { 'x-docket-gateway-key': options.gatewayKey } : {}),
     accept: 'application/json, text/event-stream',
     ...(token ? { authorization: 'Bearer ' + token } : {}),
     ...(session ? { 'mcp-session-id': session } : {}),
@@ -102,7 +104,7 @@ function createClient(options = {}) {
   // Keep 404 for the MCP session-loss check below.
   async function request(options) {
     let response;
-    try { response = await fetch(url + '/mcp', options); }
+    try { response = await fetch(url + '/mcp', { ...options, redirect }); }
     catch { throw error('MCP connection ended', session ? 'session_lost' : 'transport'); }
     if (response.status >= 500 || response.status === 401 || response.status === 403) {
       await response.body?.cancel();
@@ -233,7 +235,7 @@ function createClient(options = {}) {
   async function close() {
     if (streamAbort) streamAbort.abort();
     if (session) {
-      try { await fetch(url + '/mcp', { method: 'DELETE', headers: headers() }); } catch {}
+      try { await fetch(url + '/mcp', { method: 'DELETE', redirect, headers: headers() }); } catch {}
     }
     session = null;
   }
