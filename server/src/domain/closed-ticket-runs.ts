@@ -36,9 +36,13 @@ function closedTicket(w: WriteContext, itemId: string): ClosedItem | null {
 const closedWords = (item: ClosedItem) =>
   item.status === 'done' ? `${item.id} is done` : `${item.id} was canceled`;
 
+const originalSummary = (item: ClosedItem) => `Ended: ${closedWords(item)}; Docket ended its run`;
+
 /** The line a run ended by its ticket's close shows until its own finish_run says more. */
 export const closedTicketSummary = (item: ClosedItem) =>
-  `Ended: ${closedWords(item)}; Docket ended its run`;
+  item.status === 'done'
+    ? `Docket ended the run because ${item.id} is done. Worker must call finish_run.`
+    : originalSummary(item);
 
 function endLeftover(w: WriteContext, run: RunRow, item: ClosedItem): number {
   const done = item.status === 'done';
@@ -123,5 +127,11 @@ export function closedTicketEnd(
        ORDER BY seq DESC LIMIT 1`,
     )
     .get(item.id, run.id) as { seq: number } | undefined;
-  return ended ? { item, seq: ended.seq } : null;
+  if (!ended) return null;
+  // finish_run recognizes the pending report by its exact summary. Upgrade
+  // the old placeholder in this transaction so a pre-DKT-559 finish still lands.
+  if (item.status === 'done' && run.summary === originalSummary(item)) {
+    w.update('runs', run.id, { summary: closedTicketSummary(item) });
+  }
+  return { item, seq: ended.seq };
 }
