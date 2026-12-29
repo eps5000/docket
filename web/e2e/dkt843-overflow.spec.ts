@@ -43,6 +43,13 @@ test('an accepted page can prune after POST overflow, but a rejected page needs 
   expect(
     page.cookies.some((line) => line.startsWith(foreign + '=;') && line.includes('Max-Age=0')),
   ).toBe(true);
+  // Only the CSRF name was sent. Its owner counterpart may still be stored.
+  expect(
+    page.cookies.some(
+      (line) =>
+        line.startsWith(foreign.replace('csrf', 'owner') + '=;') && line.includes('Max-Age=0'),
+    ),
+  ).toBe(true);
   expect(await send('GET', 16384)).toEqual({ status: 431, cookies: [] });
   await expect.poll(diagnostics).toBe(before + 2);
 });
@@ -99,14 +106,14 @@ for (const mode of ['no session', 'an existing pair', 'an existing pair @protect
         line.includes('Max-Age=0'),
       );
       const expected = Math.min(
-        40,
+        20,
         Math.max(
           0,
           Math.ceil((browserBytes - threshold) / (stale[0]!.name.length + markerValue.length + 3)),
         ),
       );
-      expect(expired.length).toBe(expected);
-      expect(new Set(expired.map((line) => line.split('=')[0])).size).toBe(expected);
+      expect(expired.length).toBe(2 * expected);
+      expect(new Set(expired.map((line) => line.split('=')[0])).size).toBe(2 * expected);
       const browserCookies = await page.context().cookies();
       browserCount -= expected;
       expect(browserCookies.filter((c) => c.value === markerValue).length).toBe(browserCount);
@@ -129,7 +136,7 @@ for (const mode of ['no session', 'an existing pair', 'an existing pair @protect
       // curl can send a subset of its jar. Check actual progress per hop.
       if (curlBytes > threshold) expect(next).toBeLessThan(curlCount);
       else expect(next).toBe(curlCount);
-      expect(curlCount - next).toBeLessThanOrEqual(40);
+      expect(curlCount - next).toBeLessThanOrEqual(20);
       curlCount = next;
       curlBytes = size(
         lines
@@ -153,3 +160,27 @@ for (const mode of ['no session', 'an existing pair', 'an existing pair @protect
     }
   });
 }
+
+test('curl drops the entire scope even when its request omits the CSRF half', () => {
+  assertDisposable();
+  const url = new URL('/api/bootstrap', baseURL);
+  const owner = foreign.replace('csrf', 'owner');
+  const entry = (name: string, length: number) =>
+    [url.hostname, 'FALSE', '/', 'FALSE', 0, name, 'x'.repeat(length)].join('\t');
+  // curl 8.5 sends these in reverse order, truncating before the CSRF half.
+  const jar =
+    [
+      entry(foreign, 43),
+      ...Array.from({ length: 76 }, (_, i) =>
+        entry('docket_csrf_' + i.toString(16).padStart(24, '0'), 68),
+      ),
+      entry(owner, 87),
+    ].join('\n') + '\n';
+  const result = spawnSync('curl', ['-qfsS', '-b', '-', '-c', '-', '-o', '/dev/null', url.href], {
+    input: jar,
+    encoding: 'utf8',
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout.includes(owner)).toBe(false);
+  expect(result.stdout.includes(foreign)).toBe(false);
+});

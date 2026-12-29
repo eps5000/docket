@@ -125,7 +125,7 @@ it('keeps a separated pair together at the response cap', async () => {
   const s = createTestServer();
   try {
     const names = Array.from(
-      { length: 39 },
+      { length: 19 },
       (_, i) => 'docket_csrf_' + i.toString(16).padStart(24, '0'),
     );
     const cookie = [...names, foreign[0], 'docket_csrf_' + 'b'.repeat(24), foreign[1]]
@@ -137,9 +137,8 @@ it('keeps a separated pair together at the response cap', async () => {
     const expired = Object.entries(parseSetCookies(res))
       .filter(([, c]) => c.attributes.includes('Max-Age=0'))
       .map(([name]) => name);
-    expect(expired.length).toBeLessThanOrEqual(40);
-    expect(expired.length).toBeGreaterThan(0);
-    expect(expired.includes(foreign[0]!)).toBe(expired.includes(foreign[1]!));
+    expect(expired.length).toBe(40);
+    expect(expired).toEqual(expect.arrayContaining(foreign));
   } finally {
     await s.cleanup();
   }
