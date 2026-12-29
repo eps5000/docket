@@ -34,12 +34,8 @@ export function reconcileWorkflowBatch(
       });
       const item = requireItem(runtime.db, id);
       const routine = routinePlanningPin(runtime.db, item);
-      if (
-        (!state.flags.disagrees && !routine) ||
-        (state.flags.pinned && !routine) ||
-        state.flags.grandfathered
-      )
-        continue;
+      // The transition writer enforces cutover protection for older epics too.
+      if (!routine && (!state.flags.disagrees || state.flags.pinned)) continue;
       const result = runtime.write.run(
         {
           actor: SYSTEM_ACTOR,
