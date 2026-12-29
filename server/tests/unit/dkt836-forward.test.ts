@@ -704,87 +704,108 @@ it.each(['missing', 'changed'])(
 // Bigint stat at capture: dev 10, ino 2^53, birth 100, ctime and mtime 200.
 // Keep the original combined fileId, generation and seal through disk reload.
 // The preparing fixture also listed bad.jsonl whose open threw at floor zero.
-it.each(['unchanged', 'device', 'preparing device', 'full-width inode', 'birth follows ctime'])(
-  'starts a fresh reservation on d41577fb combined-seal migration: %s',
-  async (change) => {
-    const { deliver } = await import(
-      /* @vite-ignore */ new URL(
-        '../../../tools/docket-sync/sources/usage-outside.mjs',
-        import.meta.url,
-      ).href
+it.each([
+  'unchanged',
+  'device',
+  'preparing device',
+  'interrupted preparing device',
+  'full-width inode',
+  'birth follows ctime',
+])('starts a fresh reservation on d41577fb combined-seal migration: %s', async (change) => {
+  const { deliver } = await import(
+    /* @vite-ignore */ new URL(
+      '../../../tools/docket-sync/sources/usage-outside.mjs',
+      import.meta.url,
+    ).href
+  );
+  const preparing = change.endsWith('preparing device');
+  const fixture = preparing ? 'dkt836-d41577fb-preparing.json' : 'dkt836-d41577fb.json';
+  copyFileSync(new URL('../fixtures/' + fixture, import.meta.url), join(home, 'state.json'));
+  const store = openStore(home);
+  const state = store.source('usage').state;
+  expect(Object.values(state.files)).toMatchObject([
+    { fileId: '1368bed884a330682bd6685580c69a692159dc2cce55f76f7d5cfd3b716c6270' },
+  ]);
+  expect(!!state.forward.preparing).toBe(preparing);
+  const changed = change !== 'unchanged';
+  if (changed) {
+    writeFileSync(
+      file,
+      (' '.repeat(50000) + '\n' + line('replacement')).padEnd(100000, ' ') + '\n',
     );
-    const preparing = change === 'preparing device';
-    const fixture = preparing ? 'dkt836-d41577fb-preparing.json' : 'dkt836-d41577fb.json';
-    copyFileSync(new URL('../fixtures/' + fixture, import.meta.url), join(home, 'state.json'));
-    const store = openStore(home);
-    const state = store.source('usage').state;
-    expect(Object.values(state.files)).toMatchObject([
-      { fileId: '1368bed884a330682bd6685580c69a692159dc2cce55f76f7d5cfd3b716c6270' },
-    ]);
-    expect(!!state.forward.preparing).toBe(preparing);
-    const changed = change !== 'unchanged';
-    if (changed) {
-      writeFileSync(
-        file,
-        (' '.repeat(50000) + '\n' + line('replacement')).padEnd(100000, ' ') + '\n',
-      );
-    } else appendFileSync(file, line('after-upgrade'));
-    const inspect = async () =>
-      Object.assign(await stat(file, { bigint: true }), {
-        dev: change.endsWith('device') ? 11n : 10n,
-        ino: change === 'full-width inode' ? 9007199254740993n : 9007199254740992n,
-        birthtimeNs: change === 'birth follows ctime' ? 10000200n : 100n,
-        mtimeNs: 10000200n,
-        ctimeNs: 10000200n,
-      });
-    const io = {
-      stat: inspect,
-      opendir: (path: string) => opendir(path === '.' ? roots.claude : path),
-      open: async () => {
-        const handle = await open(file, 'r');
-        return { read: handle.read.bind(handle), close: () => handle.close(), stat: inspect };
-      },
-    };
-    const settings = {
-      enabled: true,
-      workspaces: [cwd],
-      session_check: null,
-      inventory: { basis: 'a'.repeat(64), floor: 1 },
-      coverage_start_at: '2026-12-01T12:00:00Z',
-    };
-    const post = vi.fn();
-    const reserve = (key: unknown) => deliver({ key, docket: { post }, source: reader });
-    const run = (prior: unknown, maxBytes: number) =>
-      reader.collect(
-        { settings, state: prior, reserve },
-        { roots: { ...roots, claude: '.' }, io, limits: { maxBytes } },
-      );
-    const upgrade = await run(state, 8192);
-    expect(upgrade.coverage_complete).toBe(false);
-    const fresh = createHash('sha256')
-      .update(
-        JSON.stringify(['forward', settings.inventory.basis, 1, settings.coverage_start_at, null]),
-      )
-      .digest('hex');
-    expect(post.mock.calls[0]?.[1].reservation.basis).toBe(fresh);
-    if (changed) {
-      expect(upgrade.backlog_files).toBe(1);
-      expect(Object.values(upgrade.state.files)).toMatchObject([{ o: 0 }]);
-    } else expect(upgrade.records).toMatchObject([{ key: 'claude-code:after-upgrade' }]);
-    store.source('usage').state = upgrade.state;
+  } else appendFileSync(file, line('after-upgrade'));
+  const inspect = async () =>
+    Object.assign(await stat(file, { bigint: true }), {
+      dev: change.endsWith('device') ? 11n : 10n,
+      ino: change === 'full-width inode' ? 9007199254740993n : 9007199254740992n,
+      birthtimeNs: change === 'birth follows ctime' ? 10000200n : 100n,
+      mtimeNs: 10000200n,
+      ctimeNs: 10000200n,
+    });
+  const io = {
+    stat: inspect,
+    opendir: (path: string) => opendir(path === '.' ? roots.claude : path),
+    open: async () => {
+      const handle = await open(file, 'r');
+      return { read: handle.read.bind(handle), close: () => handle.close(), stat: inspect };
+    },
+  };
+  const settings = {
+    enabled: true,
+    workspaces: [cwd],
+    session_check: null,
+    inventory: { basis: 'a'.repeat(64), floor: 1 },
+    coverage_start_at: '2026-12-01T12:00:00Z',
+  };
+  const post = vi.fn();
+  const reserve = (key: unknown) => deliver({ key, docket: { post }, source: reader });
+  const run = (prior: unknown, maxBytes: number) =>
+    reader.collect(
+      { settings, state: prior, reserve },
+      { roots: { ...roots, claude: '.' }, io, limits: { maxBytes } },
+    );
+  if (change === 'interrupted preparing device') {
+    const fail = vi.spyOn(io, 'open').mockRejectedValueOnce(Error('transient'));
+    const partial = await run(state, 8192);
+    fail.mockRestore();
+    expect(partial.state.forward.preparing).toBe(true);
+    expect(partial.state.files).toMatchObject(state.files);
+    store.source('usage').state = partial.state;
     store.save();
-    settings.inventory.floor = 2;
-    settings.coverage_start_at = '2026-12-01T12:05:00Z';
-    if (preparing) {
-      const retry = await run(openStore(home).source('usage').state, 8192);
-      expect(retry).toMatchObject({ coverage_complete: false, backlog_files: 1, records: [] });
-      store.source('usage').state = retry.state;
-      store.save();
-      settings.inventory.floor = 3;
-    }
-    const next = await run(openStore(home).source('usage').state, 256 * 1024);
-    expect(next.coverage_complete).toBe(true);
-    if (changed) expect(next.records).toMatchObject([{ key: 'claude-code:replacement' }]);
-    else expect(next.records).toEqual([]);
-  },
-);
+    settings.inventory.floor++;
+    post.mockClear();
+  }
+  const upgrade = await run(openStore(home).source('usage').state, 8192);
+  expect(upgrade.coverage_complete).toBe(false);
+  const fresh = createHash('sha256')
+    .update(
+      JSON.stringify([
+        'forward',
+        settings.inventory.basis,
+        settings.inventory.floor,
+        settings.coverage_start_at,
+        null,
+      ]),
+    )
+    .digest('hex');
+  expect(post.mock.calls[0]?.[1].reservation.basis).toBe(fresh);
+  if (changed) {
+    expect(upgrade.backlog_files).toBe(1);
+    expect(Object.values(upgrade.state.files)).toMatchObject([{ o: 0 }]);
+  } else expect(upgrade.records).toMatchObject([{ key: 'claude-code:after-upgrade' }]);
+  store.source('usage').state = upgrade.state;
+  store.save();
+  settings.inventory.floor++;
+  settings.coverage_start_at = '2026-12-01T12:05:00Z';
+  if (preparing) {
+    const retry = await run(openStore(home).source('usage').state, 8192);
+    expect(retry).toMatchObject({ coverage_complete: false, backlog_files: 1, records: [] });
+    store.source('usage').state = retry.state;
+    store.save();
+    settings.inventory.floor++;
+  }
+  const next = await run(openStore(home).source('usage').state, 256 * 1024);
+  expect(next.coverage_complete).toBe(true);
+  if (changed) expect(next.records).toMatchObject([{ key: 'claude-code:replacement' }]);
+  else expect(next.records).toEqual([]);
+});

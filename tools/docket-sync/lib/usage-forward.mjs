@@ -257,7 +257,11 @@ export async function forwardPass({
       }
       if (!entry) {
         unchanged = false;
-        const split = intact && !prior.preparing ? 0 : await splitAt(handle, info.size, budget);
+        // A prepared row already established a position. If it can no
+        // longer be trusted, treating the replacement as cold history
+        // would allow completion before reading the replacement.
+        const replay = intact ? !prior.preparing || indexed[id] : indexed[id]?.fileId;
+        const split = replay ? 0 : await splitAt(handle, info.size, budget);
         entry =
           split < 0
             ? { i, o: info.size, split: info.size, history: 0, pathVersion: 4, x: 1 }
@@ -484,6 +488,11 @@ export async function forwardPass({
   // coverage: the first complete inventory must reserve a fresh interval
   // and verify every file again, including all previously prepared rows.
   const preparing = listed && !ready && (!intact || prior.preparing);
+  // A transient open failure must not erase a known position from a
+  // partial cache. Retain only sealed rows still listed, for revalidation.
+  if (preparing && intact)
+    for (const [id, entry] of Object.entries(previous.files))
+      if (seen.has(id) && !files[id]) files[id] = entry;
   const state = ready || preparing ? saved() : { ...previous, inventory };
   if (ready) {
     delete state.forward.retryCheck;
