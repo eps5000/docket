@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "sources": {
+    "usage": {
+      "state": {
+        "v": 1,
+        "forward": {
+          "seal": "0f8a9a3f203beae561419a60f0e2b6acc6c903ffbf0f585509cdeb9e6912584c",
+          "generation": "4cac77ecc1785d25cd16257ffbc857e0e5adee7f78669f0eff435ac24ee59baf",
+          "attempt": 1
+        },
+        "files": {
+          "e417f8696e4c2097": {
+            "o": 100001,
+            "i": "9007199254740992",
+            "s": 100001,
+            "split": 100001,
+            "history": 0,
+            "fileId": "1368bed884a330682bd6685580c69a692159dc2cce55f76f7d5cfd3b716c6270",
+            "stamp": "9e9d54ccc38f7aaa349cbb365f61f70f8005e08d8c3444fffe568aa26e6ee300",
+            "boundary": "21d37e6f3542f33ed15d8d51fcccab2758054c613b37020cfeeacbba44d6f4c6",
+            "pathVersion": 4
+          }
+        },
+        "inventory": {
+          "scope": "inventory",
+          "reader": "f781cc201f6b284912117548f7b725c5e611bbf951b3b3d22d5bc6acb4a539ef",
+          "generation": "4cac77ecc1785d25cd16257ffbc857e0e5adee7f78669f0eff435ac24ee59baf",
+          "attempt": 1,
+          "time": 1700000000000,
+          "outcome": "resolved"
+        }
+      },
+      "next_at": 0,
+      "failures": 0,
+      "last_attempt_at": null,
+      "last_success_at": null,
+      "last_error": null,
+      "records_sent": 0
+    }
+  }
+}

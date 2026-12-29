@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -695,5 +696,87 @@ it.each(['missing', 'changed'])(
     const check = log.mock.calls.find(([event]) => event === 'usage_recheck')?.[1];
     expect(check).toMatchObject({ files: 1, stat_files: 0 });
     expect(check.bytes).toBeGreaterThan(0);
+  },
+);
+
+// Captured from d41577fb34147f2eff6f7985e3884a7d2ffd96ba collect + openStore.save.
+// Root ".", live.jsonl (100000 spaces + LF), 8192 bytes, time 1700000000000.
+// Bigint stat at capture: dev 10, ino 2^53, birth 100, ctime and mtime 200.
+// Keep the original combined fileId, generation and seal through disk reload.
+it.each(['unchanged', 'device', 'full-width inode', 'birth follows ctime'])(
+  'starts a fresh reservation on d41577fb combined-seal migration: %s',
+  async (change) => {
+    const { deliver } = await import(
+      /* @vite-ignore */ new URL(
+        '../../../tools/docket-sync/sources/usage-outside.mjs',
+        import.meta.url,
+      ).href
+    );
+    copyFileSync(
+      new URL('../fixtures/dkt836-d41577fb.json', import.meta.url),
+      join(home, 'state.json'),
+    );
+    const store = openStore(home);
+    const state = store.source('usage').state;
+    expect(Object.values(state.files)).toMatchObject([
+      { fileId: '1368bed884a330682bd6685580c69a692159dc2cce55f76f7d5cfd3b716c6270' },
+    ]);
+    const changed = change !== 'unchanged';
+    if (changed) {
+      writeFileSync(
+        file,
+        (' '.repeat(50000) + '\n' + line('replacement')).padEnd(100000, ' ') + '\n',
+      );
+    } else appendFileSync(file, line('after-upgrade'));
+    const inspect = async () =>
+      Object.assign(await stat(file, { bigint: true }), {
+        dev: change === 'device' ? 11n : 10n,
+        ino: change === 'full-width inode' ? 9007199254740993n : 9007199254740992n,
+        birthtimeNs: change === 'birth follows ctime' ? 10000200n : 100n,
+        mtimeNs: 10000200n,
+        ctimeNs: 10000200n,
+      });
+    const io = {
+      stat: inspect,
+      opendir: (path: string) => opendir(path === '.' ? roots.claude : path),
+      open: async () => {
+        const handle = await open(file, 'r');
+        return { read: handle.read.bind(handle), close: () => handle.close(), stat: inspect };
+      },
+    };
+    const settings = {
+      enabled: true,
+      workspaces: [cwd],
+      session_check: null,
+      inventory: { basis: 'a'.repeat(64), floor: 1 },
+      coverage_start_at: '2026-12-01T12:00:00Z',
+    };
+    const post = vi.fn();
+    const reserve = (key: unknown) => deliver({ key, docket: { post }, source: reader });
+    const run = (prior: unknown, maxBytes: number) =>
+      reader.collect(
+        { settings, state: prior, reserve },
+        { roots: { ...roots, claude: '.' }, io, limits: { maxBytes } },
+      );
+    const upgrade = await run(state, 8192);
+    expect(upgrade.coverage_complete).toBe(false);
+    const fresh = createHash('sha256')
+      .update(
+        JSON.stringify(['forward', settings.inventory.basis, 1, settings.coverage_start_at, null]),
+      )
+      .digest('hex');
+    expect(post.mock.calls[0]?.[1].reservation.basis).toBe(fresh);
+    if (changed) {
+      expect(upgrade.backlog_files).toBe(1);
+      expect(Object.values(upgrade.state.files)).toMatchObject([{ o: 0 }]);
+    } else expect(upgrade.records).toMatchObject([{ key: 'claude-code:after-upgrade' }]);
+    store.source('usage').state = upgrade.state;
+    store.save();
+    settings.inventory.floor = 2;
+    settings.coverage_start_at = '2026-12-01T12:05:00Z';
+    const next = await run(openStore(home).source('usage').state, 256 * 1024);
+    expect(next.coverage_complete).toBe(true);
+    if (changed) expect(next.records).toMatchObject([{ key: 'claude-code:replacement' }]);
+    else expect(next.records).toEqual([]);
   },
 );
