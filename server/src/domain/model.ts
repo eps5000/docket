@@ -869,6 +869,7 @@ export function summarize(ctx: SummaryContext, rows: ItemRow[]): ItemSummary[] {
       type: row.type,
       title: row.title,
       status: row.status,
+      ...(row.status_pin ? { status_pin: row.status_pin, status_pin_by: row.status_pin_by } : {}),
       priority: row.priority,
       epic: row.epic_id,
       epic_title: row.epic_id ? (epicTitles.get(row.epic_id) ?? null) : null,

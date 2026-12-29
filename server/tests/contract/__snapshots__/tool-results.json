@@ -163,6 +163,24 @@
                 "canceled"
               ]
             },
+            "status_pin": {
+              "type": "string",
+              "enum": [
+                "inbox",
+                "planning",
+                "ready",
+                "progress",
+                "review",
+                "done",
+                "canceled"
+              ]
+            },
+            "status_pin_by": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "priority": {
               "type": "number",
               "enum": [
@@ -740,6 +758,24 @@
               "review",
               "done",
               "canceled"
+            ]
+          },
+          "status_pin": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "planning",
+              "ready",
+              "progress",
+              "review",
+              "done",
+              "canceled"
+            ]
+          },
+          "status_pin_by": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "priority": {
@@ -10469,6 +10505,24 @@
               "canceled"
             ]
           },
+          "status_pin": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "planning",
+              "ready",
+              "progress",
+              "review",
+              "done",
+              "canceled"
+            ]
+          },
+          "status_pin_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "priority": {
             "type": "number",
             "enum": [
@@ -11068,6 +11122,24 @@
               "canceled"
             ]
           },
+          "status_pin": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "planning",
+              "ready",
+              "progress",
+              "review",
+              "done",
+              "canceled"
+            ]
+          },
+          "status_pin_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "priority": {
             "type": "number",
             "enum": [
@@ -11665,6 +11737,24 @@
               "review",
               "done",
               "canceled"
+            ]
+          },
+          "status_pin": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "planning",
+              "ready",
+              "progress",
+              "review",
+              "done",
+              "canceled"
+            ]
+          },
+          "status_pin_by": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "priority": {
@@ -12417,6 +12507,24 @@
               "canceled"
             ]
           },
+          "status_pin": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "planning",
+              "ready",
+              "progress",
+              "review",
+              "done",
+              "canceled"
+            ]
+          },
+          "status_pin_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "priority": {
             "type": "number",
             "enum": [
@@ -13025,6 +13133,24 @@
               "review",
               "done",
               "canceled"
+            ]
+          },
+          "status_pin": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "planning",
+              "ready",
+              "progress",
+              "review",
+              "done",
+              "canceled"
+            ]
+          },
+          "status_pin_by": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "priority": {
@@ -15423,6 +15549,24 @@
               "canceled"
             ]
           },
+          "status_pin": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "planning",
+              "ready",
+              "progress",
+              "review",
+              "done",
+              "canceled"
+            ]
+          },
+          "status_pin_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "priority": {
             "type": "number",
             "enum": [
@@ -17540,6 +17684,24 @@
                     "canceled"
                   ]
                 },
+                "status_pin": {
+                  "type": "string",
+                  "enum": [
+                    "inbox",
+                    "planning",
+                    "ready",
+                    "progress",
+                    "review",
+                    "done",
+                    "canceled"
+                  ]
+                },
+                "status_pin_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "priority": {
                   "type": "number",
                   "enum": [
@@ -19136,6 +19298,24 @@
                     "canceled"
                   ]
                 },
+                "status_pin": {
+                  "type": "string",
+                  "enum": [
+                    "inbox",
+                    "planning",
+                    "ready",
+                    "progress",
+                    "review",
+                    "done",
+                    "canceled"
+                  ]
+                },
+                "status_pin_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "priority": {
                   "type": "number",
                   "enum": [
@@ -20496,6 +20676,24 @@
                     "review",
                     "done",
                     "canceled"
+                  ]
+                },
+                "status_pin": {
+                  "type": "string",
+                  "enum": [
+                    "inbox",
+                    "planning",
+                    "ready",
+                    "progress",
+                    "review",
+                    "done",
+                    "canceled"
+                  ]
+                },
+                "status_pin_by": {
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 },
                 "priority": {
