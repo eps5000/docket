@@ -68,7 +68,18 @@ function runner(page: Page) {
     post(`/agent/dispatches/${id}/${what}`, data, {
       'x-docket-dispatch-lease': workers.get(id)!.lease_token,
     });
+  const queuedOnNamespace = async (ticket: string) => {
+    const queued = async () =>
+      (await read(page)).groups
+        .flatMap((g) => g.rows)
+        .find((r) => r.item_id === ticket && r.state === 'queued');
+    await expect
+      .poll(async () => (await queued())?.machine_id, { timeout: 30_000 })
+      .toBe((await read(page)).machines.find((m) => m.name === 'Namespace')?.id);
+    return (await queued())!.dispatch_id!;
+  };
   return {
+    queuedOnNamespace,
     post,
     to,
     async beat(alive: string[] = [], exited: string[] = []) {
@@ -93,14 +104,7 @@ function runner(page: Page) {
     },
     /** Claims the ticket's queued start, which Docket put on the box machine. */
     async claim(ticket: string) {
-      const queued = async () =>
-        (await read(page)).groups
-          .flatMap((g) => g.rows)
-          .find((r) => r.item_id === ticket && r.state === 'queued');
-      await expect
-        .poll(async () => (await queued())?.machine_id, { timeout: 30_000 })
-        .toBe((await read(page)).machines.find((m) => m.name === 'Namespace')?.id);
-      const id = (await queued())!.dispatch_id!;
+      const id = await queuedOnNamespace(ticket);
       const claimed = await post(`/agent/dispatches/${id}/claim`, { runner_id: 'dkt701' });
       workers.set(id, { lease_token: claimed.lease_token, box_name: claimed.box_name });
       return id;
@@ -327,8 +331,10 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       await expect(lineOf(page, ids.parked)).toContainText(
         `The runner kept it: its work may not be on origin. It may still cost money: $0.25 an hour. Message the worker to push its work to branch ${parked.branch}`,
       );
-      // The three boxes hold three slots, as the planner counts them.
-      await expect(slots()).toContainText('3 of 4 slots busy');
+      // The clean no-PR finish returned the ticket to Ready. Its queued replacement
+      // reserves a fourth slot alongside the three boxes, even before it has a box.
+      expect(await host.queuedOnNamespace(ids.ended)).not.toBe(ended.dispatch);
+      await expect(slots()).toContainText('4 of 4 slots busy');
       // Who must act is in Problems and Needs you, never here.
       await expect(list(page)).not.toContainText(/needs? you/i);
       await check(page, 'three lines open', true);
@@ -367,7 +373,7 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       await expect(page.getByText(`The box of ${ids.ended} is cleared`)).toBeVisible();
       await expect(lineOf(page, ids.ended)).toHaveCount(0);
       await expect(list(page).getByRole('listitem')).toHaveCount(2);
-      await expect(slots()).toContainText('2 of 4 slots busy');
+      await expect(slots()).toContainText('3 of 4 slots busy');
       await check(page, 'two lines open');
       await toggle(page, false);
       await expect(summary(page)).toHaveText(
@@ -388,7 +394,7 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       await toggle(page, true);
       await expect(list(page).getByRole('listitem')).toHaveCount(1);
       await expect(lineOf(page, ids.kept)).toHaveCount(0);
-      await expect(slots()).toContainText('1 of 4 slots busy');
+      await expect(slots()).toContainText('2 of 4 slots busy');
     });
   } finally {
     await agent.close();

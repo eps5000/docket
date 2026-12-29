@@ -206,7 +206,9 @@ import {
 import { hostGitFactsFor, hostGitState } from './host-git.js';
 import { checkInRoute, checkInScan, checkInText, type OverdueCheckIn } from './check-ins.js';
 import { quietLeadsOf } from './quiet-lead.js';
-import { producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
+import { exhaustedRestarts } from './workflow/facts.js';
+import { PROBLEM_HEADLINE_TITLES } from './headline-words.js';
+import { PROBLEM_RESOLVERS, producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
 import { questionEntries, questionEntryOf } from './questions/entries.js';
 import { questionFormNow } from './questions/rules.js';
 import { packetTalk } from './packet-talk.js';
@@ -1532,6 +1534,35 @@ function problemsOf({
         route,
       }),
     });
+  }
+
+  // A successful finish can exhaust the restart budget. Its run.ended already woke
+  // the producer. Read the latest lead event in one batch, even for tied timestamps.
+  if (!wakeOnly) {
+    const held = new Set(runs.open.filter((r) => r.is_lead).map((r) => r.item_id));
+    const candidates = [...runs.latestLead.keys()].filter(
+      (id) => items.get(id)?.status === 'progress' && !held.has(id),
+    );
+    for (const row of exhaustedRestarts(s.db, candidates)) {
+      const reason = PROBLEM_HEADLINE_TITLES.worker_restart_exhausted;
+      push({
+        ...base,
+        kind: 'worker_restart_exhausted',
+        id: `worker_restart_exhausted:${row.run_id}`,
+        item_id: row.item_id,
+        title: title(row.item_id),
+        reason,
+        run_id: row.run_id,
+        observed_at: row.at,
+        reached_you: null,
+        explanation: {
+          who: 'agent',
+          who_text: 'The producer',
+          what: reason,
+          fix: PROBLEM_RESOLVERS.worker_restart_exhausted[1],
+        },
+      });
+    }
   }
 
   // Failed lead runs nobody has picked up. DKT-136: the epic's producer triages first.

@@ -260,6 +260,12 @@ export const PROBLEM_ROWS: Record<
     tone: 'warn',
     actions: [{ label: 'Open', kind: 'link', to: onBanner('activity'), banner: true }],
   },
+  worker_restart_exhausted: {
+    help: 'problems.worker_restart_exhausted',
+    icon: 'failed',
+    tone: 'warn',
+    actions: [{ label: 'Inspect', kind: 'link', to: itemTab('activity') }],
+  },
   // DKT-711: Docket won't start a Ready ticket again by itself.
   start_stopped: {
     help: 'problems.start_stopped',

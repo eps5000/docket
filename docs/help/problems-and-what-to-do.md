@@ -30,6 +30,7 @@ anchors:
   - problems.agent_files_drift
   - problems.radar_conflict
   - problems.idle_ticket
+  - problems.worker_restart_exhausted
   - problems.start_stopped
   - problems.requested_worker_lost
   - problems.workflow_missing
@@ -115,6 +116,7 @@ Each choice reaches the agent as a note from you, and in its context. Each also 
 | Out of date with main | An agent | Rebase onto main, or split into short story PRs. If the branch is an old draft, use **Not an active branch**. |
 | Heading for a merge conflict (two items' branches) | An agent | Neither stops. Docket says which merges first, and the other rebases on it. Pairs that only conflict because a branch is out of date with main aren't listed: fixing that fixes them. |
 | In progress, but nobody is on it | You | A ticket has been In progress for 3 days with no agent, no run and no activity. **Decide…**: move it to Ready so any agent can pick it up, to Planning to reshape it, or to Inbox; cancel it; or clear its old branches and keep it In progress. Meanwhile the conflict radar ignores its branches, and conflicts it had clear with "the other ticket is idle". Any agent working on it again makes it live. |
+| Worker reached the restart limit | The producer, then the coordinator after four hours | The worker finished three times without opening a pull request or pushing new work. Check the last report and the branch, then resolve what stopped progress. Docket pauses automatic restarts. |
 | Docket stopped starting it | Its producer, else your coordinator, else you | Docket starts Ready tickets by itself, but this one's starts failed three times, its worker was lost after two restarts, or the lost worker left no known branch. Fix the cause, then claim the ticket, start a takeover on its branch, or move it to Planning and back to Ready so Docket tries again. Left for 30 minutes, it is yours. |
 | A requested worker was lost | Its producer, else your coordinator, else you | A worker your producer asked for (a verifier, a reviewer) was lost, Docket won't ask for it again, and nobody was told: the project was paused, or no producer chat was there to wake. Ask for it again on the ticket, or carry on without it. |
 | No Workflow notes | You | The project has a ticket Ready or In progress but no Workflow notes, so owner-only defaults apply: only you move work to Ready, producers don't implement, and review items and Ready criteria stay. **Open Workflow notes** and save them, starting from Docket's default. Acknowledging it quiets Needs you until the notes are emptied again. |
