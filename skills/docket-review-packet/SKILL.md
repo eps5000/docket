@@ -23,9 +23,9 @@ Use `declare_human_review`, ideally during Planning or at the latest when you wr
 - something only a person can judge (feel, wording, a real device), not what your tests already prove;
 - 1–5 items per packet.
 
-Declare review only for a reason in `../docket-producer/references/release.md`. A new epic releases on itself; an epic with an active legacy Release ticket uses that ticket. With no declared review, close through `set_status done` after its checks. For a reviewed release, stage in the project's staging environment named in its Workflow notes first; staging does not update production.
+Declare review only for a reason in `../docket-producer/references/release.md`. A new epic releases on itself; an epic with an active legacy Release ticket uses that ticket. Without review, follow `workflow_state.next_action` through Done. For a reviewed release, stage in the project's staging environment named in its Workflow notes first; staging does not update production.
 
-**If an epic ships as one PR,** declare once on the epic. With no human review items, you close the item yourself with `set_status done`.
+**If an epic ships as one PR,** declare once on the epic. Docket closes it when its gates pass.
 
 **Items stay put once the owner relies on them.** Never remove or reword an item set at Ready, one the owner added, or a Release's "Accept or defer this release for real users": `update_human_review` refuses with `review_item_protected`. If an agent check can do what an item asks, propose the move instead: `update_human_review { id, hr_item_id, expected_version, move_to_check: { check, reason } }`. The owner approves it (the item goes, the check is added) or keeps it as review. Before Ready you may still change items you declared yourself.
 
