@@ -16,16 +16,25 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
-import { runChannel } from '../../manual-workers/channel.mjs';
+import { runChannel, upstreamFor } from '../../manual-workers/channel.mjs';
 
 const source = (name) => fileURLToPath(new URL('../../manual-workers/' + name, import.meta.url));
+
+test('manual placement chooses one upstream on the host', () => {
+  assert.equal(upstreamFor(), 'http://127.0.0.1:7420');
+  assert.equal(upstreamFor('production'), upstreamFor());
+  assert.equal(upstreamFor('dev'), 'http://127.0.0.1:7421');
+  for (const value of ['both', 'production,dev', 'http://example.org', '']) {
+    assert.throws(() => upstreamFor(value));
+  }
+});
 
 test('no-docket-port-forward: provisioning installs only the repo client and the local Orca forward', () => {
   const script = readFileSync(source('remote-worker-provision.sh'), 'utf8');
   execFileSync('bash', ['-n', source('remote-worker-provision.sh')]);
   assert.doesNotMatch(
     script,
-    /\s-R|['"]-R|RemoteForward|742[01]|DOCKET_TOKEN|\/tok\b|[a-z]:[\\/]Users[\\/]/,
+    /\s-R|['"]-R|RemoteForward|742[01]|DOCKET_TOKEN|TEMP|[a-z]:[\\/]Users[\\/]/,
   );
   assert.match(script, /'-L','127\.0\.0\.1:\$\{PORT\}:127\.0\.0\.1:6768'/);
   for (const name of [
@@ -64,7 +73,20 @@ test(
     await once(upstream, 'listening');
     t.after(() => upstream.close());
     const baseUrl = 'http://127.0.0.1:' + upstream.address().port;
-    async function start(worker) {
+    const rehearsalRequests = [];
+    const rehearsal = createServer((req, res) => {
+      rehearsalRequests.push([
+        req.method,
+        req.url,
+        req.headers.authorization,
+        req.headers['x-docket-gateway-key'],
+      ]);
+      res.end('changed cursor=2 events=1\n');
+    });
+    rehearsal.listen(0, '127.0.0.1');
+    await once(rehearsal, 'listening');
+    t.after(() => rehearsal.close());
+    async function start(worker, upstream) {
       const controller = new AbortController();
       let child, argv;
       const launched = Promise.withResolvers();
@@ -81,7 +103,7 @@ test(
         box: 'test',
         worker,
         ssh: 'ssh',
-        baseUrl,
+        baseUrl: upstream,
         launch,
         signal: controller.signal,
       });
@@ -114,8 +136,8 @@ test(
         },
       };
     }
-    const first = await start('one');
-    const other = await start('two');
+    const first = await start('one', baseUrl);
+    const other = await start('two', 'http://127.0.0.1:' + rehearsal.address().port);
     assert.notEqual(first.key, other.key);
     for (const [path, key] of [
       ['/mcp', null],
@@ -155,6 +177,34 @@ test(
       seen,
       ['POST', 'POST', 'POST', 'DELETE'].map((method) => [method, '/mcp', undefined, undefined]),
     );
+    writeFileSync(
+      join(home, 'docket-wait.sh'),
+      execFileSync(process.execPath, [
+        '--experimental-strip-types',
+        source('render-client.mjs'),
+        'wait',
+      ]),
+    );
+    const wait = spawn(
+      'bash',
+      ['docket-wait.sh', '--cursor', '1', '--timeout', '0', '--url', baseUrl],
+      {
+        cwd: home,
+        env: {
+          HOME: home,
+          USERPROFILE: home,
+          PATH: process.env.PATH,
+          DOCKET_WORKER_ID: 'two',
+          DOCKET_TOKEN: 'unused',
+        },
+        stdio: 'inherit',
+      },
+    );
+    assert.equal((await once(wait, 'exit'))[0], 0);
+    assert.equal(seen.length, 4);
+    assert.deepEqual(rehearsalRequests, [
+      ['GET', '/agent/changes/wait?format=text&cursor=1&timeout_s=0', undefined, undefined],
+    ]);
     await first.stop();
     await assert.rejects(fetch(first.url + '/mcp'));
     assert.equal((await fetch(other.url + '/mcp')).status, 403);

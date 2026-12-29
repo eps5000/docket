@@ -28,6 +28,26 @@ const rebindScript = [
 ].join('');
 
 export function waitSh(): string {
+  return renderWaitSh(false);
+}
+
+// The manual install always derives both URL and header from the same channel.
+// Never send its key to a URL from flags, the environment or checkout config.
+export function manualWaitSh(): string {
+  return renderWaitSh(true);
+}
+
+function renderWaitSh(manual: boolean): string {
+  const channel = manual
+    ? String.raw`unset DOCKET_TOKEN
+base=$PWD
+read -r port gateway_key < <(node -e 'const {port,key}=require(process.argv[1]).channel(); console.log(port,key)' "$here/docket-mcp.cjs") || fail 'worker channel unavailable'
+url="http://127.0.0.1:$port"
+`
+    : '';
+  const gatewayHeader = manual
+    ? String.raw`printf 'x-docket-gateway-key: %s\n' "$gateway_key"; `
+    : '';
   return `#!/usr/bin/env bash
 # Docket docket-wait. Blocks until a matching change, costing no model tokens, then
 # prints the new cursor and one line per event. It survives a Docket restart.
@@ -68,7 +88,7 @@ if [ -n "$production" ]; then
 fi
 command -v curl > /dev/null 2>&1 || fail 'curl is required'
 here=$(cd "$(dirname "$0")" && pwd); base=$(dirname "$here")
-if [ -z "$url" ]; then
+${channel}if [ -z "$url" ]; then
   for f in "$base/.mcp.json" "$here/config.toml"; do
     [ -f "$f" ] || continue
     u=$(grep -A6 'docket' "$f" | grep -Eo 'https?://[^"[:space:]]+/mcp' | head -n 1)
@@ -96,7 +116,7 @@ q=(--data-urlencode format=text)
 [ -n "$types" ] && q+=(--data-urlencode "types=$types")
 [ -n "$production" ] && q+=(--data-urlencode "until_production=$production")
 [ -n "$decision" ] && q+=(--data-urlencode "until_decision=$decision")
-hdr=(); [ -n "\${DOCKET_TOKEN:-}$run" ] && hdr=(-H @-)
+hdr=(); [ -n "\${DOCKET_TOKEN:-}$run${manual ? '$gateway_key' : ''}" ] && hdr=(-H @-)
 nl=$'\\n'
 ask() { # seconds to hold; sets code and body
   local c=() o
@@ -105,7 +125,7 @@ ask() { # seconds to hold; sets code and body
   [ -n "$seen" ] && c+=(--data-urlencode "since_commit=$seen")
   [ -n "$ref" ] && c+=(--data-urlencode "decision_ref=$ref")
   [ -z "$decision" ] || [ -z "$run" ] || c+=(--data-urlencode "run=$run")
-  o=$({ [ -z "\${DOCKET_TOKEN:-}" ] || printf 'Authorization: Bearer %s\\n' "$DOCKET_TOKEN"; [ -z "$run_session" ] || printf 'Mcp-Session-Id: %s\\n' "$run_session"; } | curl -sS --noproxy '*' --connect-timeout 5 --max-time $(($1 + 15)) -G -w "$nl%{http_code}" "\${hdr[@]}" "\${q[@]}" "\${c[@]}" --data-urlencode "timeout_s=$1" "$url/agent/changes/wait" 2> /dev/null) || o="$nl"000
+  o=$({ ${gatewayHeader}[ -z "\${DOCKET_TOKEN:-}" ] || printf 'Authorization: Bearer %s\\n' "$DOCKET_TOKEN"; [ -z "$run_session" ] || printf 'Mcp-Session-Id: %s\\n' "$run_session"; } | curl ${manual ? '-q ' : ''}-sS --noproxy '*' --connect-timeout 5 --max-time $(($1 + 15)) -G -w "$nl%{http_code}" "\${hdr[@]}" "\${q[@]}" "\${c[@]}" --data-urlencode "timeout_s=$1" "$url/agent/changes/wait" 2> /dev/null) || o="$nl"000
   code=\${o##*"$nl"}; body=\${o%"$nl"*}
 }
 deadline=$(($(date +%s) + timeout)); delay=1

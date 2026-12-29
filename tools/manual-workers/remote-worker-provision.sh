@@ -9,12 +9,12 @@
 #   2. Ships the locally cached orcad Linux artifact + pinned Node 24 runtime.
 #   3. Starts orcad-server.js detached (setsid/nohup; survives SSH disconnect),
 #      bound to 127.0.0.1:6768 on the box, advertising ws://127.0.0.1:<local-port>.
-#   4. Injects ~/.codex/auth.json (mode 600) and verifies `codex login status`.
+#   4. Injects the configured Codex credential (mode 600) and verifies `codex login status`.
 #   5. Starts a hidden, detached SSH tunnel <local-port> -> box:6768 on this machine.
 #   6. Pairs: `orca environment add` with the pairing code from the orcad log.
 #   7. Waits until `orca project setups --environment <id> --json` answers ok=true.
 #
-# Run from Git Bash. Secrets: codex-auth.json is only ever copied, never printed.
+# Run from Git Bash. Secrets: the private credential is only ever copied, never printed.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
@@ -35,6 +35,16 @@ ART_ROOT="${ART_ROOT:-$APPDATA/orca/orcad-artifacts}"
 ART_DIR="$ART_ROOT/linux-x64-glibc/$ORCAD_VER"
 NODE_TGZ="$ART_ROOT/node/archives/node-v24.22.1-linux-x64.tar.gz"
 CODEX_AUTH="${CODEX_AUTH:?Set CODEX_AUTH to the Windows path of the private Codex credential}"
+REMOTE_CODEX_FILE="${REMOTE_CODEX_FILE:?Set the absolute box-side Codex credential destination}"
+REMOTE_DEPLOY_KEY="${REMOTE_DEPLOY_KEY:?Set the absolute box-side repository key path}"
+WORKER_REPO="${WORKER_REPO:?Set owner/repository}"
+WORKER_AUTHOR="${WORKER_AUTHOR:?Set the public Git author name}"
+WORKER_EMAIL="${WORKER_EMAIL:?Set the public Git noreply email}"
+for file in "$REMOTE_CODEX_FILE" "$REMOTE_DEPLOY_KEY"; do
+  [[ "$file" =~ ^/[a-zA-Z0-9_./-]+$ && "$file" != *..* ]] || exit 2
+done
+[[ "$WORKER_REPO" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || exit 2
+[[ "$WORKER_AUTHOR" =~ ^[a-zA-Z0-9_-]+$ && "$WORKER_EMAIL" =~ ^[a-zA-Z0-9+_.-]+@users\.noreply\.github\.com$ ]] || exit 2
 DEVBOX_YAML=$(cygpath -m "$HERE/devbox-docket.yaml")
 BUNDLE=/tmp/orcad-bundle-$ORCAD_VER.tgz
 
@@ -58,15 +68,17 @@ for i in $(seq 1 12); do
   sleep 10
 done
 
+BOX_HOME=$(rssh 'printf "%s" "$HOME"')
+[[ "$BOX_HOME" =~ ^/[a-zA-Z0-9_./-]+$ ]] || exit 2
 # ---------- 2. Payload ----------
-if rssh "test -f '/home/devbox/orcad/runtime/$ORCAD_VER/orcad-server.js'" 2>/dev/null; then
+if rssh "test -f '$BOX_HOME/orcad/runtime/$ORCAD_VER/orcad-server.js'" 2>/dev/null; then
   say "orcad runtime already on box"
 else
   say "shipping orcad runtime + node"
   [ -f "$BUNDLE" ] || tar czf "$BUNDLE" -C "$(dirname "$ART_DIR")" "$ORCAD_VER"
   BUNDLE_W=$(cygpath -w "$BUNDLE" | sed 's|\\|/|g')
-  "$DEVBOX" upload "$BOX" "$BUNDLE_W" "/home/devbox/orcad-payload/orcad-bundle.tgz" --mkdir --force
-  "$DEVBOX" upload "$BOX" "$NODE_TGZ" "/home/devbox/orcad-payload/node.tar.gz" --mkdir --force
+  "$DEVBOX" upload "$BOX" "$BUNDLE_W" "$BOX_HOME/orcad-payload/orcad-bundle.tgz" --mkdir --force
+  "$DEVBOX" upload "$BOX" "$NODE_TGZ" "$BOX_HOME/orcad-payload/node.tar.gz" --mkdir --force
   rssh 'set -e
     mkdir -p ~/orcad/runtime ~/orcad/node-tmp
     tar xzf ~/orcad-payload/orcad-bundle.tgz -C ~/orcad/runtime
@@ -115,8 +127,9 @@ done
 
 # ---------- 5. Codex credential ----------
 say "injecting codex credential"
-"$DEVBOX" upload "$BOX" "$CODEX_AUTH" "/home/devbox/.codex/auth.json" --mkdir --force >/dev/null
-rssh 'chmod 600 ~/.codex/auth.json
+"$DEVBOX" upload "$BOX" "$CODEX_AUTH" "$REMOTE_CODEX_FILE" --mkdir --force >/dev/null
+rssh "chmod 600 '$REMOTE_CODEX_FILE'"
+rssh '
   if ! command -v codex >/dev/null 2>&1; then npm i -g @openai/codex >/dev/null 2>&1; fi
   codex login status 2>&1 | grep -qi "logged in" && echo CODEX_OK || echo CODEX_FAIL' | tail -1 | grep -q CODEX_OK \
   || { say "codex login status did not confirm a login"; exit 1; }
@@ -140,26 +153,30 @@ node --experimental-strip-types "$(cygpath -m "$HERE/render-client.mjs")" | rssh
   cd /workspaces/_producer
   cat > docket-mcp-bridge.cjs.new
   mv docket-mcp-bridge.cjs.new docket-mcp-bridge.cjs'
+node --experimental-strip-types "$(cygpath -m "$HERE/render-client.mjs")" wait | rssh 'set -e
+  cd /workspaces/_producer
+  cat > docket-wait.sh.new
+  chmod 755 docket-wait.sh.new
+  mv docket-wait.sh.new docket-wait.sh'
 "$DEVBOX" upload "$BOX" "$(cygpath -m "$HERE/docket-mcp.cjs")" /workspaces/_producer/docket-mcp.cjs --mkdir --force >/dev/null
 "$DEVBOX" upload "$BOX" "$(cygpath -m "$HERE/receive-channel.cjs")" /workspaces/_producer/receive-channel.cjs --mkdir --force >/dev/null
 
 # ---------- 5c. Repo-scoped GitHub push (write deploy key) ----------
-PUBKEY=$(rssh 'test -f ~/.ssh/github_deploy || ssh-keygen -t ed25519 -f ~/.ssh/github_deploy -N "" -C docket-worker >/dev/null
-  grep -q "Host github.com" ~/.ssh/config 2>/dev/null || printf "Host github.com\n  IdentityFile ~/.ssh/github_deploy\n  IdentitiesOnly yes\n" >> ~/.ssh/config
+PUBKEY=$(rssh "key='$REMOTE_DEPLOY_KEY'; "'test -f "$key" || ssh-keygen -t ed25519 -f "$key" -N "" -C docket-worker >/dev/null
+  grep -q "Host github.com" ~/.ssh/config 2>/dev/null || printf "Host github.com\n  IdentityFile %s\n  IdentitiesOnly yes\n" "$key" >> ~/.ssh/config
   ssh-keygen -F github.com >/dev/null 2>&1 || ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
-  cat ~/.ssh/github_deploy.pub' | tail -1)
-if ! gh api repos/eps5000/docket/keys -q '.[].key' 2>/dev/null | grep -q "${PUBKEY% *}"; then
-  gh api repos/eps5000/docket/keys -f title="$BOX (Namespace box, coordinator-managed)" -f key="$PUBKEY" -F read_only=false >/dev/null \
+  cat "$key.pub"' | tail -1)
+if ! gh api "repos/$WORKER_REPO/keys" -q '.[].key' 2>/dev/null | grep -q "${PUBKEY% *}"; then
+  gh api "repos/$WORKER_REPO/keys" -f title="$BOX (Namespace box, coordinator-managed)" -f key="$PUBKEY" -F read_only=false >/dev/null \
     && say "github: write deploy key added" || say "github: deploy key add FAILED (push will not work)"
 else
   say "github: deploy key already registered"
 fi
 # The clone usually arrives later via `orca project setup-clone`, so rewrite the
 # https URL to SSH globally instead of editing a remote that may not exist yet.
-rssh 'git config --global url."git@github.com:eps5000/docket.git".insteadOf https://github.com/eps5000/docket.git'
-rssh 'cd /workspaces/docket 2>/dev/null && git remote set-url origin git@github.com:eps5000/docket.git || true'
-# Public-repo identity: name must not be a personal address; email must be the noreply.
-rssh 'git config --global user.name eps5000 && git config --global user.email 6395599+eps5000@users.noreply.github.com'
+rssh "git config --global url.'git@github.com:$WORKER_REPO.git'.insteadOf 'https://github.com/$WORKER_REPO.git'"
+rssh "cd /workspaces/docket 2>/dev/null && git remote set-url origin 'git@github.com:$WORKER_REPO.git' || true"
+rssh "git config --global user.name '$WORKER_AUTHOR' && git config --global user.email '$WORKER_EMAIL'"
 
 # ---------- 6. Tunnel on this machine ----------
 if netstat -ano 2>/dev/null | grep -q "127.0.0.1:$PORT .*LISTENING"; then

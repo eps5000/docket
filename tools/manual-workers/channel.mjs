@@ -4,9 +4,15 @@ import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { createGateway } from '../docket-chats/lib/workers/gateway.mjs';
 
+export function upstreamFor(target = 'production') {
+  if (target === 'production') return 'http://127.0.0.1:7420';
+  if (target === 'dev') return 'http://127.0.0.1:7421';
+  throw Error('Choose production or dev');
+}
+
 export async function runChannel({ box, worker, ssh, baseUrl, launch = spawn, signal }) {
   if (!box || !/^[a-zA-Z0-9][a-zA-Z0-9-]*$/.test(box) || !worker || !/^[\w-]{1,96}$/.test(worker))
-    throw Error('Usage: node channel.mjs <box> <unique-worker-id>');
+    throw Error('Usage: node channel.mjs <box> <unique-worker-id> [production|dev]');
 
   const gateway = createGateway({ baseUrl });
   const {
@@ -55,12 +61,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const controller = new AbortController();
   process.once('SIGINT', () => controller.abort());
   process.once('SIGTERM', () => controller.abort());
-  const [box, worker] = process.argv.slice(2);
+  const [box, worker, target, ...extra] = process.argv.slice(2);
+  if (extra.length) throw Error('Choose exactly one upstream');
   process.exitCode = await runChannel({
     box,
     worker,
     signal: controller.signal,
     ssh: process.env.SSH || join(process.env.SYSTEMROOT, 'System32/OpenSSH/ssh.exe'),
-    baseUrl: 'http://127.0.0.1:7420',
+    baseUrl: upstreamFor(target),
   });
 }

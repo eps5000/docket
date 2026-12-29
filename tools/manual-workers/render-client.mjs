@@ -1,3 +1,5 @@
 import { mcpClientScript } from '../../server/src/domain/mcp-client-script.ts';
 
-process.stdout.write(mcpClientScript());
+import { manualWaitSh } from '../../server/src/domain/wait-scripts.ts';
+
+process.stdout.write(process.argv[2] === 'wait' ? manualWaitSh() : mcpClientScript());
