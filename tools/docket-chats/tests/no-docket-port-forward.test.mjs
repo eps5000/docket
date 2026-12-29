@@ -16,17 +16,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
-import { runChannel, upstreamFor } from '../../manual-workers/channel.mjs';
+import { runChannel, runCli } from '../../manual-workers/channel.mjs';
 
 const source = (name) => fileURLToPath(new URL('../../manual-workers/' + name, import.meta.url));
 
-test('manual placement chooses one upstream on the host', () => {
-  assert.equal(upstreamFor(), 'http://127.0.0.1:7420');
-  assert.equal(upstreamFor('production'), upstreamFor());
-  assert.equal(upstreamFor('dev'), 'http://127.0.0.1:7421');
+test('manual CLI opens exactly one channel against the selected upstream', () => {
+  const opened = [];
+  const cli = (...args) =>
+    runCli(['box', 'worker', ...args], { ssh: 'ssh' }, (options) => opened.push(options.baseUrl));
+  cli();
+  cli('production');
+  cli('dev');
   for (const value of ['both', 'production,dev', 'http://example.org', '']) {
-    assert.throws(() => upstreamFor(value));
+    assert.throws(() => cli(value));
   }
+  assert.throws(() => cli('production', 'dev'));
+  assert.deepEqual(opened, [
+    'http://127.0.0.1:7420',
+    'http://127.0.0.1:7420',
+    'http://127.0.0.1:7421',
+  ]);
 });
 
 test('no-docket-port-forward: provisioning installs only the repo client and the local Orca forward', () => {
