@@ -903,7 +903,7 @@ For a built-in code-release Epic, a resolved review with at least one current ap
 - **Errors:** `conflict` (the run has ended), `validation` (unknown item in `waiting_on.items`, or a person wait without a Needs You owner action for its item or epic; the refusal names the workflow next step).
 - **Rules:**
   - A parked run doesn't go stale, and its lease is suspended. After `DOCKET_PARK_MAX` (default 24 h) it shows under the owner's Problems but keeps its claim.
-  - `resume_ready` becomes true when every `waiting_on.items` entry is done or cleared, or `until` passes. A run parked only on the orchestrator or a person stays false until it is resumed.
+  - Unless the owner holds the run, `resume_ready` becomes true when all awaited items clear (cancellation ends the wait without satisfying a dependency), `until` passes, the awaited answers become readable or the review is decided, or the named coordinator posts the matching event type or exact note on the wake source item (defaulting to the parked item).
   - **The wait card (decision 45; BUILD_SPEC §5.26):** the result carries `wait`, and its text adds a `wait:` line, the next action's owner, and the sentence that says how the same run resumes.
   - **Only work resumes it (decision 42):** `heartbeat` or any other mutating tool with its `run_id`. A read tool, `get_item` included, leaves its state, lease and park unchanged and writes no event.
 

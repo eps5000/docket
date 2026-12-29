@@ -108,18 +108,23 @@ export function evaluateFacts(
           : definition.standalone;
   let index = steps.findIndex((step) => matches(step.when, facts));
   if (index < 0) index = steps.length - 1;
+  const planningFallback = ['planning', 'inbox'].includes(steps[index]?.phase ?? '');
   // A historical Done item can lack today's delivery facts. Its stored close
   // still outranks a Planning fallback; missing evidence remains visible in
   // the facts instead of reassigning the closed item to a planner.
-  if (storedStatus === 'done' && ['planning', 'inbox'].includes(steps[index]?.phase ?? '')) {
+  if (storedStatus === 'done' && planningFallback) {
     const done = steps.findLastIndex((step) => step.status === 'done');
     if (done >= 0) index = done;
   }
-  // Existing work predates the planning approval model. Evaluate its present
-  // phase forward without inventing a missing planning gate as a regression.
+  // Started epics keep their Build floor even when planning checks go stale.
+  // A deliberate restart stores Planning. Fresh re-approval with only
+  // pre-approval claims still computes Ready (DKT-312).
   if (
     type === 'Epic' &&
-    (facts.grandfathered || storedStatus === 'review' || opts.review_history)
+    (facts.grandfathered ||
+      (storedStatus === 'progress' && planningFallback) ||
+      storedStatus === 'review' ||
+      opts.review_history)
   ) {
     const reviewReset =
       storedStatus === 'review' &&

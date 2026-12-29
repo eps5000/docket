@@ -43,6 +43,7 @@ import {
   type ReceiptContext,
   type InstructionReportInput,
   type RunSignalInput,
+  type ResumePurpose,
   type RunsService,
   type ServiceDeps,
 } from './contracts.js';
@@ -115,6 +116,7 @@ import {
   canLeadReviewEpic,
   hostCanRecoverEpic,
   isClaimantRecordedProducer,
+  returnsToReadyOnRelease,
   takeOver,
   takeOverForEpicClaim,
 } from './claim-takeover.js';
@@ -226,7 +228,7 @@ export function releaseLostWorkerLead(
   if (!holder || holder.id !== runId) return false;
   const lead = endLeadForOwner(w, item, 'released', { reason: evidence });
   if (!lead) return false;
-  if (item.status === 'progress') {
+  if (returnsToReadyOnRelease(requireItem(w.db, item.id))) {
     const inverse = releaseStatusProjection(w, item.id, {
       status_pin: null,
       status_pin_at: null,
@@ -242,7 +244,7 @@ export function releaseLostWorkerLead(
     });
     if (config.engineWrites.includes('build'))
       applyTransitions(w, [item.id], { event_seq: statusSeq }, w.now, config);
-  }
+  } else w.update('items', item.id, {});
   return true;
 }
 
@@ -375,8 +377,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     });
     endChildrenForParent(w, run.id);
     if (item.status === 'progress' && !hold) {
-      if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
-        applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
+      if (!returnsToReadyOnRelease(item)) w.update('items', item.id, {});
       else {
         const buildWriter = deps.config.engineWrites.includes('build');
         const inverse = releaseStatusProjection(w, item.id, {
@@ -580,14 +581,13 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     w: WriteContext,
     run: RunRow,
     by?: RunStatusUpdate,
-    allowDoneClose = false,
+    purpose: ResumePurpose = 'work',
   ): void {
     const item = requireItem(w.db, run.item_id);
-    // A parked lead can still report or close after its ticket reaches Done.
-    // The start gate remains in claim() and startRun() for new work. DKT-783: the
-    // close ends parked leads, so this is for the gap until the next sweep (a
-    // ticket closed before that rule, or an undo restoring Done).
-    if (item.type !== 'Epic' && !(allowDoneClose && item.status === 'done'))
+    // Exits relinquish work. A heartbeat resumes work unless it only reports
+    // on a Done ticket awaiting the DKT-783 sweep.
+    const resumesWork = purpose === 'work' || (purpose === 'heartbeat' && item.status !== 'done');
+    if (item.type !== 'Epic' && resumesWork)
       assertTicketStartAllowed(w.db, item, deps.config, w.now);
     // DKT-650: only a question needed now makes it wait.
     const asked = resumesWaiting(w, deps, run.id);
@@ -1803,8 +1803,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       }
       if (handoff) w.update('items', item.id, {});
       else if (item.status === 'progress') {
-        if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
-          applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
+        if (!returnsToReadyOnRelease(item)) w.update('items', item.id, {});
         else if (deps.config.engineWrites.includes('build')) {
           // Project away the working-status fact after the lead ends. The
           // engine then chooses Ready, Progress or Done from the remaining
@@ -2363,7 +2362,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (projectPause(w.db, requireItem(w.db, run.item_id).project_key)) {
         return { resumed: false };
       }
-      resumeRun(w, run, undefined, input.allowDoneClose);
+      resumeRun(w, run, undefined, input.purpose);
       return { resumed: true };
     },
 
@@ -2615,6 +2614,10 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           data: { run_id: run.id, end_reason: 'producer_hold_expired' },
           objects: [{ kind: 'run', id: run.id }],
         });
+        if (!returnsToReadyOnRelease(item)) {
+          w.update('items', item.id, {});
+          continue;
+        }
         const inverse = releaseStatusProjection(w, item.id, {
           status_pin: null,
           status_pin_at: null,

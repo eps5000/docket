@@ -23,6 +23,7 @@ import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { agingFrom, decisionHold, heldByOwner } from './decision-hold.js';
 import { BlockIndex, ms, runView, type RunRow, type RunWindows } from './model.js';
+import { factsOf, stateOf, type StoredQuestion } from './questions/state.js';
 
 // ---- Stored JSON ----
 
@@ -394,6 +395,8 @@ export interface ParkInfo {
   resume_ready: boolean;
   /** When it became ready to resume; null while it isn't. */
   ready_since: string | null;
+  /** The specific fact that ended a wait, shared by the card, event and Problem. */
+  reason?: string;
 }
 
 /** The `blocks` link from a waited-on item to the run's item, else the project default's. */
@@ -406,19 +409,87 @@ export const waitLink = (index: BlockIndex, itemId: string, blockerId: string) =
     satisfied_when: null,
   };
 
-/**
- * `resume_ready`: every `waiting_on.items` entry cleared, or `until` passed.
- * An item clears by the data model's "blocker cleared?" rule: through the
- * `blocks` link from it to the parked run's item when there is one (its own
- * `satisfied_when`), else the parked item's project default; a canceled item
- * never clears. A run parked only on the coordinator or a person stays false
- * until it is resumed. Decision 48: a run held by an active owner decision
- * stays false until the owner lifts it, and its unattended clock starts then.
- */
+interface Clearing {
+  at: string;
+  reason?: string;
+}
+
+/** A person wait names no request ID. Prefer the ticket's pending requests at
+ * park time, falling back to its epic as park admission does. */
+function ownerClearing(db: Db, item: string, since: string, now: string): Clearing | undefined {
+  const row = db.sqlite.prepare('SELECT epic_id FROM items WHERE id = ?').get(item) as
+    { epic_id: string | null } | undefined;
+  for (const id of [item, row?.epic_id]) {
+    if (!id) continue;
+    const questions = db.sqlite
+      .prepare(
+        `SELECT * FROM questions WHERE item_id = ? AND created_at <= ? AND withdrawn_at IS NULL
+       AND (answered_at IS NULL OR answered_at >= ?)`,
+      )
+      .all(id, since, since) as StoredQuestion[];
+    const packets = db.sqlite
+      .prepare(
+        `SELECT state, updated_at FROM packets WHERE item_id = ? AND created_at <= ?
+       AND (state = 'open' OR (state = 'decided' AND updated_at >= ?))`,
+      )
+      .all(id, since, since) as { state: string; updated_at: string }[];
+    const resolved: Clearing[] = [];
+    for (const q of questions) {
+      // The delivery job can stamp a later send time after the answer was
+      // already readable. Keep the first deadline for deduplication and aging.
+      const automatic = stateOf({ ...q, answer_ready_at: null }, factsOf({ db, now }, q), now);
+      if (automatic.state === 'waiting') continue;
+      const at = [q.answer_ready_at, automatic.ready_at].filter((a) => a !== null).sort()[0];
+      if (!at || ms(at) > ms(now)) return;
+      resolved.push({ at, reason: 'the saved answer is ready' });
+    }
+    for (const packet of packets) {
+      if (packet.state === 'open') return;
+      resolved.push({ at: packet.updated_at, reason: 'the owner decided the review' });
+    }
+    if (resolved.length) return resolved.sort((a, b) => ms(b.at) - ms(a.at))[0];
+  }
+}
+
+/** A deadline alone is not a wake. Match the named agent's event or exact
+ * note on the source item, using the first occurrence even after retries. */
+function coordinatorClearing(
+  db: Db,
+  item: string,
+  wake: NonNullable<WaitingOn['wake']>,
+  since: string,
+  runId?: string,
+): Clearing | undefined {
+  const event = db.sqlite
+    .prepare(
+      `SELECT at FROM events WHERE item_id = ? AND at >= ? AND actor_kind = 'agent'
+     AND (label = ? OR (label IS NULL AND client = ?))
+     AND (type = ? OR (type = 'note.added' AND summary = ?))
+     AND seq > coalesce((SELECT max(seq) FROM events WHERE item_id = ? AND type = 'run.parked'
+       AND json_extract(data, '$.run_id') = ?), 0)
+     ORDER BY seq LIMIT 1`,
+    )
+    .get(
+      wake.source_item ?? item,
+      since,
+      wake.actor,
+      wake.actor,
+      wake.event,
+      wake.event,
+      item,
+      runId ?? null,
+    ) as { at: string } | undefined;
+  if (event) return { at: event.at, reason: 'the coordinator wake arrived' };
+}
+
+/** The first satisfied alternative starts the unattended clock. An owner
+ * hold suppresses readiness and restarts that clock when lifted. */
 export function parkInfo(
   db: Db,
   run: Pick<RunRow, 'state' | 'item_id' | 'waiting_on' | 'parked_at' | 'updated_at'> & {
     parked_reason?: string | null;
+    id?: string;
+    park_activity?: string | null;
   },
   now: string,
   index: BlockIndex = new BlockIndex(db, undefined, now),
@@ -428,13 +499,29 @@ export function parkInfo(
   if (heldByOwner(hold)) return { resume_ready: false, ready_since: null };
   const waiting = parseJson<WaitingOn>(run.waiting_on) ?? {};
   const parkedAt = run.parked_at ?? run.updated_at;
-  const times: string[] = [];
+  const since = parseJson<{ since: string }>(run.park_activity ?? null)?.since ?? parkedAt;
+  const times: Clearing[] = [];
+  if (waiting.person) {
+    const answer = ownerClearing(db, run.item_id, since, now);
+    if (answer) times.push(answer);
+  }
+  if (waiting.orchestrator && waiting.wake) {
+    const wake = coordinatorClearing(db, run.item_id, waiting.wake, since, run.id);
+    if (wake) times.push(wake);
+  }
   const items = waiting.items ?? [];
   if (items.length > 0) {
     let all = true;
     let last = parkedAt;
+    const canceled: string[] = [];
     for (const id of items) {
       const link = waitLink(index, run.item_id, id);
+      if (index.status(id) === 'canceled') {
+        canceled.push(id);
+        const at = clearedAt(db, id, 'done');
+        if (at && at > last) last = at;
+        continue;
+      }
       if (index.waitingFor(link, now) !== null) {
         all = false;
         break;
@@ -442,15 +529,25 @@ export function parkInfo(
       const at = clearedAt(db, id, index.rule(link), index, link, now);
       if (at && at > last) last = at;
     }
-    if (all) times.push(last);
+    if (all)
+      times.push({
+        at: last,
+        ...(canceled.length
+          ? {
+              reason:
+                canceled.join(', ') + (canceled.length === 1 ? ' was canceled' : ' were canceled'),
+            }
+          : {}),
+      });
   }
   if (waiting.until && ms(waiting.until) <= ms(now)) {
-    times.push(waiting.until > parkedAt ? waiting.until : parkedAt);
+    times.push({ at: waiting.until > parkedAt ? waiting.until : parkedAt });
   }
-  times.sort();
+  const first = times.sort((a, b) => ms(a.at) - ms(b.at))[0];
   return {
     resume_ready: times.length > 0,
-    ready_since: times[0] ? agingFrom(times[0], hold) : null,
+    ready_since: first ? agingFrom(first.at, hold) : null,
+    ...(first?.reason ? { reason: first.reason } : {}),
   };
 }
 

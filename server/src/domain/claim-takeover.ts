@@ -501,6 +501,12 @@ function recoveryAction(
   };
 }
 
+// An epic's Build stage outlives its producer session. Only ticket work
+// returns to Ready when its worker leaves.
+export function returnsToReadyOnRelease(item: Pick<ItemRow, 'type' | 'status'>): boolean {
+  return item.status === 'progress' && item.type !== 'Epic';
+}
+
 function releaseStaleHolder(
   w: WriteContext,
   item: ItemRow,
@@ -638,7 +644,7 @@ function releaseStaleHolder(
     objects: [{ kind: 'run', id: holder.id }],
   });
   endChildrenForParent(w, holder.id);
-  if (item.status === 'progress') {
+  if (returnsToReadyOnRelease(item)) {
     releaseStatusProjection(w, item.id, {
       status_pin: null,
       status_pin_at: null,

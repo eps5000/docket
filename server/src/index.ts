@@ -1,3 +1,5 @@
+import { STATUS_CODES, type ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
@@ -185,6 +187,38 @@ const server = serve({ fetch: app.fetch, hostname: '0.0.0.0', port: config.port 
   // Decision 42: newer activity on parked and silent runs, every two minutes.
   runActivity = startRunActivity(runtime);
 });
+
+// Header overflow happens before Hono. Never log the parser error: rawPacket
+// can contain cookies and credentials. A clientError listener takes over Node's
+// default response, including its guard against interleaving an active response.
+server.on(
+  'clientError',
+  (error: NodeJS.ErrnoException, socket: Socket & { _httpMessage?: ServerResponse }) => {
+    let status = 400;
+    switch (error.code) {
+      case 'HPE_HEADER_OVERFLOW':
+        status = 431;
+        console.warn(
+          '431 Request Header Fields Too Large. Reload Docket to prune stale cookies. If the page also fails, clear Docket cookies for this host manually.',
+        );
+        break;
+      case 'HPE_CHUNK_EXTENSIONS_OVERFLOW':
+        status = 413;
+        break;
+      case 'ERR_HTTP_REQUEST_TIMEOUT':
+        status = 408;
+        break;
+    }
+    if (!socket.writable || socket.writableEnded || socket._httpMessage?.headersSent) {
+      socket.destroy();
+      return;
+    }
+    socket.end(
+      `HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+    );
+    socket.destroySoon();
+  },
+);
 
 // Docker sends SIGTERM on stop; close the listener so the container stops promptly.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
