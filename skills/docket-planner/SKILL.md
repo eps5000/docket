@@ -79,12 +79,13 @@ Parallel items collide when they change the same table, model, endpoint or share
 
 **No ticket starts while its epic is Inbox or Planning** (`epic_not_ready`). Plan research under the producer's epic run. After approval and verifier pass, Docket moves the epic and Build tickets to Ready together. Shape or move out unready tickets.
 
-**Known gaps** are the few things that are better settled during implementation, such as an exact limit or the wording of a message. A ticket can name up to 6:
+**Known gaps** are details best settled in Build, like limits or wording. Name up to 6:
 
 ```
 update_item { id, expected_version, known_gaps: [{ gap: "Which retry limit to use" }] }
-set_status { id, status: "ready" }
 ```
+
+For standalone tickets, if Workflow notes allow, use `set_status { id, status: "ready" }`.
 
 With open gaps, `set_status ready` is refused and **Docket asks the owner** ("Approve moving GF-1 to Ready with these gaps?"). Don't ask again with `ask_owner`. If they approve, Docket records their decision and moves the ticket to Ready; if not, keep shaping. A gap you've settled gets `settled: "<how>"` and no longer needs approval. Changing a gap clears an approval.
 

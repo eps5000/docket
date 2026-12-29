@@ -177,7 +177,7 @@ const list = (ids: string[]) => ids.join(', ');
 const OPEN_SET: ReadonlySet<Status> = new Set(OPEN_STATUSES);
 
 /** The owner's status moves on `PATCH /api/items/:id` (UI_SPEC §6.3 contextual actions). */
-const OWNER_MOVES: Partial<Record<Status, Status[]>> = {
+export const OWNER_MOVES: Partial<Record<Status, Status[]>> = {
   inbox: ['planning'],
   planning: ['ready'],
   ready: ['planning'],
