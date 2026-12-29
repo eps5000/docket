@@ -8,8 +8,8 @@
  * it was created in it, or at its latest `update_item epic` into it, as its
  * events record; one with no such event (imported or seeded) never counts. A
  * ticket that joined after the epic started was **added mid-flight**. A split
- * keeps its original's place, so it isn't new work. Worked out from the
- * events on read: no migration.
+ * joins at its own creation, even when the original predates Build (DKT-561).
+ * Computed from events on read without a migration.
  *
  * New tickets land in Inbox, so one still in Inbox is **untriaged**. The
  * producer triages it (a bug to Ready in this epic, or to the epic it belongs
@@ -98,7 +98,7 @@ export function midflightByEpic(db: Db, epicIds?: readonly string[]): Map<string
        FROM items i
        LEFT JOIN workflow_event_summary s ON s.item_id = i.id
        WHERE i.epic_id IN (SELECT value FROM json_each(?)) AND i.type NOT IN ('Epic', 'Release')
-         AND i.archived_at IS NULL AND i.status <> 'canceled' AND i.split_from IS NULL`,
+         AND i.archived_at IS NULL AND i.status <> 'canceled'`,
     )
     .all(JSON.stringify([...started.keys()])) as (Omit<
     MidflightTicket,
