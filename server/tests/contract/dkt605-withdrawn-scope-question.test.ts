@@ -158,3 +158,35 @@ describe('DKT-605 withdrawn scope questions', () => {
     for (const state of await states(id)) expect(state).toMatchObject({ status: 'ready' });
   });
 });
+
+it('DKT-877 returns both readers to the verifier and notifies the producer once on owner dismissal', async () => {
+  const { id, withdrawal } = await failedCheck();
+  const { question_id, run_id } = withdrawal;
+  expectOk(await h.call('release_lead', { id: epic, run_id, reason: 'Planning handoff.' }));
+  for (const state of await states(id))
+    expect(state).toMatchObject({ substatus: 'owner_scope_decision', next_owner: 'owner' });
+
+  const dismiss = () =>
+    h.server.request(`/api/questions/${question_id}/dismiss`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+  expect((await dismiss()).status).toBe(200);
+  for (const state of await states(id))
+    expect.soft(state).toMatchObject({ substatus: 'scope_check', next_owner: 'verifier' });
+  expect((await dismiss()).status).toBe(409);
+
+  const db = h.server.runtime.db.sqlite;
+  expect(
+    db.prepare('SELECT result, owner_choice FROM scope_results WHERE item_id=?').all(id),
+  ).toEqual([{ result: 'fail', owner_choice: null }]);
+  expect(
+    db
+      .prepare(
+        `SELECT json_extract(data,'$.text') AS text, json_extract(data,'$.to') AS recipient
+       FROM events WHERE item_id=? AND type='producer_note.added'`,
+      )
+      .all(id),
+  ).toEqual([{ text: expect.stringContaining(reason), recipient: 'producer' }]);
+});
