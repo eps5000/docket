@@ -75,6 +75,7 @@ import {
 } from './questions/rules.js';
 import type { StoredQuestion } from './questions/state.js';
 import { storeQuestion } from './questions/store.js';
+import { parseQuestionForm } from './question-form.js';
 import { withdrawQuestion } from './questions/withdraw.js';
 import { preparePlanningForm, recordPlanningQuestion } from './workflow/planning-approval.js';
 import { openPendingScopeQuestion, scopeWithdrawalForm } from './workflow/scope.js';
@@ -472,6 +473,21 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           : `${who} withdrew a question: ${quote(q.text, 200)} Reason: ${reason}`,
         data: { run_id: q.run_id, moot: closingAnswered },
       });
+      // The withdrawn_at guard above and the write transaction make this
+      // one note per withdrawal, including when the caller retries.
+      if (!closingAnswered && item.type === 'Epic' && w.actor.kind !== 'owner') {
+        const scope = parseQuestionForm(q.form)?.scope_decision;
+        if (scope) {
+          const text = `The scope question for ${scope.ticket_id} was withdrawn. Ask a verifier to check scope again. Reason: ${reason}`;
+          w.event({
+            type: 'producer_note.added',
+            item_id: scope.ticket_id,
+            project_key: item.project_key,
+            summary: text,
+            data: { text, to: 'producer', question_id: q.id },
+          });
+        }
+      }
       if (!closingAnswered && item.type === 'Epic' && deps.config.engineWrites.includes('build'))
         openPendingScopeQuestion(w, item.id, deps.config);
       return { id: q.id, text: q.text, withdrawn_at: w.now };
