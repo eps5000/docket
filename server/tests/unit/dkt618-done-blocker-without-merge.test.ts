@@ -11,7 +11,13 @@ beforeEach(() => {
 });
 afterEach(() => d.cleanup());
 
-it.each([
+it.each<{
+  name: string;
+  states: ('open' | 'merged' | 'closed')[];
+  strict: boolean;
+  blocked: boolean;
+  related?: boolean;
+}>([
   { name: 'no PR', states: [], strict: false, blocked: false },
   { name: 'closed only', states: ['closed', 'closed'], strict: false, blocked: false },
   { name: 'open', states: ['open'], strict: false, blocked: true },
