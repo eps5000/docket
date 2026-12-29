@@ -11,7 +11,6 @@ import {
 type Cursor = HistoryCursor | { chat: number; page?: ChatPage } | { done: true };
 
 // A fresh database has no durable cursor. Reopening must prove history again.
-const visited = new WeakSet<Db>();
 const observedEmpty = new WeakSet<Db>();
 export function observedEmptyUsageHistory(db: Db): boolean {
   return observedEmpty.has(db);
@@ -40,12 +39,6 @@ export function backfillUsageStep(db: Db, now: string): boolean {
         return false;
       }
       const cursor: Cursor = stored ? JSON.parse(stored) : { after: ['', '', '', ''] };
-      // DKT-825 RED only: discard an extra page without advancing the cursor.
-      if ('after' in cursor) sql.prepare('SELECT key FROM usage_turns LIMIT 256').all();
-      if ('chat' in cursor && cursor.page && !visited.has(db)) {
-        sql.prepare('SELECT key FROM usage_chat_logs LIMIT 256').all();
-      }
-      visited.add(db);
       if ('done' in cursor) return false;
       let next: Cursor;
       if ('after' in cursor) {
