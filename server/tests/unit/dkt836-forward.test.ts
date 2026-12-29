@@ -821,9 +821,24 @@ const interruptions = [
   'split-list-open:seal',
   'split-list-open:generation',
   'split-list-open:attempt',
+  'split-list-open:subset',
+  'split-list-open:subsetSeal',
+  'split-list-open:validEdit',
+  'split-list-open:noReplay',
+  'split-list-open:files',
+  'split-list-open:filesArray',
+  'split-list-open:version',
+  'split-list-open:forward',
+  'split-list-open:nested',
+  'split-list-open:missingForward',
+  'split-list-open:nullState',
+  'split:row',
 ];
 it.each(interruptions)('keeps replay blocking through disk reloads after %s', async (scenario) => {
   const [mode = '', damage] = scenario.split(':');
+  const secondFile = join(roots.claude, 'second.jsonl');
+  const pair = damage && !['seal', 'generation', 'attempt', 'row'].includes(damage);
+  if (pair) writeFileSync(secondFile, '');
   let dev = 10n;
   let floor = 0;
   const inspect = async () =>
@@ -845,13 +860,15 @@ it.each(interruptions)('keeps replay blocking through disk reloads after %s', as
       coverage_start_at: floor ? '2026-12-01T12:00:00Z' : null,
     };
     const io = {
-      stat: inspect,
+      stat: (path: string) =>
+        path.endsWith('second.jsonl') ? stat(secondFile, { bigint: true }) : inspect(),
       opendir(path: string) {
         if (failure === 'list' && path !== '.') throw Error('listing');
         return opendir(path === '.' ? roots.claude : path);
       },
       async open(path: string) {
         if (failure === 'open' || path.endsWith('bad.jsonl')) throw Error('open');
+        if (path.endsWith('second.jsonl')) return open(secondFile, 'r');
         const handle = await open(file, 'r');
         return { read: handle.read.bind(handle), close: () => handle.close(), stat: inspect };
       },
@@ -865,7 +882,7 @@ it.each(interruptions)('keeps replay blocking through disk reloads after %s', as
     expect(result.state.inventory.attempt).toBe(++floor);
     return result;
   }
-  if (mode.startsWith('split-')) {
+  if (mode.startsWith('split')) {
     const bad = join(roots.claude, 'bad.jsonl');
     writeFileSync(bad, '');
     expect((await step()).state.forward.preparing).toBe(true);
@@ -877,7 +894,7 @@ it.each(interruptions)('keeps replay blocking through disk reloads after %s', as
     );
     floor = 1;
   }
-  if (mode !== 'replay-list')
+  if (mode !== 'replay-list' && mode !== 'split')
     for (const failure of mode.replace('split-', '').split('-'))
       if (failure === 'seal') {
         const store = openStore(home);
@@ -885,16 +902,40 @@ it.each(interruptions)('keeps replay blocking through disk reloads after %s', as
         store.save();
       } else expect((await step(failure)).coverage_complete).toBe(false);
   if (damage) {
-    // Damage the serialized envelope after only an opaque obligation remains.
+    // Damage a cursor or replay membership on disk, then normalize twice.
     const path = join(home, 'state.json');
     const doc = JSON.parse(readFileSync(path, 'utf8'));
     const state = doc.sources.usage.state;
-    expect(state.files).toEqual({});
-    expect(state.forward.replay).toEqual(['e417f8696e4c2097']);
-    state.forward[damage] = damage === 'attempt' ? -1 : 'z' + state.forward[damage].slice(1);
+    const live = 'e417f8696e4c2097';
+    if (damage === 'row') {
+      expect(state.forward.replay).toBeUndefined();
+      state.files[live].o = 'bad';
+    } else if (pair) {
+      expect(state.files).toEqual({});
+      const replay = state.forward.replay;
+      expect(replay).toHaveLength(2);
+      expect(replay).toContain(live);
+      if (damage === 'files') state.files = null;
+      else if (damage === 'filesArray') state.files = [];
+      else if (damage === 'version') state.v = '1';
+      else if (damage === 'forward') state.forward = null;
+      else if (damage === 'missingForward') delete state.forward;
+      else if (damage === 'nullState') doc.sources.usage.state = null;
+      else if (damage === 'nested') doc.sources.usage.state = { wrong: state };
+      else if (damage === 'noReplay') delete state.forward.replay;
+      else {
+        replay[replay.indexOf(live)] = (damage === 'validEdit' ? '0' : 'z') + live.slice(1);
+        if (damage === 'subsetSeal') state.forward.seal = 'z' + state.forward.seal.slice(1);
+      }
+    } else {
+      expect(state.files).toEqual({});
+      expect(state.forward.replay).toEqual([live]);
+      state.forward[damage] = damage === 'attempt' ? -1 : 'z' + state.forward[damage].slice(1);
+    }
     writeFileSync(path, JSON.stringify(doc));
     const reopened = openStore(home);
-    expect(reopened.source('usage').state.forward?.attempt).toBeUndefined();
+    if (!pair && damage !== 'row')
+      expect(reopened.source('usage').state.forward?.attempt).toBeUndefined();
     reopened.save();
   }
   dev = 11n;
@@ -906,8 +947,10 @@ it.each(interruptions)('keeps replay blocking through disk reloads after %s', as
   const first = await step();
   const second = await step();
   expect(second).toMatchObject({ coverage_complete: false, backlog_files: 1, records: [] });
-  for (const pass of [first, second])
-    expect(Object.values(pass.state.files)).toMatchObject([{ o: 0, split: 0 }]);
+  for (const pass of [first, second]) {
+    expect(Object.keys(pass.state.files)).toHaveLength(pair ? 2 : 1);
+    expect(pass.state.files.e417f8696e4c2097).toMatchObject({ o: 0, split: 0 });
+  }
   expect(await step('', 262144)).toMatchObject({
     coverage_complete: true,
     backlog_files: 0,

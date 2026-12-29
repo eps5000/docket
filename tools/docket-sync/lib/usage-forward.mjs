@@ -5,7 +5,7 @@ import { reservationKey, sanitizeFiles } from '../sources/usage-outside.mjs';
 import { sessionRevision, sealPlacement, validPlacement } from '../sources/usage-session.mjs';
 
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-function checkpoint(files, { generation, attempt, preparing, replay }) {
+function checkpoint(files, { generation, attempt, preparing, replay, cold }) {
   const rows = Object.entries(files)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([id, e]) => [
@@ -25,6 +25,7 @@ function checkpoint(files, { generation, attempt, preparing, replay }) {
     ]);
   if (preparing) rows.push(['preparing']);
   if (replay?.length) rows.push(['replay', replay]);
+  if (cold?.length) rows.push(['cold', cold]);
   return { generation, attempt, seal: digest([generation, attempt, rows]) };
 }
 
@@ -203,7 +204,10 @@ export async function forwardPass({
   const required = new Set(prior?.replay ?? []);
   for (const [id, entry] of Object.entries(previous.files))
     if (prior || entry.split !== undefined) required.add(id);
-  if (prior && !prior.preparing) for (const id of seen) required.add(id);
+  // Preparation alone proves nothing about a missing ID. Only an explicit,
+  // sealed record of a never-opened file permits a later cold split.
+  const cold = new Set(intact && prior.preparing ? prior.cold : []);
+  if (prior) for (const id of seen) if (!cold.has(id)) required.add(id);
   const restart = new Set(required);
   if (intact && !prior.preparing && listed)
     for (const [id, e] of Object.entries(previous.files)) {
@@ -302,12 +306,13 @@ export async function forwardPass({
   inventory.generation = digest([inventory.generation, randomUUID()]);
   // When a listed row has no trustworthy cursor, persist only its
   // opaque ID. Never bless a floor-stale offset with a fresh seal.
-  const saved = (replay = []) => ({
+  const saved = (replay = [], unopened = []) => ({
     v: 1,
     files: sanitizeFiles(files, known),
     inventory,
     forward: {
-      ...checkpoint(files, { ...inventory, preparing: !ready, replay }),
+      ...checkpoint(files, { ...inventory, preparing: !ready, replay, cold: unopened }),
+      ...(unopened.length ? { cold: unopened } : {}),
       ...(replay.length ? { replay } : {}),
       ...(!ready ? { preparing: true } : {}),
       ...(held ? { hold } : prior?.retryCheck ? { retryCheck: true } : {}),
@@ -511,7 +516,8 @@ export async function forwardPass({
     for (const [id, entry] of Object.entries(previous.files))
       if (seen.has(id) && !files[id]) files[id] = entry;
   const replay = preparing ? [...required].filter((id) => seen.has(id) && !files[id]) : [];
-  const state = ready || preparing ? saved(replay) : { ...previous, inventory };
+  const unopened = preparing ? [...seen].filter((id) => !files[id] && !required.has(id)) : [];
+  const state = ready || preparing ? saved(replay, unopened) : { ...previous, inventory };
   if (ready) {
     delete state.forward.retryCheck;
     if (exhausted) state.forward.hold = held ? hold : { files: candidates.length, ms: scanMs };

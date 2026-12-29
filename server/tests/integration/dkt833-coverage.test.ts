@@ -6,12 +6,13 @@ import {
   rmSync,
   appendFileSync,
 } from 'node:fs';
+import { open, opendir, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { listNotices } from '../../src/domain/notices/service.js';
-import type { UsageSyncBody } from '@docket/shared';
+import { overviewHealthWords, type UsageSyncBody } from '@docket/shared';
 import { rule } from '../../src/domain/notices/rule.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { addProject, startDomain } from '../us1-helpers.js';
@@ -83,6 +84,8 @@ it('finishes reading mixed registrations and checks notices after a full coverag
     },
   });
   let failScan = false;
+  let clock = 0;
+  let listingMs = 0;
   const runner = createRunner({
     docket,
     log,
@@ -95,6 +98,14 @@ it('finishes reading mixed registrations and checks notices after a full coverag
           const result = await usage.collect(ctx, {
             roots,
             limits: { maxBytes: 65536 },
+            io: {
+              open,
+              stat,
+              opendir(path: string) {
+                if (path === roots.claude) clock += listingMs;
+                return opendir(path);
+              },
+            },
             now: d.clock.now().getTime(),
             orcaReply: {
               ok: true,
@@ -141,6 +152,32 @@ it('finishes reading mixed registrations and checks notices after a full coverag
   expect(log).not.toHaveBeenCalledWith('usage_registration_ambiguous', {});
   expect(health().checked_at).not.toBeNull();
   expect(health().state).toBe('learn');
+  // A successful sweep can still starve the reader. A previous check
+  // timestamp must never turn the stalled pass into a checked health line.
+  const checked = health().checked_at;
+  clock = Date.now();
+  const timer = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  try {
+    listingMs = 5700;
+    d.clock.advance(usage.intervalMs);
+    observe();
+    for (let i = 0; i < 2; i++) {
+      expect(await runner.once()).toEqual({ usage: 'ran' });
+      expect(posts.at(-1)?.run).toMatchObject({
+        ok: true,
+        coverage_complete: false,
+        backlog_files: 1,
+      });
+      expect(health()).toMatchObject({ state: 'unknown', checked_at: checked });
+      const line = overviewHealthWords(health(), d.clock.now().getTime());
+      expect(line).toMatch(/^Usage check unavailable/);
+      expect(line).not.toMatch(/checked/i);
+      d.clock.advance(30000);
+    }
+  } finally {
+    timer.mockRestore();
+    listingMs = 0;
+  }
   failScan = true;
   expect(await runner.once()).toEqual({ usage: 'failed' });
   const reservation = posts.at(-2)?.reservation;

@@ -124,13 +124,34 @@ function cursor(entry) {
 }
 function usageState(state) {
   const out = {};
-  if (state?.v === 1 && isMap(state.files)) {
+  // A new source can have just the runner's inventory attempt. Any other
+  // readable checkpoint must retain evidence of work even if its schema broke.
+  if (isMap(state) && Object.keys(state).some((key) => key !== 'inventory')) {
     out.v = 1;
+    out.files = {};
     const f = state.forward;
-    const replay = hashes(f?.replay);
-    if (opaque(f?.seal) && opaque(f.generation) && number(f.attempt))
+    const replay = hashes(f?.replay) ?? [];
+    const cold = hashes(f?.cold);
+    let damaged =
+      state.v !== 1 ||
+      !isMap(state.files) ||
+      (f?.replay !== undefined && (!Array.isArray(f.replay) || replay.length !== f.replay.length));
+    for (const [id, value] of Object.entries(isMap(state.files) ? state.files : {})) {
+      if (!opaque(id, 16)) {
+        damaged = true;
+        continue;
+      }
+      const clean = cursor(value);
+      if (clean) out.files[id] = clean;
+      else {
+        damaged = true;
+        replay.push(id);
+      }
+    }
+    if (!damaged && opaque(f?.seal) && opaque(f.generation) && number(f.attempt))
       out.forward = {
         seal: f.seal,
+        ...(cold?.length ? { cold } : {}),
         ...(replay?.length ? { replay } : {}),
         ...(f.preparing === true ? { preparing: true } : {}),
         generation: f.generation,
@@ -141,15 +162,16 @@ function usageState(state) {
             ? { retryCheck: true }
             : {}),
       };
-    // A damaged envelope can still require work. Keep only validated
-    // IDs in a provisional marker with no attempt, seal or generation.
-    // It cannot authorize a cursor or supply a predecessor on reload.
-    else if (replay?.length) out.forward = { preparing: true, replay };
-    out.files = {};
-    for (const [id, value] of Object.entries(state.files)) {
-      const clean = cursor(value);
-      if (opaque(id, 16) && clean) out.files[id] = clean;
-    }
+    // Even an empty set here signals uncertain membership. This marker
+    // survives another save but grants no offset or predecessor authority.
+    // Legacy inventory readers write a scheduling direction instead of a
+    // forward envelope. A missing envelope without that evidence is damage.
+    else if (
+      damaged ||
+      Object.hasOwn(state, 'forward') ||
+      (state.inventory && !['old', 'recent'].includes(state.next))
+    )
+      out.forward = { preparing: true, replay: [...new Set(replay)] };
     for (const field of ['listed_ids', 'pending_new', 'waiting']) out[field] = hashes(state[field]);
     for (const field of ['scan_after', 'urgent_after'])
       if (opaque(state[field], 16)) out[field] = state[field];
@@ -222,6 +244,11 @@ function parseState(text) {
     return null;
   }
   if (!isMap(parsed) || parsed.version !== STATE_VERSION || !isMap(parsed.sources)) return null;
+  // A broken usage subtree must not turn readable state into a cold start.
+  if (Object.hasOwn(parsed.sources, 'usage') && !isMap(parsed.sources.usage?.state)) {
+    const usage = parsed.sources.usage;
+    parsed.sources.usage = { ...(isMap(usage) ? usage : {}), state: { forward: null } };
+  }
   if (!Object.values(parsed.sources).every((s) => isMap(s) && isMap(s.state))) return null;
   const sources = Object.fromEntries(
     Object.entries(parsed.sources).map(([name, s]) => [name, { ...emptySource(), ...s }]),
