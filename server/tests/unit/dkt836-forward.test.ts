@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const reader = await import(
+const sourceModule = await import(
   /* @vite-ignore */ new URL('../../../tools/docket-sync/sources/usage.mjs', import.meta.url).href
 );
 const { openStore } = await import(
@@ -42,6 +42,35 @@ beforeEach(() => {
   writeFileSync(file, ' '.repeat(100000) + '\n');
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
+// Enumeration row: listing interrupted at each point (322396). Branch once
+// from each existing forward step, never recursively from the branch. Use
+// independent I/O so fault counters and simulated clocks in the original
+// scenario stay untouched. The real pass still runs on the original state.
+const reader = {
+  ...sourceModule,
+  async collect(ctx: unknown, options: unknown) {
+    const { settings, state } = ctx as {
+      settings: { coverage_start_at?: string | null };
+      state?: { files?: object; forward?: { seal?: string; attempt?: number; replay?: string[] } };
+    };
+    if (Object.hasOwn(settings, 'coverage_start_at')) {
+      const log = vi.fn();
+      const partial = await sourceModule.collect(
+        { settings, state: structuredClone(state), log, reserve() {} },
+        { roots, io: { open, stat, ...interruptedListing() }, limits: { maxFiles: 1 } },
+      );
+      expect(partial).toMatchObject({ coverage_complete: false, records: [] });
+      expect(partial.backlog_files).toBeGreaterThan(0);
+      expect(log).toHaveBeenCalledWith('usage_listing_incomplete', expect.anything());
+      expect(log).not.toHaveBeenCalledWith('usage_source_gap', expect.anything());
+      expect(partial.state.files).toEqual(state?.files ?? {});
+      expect(partial.state.forward.seal).toBe(state?.forward?.seal);
+      expect(partial.state.forward.attempt).toBe(state?.forward?.attempt);
+      expect(partial.state.forward.replay).toEqual(state?.forward?.replay);
+    }
+    return sourceModule.collect(ctx, options);
+  },
+};
 function pass(state?: { inventory: { attempt: number } }, reserve = () => {}, legacy = false) {
   return reader.collect(
     {
@@ -1217,7 +1246,7 @@ it.each([...fields, ...structural])('keeps unread bytes after damage to %s', asy
 
 // Inventory races use real entries. Only the read-handle swap substitutes
 // device/inode metadata. Reopen the durable checkpoint on every pass.
-function inventoryReader() {
+function inventoryReader(module = reader) {
   let floor = 0;
   return async (overrides: object = {}, maxBytes = 8192) => {
     const store = openStore(home);
@@ -1230,14 +1259,18 @@ function inventoryReader() {
       coverage_start_at: floor ? '2026-12-01T12:00:00Z' : null,
     };
     const log = vi.fn();
-    const result = await reader.collect(
+    const result = await module.collect(
       { settings, log, state: source.state, reserve() {} },
       { roots, io: { open, opendir, stat, ...overrides }, limits: { maxBytes } },
     );
     source.state = result.state;
     store.save();
     floor++;
-    return { ...result, sourceGap: log.mock.calls.some(([name]) => name === 'usage_source_gap') };
+    return {
+      ...result,
+      interrupted: log.mock.calls.some(([name]) => name === 'usage_listing_incomplete'),
+      sourceGap: log.mock.calls.some(([name]) => name === 'usage_source_gap'),
+    };
   };
 }
 
@@ -1263,6 +1296,113 @@ it('322137 breaks the interval once when a denied bad.jsonl disappears', async (
     coverage_complete: true,
     sourceGap: false,
     backlog_files: 0,
+  });
+});
+
+function interruptedListing() {
+  return {
+    opendir(path: string) {
+      if (path === roots.codex) throw Error('listing');
+      return opendir(path);
+    },
+  };
+}
+
+// Run these wire-behavior regressions independently of the enumeration so
+// the old revision fails at the decision on the complete traversal.
+it('322396 mixed: unrelated open failure and interrupted list preserve historical EOF', async () => {
+  const step = inventoryReader(sourceModule);
+  writeFileSync(file, ' '.repeat(50000) + '\n');
+  await step();
+  const baseline = await step();
+  expect(baseline.coverage_complete).toBe(true);
+  expect(Object.values(baseline.state.files)).toMatchObject([
+    { o: 50001, s: 50001, split: 50001, history: 0 },
+  ]);
+  const other = join(roots.claude, 'other.jsonl');
+  writeFileSync(other, '');
+  const failed = await step({
+    open(path: string) {
+      if (path === other) throw Error('open');
+      return open(path, 'r');
+    },
+  });
+  expect(failed.coverage_complete).toBe(false);
+  expect((await step(interruptedListing())).coverage_complete).toBe(false);
+  rmSync(file);
+  expect(await step()).toMatchObject({
+    coverage_complete: true,
+    backlog_files: 0,
+    sourceGap: false,
+  });
+});
+
+it('322396 firstList: a newly observed identity survives reuse of its name', async () => {
+  rmSync(file);
+  const child = join(roots.claude, 'child');
+  mkdirSync(child);
+  const original = join(child, 'a.jsonl');
+  const step = inventoryReader(sourceModule);
+  await step();
+  await step();
+  writeFileSync(original, ' \n' + unread());
+  const opened = vi.fn(open);
+  const partial = await step({ ...interruptedListing(), open: opened });
+  expect(opened).toHaveBeenCalledWith(original, 'r');
+  expect(partial).toMatchObject({
+    coverage_complete: false,
+    records: [],
+    sourceGap: false,
+  });
+  const moved = await step({
+    opendir(path: string) {
+      if (path === child) {
+        renameSync(original, file);
+        writeFileSync(original, '');
+      }
+      return opendir(path);
+    },
+  });
+  expect(moved).toMatchObject({ coverage_complete: false, backlog_files: 1, sourceGap: true });
+  expect(await step({}, 262144)).toMatchObject({
+    coverage_complete: true,
+    records: [{ key: 'claude-code:unread' }],
+  });
+});
+
+it('322396 listing interrupted at each point keeps successive observations until completion', async () => {
+  const step = inventoryReader(sourceModule);
+  const baseline = await step();
+  const first = join(roots.claude, 'first.jsonl');
+  writeFileSync(first, unread());
+  const hold = async () => {
+    const result = await step(interruptedListing());
+    expect(result).toMatchObject({
+      interrupted: true,
+      coverage_complete: false,
+      records: [],
+      sourceGap: false,
+    });
+    expect(result.state.files).toEqual(baseline.state.files);
+    expect(result.state.forward.seal).toBe(baseline.state.forward.seal);
+    expect(result.state.forward.attempt).toBe(baseline.state.forward.attempt);
+  };
+  await hold();
+  renameSync(first, join(home, 'removed'));
+  writeFileSync(first, '');
+  await hold();
+  appendFileSync(file, 'part');
+  await hold();
+  rmSync(file);
+  expect(await step()).toMatchObject({
+    coverage_complete: false,
+    backlog_files: 2,
+    sourceGap: true,
+  });
+  expect(await step()).toMatchObject({
+    coverage_complete: true,
+    backlog_files: 0,
+    sourceGap: false,
   });
 });
 

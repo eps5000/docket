@@ -192,12 +192,82 @@ export async function forwardPass({
   const start = settings.coverage_start_at;
   inventory.attempt = floor + 1;
   const prior = previous.forward;
-  const intact =
-    prior && prior.attempt === floor && checkpoint(previous.files, prior).seal === prior.seal;
+  const observationId = (stable, size) => digest(['listing', stable, size]).slice(0, 16);
+  // An interrupted attempt has a wire generation but no new file seal.
+  const listingGeneration = (attempt) => digest(['listing', prior?.generation, attempt]);
+  if (!listed) {
+    // 322396. The last complete traversal owns all cursors and its seal.
+    // Append only observations, including distinct sizes or identities seen
+    // at the same name across retries. No incomplete pass creates a cursor.
+    const observations = new Set(previous.pending_new ?? []);
+    const identities = new Map(Object.entries(prior?.identities ?? {}));
+    const names = new Set(previous.listed_ids ?? []);
+    const unobserved = new Set(candidates.map(({ id }) => id));
+    await visit(candidates, budget, async ({ file, id }) => {
+      let info;
+      try {
+        const handle = await io.open(file.path, 'r');
+        try {
+          info = await handle.stat({ bigint: true });
+        } finally {
+          await handle.close();
+        }
+      } catch {
+        if (!info && !budget.expired()) info = await io.stat(file.path, { bigint: true });
+      }
+      const stable = info && evidence(info).stableId;
+      if (!stable) return;
+      const key = observationId(stable, Number(info.size));
+      observations.add(key);
+      identities.set(key, stable);
+      unobserved.delete(id);
+    });
+    for (const id of unobserved) names.add(id);
+    const generation = !start
+      ? null
+      : previous.pending_new
+        ? listingGeneration(floor)
+        : (prior?.generation ?? null);
+    const basis = digest(['forward', base, floor, start, generation]);
+    inventory.generation = listingGeneration(inventory.attempt);
+    const state = {
+      ...previous,
+      inventory: { ...inventory, outcome: 'unresolved' },
+      listed_ids: [...names],
+      pending_new: [...observations],
+      forward: { ...prior, identities: Object.fromEntries(identities) },
+    };
+    await ctx.reserve(reservationKey(inventory, basis), state);
+    log?.('usage_listing_incomplete', { files: candidates.length });
+    // A partial directory cannot determine whether a session is missing.
+    ledger.check(() => ({}), null, {});
+    ledger.project(outside, {}, {});
+    return ledger.publish(
+      { budget, now, acceptsExtras: true, basis },
+      {
+        sampled_at: new Date(now).toISOString(),
+        coverage_complete: false,
+        backlog_files: candidates.length + 1,
+        catchUp: true,
+        state,
+      },
+    );
+  }
+  // Pending observations share the store's opaque identity map but are
+  // outside the old seal. A stale seal never authorizes an offset.
+  const observations = new Set(previous.pending_new ?? []);
+  const committed = Object.entries(prior?.identities ?? {}).filter(([id]) => !observations.has(id));
+  const baseline =
+    previous.pending_new && prior
+      ? { ...prior, identities: committed.length ? Object.fromEntries(committed) : undefined }
+      : prior;
+  const sealed = baseline && checkpoint(previous.files, baseline).seal === baseline.seal;
+  const intact = sealed && prior.attempt === floor;
+  const interrupted = sealed && prior.attempt < floor && previous.pending_new !== undefined;
   // A combined device/inode/birth digest never carries an interval across
   // upgrade, even if all old files still match or have since disappeared.
   const migrating = Object.values(previous.files).some((entry) => entry.fileId);
-  let gap = migrating || (!!start && !intact);
+  let gap = migrating || (!!start && !intact && !interrupted);
   const files = {};
   const seen = new Set(candidates.map((c) => c.id));
   // Only the first snapshot of a fresh source can establish a historical
@@ -218,7 +288,11 @@ export async function forwardPass({
   // A verified historical prefix may need another handle check after
   // interruption. Only a newly observed change makes its loss a gap.
   const historyOnly = (row) =>
-    intact && row?.stableId && row.boundary && row.o === row.s && row.split === row.s;
+    (intact || interrupted) &&
+    row?.stableId &&
+    row.boundary &&
+    row.o === row.s &&
+    row.split === row.s;
   const recheck = new Set(
     replayIds.filter((id) => historyOnly(priorRows.get(id)) && !priorIdentities.has(id)),
   );
@@ -230,7 +304,12 @@ export async function forwardPass({
     ...(previous.waiting ?? []),
   ]);
   for (const [id, row] of Object.entries(previous.files))
-    if (!intact || row.o !== row.s) required.add(id);
+    if (historyOnly(row)) {
+      // Equal-size observations of an already verified prefix are history.
+      // A larger observation remains outstanding even if the name vanished.
+      required.delete(observationId(row.stableId, row.s));
+      if (interrupted && !priorIdentities.has(id)) required.delete(id);
+    } else if (!intact || row.o !== row.s) required.add(id);
   const restart = new Set([...seen, ...required]);
   const positions = new Map();
   if (intact)
@@ -343,7 +422,17 @@ export async function forwardPass({
       await handle?.close();
     }
   });
-  const ready = listed && scanned;
+  // A name first discovered on recovery was outside the partial inventory.
+  // Read it from zero and require a subsequent complete sweep.
+  if (
+    interrupted &&
+    candidates.some(({ id }) => {
+      const row = files[id];
+      return row && !priorRows.has(id) && !observations.has(observationId(row.stableId, row.s));
+    })
+  )
+    gap = true;
+  const ready = scanned;
   const missing = new Set();
   const pendingIds = new Map();
   const observed = new Set(
@@ -370,10 +459,12 @@ export async function forwardPass({
   // Traversal is not atomic. A file can move into an already visited
   // directory and disappear from the listing without leaving the root.
   // Include its obligation in the same verification gate as listed rows.
+  const outstanding = new Set(pendingIds.values());
   for (const id of required) {
     const row = priorRows.get(id);
     const stable = row?.stableId ?? priorIdentities.get(id);
-    if (stable && observed.has(stable)) continue;
+    if (stable && (observed.has(stable) || outstanding.has(stable))) continue;
+    if (stable) outstanding.add(stable);
     // The original name may already refer to a different file. Keep the
     // displaced row in a separate local slot until its identity returns.
     let slot = id;
@@ -418,41 +509,14 @@ export async function forwardPass({
       ...(held ? { hold } : prior?.retryCheck ? { retryCheck: true } : {}),
     },
   });
-  // Keep interrupted listings unsealed unless there is verified history
-  // to distinguish from unread data. Never renew an untrusted cursor.
   function snapshotState() {
-    const keepHistory =
-      start &&
-      (recheck.size || (!prior?.preparing && Object.values(previous.files).some(historyOnly)));
-    if (!listed && !keepHistory)
-      return {
-        ...previous,
-        inventory,
-        forward: {
-          preparing: true,
-          replay: [...new Set([...required, ...seen])],
-          identities: { ...prior?.identities, ...identities },
-        },
-      };
     if (ready) return saved();
-    if (!listed) {
-      // Recheck historical files by handle on the next complete listing.
-      // Their sealed EOF is evidence about deletion, never a new read.
-      for (const [id, row] of priorRows)
-        if (
-          historyOnly(row) &&
-          !required.has(id) &&
-          !pendingIds.has(id) &&
-          (!files[id] || files[id].s === row.s)
-        )
-          replay.push(id);
-    }
     // Retry from the last authenticated position on a transient failure.
     // These rows still need revalidation before they can supply coverage.
     if (intact)
       for (const [id, entry] of Object.entries(previous.files))
         if (
-          (!listed || seen.has(id)) &&
+          seen.has(id) &&
           !files[id] &&
           (!entry.stableId || !pendingIds.get(id) || pendingIds.get(id) === entry.stableId)
         )
