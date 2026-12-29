@@ -104,7 +104,7 @@ function startedEpic() {
 }
 
 describe('tickets added after the epic started', () => {
-  it('marks a ticket created in, or moved into, a started epic; never the ones from before, or a split', () => {
+  it('marks a ticket created in, or moved into, a started epic; never the ones from before', () => {
     const { epic, before } = startedEpic();
     const bug = create('Bug', { epic, title: 'Synthetic crash on save' });
     const loose = create('Story', { title: 'Synthetic loose story' });
@@ -128,6 +128,35 @@ describe('tickets added after the epic started', () => {
 
     // A ticket's page isn't an epic's: nothing there.
     expect(detail(bug).epic_midflight).toBeUndefined();
+  });
+
+  // DKT-561 supersedes decision 62's split exemption. A split joins at its own creation.
+  it('counts a split during Build as untriaged on the epic and map', () => {
+    const { epic } = startedEpic();
+    const source = create('Task', { epic });
+    d.write(producer, (w, s) =>
+      s.items.update(w, {
+        id: source,
+        expected_version: version(source),
+        acceptance: ['Keep this', 'Split this'],
+      }),
+    );
+    const { id } = d.write(producer, (w, s) =>
+      s.items.create(w, {
+        project: 'TST',
+        type: 'Task',
+        priority: 2,
+        title: 'Split task',
+        status: 'planning',
+        split_from: { id: source, expected_version: version(source), move: [2], relation: 'none' },
+      }),
+    );
+    expect(detail(epic).epic_midflight).toMatchObject({
+      untriaged: 2,
+      added: expect.arrayContaining([expect.objectContaining({ id, untriaged: true })]),
+    });
+    const work = d.services.views.work(d.read(), { scope: 'TST', layout: 'map' } as never);
+    expect(work.items.find((i) => i.id === id)?.added_midflight).toBe(true);
   });
 
   it('a ticket with no recorded creation or move (imported or seeded) never counts', () => {

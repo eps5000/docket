@@ -448,7 +448,7 @@ export function pageTicketFacts(
       ${DOCUMENT_OUTPUT} AS document_output,
       CASE WHEN i.status='progress' THEN (${LAST_LEAD_EVENT}) END AS ending,
       i.estimate, i.estimate_gate,
-      i.shared_none_at, i.archived_at, i.split_from, i.status_pin,
+      i.shared_none_at, i.archived_at, i.status_pin,
       i.midflight_reason, i.from_review, i.known_gaps,
       s.last_join_at, s.last_join_epic_id, s.last_shape_change_seq,
       EXISTS (SELECT 1 FROM acceptance_criteria a WHERE a.item_id = i.id) AS has_acceptance,
@@ -495,7 +495,6 @@ export function pageTicketFacts(
     outcome_md: string;
     shared_none_at: string | null;
     archived_at: string | null;
-    split_from: string | null;
     status_pin: string | null;
     last_join_at: string | null;
     last_join_epic_id: string | null;
@@ -837,7 +836,6 @@ export function pageTicketFacts(
       !!since &&
       row.archived_at === null &&
       row.status !== 'canceled' &&
-      row.split_from === null &&
       row.last_join_epic_id === row.epic_id &&
       !!row.last_join_at &&
       row.last_join_at > since;
@@ -988,7 +986,6 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       !!since &&
       item.archived_at === null &&
       item.status !== 'canceled' &&
-      item.split_from === null &&
       join?.last_join_epic_id === item.epic_id &&
       !!join.last_join_at &&
       join.last_join_at > since;
