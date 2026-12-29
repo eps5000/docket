@@ -10,7 +10,7 @@ import { compareIds } from './links.js';
 import {
   declaredOwnerSteps,
   hostInstallTargetsFromParts,
-  obsoleteProductionOwnerStep,
+  visibleOwnerSteps,
 } from './owner-step-requirements.js';
 import { ownerStepApprovalStates } from './owner-grants.js';
 import type { ItemRow } from './model.js';
@@ -157,8 +157,8 @@ export function ownerStepsAhead(
     const readyReviewIds = new Set(
       reviewsForItem.filter((row) => row.state === 'ready').map((row) => row.id),
     );
-    const steps = declaredOwnerSteps(item).filter(
-      (step) => !readyReviewIds.has(step.target) && !obsoleteProductionOwnerStep(step),
+    const steps = visibleOwnerSteps(declaredOwnerSteps(item)).filter(
+      (step) => !readyReviewIds.has(step.target),
     );
     const hostTargets = hostInstallTargetsFromParts(partsByItem.get(item.id) ?? []);
     for (const review of reviewsForItem) {
