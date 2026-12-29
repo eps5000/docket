@@ -89,6 +89,7 @@ import {
   type RunRow,
 } from './model.js';
 import { evaluate } from './workflow/engine.js';
+import { openPendingScopeQuestion } from './workflow/scope.js';
 import { finishWithoutPr } from './workflow/facts.js';
 import {
   assertNotPaused,
@@ -1707,6 +1708,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           files: input.instructions.files as InstructionReportInput['files'],
         });
       }
+      // Resume the oldest still-current scope failure once its producer can receive it.
+      if (item.type === 'Epic') openPendingScopeQuestion(w, item.id, deps.config);
       const hint = claimBranchHint(w.db, item, input.branch ?? input.workspace?.branch);
       // Decision 56: an install that's behind hears how to take the update.
       const update = input.instructions?.install_id
