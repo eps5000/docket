@@ -1573,7 +1573,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         if (unclaimedParentEpics(w.db, [item.id]).has(item.id)) {
           throw new ToolError(
             'validation',
-            `${item.id} can't be claimed until parent epic ${parent.id} has a held lead claim. Claim ${parent.id} first, then claim this ticket after its existing start gates pass.`,
+            `${item.id} can't be claimed until parent epic ${parent.id} has a held lead claim. Ask the producer to claim ${parent.id} first, then have an implementer claim this ticket after its existing start gates pass.`,
             {
               details: { epic: parent.id, epic_status: parent.status, parent_claim_required: true },
             },
