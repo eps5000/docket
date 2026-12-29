@@ -187,7 +187,7 @@ export async function readSession(job, invalidate = () => {}) {
       constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
     );
     try {
-      const before = await file.stat();
+      const before = await file.stat({ bigint: true });
       if (!before.isFile() || !validPlacement(proof, String(before.ino), before.size))
         return unavailable;
       // Count provisionally from the very same buffers that establish proof.

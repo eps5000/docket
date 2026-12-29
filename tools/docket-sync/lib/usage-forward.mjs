@@ -59,6 +59,7 @@ async function unchangedStat(io, file, entry) {
     const proof = evidence(info);
     if (
       !proof.birthAvailable ||
+      String(info.ino) !== entry.i ||
       proof.stableId !== entry.stableId ||
       proof.stamp !== entry.stamp ||
       info.size !== BigInt(entry.s) ||
@@ -189,7 +190,10 @@ export async function forwardPass({
   const prior = previous.forward;
   const intact =
     prior && prior.attempt === floor && checkpoint(previous.files, prior).seal === prior.seal;
-  let gap = !!start && !intact;
+  // A combined device/inode/birth digest never carries an interval across
+  // upgrade, even if all old files still match or have since disappeared.
+  const migrating = Object.values(previous.files).some((entry) => entry.fileId);
+  let gap = migrating || (!!start && !intact);
   const files = {};
   const seen = new Set(candidates.map((c) => c.id));
   if (intact && !prior.preparing && listed)
@@ -211,8 +215,23 @@ export async function forwardPass({
       describe(file, raw);
       const proof = evidence(raw);
       const info = { size: file.size };
-      // The legacy cursor also serves the independent session reader.
-      const i = String(Number(raw.ino));
+      const i = String(raw.ino);
+      if (entry?.fileId) {
+        // Only reuse the read position when the entire original identity
+        // matches. The old numeric inode alone may have lost high bits.
+        // A mismatch, including uncertain birth time, needs one full replay.
+        const combined = digest([
+          String(raw.dev),
+          i,
+          raw.birthtimeNs > 0n ? String(raw.birthtimeNs) : null,
+        ]);
+        if (!proof.stableId || combined !== entry.fileId) entry = null;
+        else entry = { ...entry, i };
+      }
+      // Split-identity checkpoints already have a native-width digest.
+      // Rebind their old numeric cursor only after an exact digest match.
+      if (entry?.stableId && entry.stableId === proof.stableId && entry.i !== i)
+        entry = { ...entry, i, proof: null, pin: null };
       const replaced = entry?.stableId && proof.stableId && entry.stableId !== proof.stableId;
       let unchanged = entry?.s === info.size;
       if (
@@ -244,14 +263,13 @@ export async function forwardPass({
             ? { i, o: info.size, split: info.size, history: 0, pathVersion: 4, x: 1 }
             : { i, o: split, split, history: 0, pathVersion: 4 };
       }
-      if (entry.receipt && !outside.bound(entry, id)) {
+      if (entry.fileId || (entry.receipt && !outside.bound(entry, id))) {
         unchanged = false;
-        // Registry changes invalidate placement, not physical read offsets.
+        // Migration and registry changes both invalidate placement.
         // Revisit the old prefix as background work using today's registry.
         entry = { i, o: entry.o, split: entry.o, history: 0, pathVersion: 4, x: entry.x };
       }
       entry.s = info.size;
-      delete entry.fileId;
       entry.stableId = proof.stableId;
       entry.stamp = proof.stamp;
       if (!unchanged) entry.boundary = await boundary(handle, entry, budget);
@@ -411,7 +429,7 @@ export async function forwardPass({
         const proof = evidence(info);
         if (
           (proof.stableId && e.stableId && proof.stableId !== e.stableId) ||
-          String(Number(info.ino)) !== e.i ||
+          String(info.ino) !== e.i ||
           Number(info.size) < e.s ||
           (await boundary(handle, e, budget)) !== e.boundary
         ) {

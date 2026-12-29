@@ -132,7 +132,7 @@ async function readNew(file, entry, known, records, budget, io) {
   const handle = await io.open(file.path, 'r');
   try {
     if (file.forward) {
-      const info = await handle.stat();
+      const info = await handle.stat({ bigint: true });
       if (String(info.ino) !== entry.i || info.size < file.size) throw Error('changed_file');
     }
     if (file.client === 'codex') {
