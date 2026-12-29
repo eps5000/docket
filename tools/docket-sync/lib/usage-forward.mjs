@@ -200,7 +200,10 @@ export async function forwardPass({
   // floor cannot extend a series of locally observed interruptions.
   const followsListing =
     previous.pending_new !== undefined &&
-    previous.scan_after === listingGeneration(floor).slice(0, 16);
+    (previous.scan_after === listingGeneration(floor).slice(0, 16) ||
+      // An unaccepted listing left the previous server floor in force.
+      (prior?.attempt < floor &&
+        previous.scan_after === listingGeneration(floor + 1).slice(0, 16)));
   const contiguous = prior?.attempt === floor || followsListing;
   if (!listed) {
     // 322396. The last complete traversal owns all cursors and its seal.
@@ -236,6 +239,7 @@ export async function forwardPass({
     inventory.generation = listingGeneration(inventory.attempt);
     const state = {
       ...previous,
+      retry: undefined,
       inventory: { ...inventory, outcome: 'unresolved' },
       scan_after: contiguous ? inventory.generation.slice(0, 16) : undefined,
       listed_ids: [...names],
@@ -545,6 +549,19 @@ export async function forwardPass({
     return saved();
   }
   const snapshot = snapshotState();
+  // A successful POST can still mean the server rejected a stale basis.
+  // Keep the pre-read positions for the advertised floor until the next
+  // GET distinguishes rejection from acceptance. Include newly observed
+  // obligations, but never use an unaccepted generation for continuity.
+  const retryForward = {
+    ...snapshot.forward,
+    attempt: floor,
+    generation: generation ?? inventory.generation,
+    ...(!generation ? { preparing: true } : {}),
+  };
+  retryForward.seal = checkpoint(snapshot.files, retryForward).seal;
+  if (ready || Object.keys(snapshot.files).length)
+    snapshot.retry = { v: 1, files: {}, forward: retryForward };
   await ctx.reserve(reservationKey(inventory, basis), snapshot);
 
   if (missing.size) {
@@ -747,6 +764,16 @@ export async function forwardPass({
   });
   const state = ready ? saved() : snapshot;
   if (ready) {
+    // Store only rows changed or removed after reservation. The retry
+    // seal covers the entire reconstructed map, including unchanged rows.
+    const beforeRead = Object.entries(snapshot.files).filter(
+      ([id, row]) =>
+        originals.has(id) ||
+        missing.has(id) ||
+        row.stamp !== files[id]?.stamp ||
+        row.stableId !== files[id]?.stableId,
+    );
+    state.retry = { ...snapshot.retry, files: Object.fromEntries(beforeRead) };
     delete state.forward.retryCheck;
     if (exhausted) state.forward.hold = held ? hold : { files: candidates.length, ms: scanMs };
     else if (!checked) state.forward.retryCheck = true;

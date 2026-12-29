@@ -14,6 +14,13 @@ import { open, opendir, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { UsageSyncBody } from '@docket/shared';
+import { openDb } from '../../src/db/client.js';
+import {
+  admitInventory,
+  coverageStart,
+  inventoryBasis,
+} from '../../src/domain/usage-ingest/outside.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const sourceModule = await import(
@@ -410,6 +417,80 @@ it('keeps the read boundary across registry changes but places the append with t
   expect(result.coverage_complete).toBe(true);
   expect(result.records).toMatchObject([{ key: 'claude-code:placed', workspace: 'c:/other' }]);
 });
+
+it.each(['workspace change', 'unavailable', 'accepted'])(
+  'resumes sealed positions after reservation: %s',
+  async (mode) => {
+    const { createRunner } = await import(
+      /* @vite-ignore */ new URL('../../../tools/docket-sync/lib/runner.mjs', import.meta.url).href
+    );
+    const db = openDb(':memory:');
+    db.sqlite.exec(
+      'CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, created_at TEXT, updated_at TEXT)',
+    );
+    const start = '2026-12-01T12:00:00Z';
+    let now = start;
+    let workspaces = [cwd];
+    let racing = false;
+    const floor = () => inventoryBasis(db, workspaces).floor;
+    const delivered: string[] = [];
+    const docket = {
+      reader: () => ({}),
+      syncCapabilities: () => ({ usageRunMetadata: true }),
+      readSource: () => ({
+        settings: {
+          enabled: true,
+          session_check: null,
+          workspaces,
+          inventory: inventoryBasis(db, workspaces),
+          coverage_start_at: coverageStart(db),
+        },
+      }),
+      post(_name: string, body: UsageSyncBody) {
+        if (racing && mode === 'unavailable') throw Error('unavailable');
+        if (racing && body.reservation && mode === 'workspace change') workspaces = [cwd, 'c:/new'];
+        admitInventory(db, body, now, workspaces);
+        if (body.inventory?.attempt === floor()) delivered.push(...body.records.map((r) => r.key));
+      },
+    };
+    const source = {
+      ...sourceModule,
+      collect: (ctx: unknown) => sourceModule.collect(ctx, { roots, limits: { maxBytes: 8192 } }),
+    };
+    const step = async () => {
+      const store = openStore(home);
+      const runner = createRunner({ store, docket, sources: [source], log() {} });
+      return runner.runSource(source, { force: true });
+    };
+    const saved = () => openStore(home).source('usage').state;
+    try {
+      expect(await step()).toBe('ran');
+      expect(floor()).toBe(1);
+      expect(coverageStart(db)).toBe(now);
+      const baseline = (await stat(file)).size;
+      now = '2026-12-01T12:05:00Z';
+      appendFileSync(file, line('during'));
+      racing = true;
+      expect(await step()).toBe(mode === 'unavailable' ? 'failed' : 'ran');
+      expect(saved().forward.attempt).toBe(2);
+      expect(floor()).toBe(mode === 'accepted' ? 2 : 1);
+      racing = false;
+      now = '2026-12-01T12:10:00Z';
+      appendFileSync(file, line('after'));
+      expect(await step()).toBe('ran');
+      expect(floor()).toBe(mode === 'accepted' ? 3 : 2);
+      expect(saved().forward.attempt).toBe(floor());
+      expect(Object.values(saved().files)).toMatchObject([
+        { o: (await stat(file)).size, split: baseline },
+      ]);
+      expect(delivered).toEqual(['claude-code:during', 'claude-code:after']);
+      expect(saved().inventory.outcome).toBe('resolved');
+      expect(coverageStart(db)).toBe(mode === 'workspace change' ? now : start);
+    } finally {
+      db.sqlite.close();
+    }
+  },
+);
 
 it('schedules 30 seconds start-to-start while blocked and five minutes after completion', async () => {
   const { createRunner } = await import(
@@ -1567,6 +1648,13 @@ it.each(['kept', 'skipped floor'])(
         { roots, limits: { maxBytes: 8192 }, io: { open, stat, opendir, ...io } },
       );
     const partial = await read(initial.state, 1, interruptedListing());
+    if (mode === 'kept') {
+      // The second interrupted listing was saved but never accepted.
+      const rejected = await read(partial.state, 2, interruptedListing());
+      const resumed = await read(rejected.state, 2, {});
+      expect(resumed).toMatchObject({ coverage_complete: true, backlog_files: 0 });
+      expect(Object.values(resumed.state.files)).toMatchObject([{ o: 100001, split: 100001 }]);
+    }
     const next = await read(partial.state, mode === 'kept' ? 2 : 3, {});
     expect(next.coverage_complete).toBe(mode === 'kept');
     expect(next.backlog_files).toBe(mode === 'kept' ? 0 : 1);

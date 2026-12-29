@@ -122,13 +122,15 @@ function cursor(entry) {
   }
   return out;
 }
-function usageState(state) {
+function usageState(state, includeRetry = true) {
   const out = {};
   // A new source can have just the runner's inventory attempt. Any other
   // readable checkpoint must retain evidence of work even if its schema broke.
   if (isMap(state) && Object.keys(state).some((key) => key !== 'inventory')) {
     out.v = 1;
     out.files = {};
+    // Only one pre-read checkpoint, subject to the same privacy allowlist.
+    if (includeRetry && isMap(state.retry)) out.retry = usageState(state.retry, false);
     const f = state.forward;
     const replay = hashes(f?.replay) ?? [];
     const cold = hashes(f?.cold);

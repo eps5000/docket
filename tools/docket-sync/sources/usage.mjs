@@ -412,6 +412,14 @@ export async function collect(ctx, options = {}) {
   };
   const basis = ctx.reserve ? settings.inventory?.basis : undefined;
   const forward = basis && outside && Object.hasOwn(settings, 'coverage_start_at');
+  // Resolve a pending reservation before indexing cursors. The normal
+  // forward seal and handle checks still apply to the selected snapshot.
+  if (
+    forward &&
+    previous.forward?.attempt === settings.inventory.floor + 1 &&
+    previous.retry?.forward?.attempt === settings.inventory.floor
+  )
+    previous = { ...previous.retry, files: { ...previous.files, ...previous.retry.files } };
   if (!forward && previous.forward) previous = { v: 1, files: {} };
   if (basis && !forward) await ctx.reserve(reservationKey(inventory, basis));
   if (!acceptsExtras && known.set.size === 0)
