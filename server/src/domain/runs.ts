@@ -1497,7 +1497,12 @@ export function createRunsService(deps: ServiceDeps): RunsService {
 
       // Decision 42: between workers, the story is its producer's. One active lead still holds.
       const hold = producerHold(w.db, item.id);
-      if (hold && hold.producer !== (input.producer ?? null)) {
+      // Only an explicit epic appointment can stand in for an omitted name.
+      const claimantProducer = input.producer ?? (hold?.recorded ? hold.producer : null);
+      if (
+        hold &&
+        (!claimantProducer || normaliseLabel(hold.producer) !== normaliseLabel(claimantProducer))
+      ) {
         const current = {
           producer: hold.producer,
           hold_until: hold.until,
@@ -1637,7 +1642,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         // Conservative until the adapter classifies the claiming call (§5.4).
         last_signal_kind: 'report',
         lease_expires_at: leaseUntil,
-        producer: input.producer ?? null,
+        producer: hold?.producer ?? claimantProducer,
         ...columns,
       });
       // The hold has done its job: this worker now leads the story.
@@ -1671,7 +1676,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           lease_expires_at: leaseUntil,
           resumed: status === 'progress',
           ...(input.branch ? { branch: input.branch } : {}),
-          ...(input.producer ? { producer: input.producer } : {}),
+          ...(claimantProducer ? { producer: hold?.producer ?? claimantProducer } : {}),
           ...(hold ? { handoff: true, from_run_id: hold.run_id } : {}),
           ...(pickedUp ? { planning_request_picked_up: true } : {}),
           ...(producerSession

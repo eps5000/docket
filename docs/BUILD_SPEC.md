@@ -2203,6 +2203,18 @@ The owner puts a question that is needed now off until a ticket of its epic that
 - **Counting.** `entries.ts` (§5.83) lists it under `waiting` and doesn't count it; once needed again it counts, and its needed line carries `waits_for`, so Needs you and the window say "This could wait until RCP-19 Print a list. The last thing before that ticket is being built now." (`neededWords`, `web/src/routes/needs-you/QuestionEntry.tsx`). Facts come through the read's `QuestionFactsCache` (DKT-756).
 - **Web.** `AnswerLater` (`web/src/routes/questions/AnswerLater.tsx`) in the window's footer; the window's reducer moves a question the owner put off under *Can wait* after picking the next question in its old group, and its *Undo* back (`regroup`, `windowState.ts`); no read moves an entry between groups.
 
+### 5.87 Next steps when nothing is declared (DKT-878, epic DKT-628)
+
+When no human review item is eligible, `submit_packet` refuses with `validation` and `details.reason: nothing_declared`. Docket selects one next step from the item and the current workflow settings.
+
+**Tie-break.** Take the first matching row. Keep the lead while completing engine checks before considering manual closure. No route needs an owner decision. With both writers enabled, the epic uses Release and its tickets use their own Done guard.
+
+| Next step | **Use when** | **Don't use when** |
+| --- | --- | --- |
+| 1. Pass an agent check with evidence from the review environment or a disposable instance and finish the release checks. | The item is an epic and the engine writes Release. | The item is a ticket or Release writes are off. |
+| 2. Complete remaining Build checks and delivery gates and follow `workflow_state.next_action`. | The ticket's `set_status` guard reports `engine_owned` for Done. | The item is an epic or the guard allows manual closure, including standalone tickets. |
+| 3. Close with `set_status "done"` once the Done gates pass. | Neither engine route applies. | The engine owns closure. |
+
 ### 5.88 Routes back after a lead loses its MCP session (DKT-879, epic DKT-628)
 
 A mutating call naming a run with a resume digest from a different MCP session returns `forbidden` before recording a signal. Neither a refused `heartbeat` nor a refused write renews the lease. The refusal gives the next steps without disclosing the session ID, digest or token. Runs without a digest keep their existing behaviour.

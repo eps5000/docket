@@ -449,7 +449,9 @@ describe('review tool errors (FR-026)', () => {
       how: ['Verify target: preview at http://127.0.0.1:5173.', 'Try it.'],
       checked: [],
     };
-    expect(expectValidation(await h.call('submit_packet', base)).message).toContain('set_status');
+    expect(expectValidation(await h.call('submit_packet', base)).message).toContain(
+      'Complete the remaining Build checks and delivery gates',
+    );
     expectOk(await h.call('declare_human_review', { id: 'RCP-17', items: ['Try it on a phone.'] }));
     expectOk(await h.call('submit_packet', base));
     expect(expectValidation(await h.call('submit_packet', base)).message).toContain('already open');
