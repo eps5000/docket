@@ -703,7 +703,8 @@ it.each(['missing', 'changed'])(
 // Root ".", live.jsonl (100000 spaces + LF), 8192 bytes, time 1700000000000.
 // Bigint stat at capture: dev 10, ino 2^53, birth 100, ctime and mtime 200.
 // Keep the original combined fileId, generation and seal through disk reload.
-it.each(['unchanged', 'device', 'full-width inode', 'birth follows ctime'])(
+// The preparing fixture also listed bad.jsonl whose open threw at floor zero.
+it.each(['unchanged', 'device', 'preparing device', 'full-width inode', 'birth follows ctime'])(
   'starts a fresh reservation on d41577fb combined-seal migration: %s',
   async (change) => {
     const { deliver } = await import(
@@ -712,15 +713,15 @@ it.each(['unchanged', 'device', 'full-width inode', 'birth follows ctime'])(
         import.meta.url,
       ).href
     );
-    copyFileSync(
-      new URL('../fixtures/dkt836-d41577fb.json', import.meta.url),
-      join(home, 'state.json'),
-    );
+    const preparing = change === 'preparing device';
+    const fixture = preparing ? 'dkt836-d41577fb-preparing.json' : 'dkt836-d41577fb.json';
+    copyFileSync(new URL('../fixtures/' + fixture, import.meta.url), join(home, 'state.json'));
     const store = openStore(home);
     const state = store.source('usage').state;
     expect(Object.values(state.files)).toMatchObject([
       { fileId: '1368bed884a330682bd6685580c69a692159dc2cce55f76f7d5cfd3b716c6270' },
     ]);
+    expect(!!state.forward.preparing).toBe(preparing);
     const changed = change !== 'unchanged';
     if (changed) {
       writeFileSync(
@@ -730,7 +731,7 @@ it.each(['unchanged', 'device', 'full-width inode', 'birth follows ctime'])(
     } else appendFileSync(file, line('after-upgrade'));
     const inspect = async () =>
       Object.assign(await stat(file, { bigint: true }), {
-        dev: change === 'device' ? 11n : 10n,
+        dev: change.endsWith('device') ? 11n : 10n,
         ino: change === 'full-width inode' ? 9007199254740993n : 9007199254740992n,
         birthtimeNs: change === 'birth follows ctime' ? 10000200n : 100n,
         mtimeNs: 10000200n,
@@ -774,6 +775,13 @@ it.each(['unchanged', 'device', 'full-width inode', 'birth follows ctime'])(
     store.save();
     settings.inventory.floor = 2;
     settings.coverage_start_at = '2026-12-01T12:05:00Z';
+    if (preparing) {
+      const retry = await run(openStore(home).source('usage').state, 8192);
+      expect(retry).toMatchObject({ coverage_complete: false, backlog_files: 1, records: [] });
+      store.source('usage').state = retry.state;
+      store.save();
+      settings.inventory.floor = 3;
+    }
     const next = await run(openStore(home).source('usage').state, 256 * 1024);
     expect(next.coverage_complete).toBe(true);
     if (changed) expect(next.records).toMatchObject([{ key: 'claude-code:replacement' }]);
