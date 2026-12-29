@@ -9,6 +9,8 @@ How to take a change from "the code works" to "it's merged and running", without
 
 **The project's Workflow notes decide what this project allows;** they start as Docket's default (the `workflow:` section of `get_context`). They, its `AGENTS.md` / `CLAUDE.md`, its required approvals and its protected-environment rules override everything here.
 
+For Docket-tracked work, completion depends on review-environment or disposable-instance evidence, never a production version or production test. A later owner Update is separate; report a failed Update and file a newly found defect as a Bug without reopening finished work.
+
 **This skill grants no authority.** It never gives you permission to merge, deploy or touch production. Where the project allows a step, do it yourself and go all the way through. Where it doesn't, or you can't tell, stop at the last step you're sure of, say exactly what's left, and ask with `ask_owner`.
 
 **First, find out what this project has:**

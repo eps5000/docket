@@ -29,6 +29,8 @@ Declare review only for a reason in `../docket-producer/references/release.md`. 
 
 **Items stay put once the owner relies on them.** Never remove or reword an item set at Ready, one the owner added, or a Release's "Accept or defer this release for real users": `update_human_review` refuses with `review_item_protected`. If an agent check can do what an item asks, propose the move instead: `update_human_review { id, hr_item_id, expected_version, move_to_check: { check, reason } }`. The owner approves it (the item goes, the check is added) or keeps it as review. Before Ready you may still change items you declared yourself.
 
+For a review that the owner must approve before this release can finish, declare `{ text, must_pass_reason }` instead of a plain string. The reason appears in the owner's packet. A Must pass item cannot move to later work or an agent check, and an agent cannot remove, reword or unmark it. Only the owner may change the mark before the packet is sent.
+
 ## 2. Before you submit
 
 - [ ] Everything is committed, pushed and reported (`report_commit … pushed: true`).
@@ -66,12 +68,12 @@ Call `submit_packet` with these fields:
 - **The owner sends it back:** it shows up as `resumable`. Claim it again, then call `get_review { id }`.
   - Each "changes" note is already a checklist step, or a new Bug (see `result_ref`).
   - Approved items stay approved.
-  - Leave deferred items alone unless you're doing cleanup.
+  - A moved item stays decided and unverified on this item. If an older bare deferral has no destination, suggest its reason and home with `update_human_review.propose_later_work`; the owner confirms it in the review section.
 - **Fix, then resubmit:**
   1. Fix and report the commits.
   2. Submit a new packet from the new commit.
   3. In `how`, point the owner at what changed since the last round.
-- **A commit after submitting** still gets `report_commit`. The open packet is then marked out of date for the owner, who may ask for a fresh one (it comes back as `resumable`, with a note).
+- **A commit after submitting** still gets `report_commit`. For a ticket or a code-only change, the owner may ask for a fresh packet. For an epic whose Build ticket closes after its open packet was sent, finish Build and call `submit_packet` again: Docket replaces that round automatically. Moved review items remain decided and never hold the new round.
 
 ## Don't
 

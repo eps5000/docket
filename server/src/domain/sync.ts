@@ -66,6 +66,7 @@ import { newId } from './ids.js';
 import { constitutionRequest, manifestRequest } from './install-main.js';
 import { activityRequest } from './run-activity.js';
 import { headRequest } from './worktree-check.js';
+import { alertPrFailure } from './messages.js';
 import { requireItem } from './model.js';
 import { branchLacksKey, projectGit } from './project-git.js';
 import { radarRequest, reportedBranches } from './radar.js';
@@ -799,8 +800,14 @@ const PR_FIELDS = [
   'remote_updated_at',
 ] as const;
 
-function storePr(w: WriteContext, id: string, record: GithubPrRecord): boolean {
+function storePr(
+  w: WriteContext,
+  id: string,
+  record: GithubPrRecord,
+): boolean | 'failed' | 'pushed' {
   const before = w.get('github_prs', id);
+  const failed =
+    record.ci === 'failed' && (before?.ci !== 'failed' || before.head_sha !== record.head_sha);
   const fact = (f: (typeof PR_FIELDS)[number]) =>
     f === 'merged_sha' || f === 'base_branch' || f === 'default_branch'
       ? (record[f] ?? null)
@@ -808,7 +815,7 @@ function storePr(w: WriteContext, id: string, record: GithubPrRecord): boolean {
   const fields = Object.fromEntries(PR_FIELDS.map((f) => [f, fact(f)]));
   if (!before) {
     w.insert('github_prs', { id, repo: record.repo, number: record.number, ...fields });
-    return true;
+    return failed ? 'failed' : true;
   }
   const changed = PR_FIELDS.filter((f) => {
     const old = f === 'draft' ? Boolean(before[f]) : before[f];
@@ -816,7 +823,8 @@ function storePr(w: WriteContext, id: string, record: GithubPrRecord): boolean {
   });
   if (changed.length === 0) return false;
   w.update('github_prs', id, Object.fromEntries(changed.map((f) => [f, fact(f)])));
-  return true;
+  if (failed) return 'failed';
+  return before.head_sha && record.head_sha && changed.includes('head_sha') ? 'pushed' : true;
 }
 
 /**
@@ -827,7 +835,7 @@ function storePr(w: WriteContext, id: string, record: GithubPrRecord): boolean {
  * without all three (an older collector, or a mixed record) leaves whatever
  * is stored; a new PR then reads as unavailable.
  */
-function storeQueueFacts(w: WriteContext, prId: string, record: GithubPrRecord): boolean {
+function storeQueueFacts(w: WriteContext, prId: string, record: GithubPrRecord): boolean | string {
   const { additions, deletions, queue_events } = record;
   const cleared = additions === null && deletions === null && queue_events === null;
   const collected = additions != null && deletions != null && queue_events != null;
@@ -863,7 +871,11 @@ function storeQueueFacts(w: WriteContext, prId: string, record: GithubPrRecord):
       source: event.source,
     }),
   );
-  return true;
+  // Only a new, still outstanding exit matters. A later entry supersedes it.
+  const last = wanted.at(-1);
+  return last?.kind === 'left' && !stored.some((e) => e.kind === 'left' && e.at === last.at)
+    ? last.at
+    : true;
 }
 
 function storeLinks(
@@ -1117,10 +1129,24 @@ const githubHandler: SyncHandler<GithubRecord> = {
         return target && connected.projects.includes(target.project) ? target.id : undefined;
       };
       const rowChanged = storePr(w, prId, canonical);
-      const prChanged = storeQueueFacts(w, prId, canonical) || rowChanged;
-      const linksChanged = storeLinks(w, prId, canonical, linksFor(record, lookup), touched);
+      const queueChanged = storeQueueFacts(w, prId, canonical);
+      const prChanged = queueChanged || rowChanged;
+      const links = linksFor(record, lookup);
+      const linksChanged = storeLinks(w, prId, canonical, links, touched);
       if (prChanged || linksChanged) counts.changed += 1;
       if (prChanged) {
+        if (links.primary && record.state !== 'merged' && !record.merged_at) {
+          if (rowChanged === 'failed' && record.state === 'open')
+            alertPrFailure(w, links.primary, canonical, 'checks');
+          if (typeof queueChanged === 'string')
+            alertPrFailure(
+              w,
+              links.primary,
+              canonical,
+              rowChanged === 'pushed' ? 'push' : 'queue',
+              queueChanged,
+            );
+        }
         for (const row of w.db.sqlite
           .prepare('SELECT item_id FROM github_pr_links WHERE pr_id = ?')
           .all(prId) as { item_id: string }[]) {

@@ -190,6 +190,22 @@ async function reapprove(epic: string, owner: Awaited<ReturnType<typeof ownerApi
   const runId = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer-again' }))
     .structured.run_id as string;
   expectOk(await h.call('get_item', { id: epic, run_id: runId }));
+  const outcomes = await ask(
+    epic,
+    runId,
+    { kind: 'confirm_outcomes', outcomes: 'Deliver a bounded result.' },
+    'Confirm outcomes',
+  );
+  expect(
+    (
+      await owner(
+        'POST',
+        `/api/items/${epic}/answer`,
+        asRead(sql(), { question_id: outcomes, option: 'Confirm outcomes' }),
+      )
+    ).status,
+  ).toBe(200);
+  expectOk(await h.call('get_item', { id: epic, run_id: runId }));
   const documents = sql()
     .prepare(
       `SELECT d.name, v.id AS document_version_id FROM documents d
@@ -630,7 +646,7 @@ describe('DKT-669 epic Ready after a hand Planning move', () => {
     expect(row(epic)).toMatchObject({ status: 'ready', status_pin: null });
   });
 
-  it('keeps a returned epic held when there was no document approval to end', async () => {
+  it('leaves a returned epic unpinned when there was no document approval to end', async () => {
     const epic = (
       expectOk(
         await h.call('create_item', {
@@ -653,7 +669,7 @@ describe('DKT-669 epic Ready after a hand Planning move', () => {
         })
       ).status,
     ).toBe(200);
-    expect(row(epic)).toMatchObject({ status: 'planning', status_pin: 'planning' });
+    expect(row(epic)).toMatchObject({ status: 'planning', status_pin: null });
   });
 
   it('names a held child instead of moving it when the epic passes readiness again', async () => {
