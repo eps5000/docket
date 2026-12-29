@@ -1622,9 +1622,13 @@ describe('DKT-816 exact image catalogs', () => {
   const split = '4e5c98c8c050d69129a0d529ee84eed20d64c053';
   const parent = '25c388383915799eaeb91731e37d15cf1332e7f6';
   const discard = 'record_question_relay_discard';
-  const relay: string[] = JSON.parse(
+  // Post-split delta: the fake fetch at 4e5c98c8 predates these tools.
+  // Append new tool names here to preserve that commit's exact catalog.
+  const postSplitTools = new Set(['save_worker_machine', 'list_worker_machines']);
+  const currentRelay: string[] = JSON.parse(
     readFileSync(join(ROOT, 'server/tests/contract/__snapshots__/tools-list.json'), 'utf8'),
   ).map((t: { name: string }) => t.name);
+  const relay = currentRelay.filter((name) => !postSplitTools.has(name));
   const ordinary = relay.filter((n) => n !== discard);
   const legacy = { commit: split, migrations: 31, tools: 60 };
   const views = { ordinary_tools: ordinary, relay_tools: relay };
@@ -1684,6 +1688,11 @@ describe('DKT-816 exact image catalogs', () => {
       { stageOnly: true },
     );
     expect(code).not.toBe(0);
+    if ('tools' in bad) {
+      expect(lines(h).find((line) => line.stage === 'result')?.detail).toBe(
+        'catalog disagrees with tool count',
+      );
+    }
     expect(h.sessions.size).toBe(0);
   });
   it.each(
@@ -1737,6 +1746,6 @@ describe('DKT-816 exact image catalogs', () => {
   it('keeps the deploy title and full snapshot count in agreement', () => {
     expect(
       toolsFrom(readFileSync(join(ROOT, 'server/tests/contract/snapshot.test.ts'), 'utf8')),
-    ).toBe(relay.length);
+    ).toBe(currentRelay.length);
   });
 });
