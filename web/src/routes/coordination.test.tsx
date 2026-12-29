@@ -19,6 +19,10 @@ import type {
   Run,
   WorkspaceRow,
 } from '@docket/shared';
+import { STATUSES, STATUS_LABELS } from '@docket/shared';
+import { apiClient } from '../app/queryClient';
+import { ToastRegion } from '../components/kit';
+import { toasts, useToasts } from '../lib/undo';
 import { AgentBar } from './items/AgentBar';
 import { ActivityTab } from './items/ActivityTab';
 import {
@@ -300,6 +304,39 @@ describe('the agent bar (B20)', () => {
     expect(screen.getByRole('button', { name: 'Release lead claim…' })).toBeTruthy();
   });
 
+  describe('Epic producer hand-off (DKT-841)', () => {
+    function HandoffToasts() {
+      return <ToastRegion toasts={useToasts()} onDismiss={toasts.dismiss} />;
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      toasts.reset();
+    });
+
+    it.each(STATUSES)('names %s in the dialog and release toast', async (status) => {
+      const data = detail({ type: 'Epic', status, runs: [run()] });
+      vi.spyOn(apiClient, 'items.handoffEpic').mockResolvedValue({
+        item: data.item,
+        mutation_id: 'handoff',
+      });
+      wrap(
+        <>
+          <AgentBar data={data} />
+          <HandoffToasts />
+        </>,
+      );
+      await userEvent.click(within(bar()).getByRole('button', { name: 'Release lead claim…' }));
+      const dialog = screen.getByRole('dialog', { name: 'Release lead claim on RCP-17?' });
+      const label = STATUS_LABELS[status];
+      expect.soft(dialog.textContent).toContain(`keep RCP-17 ${label} so another producer`);
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Release claim' }));
+      expect(screen.getByRole('status').textContent).toContain(
+        `RCP-17 stays ${label} for its next producer.`,
+      );
+    });
+  });
+
   it('shows every current epic lead fact once and keeps other live runs', () => {
     const lead = run({
       run_state: 'stale',
@@ -399,7 +436,8 @@ describe('the agent bar (B20)', () => {
       const dialog = screen.getByRole('dialog', { name: 'Release lead claim on RCP-17?' });
       expect(
         within(dialog).getByText(
-          status === 'planning' ? /keep RCP-17 in Planning/ : /keep RCP-17 Ready/,
+          // DKT-841: The dialog dropped "in" before Planning when it adopted shared status labels.
+          status === 'planning' ? /keep RCP-17 Planning/ : /keep RCP-17 Ready/,
         ),
       ).toBeTruthy();
     },
