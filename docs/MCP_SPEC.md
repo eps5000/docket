@@ -1524,6 +1524,20 @@ Tie-break, in order: an owner decision adding it → `new_scope`; an earlier rec
 
 **DKT-114 shared follow-up contract (DKT-119).** `get_item` and `GET /api/items/:id` already expose the documents, questions, decisions, checks and Release records needed for type-aware details; DKT-120 projects these existing records. The item API keeps its first `activity` page. DKT-123 implements `GET /api/items/:id/activity` as `{ activity: ActivityRow[] (≤200), next_cursor: string|null }`, with query `cursor?` and `limit` 1–200 (default 100). The cursor is the last row's positive event sequence and excludes newer rows, so older pages stay stable as activity grows. Workflow responses retain `default_version` and add `current_default_version?` to the project response and `based_on_version?: string|null` to each history row; DKT-123 fills those names. DKT-121 supplies the producer-note and settled-question behavior described in §5.2, §5.6 and §5.7. The final tools/list grew 34 text-only tokens (12,378 → 12,412) and 49 structured (16,584 → 16,633); both caps rise by exactly those amounts to 12,430 and 16,655, leaving 18 and 22 tokens of margin (BUILD_SPEC §14 decision 75).
 
+### 5.17 Worker machines (DKT-840)
+
+#### `save_worker_machine`
+**Description:** "Create machine or update by id and expected_version."
+- **Input:** `run_id` (live), `machine` (HTTP machine body without idempotency_key), `id?`, `expected_version?`, `idempotency_key?`. Supply both update fields or neither.
+- **Output:** { machine } as on the HTTP route. A stale version returns conflict. The worker.updated event identifies the agent.
+
+#### `list_worker_machines`
+**Description:** "List worker machines."
+- **Input:** `project?`, `run_id?`.
+- **Output:** { machines } in HTTP order, including global machines.
+
+DKT-840 retires machine registration as a DKT-278 host_install owner step. Credentials and provider sign-in remain owner steps.
+
 ## 6. Errors
 
 Every error is returned as a tool result: `isError: true`, a `text` block holding the message, and `structuredContent: ToolError`. Messages are one or two sentences: what happened, then what to do.

@@ -103,6 +103,8 @@ export const US1_TOOLS: readonly ToolName[] = [
   'release_lease',
   // Decision 37 (B42, T186); content in b42-problems.test.ts.
   'propose_resolution',
+  'save_worker_machine',
+  'list_worker_machines',
   // Decision 40 (B48); content in digest.test.ts.
   'get_digest',
   // DKT-36 typed owner grants and run-bound answer relays.
@@ -485,7 +487,7 @@ describe('recovery tools over MCP (B5: park_run, recovery_report and the new fie
     // §5.9 recovery_report, then §5.10's two agent file tools (decision 30), §5.11's two
     // (decision 31), §5.12's get_step (decision 33), §5.13's apply_batch (decision 34) and
     // §5.15's four (decision 36) and §5.16's propose_resolution (decision 37).
-    expect(tools.map((t) => t.name).slice(-12)).toEqual([
+    expect(tools.map((t) => t.name).slice(-14)).toEqual([
       'recovery_report',
       'get_agent_files',
       'propose_agent_file_change',
@@ -498,6 +500,8 @@ describe('recovery tools over MCP (B5: park_run, recovery_report and the new fie
       'take_lease',
       'release_lease',
       'propose_resolution',
+      'save_worker_machine',
+      'list_worker_machines',
     ]);
     expect(tools.findIndex((t) => t.name === 'park_run')).toBe(
       tools.findIndex((t) => t.name === 'finish_run') + 1,

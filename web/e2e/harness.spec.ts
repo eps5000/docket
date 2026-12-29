@@ -41,7 +41,8 @@ test.describe('e2e harness', () => {
       ]),
     );
     expect(tools).not.toContain('record_question_relay_discard');
-    expect(tools.length).toBe(59);
+    // DKT-840 adds save_worker_machine and list_worker_machines (+2).
+    expect(tools.length).toBe(61);
 
     const res = await agent.call('whoami');
     if (res.isError) {

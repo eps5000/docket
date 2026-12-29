@@ -45,6 +45,8 @@ import {
   toolAnnotations,
   TOOL_DESCRIPTIONS,
   TOOLS,
+  API_ROUTES,
+  routeLabel,
   validationError,
   type AnyToolDef,
   type ErrorCode as ToolErrorCode,
@@ -305,6 +307,22 @@ export async function callTool(
   let code: 'ok' | ToolErrorCode = 'ok';
   try {
     const parsed = tool.input.safeParse(rawArgs ?? {});
+    // Preserve the HTTP field paths and route label for nested machine errors.
+    if (
+      !parsed.success &&
+      tool.name === 'save_worker_machine' &&
+      parsed.error.issues.some((issue) => issue.path[0] === 'machine')
+    ) {
+      const raw = rawArgs as Record<string, unknown>;
+      const route =
+        API_ROUTES[raw.id === undefined ? 'workers.createMachine' : 'workers.updateMachine'];
+      const body = route.body.safeParse({
+        ...(raw.machine as object),
+        idempotency_key: raw.idempotency_key ?? 'mcp',
+        ...(raw.id === undefined ? {} : { expected_version: raw.expected_version }),
+      });
+      if (!body.success) throw validationError(routeLabel(route), route.body, body.error);
+    }
     if (!parsed.success) throw validationError(tool.name, tool.input, parsed.error);
     const args = parsed.data as Record<string, unknown>;
     label = typeof args.agent_label === 'string' ? args.agent_label : null;
