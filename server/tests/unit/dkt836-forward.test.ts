@@ -1266,7 +1266,49 @@ it('322137 breaks the interval once when a denied bad.jsonl disappears', async (
   });
 });
 
-it.each(['denied', 'preparing', 'partial', 'visible', 'reused'])(
+// Ruling 322137, clauses 2 and 3. Only bytes beyond the certified
+// historical prefix create a forward obligation when the file disappears.
+it.each(['pruneList', 'pruneOpen', 'pruneRepeatList', 'straddle', 'straddleList', 'straddleOpen'])(
+  'distinguishes history from an unread suffix after %s',
+  async (mode) => {
+    const step = inventoryReader();
+    const suffix = mode.startsWith('straddle') ? 'part' : '';
+    writeFileSync(file, ' '.repeat(50000) + '\n' + suffix);
+    for (let i = 0; i < 2; i++) {
+      const result = await step();
+      expect(result.coverage_complete).toBe(!suffix);
+      expect(Object.values(result.state.files)).toMatchObject([
+        { o: 50001, s: 50001 + suffix.length, split: 50001, history: 0 },
+      ]);
+    }
+    if (mode.endsWith('List')) {
+      const interrupted = {
+        opendir(path: string) {
+          if (path === roots.codex) throw Error('listing');
+          return opendir(path);
+        },
+      };
+      expect((await step(interrupted)).coverage_complete).toBe(false);
+      if (mode === 'pruneRepeatList')
+        expect((await step(interrupted)).coverage_complete).toBe(false);
+    }
+    if (mode.endsWith('Open')) {
+      const deny = async () => {
+        throw Error('unavailable');
+      };
+      expect((await step({ open: deny, stat: deny })).coverage_complete).toBe(false);
+    }
+    rmSync(file);
+    expect(await step()).toMatchObject({
+      coverage_complete: !suffix,
+      sourceGap: !!suffix,
+      backlog_files: suffix ? 1 : 0,
+    });
+    expect(await step()).toMatchObject({ coverage_complete: true, sourceGap: false });
+  },
+);
+
+it.each(['denied', 'preparing', 'partial', 'visible', 'reused', 'interrupted'])(
   'F1 keeps the unread identity across a rename: %s',
   async (mode) => {
     rmSync(file);
@@ -1290,20 +1332,32 @@ it.each(['denied', 'preparing', 'partial', 'visible', 'reused'])(
       appendFileSync(original, '\n');
       expect((await step(deny)).coverage_complete).toBe(false);
     }
+    if (mode === 'interrupted') {
+      const interrupted = await step({
+        opendir(path: string) {
+          if (path === roots.codex) throw Error('listing');
+          return opendir(path);
+        },
+      });
+      expect(interrupted.coverage_complete).toBe(false);
+      expect(Object.values(interrupted.state.files)).toMatchObject([
+        { o: Buffer.byteLength(prefix) },
+      ]);
+    }
     if (mode === 'visible') renameSync(original, file);
     else {
       const moved = await step({
         opendir(path: string) {
           if (path === child) {
             renameSync(original, file);
-            if (mode === 'reused') writeFileSync(original, '');
+            if (mode === 'reused' || mode === 'interrupted') writeFileSync(original, '');
           }
           return opendir(path);
         },
       });
       expect(moved.coverage_complete).toBe(false);
       expect(moved.backlog_files).toBeGreaterThan(0);
-      if (mode === 'reused') rmSync(original);
+      if (mode === 'reused' || mode === 'interrupted') rmSync(original);
       // Note 322137. A missed rename breaks the interval. A subsequent
       // discovery in the fresh interval must read the whole file again.
       expect(moved.sourceGap).toBe(true);

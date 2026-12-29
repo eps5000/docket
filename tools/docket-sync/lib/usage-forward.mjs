@@ -215,8 +215,15 @@ export async function forwardPass({
     checkpoint(previous.files, { ...prior, replay: identityIds }).seal === prior.seal
       ? identityIds
       : [...(prior?.replay ?? []), ...identityIds];
+  // A verified historical prefix may need another handle check after
+  // interruption. Only a newly observed change makes its loss a gap.
+  const historyOnly = (row) =>
+    intact && row?.stableId && row.boundary && row.o === row.s && row.split === row.s;
+  const recheck = new Set(
+    replayIds.filter((id) => historyOnly(priorRows.get(id)) && !priorIdentities.has(id)),
+  );
   const required = new Set([
-    ...replayIds,
+    ...replayIds.filter((id) => !recheck.has(id)),
     ...(prior?.cold ?? []),
     ...(previous.listed_ids ?? []),
     ...(previous.pending_new ?? []),
@@ -238,7 +245,7 @@ export async function forwardPass({
   }
   const scanned = await visit(candidates, budget, async ({ file, id }) => {
     let entry = intact ? indexed[id] : null;
-    const same = await unchangedStat(io, file, entry);
+    const same = !recheck.has(id) && (await unchangedStat(io, file, entry));
     if (same && (!entry.receipt || outside.bound(entry, id))) {
       restart.delete(id);
       describe(file, same);
@@ -324,7 +331,9 @@ export async function forwardPass({
       // for later discovery, but can never authorize an offset.
       if (!file.identity && !budget.expired()) {
         try {
-          file.identity = evidence(await io.stat(file.path, { bigint: true })).stableId;
+          const info = await io.stat(file.path, { bigint: true });
+          file.identity = evidence(info).stableId;
+          file.size = Number(info.size);
         } catch {
           // Keep the name pending even if metadata is also unavailable.
         }
@@ -344,7 +353,17 @@ export async function forwardPass({
   );
   for (const { id, file } of candidates) {
     if (!files[id]) {
-      const stable = file.identity ?? priorRows.get(id)?.stableId ?? priorIdentities.get(id);
+      const row = priorRows.get(id);
+      if (
+        historyOnly(row) &&
+        !required.has(id) &&
+        (!file.identity || file.identity === row.stableId) &&
+        (file.size === undefined || file.size === row.s)
+      ) {
+        pendingIds.set(id, undefined);
+        continue;
+      }
+      const stable = file.identity ?? row?.stableId ?? priorIdentities.get(id);
       if (!stable || !observed.has(stable)) pendingIds.set(id, stable);
     }
   }
@@ -359,7 +378,7 @@ export async function forwardPass({
     // displaced row in a separate local slot until its identity returns.
     let slot = id;
     if (seen.has(id)) {
-      if (!stable || pendingIds.get(id) === stable || (!intact && files[id])) continue;
+      if (!stable || pendingIds.get(id) === stable) continue;
       slot = digest(['unread', stable]).slice(0, 16);
       while (seen.has(slot) || required.has(slot)) slot = digest(slot).slice(0, 16);
     }
@@ -399,10 +418,13 @@ export async function forwardPass({
       ...(held ? { hold } : prior?.retryCheck ? { retryCheck: true } : {}),
     },
   });
-  // Persist obligations before reservation. An interrupted listing keeps the old
-  // rows without renewing their authority at the new floor.
+  // Keep interrupted listings unsealed unless there is verified history
+  // to distinguish from unread data. Never renew an untrusted cursor.
   function snapshotState() {
-    if (!listed)
+    const keepHistory =
+      start &&
+      (recheck.size || (!prior?.preparing && Object.values(previous.files).some(historyOnly)));
+    if (!listed && !keepHistory)
       return {
         ...previous,
         inventory,
@@ -413,6 +435,18 @@ export async function forwardPass({
         },
       };
     if (ready) return saved();
+    if (!listed) {
+      // Recheck historical files by handle on the next complete listing.
+      // Their sealed EOF is evidence about deletion, never a new read.
+      for (const [id, row] of priorRows)
+        if (
+          historyOnly(row) &&
+          !required.has(id) &&
+          !pendingIds.has(id) &&
+          (!files[id] || files[id].s === row.s)
+        )
+          replay.push(id);
+    }
     // Retry from the last authenticated position on a transient failure.
     // These rows still need revalidation before they can supply coverage.
     if (intact)
