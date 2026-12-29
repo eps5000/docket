@@ -585,6 +585,9 @@ export function clearedAt(
   if (!row) return null;
   let at = row.closed_at ?? row.updated_at;
   if (rule === 'merged') {
+    // Closing the last outstanding PR can clear an ordinary wait after Done.
+    const settled = link && index?.ordinarySettledAt(link);
+    if (settled !== undefined) return settled > at ? settled : at;
     const pr = db.sqlite
       .prepare(
         "SELECT max(updated_at) AS at FROM artifacts WHERE item_id = ? AND kind = 'pr' AND lower(state) = 'merged'",

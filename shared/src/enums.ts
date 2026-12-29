@@ -415,8 +415,8 @@ export type WorkflowMode = (typeof WORKFLOW_MODES)[number];
 
 /**
  * A coded warning on a successful `set_status`: `merged_pr_missing`, the
- * ticket closed as done while another waits on it `when merged` and no merged
- * PR is known (link it with link_artifact).
+ * ticket closed with a merge wait still pending or links cleared without
+ * a known merge. One warning lists the affected dependants.
  */
 export const STATUS_WARNING_CODES = ['merged_pr_missing'] as const;
 export type StatusWarningCode = (typeof STATUS_WARNING_CODES)[number];

@@ -124,12 +124,7 @@ function reportedPrIdentity(pr: ReportedPr): { url?: string; number?: number } {
     : { url: pr.url };
 }
 
-function resolvePrFacts(
-  db: Db,
-  now: string,
-  inputs: PrInputs,
-  freshRepos = new Map<string, boolean>(),
-): WorkflowPrFacts {
+function prIdentities(inputs: PrInputs) {
   const reports = (JSON.parse(inputs.reported_prs) as ReportedPr[]).map((report) => ({
     ...report,
     ...reportedPrIdentity(report),
@@ -146,6 +141,16 @@ function resolvePrFacts(
     urlsByNumber.set(number, urls);
   }
 
+  return { reports, observations, urlsByNumber };
+}
+
+function resolvePrFacts(
+  db: Db,
+  now: string,
+  inputs: PrInputs,
+  freshRepos = new Map<string, boolean>(),
+): WorkflowPrFacts {
+  const { reports, observations, urlsByNumber } = prIdentities(inputs);
   type PrState = { state: string; identity?: string; mergeEvidence: boolean; synced: boolean };
   const latest = new Map<string, PrState>();
   const latestReport = new Map<string, { state: string; created_at: string }>();
@@ -227,7 +232,40 @@ export function workflowPrFacts(db: Db, itemId: string, now: string): WorkflowPr
   return resolvePrFacts(db, now, inputs);
 }
 
-/** One PR read for all overlap blockers. */
+/** Use only for ordinary merged links after Done. Never substitute this for
+ * overlapSequenceWaitingFor or for proof of delivery. Newest report wins per
+ * PR, then sync. A null wait defers to the existing artifact/primary proof. */
+export function ordinaryMerge(inputs: PrInputs) {
+  const latest = new Map<string, { state: string | null; name: string; at: string }>();
+  const { reports, observations, urlsByNumber } = prIdentities(inputs);
+  for (const pr of reports) {
+    const matches = pr.number === undefined ? undefined : urlsByNumber.get(pr.number);
+    const key =
+      pr.url ??
+      (matches?.size === 1 ? [...matches][0] : undefined) ??
+      (pr.number === undefined ? pr.label : '#' + pr.number);
+    if (!latest.has(key))
+      latest.set(key, { state: pr.state, name: pr.url ?? pr.label, at: pr.created_at });
+  }
+  for (const pr of observations) {
+    const key = prUrlKey(pr.repo, pr.number);
+    latest.set(key, { state: pr.state, name: key, at: pr.merged_at ?? pr.updated_at });
+  }
+  const prs = [...latest.values()];
+  const pending =
+    prs.find((p) => p.state === 'open') ??
+    prs.find((p) => p.state !== 'merged' && p.state !== 'closed');
+  if (pending)
+    return { waiting: true, detail: 'Producer: confirm merge or closure of ' + pending.name };
+  const hasMerge = prs.some((p) => p.state === 'merged');
+  return {
+    waiting: hasMerge ? null : false,
+    settledAt: prs.reduce((last, p) => (p.at > last ? p.at : last), ''),
+    detail: hasMerge ? undefined : 'cleared_no_merge',
+  };
+}
+
+/** One PR read for all requested blockers. */
 export function overlapPrInputsBatch(db: Db, blockerIds: readonly string[]): Map<string, PrInputs> {
   const out = new Map<string, PrInputs>();
   if (!blockerIds.length) return out;
@@ -705,11 +743,27 @@ export function pageTicketFacts(
       ...internalWaits.map((wait) => wait.from_id),
     ]),
   ];
-  const overlapInputs = overlapPrInputsBatch(db, overlapIds);
+  const ordinaryIds = new Set(
+    links
+      .filter(
+        (l) =>
+          !l.overlap_sequence &&
+          l.blocker_status === 'done' &&
+          (l.satisfied_when ?? l.default_rule) === 'merged',
+      )
+      .map((l) => l.from_id),
+  );
+  const overlapInputs = overlapPrInputsBatch(db, [...overlapIds, ...ordinaryIds]);
+  const ordinary = new Map(
+    [...ordinaryIds].map((id) => [id, ordinaryMerge(overlapInputs.get(id)!)]),
+  );
   const overlapFreshRepos = new Map<string, boolean>();
   const overlapFacts = new Map<string, WorkflowPrFacts>();
-  for (const [id, inputs] of overlapInputs)
-    overlapFacts.set(id, overlapPrFactsFromInputs(db, inputs, now, overlapFreshRepos));
+  for (const id of overlapIds)
+    overlapFacts.set(
+      id,
+      overlapPrFactsFromInputs(db, overlapInputs.get(id)!, now, overlapFreshRepos),
+    );
   for (const link of links) {
     if (!(OPEN_STATUSES as readonly string[]).includes(link.target_status)) continue;
     const rule = link.satisfied_when ?? link.default_rule ?? 'done';
@@ -720,7 +774,9 @@ export function pageTicketFacts(
             overlapFacts.get(link.from_id),
           ) !== null
         : link.blocker_status !== 'done' ||
-          (rule === 'merged' && !link.artifact_merged && !link.github_merged) ||
+          (rule === 'merged' &&
+            (ordinary.get(link.from_id)?.waiting ??
+              (!link.artifact_merged && !link.github_merged))) ||
           (rule === 'verified' &&
             (link.review_total === 0 || link.review_approved < link.review_total));
     if (unresolved && !blockerByItem.has(link.to_id)) blockerByItem.set(link.to_id, link.from_id);

@@ -33,6 +33,7 @@ import { needsShapingOf } from './shaping.js';
 import { typeFields } from './ticket-types.js';
 import {
   overlapPrFactsFromInputs,
+  ordinaryMerge,
   overlapPrInputsBatch,
   type PrInputs,
   type WorkflowPrFacts,
@@ -407,6 +408,7 @@ export function overlapSequenceWaitingFor(
 export class BlockIndex {
   private readonly items = new Map<string, ItemCore>();
   private readonly defaults = new Map<string, SatisfiedWhen>();
+  private readonly ordinary = new Map<string, ReturnType<typeof ordinaryMerge>>();
   private readonly merged = new Set<string>();
   private readonly review = new Map<string, { total: number; approved: number }>();
   private readonly overlapSequenceLinks = new Set<string>();
@@ -437,6 +439,7 @@ export class BlockIndex {
     }
     if (onlyItemId) {
       this.loadScoped(db, onlyItemId);
+      this.loadOrdinary();
       cache.scoped.set(onlyItemId, this);
       return;
     }
@@ -495,6 +498,7 @@ export class BlockIndex {
       };
       this.addBlocker(link);
     }
+    this.loadOrdinary();
     cache.global = this;
   }
 
@@ -639,6 +643,44 @@ export class BlockIndex {
     return this.merged.has(id);
   }
 
+  private loadOrdinary() {
+    const ids = [...this.dependents]
+      .filter(
+        ([id, links]) =>
+          this.status(id) === 'done' &&
+          links.some((l) => this.rule(l) === 'merged' && !this.overlapSequenceLinks.has(l.id)),
+      )
+      .map(([id]) => id);
+    for (const [id, inputs] of overlapPrInputsBatch(this.db, ids))
+      this.ordinary.set(id, ordinaryMerge(inputs));
+  }
+
+  private ordinaryResult(id: string) {
+    // A parked run can name an item without a physical dependency link.
+    if (!this.ordinary.has(id))
+      this.ordinary.set(id, ordinaryMerge(overlapPrInputsBatch(this.db, [id]).get(id)!));
+    return this.ordinary.get(id)!;
+  }
+
+  ordinarySettledAt(link: LinkRow) {
+    if (this.overlapSequenceLinks.has(link.id) || this.status(link.from_id) !== 'done')
+      return undefined;
+    return this.ordinaryResult(link.from_id).settledAt;
+  }
+
+  mergeDetail(link: LinkRow) {
+    if (
+      this.rule(link) !== 'merged' ||
+      this.overlapSequenceLinks.has(link.id) ||
+      this.status(link.from_id) !== 'done'
+    )
+      return undefined;
+    const result = this.ordinaryResult(link.from_id);
+    if (result.waiting === null && !this.merged.has(link.from_id))
+      return 'Producer: link the merged PR with link_artifact';
+    return result.detail;
+  }
+
   /** What an unresolved blocker waits for, or null when it is cleared. */
   waitingFor(link: LinkRow, now = this.now): 'done' | 'merge' | 'verification' | null {
     const status = this.items.get(link.from_id)?.status;
@@ -648,7 +690,11 @@ export class BlockIndex {
     // A canceled blocker never clears (§5.2): it still waits to be done.
     if (status !== 'done') return 'done';
     const rule = this.rule(link);
-    if (rule === 'merged' && !this.merged.has(link.from_id)) return 'merge';
+    if (
+      rule === 'merged' &&
+      (this.ordinaryResult(link.from_id).waiting ?? !this.merged.has(link.from_id))
+    )
+      return 'merge';
     if (rule === 'verified') {
       const r = this.review.get(link.from_id);
       if (!r || r.total === 0 || r.approved < r.total) return 'verification';

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-618 adds the blocker reason cleared_no_merge to the existing merged-wait reason field and changes when such a link clears. A reader that does not know the value shows the link's existing waiting or cleared state and the reason text, so no request or field changes shape. Two outcomes move: a Done blocker with no pull request at all, or with only closed unmerged ones, now clears instead of waiting for ever, and a blocker with any open pull request now waits even if another of its pull requests is merged, which previously cleared. Both are reads of the same fields; older clients need no change and see the same fields with their current meanings.",
+  "sources": ["enums.ts", "mcp/types.ts"]
+}

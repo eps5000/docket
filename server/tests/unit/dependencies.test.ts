@@ -184,7 +184,7 @@ describe('satisfied_when: merged', () => {
   it('only a primary synced merged PR or a merged artifact clears a done blocker', () => {
     const { a, b } = pair('merged');
     finish(a);
-    expect(block(b).waiting_for[a]).toBe('merge');
+    expect(block(b).blocked).toBe(false);
     syncPr(a, 'open');
     expect(block(b).waiting_for[a]).toBe('merge');
     d.sql.prepare("UPDATE github_prs SET state = 'merged'").run();
@@ -195,11 +195,11 @@ describe('satisfied_when: merged', () => {
     expect(block(b).blocked).toBe(false);
   });
 
-  it('done without a merged PR still blocks ("needs merge"); a reported merge clears it', () => {
+  it('Done without a PR clears until an open PR appears', () => {
     const { a, b } = pair('merged');
     finish(a);
-    expect(block(b)).toEqual({ blocked: true, blocked_by: [a], waiting_for: { [a]: 'merge' } });
-    expect(readyToStart()).not.toContain(b);
+    expect(block(b)).toEqual({ blocked: false, blocked_by: [], waiting_for: {} });
+    expect(readyToStart()).toContain(b);
     reportPr(a, 'open');
     expect(block(b).waiting_for[a]).toBe('merge');
     reportPr(a, 'merged');
@@ -274,6 +274,7 @@ describe('satisfied_when: merged', () => {
   it('the item view says what the blocker waits for', () => {
     const { a, b } = pair('merged');
     finish(a);
+    reportPr(a, 'open');
     const item = d.services.items.get(d.read(OWNER_ACTOR), { id: b, view: 'full' }).item;
     expect(item.links!.blocked_by[0]).toMatchObject({
       id: a,
@@ -368,6 +369,7 @@ describe('the project default and a link override', () => {
     d.sql.prepare("UPDATE projects SET default_satisfied_when = 'merged' WHERE key = 'TST'").run();
     const { a, b } = pair();
     finish(a);
+    reportPr(a, 'open');
     expect(block(b).waiting_for[a]).toBe('merge');
   });
 
@@ -388,6 +390,7 @@ describe('the project default and a link override', () => {
     d.sql.prepare("UPDATE projects SET default_satisfied_when = 'done' WHERE key = 'TST'").run();
     const strict = pair('merged');
     finish(strict.a);
+    reportPr(strict.a, 'open');
     expect(block(strict.b).waiting_for[strict.a]).toBe('merge');
   });
 
@@ -423,6 +426,7 @@ describe('canceled and archived blockers', () => {
   it('an archived blocker is not cleared by archiving', () => {
     const { a, b } = pair('merged');
     finish(a);
+    reportPr(a, 'open');
     // Archive is owner-only (US7); its effect on the row is all that matters here.
     d.sql
       .prepare('UPDATE items SET archived_at = ? WHERE id = ?')
@@ -447,6 +451,7 @@ describe('re-evaluation on a rule change, with the event', () => {
   it('link_items on an existing link updates satisfied_when, re-evaluates at once and records link.updated', () => {
     const { a, b } = pair();
     finish(a);
+    reportPr(a, 'open');
     expect(block(b).blocked).toBe(false);
     const out = link(a, b, 'merged');
     expect(out).toMatchObject({ from: a, to: b, satisfied_when: 'merged', updated: true });
@@ -478,6 +483,7 @@ describe('re-evaluation on a rule change, with the event', () => {
   it('changing the project default re-evaluates, returns what changed, records project.updated, and undo restores it', () => {
     const { a, b } = pair();
     finish(a);
+    reportPr(a, 'open');
     const merged = pair('done');
     finish(merged.a);
     const result = d.server.runtime.write.run(
@@ -563,6 +569,8 @@ describe('re-evaluation on a rule change, with the event', () => {
         .report(d.read(claude), { include_briefs: false, limit: 50 })
         .parked.find((p) => p.run.run_id === runC)?.resume_ready;
     finish(a);
+    expect(resumeReady()).toBe(true);
+    reportPr(a, 'open');
     // No link: the waiting item's project default (merged) applies.
     expect(resumeReady()).toBe(false);
     reportPr(a, 'merged');

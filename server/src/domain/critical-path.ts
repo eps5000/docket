@@ -192,6 +192,7 @@ export function nextReason(input: {
   item: ItemSummary;
   inCycle: readonly string[];
   /** What the next ticket's link waits for, when this one is done. */
+  mergeDetail?: string;
   waitingFor: 'done' | 'merge' | 'verification' | null;
   /** The ticket it directly holds up, if any. */
   holds: string | null;
@@ -216,7 +217,10 @@ export function nextReason(input: {
   if (item.status === 'done') {
     return waitingFor === 'verification'
       ? { reason: 'waiting_on_owner', why: 'It’s done and waiting for you to verify it.' }
-      : { reason: 'waiting_merge', why: 'It’s done, but its pull request hasn’t merged yet.' };
+      : {
+          reason: 'waiting_merge',
+          why: input.mergeDetail ?? 'It’s done, but its pull request hasn’t merged yet.',
+        };
   }
   if (openQuestion) {
     return { reason: 'waiting_on_owner', why: 'It’s waiting for your answer to a question.' };
@@ -350,6 +354,7 @@ export function criticalPath(
       ...nextReason({
         item: head,
         inCycle: loop,
+        mergeDetail: link ? index.mergeDetail(link) : undefined,
         waitingFor: link ? index.waitingFor(link) : null,
         holds,
         openQuestion: question,
