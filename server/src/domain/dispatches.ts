@@ -487,6 +487,43 @@ function workspace(r: ReadContext, row: Dispatch) {
   };
 }
 
+/** DKT-853: Stop and each worker heartbeat stamp updated_at. A silent runner
+ * cannot hold the slot forever. Keep the stop and its parked run for the owner. */
+export function settleSilentStops(w: WriteContext, graceMs: number): void {
+  const cutoff = new Date(Date.parse(w.now) - graceMs).toISOString();
+  const ids = w.db.sqlite
+    .prepare(
+      `SELECT id FROM dispatches WHERE state NOT IN ('ended','lost')
+       AND stopped_by_owner_at <= ? AND updated_at <= ?`,
+    )
+    .pluck()
+    .all(cutoff, cutoff) as string[];
+  for (const id of ids) {
+    const before = dispatch(read(w), id);
+    const outcome = before.end_outcome ?? 'interrupted';
+    w.update('dispatches', id, {
+      state: 'ended',
+      end_outcome: outcome,
+      end_reason: before.end_reason ?? OWNER_STOPPED,
+      ended_at: w.now,
+      lease_until: w.now,
+      ...settleBoxStart(w, before, 'other'),
+    });
+    const sessions = w.db.sqlite
+      .prepare('SELECT id FROM worker_sessions WHERE dispatch_id = ? AND ended_at IS NULL')
+      .pluck()
+      .all(id) as string[];
+    for (const session of sessions)
+      w.update('worker_sessions', session, { ended_at: w.now, end_reason: outcome });
+    changed(
+      w,
+      before,
+      dispatch(read(w), id),
+      'Docket ended the stopped dispatch after runner silence',
+    );
+  }
+}
+
 export const dispatchesService = {
   assertProducerMessage(w: WriteContext, itemId: string) {
     messageTarget(w, itemId);
