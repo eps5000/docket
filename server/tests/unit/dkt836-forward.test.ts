@@ -1,3 +1,5 @@
+import { runNotices } from '../../src/domain/notices/service.js';
+import { startDomain } from '../us1-helpers.js';
 import {
   appendFileSync,
   copyFileSync,
@@ -21,7 +23,7 @@ import {
   coverageStart,
   inventoryBasis,
 } from '../../src/domain/usage-ingest/outside.js';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi, onTestFinished } from 'vitest';
 
 const sourceModule = await import(
   /* @vite-ignore */ new URL('../../../tools/docket-sync/sources/usage.mjs', import.meta.url).href
@@ -1910,3 +1912,83 @@ it.each(['device', 'differentInode'])(
     });
   },
 );
+
+const contextLine = JSON.stringify({ type: 'turn_context', payload: { cwd } }) + '\n';
+async function radarPass() {
+  rmSync(file);
+  const path = join(roots.codex, 'large.jsonl');
+  writeFileSync(path, contextLine.repeat(5000));
+  const initial = await pass();
+  const domain = startDomain();
+  onTestFinished(() => domain.cleanup());
+  const at = '2026-12-01T16:00:00.000Z';
+  domain.sql
+    .prepare(
+      "INSERT OR REPLACE INTO settings(key,value,created_at,updated_at) VALUES('usage_source',?,?,?)",
+    )
+    .run(JSON.stringify({ enabled: true }), at, at);
+  function check(result: Awaited<ReturnType<typeof pass>>, time = at) {
+    runNotices(domain.read(), undefined, {
+      at: time,
+      state: result.coverage_complete ? 'complete' : 'partial',
+      coverage_start_at: result.coverage_complete ? '2026-12-01T12:00:00.000Z' : null,
+      backlog_files: result.backlog_files,
+      provider_scan: result.provider_scan,
+    });
+    return JSON.parse(
+      domain.sql
+        .prepare("SELECT value FROM settings WHERE key='usage_notice_progress'")
+        .pluck()
+        .get() as string,
+    );
+  }
+  return { path, initial, check, at };
+}
+
+it.each([1, 5000])(
+  'DKT-888 distinguishes %i valid forward lines from unreadable growth',
+  async (count) => {
+    const { path, initial, check, at } = await radarPass();
+    appendFileSync(path, contextLine.repeat(count));
+    const next = await pass(initial.state);
+    expect(next.provider_scan).toContainEqual(
+      expect.objectContaining({ client: 'codex', logs_grew: 1, usage_lines: 0 }),
+    );
+    const [entry] = Object.values(next.state.files) as {
+      history: number;
+      split: number;
+      o: number;
+      s: number;
+    }[];
+    expect(entry!.history).toBeLessThan(entry!.split);
+    expect(next.records).toEqual([]);
+    if (count === 1) {
+      expect(next).toMatchObject({ coverage_complete: true, backlog_files: 0 });
+      expect(entry!.o).toBe(entry!.s);
+      expect(check(next)).toMatchObject({ gaps: [], through: Date.parse(at) });
+    } else {
+      expect(next.coverage_complete).toBe(false);
+      expect(next.backlog_files).toBeGreaterThan(0);
+      expect(entry!.o).toBeLessThan(entry!.s);
+      expect(check(next)).toEqual({ gaps: [], seen: at });
+    }
+  },
+);
+
+it('DKT-888 opens a gap for malformed forward JSON and closes it after repair', async () => {
+  const { path, initial, check, at } = await radarPass();
+  const size = (await stat(path)).size;
+  appendFileSync(path, 'broken\n');
+  const broken = await pass(initial.state);
+  expect(broken.coverage_complete).toBe(false);
+  expect(check(broken).gaps).toEqual([{ start: at, end: null }]);
+  truncateSync(path, size);
+  appendFileSync(path, contextLine);
+  const repaired = await pass(broken.state);
+  expect(repaired.coverage_complete).toBe(true);
+  const end = '2026-12-01T16:05:00.000Z';
+  expect(check(repaired, end)).toMatchObject({
+    gaps: [{ start: at, end }],
+    through: Date.parse(at),
+  });
+});
