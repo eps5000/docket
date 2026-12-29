@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-842 adds optional status_pin and status_pin_by fields to pinned item summaries. Existing clients can ignore them. Unpinned summaries and required fields are unchanged.",
+  "sources": ["mcp/types.ts"]
+}

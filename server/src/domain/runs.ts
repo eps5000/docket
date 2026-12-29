@@ -143,6 +143,7 @@ import {
   applyTransitions,
   manualStatusMove,
   ownerStatusPinFields,
+  statusPinBy,
   releaseStatusProjection,
 } from './workflow/transitions.js';
 import {
@@ -1927,7 +1928,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           ? w.update('items', item.id, {
               status_pin: 'ready',
               status_pin_at: w.now,
-              status_pin_by: 'owner',
+              status_pin_by: statusPinBy(w),
             })
           : null;
       if (lead) expire(w, lead, { toReady: true });
