@@ -95,6 +95,91 @@ function pass(
 it('leaves old servers on full reads', async () => {
   expect((await pass(undefined, () => {}, true)).coverage_complete).toBe(false);
 });
+async function warmUpgrade(reserve = () => {}) {
+  appendFileSync(file, line('history'));
+  const legacy = await pass(undefined, () => {}, true);
+  expect(legacy.coverage_complete).toBe(false);
+  const store = openStore(home);
+  store.source('usage').state = legacy.state;
+  store.save();
+  const state = openStore(home).source('usage').state;
+  const size = (await stat(file)).size;
+  const log = vi.fn();
+  const result = await reader.collect(
+    {
+      state,
+      reserve,
+      log,
+      settings: {
+        enabled: true,
+        workspaces: [cwd],
+        session_check: null,
+        inventory: { floor: state.inventory.attempt, basis: 'a'.repeat(64) },
+        coverage_start_at: null,
+      },
+    },
+    { roots, limits: { maxBytes: 8192 } },
+  );
+  return { result, size, log };
+}
+
+it('warm upgrade snapshots unread history and backfills it without blocking coverage', async () => {
+  const { result, size, log } = await warmUpgrade();
+  expect(result).toMatchObject({ coverage_complete: true, backlog_files: 0, records: [] });
+  expect(log).toHaveBeenCalledWith('usage_read', expect.objectContaining({ history_files: 1 }));
+  expect(Object.values(result.state.files)).toMatchObject([{ o: size, split: size, s: size }]);
+  const backfill = await pass(result.state, undefined, false, { maxBytes: 262144 });
+  expect(backfill.records).toMatchObject([{ key: 'claude-code:history' }]);
+  expect(backfill.coverage_complete).toBe(true);
+});
+
+it('warm upgrade keeps a continuing interval blocked at the unread append until drained', async () => {
+  const first = line('first');
+  const { result, size } = await warmUpgrade(() =>
+    appendFileSync(file, first + ' '.repeat(50000) + '\n' + line('last')),
+  );
+  expect(result.coverage_complete).toBe(true);
+  const partial = await pass(result.state);
+  expect(partial).toMatchObject({
+    coverage_complete: false,
+    backlog_files: 1,
+    records: [{ key: 'claude-code:first' }],
+  });
+  const cursor = { split: size, o: size + Buffer.byteLength(first) };
+  expect(Object.values(partial.state.files)).toMatchObject([cursor]);
+  const retry = await pass(partial.state);
+  expect(retry).toMatchObject({ coverage_complete: false, backlog_files: 1, records: [] });
+  expect(Object.values(retry.state.files)).toMatchObject([cursor]);
+  const drained = await pass(retry.state, undefined, false, { maxBytes: 524288 });
+  expect(drained).toMatchObject({ coverage_complete: true, backlog_files: 0 });
+  expect(drained.records).toMatchObject([
+    { key: 'claude-code:last' },
+    { key: 'claude-code:history' },
+  ]);
+});
+
+it('a null start cannot turn a damaged forward checkpoint into upgrade history', async () => {
+  const { state } = await pass();
+  delete state.forward;
+  appendFileSync(file, line('unread'));
+  const result = await reader.collect(
+    {
+      state,
+      reserve() {},
+      settings: {
+        enabled: true,
+        workspaces: [cwd],
+        session_check: null,
+        inventory: { floor: state.inventory.attempt, basis: 'a'.repeat(64) },
+        coverage_start_at: null,
+      },
+    },
+    { roots, limits: { maxBytes: 8192 } },
+  );
+  expect(result).toMatchObject({ coverage_complete: false, backlog_files: 1 });
+  expect(Object.values(result.state.files)).toMatchObject([{ split: 0, o: 0 }]);
+});
+
 it('splits mid-write exactly once and prioritizes appends over history', async () => {
   const turn = line('split');
   appendFileSync(file, turn.slice(0, 50));

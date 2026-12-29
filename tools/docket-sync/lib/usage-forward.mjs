@@ -275,9 +275,22 @@ export async function forwardPass({
   let gap = migrating || (!!start && !intact && !interrupted);
   const files = {};
   const seen = new Set(candidates.map((c) => c.id));
-  // Only the first snapshot of a fresh source can establish a historical
-  // prefix. The runner may already have allocated its inventory attempt.
-  const initial = Object.keys(ctx.state ?? {}).every((key) => key === 'inventory');
+  // A legacy full reader has no forward interval to extend. Snapshot it
+  // like a cold source, but never turn an interrupted or damaged forward
+  // checkpoint into history just because the server lost its start.
+  const initial =
+    Object.keys(ctx.state ?? {}).every((key) => key === 'inventory') ||
+    (start === null &&
+      previous === ctx.state &&
+      !Object.hasOwn(previous, 'forward') &&
+      !Object.values(previous.files).some(
+        (row) =>
+          row.split !== undefined ||
+          row.history !== undefined ||
+          row.boundary ||
+          row.stableId ||
+          row.fileId,
+      ));
   // The identity map also records replay membership. If an ID in the
   // array was damaged, use the redundant list only when it reproduces
   // the saved seal. This never restores offset or interval authority.
