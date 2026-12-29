@@ -1283,13 +1283,14 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
   const sh = ctx.shared;
   if (sh) {
     const own = sh.declaration;
-    lines.push(
-      own.state === 'declared'
-        ? `shared: ${own.changes.map((c) => `${c.part} ${c.change}`).join(', ')}`
-        : own.state === 'none'
-          ? 'shared: declared none'
-          : `shared: not declared; next shaping step: declare_shared_changes ${it.id} (or none)`,
-    );
+    if (it.type !== 'Epic')
+      lines.push(
+        own.state === 'declared'
+          ? `shared: ${own.changes.map((c) => `${c.part} ${c.change}`).join(', ')}`
+          : own.state === 'none'
+            ? 'shared: declared none'
+            : `shared: not declared; next shaping step: declare_shared_changes ${it.id} (or none)`,
+      );
     const change = (c: (typeof sh.overlapping)[number]) =>
       join([
         `${c.id} ${title80(c.title)}`,

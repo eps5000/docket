@@ -157,7 +157,7 @@ export function pickUpPlanningRequest(
 }
 
 /** The latest readiness result recorded on the epic, with the versions it checked. */
-function latestReadiness(db: Db, epic: string): EpicReadinessResult | null {
+export function latestReadiness(db: Db, epic: string): EpicReadinessResult | null {
   const last = db.sqlite
     .prepare(
       `SELECT note_event_seq, created_at FROM readiness_results

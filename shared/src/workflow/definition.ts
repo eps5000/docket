@@ -227,7 +227,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: all('verifier_pass_current', 'approval_current'),
       next_owner: 'implementer',
-      next_action: 'Dispatch a claimable Build ticket for {id}',
+      next_action: 'Claim an available Build ticket for {id}',
     },
     {
       substatus: 'awaiting_approval',
