@@ -130,6 +130,7 @@ function usageState(state) {
     if (opaque(f?.seal) && opaque(f.generation) && number(f.attempt))
       out.forward = {
         seal: f.seal,
+        ...(Array.isArray(f.replay) ? { replay: hashes(f.replay) } : {}),
         ...(f.preparing === true ? { preparing: true } : {}),
         generation: f.generation,
         attempt: f.attempt,

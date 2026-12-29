@@ -5,7 +5,7 @@ import { reservationKey, sanitizeFiles } from '../sources/usage-outside.mjs';
 import { sessionRevision, sealPlacement, validPlacement } from '../sources/usage-session.mjs';
 
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-function checkpoint(files, { generation, attempt, preparing }) {
+function checkpoint(files, { generation, attempt, preparing, replay }) {
   const rows = Object.entries(files)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([id, e]) => [
@@ -24,6 +24,7 @@ function checkpoint(files, { generation, attempt, preparing }) {
       ...(e.stableId ? ['stable', e.stableId, e.stamp] : e.fileId ? [e.fileId, e.stamp] : []),
     ]);
   if (preparing) rows.push(['preparing']);
+  if (replay?.length) rows.push(['replay', replay]);
   return { generation, attempt, seal: digest([generation, attempt, rows]) };
 }
 
@@ -196,6 +197,14 @@ export async function forwardPass({
   let gap = migrating || (!!start && !intact);
   const files = {};
   const seen = new Set(candidates.map((c) => c.id));
+  // Knowledge of a file survives loss of offset authority. Only a new
+  // cold file may split at EOF. A stale checkpoint can demand more work,
+  // never authorize skipping bytes or inheriting the previous interval.
+  const required = new Set(prior?.replay ?? []);
+  for (const [id, entry] of Object.entries(previous.files))
+    if (prior || entry.split !== undefined) required.add(id);
+  if (prior && !prior.preparing) for (const id of seen) required.add(id);
+  const restart = new Set(required);
   if (intact && !prior.preparing && listed)
     for (const [id, e] of Object.entries(previous.files)) {
       if (!seen.has(id) && e.o < e.s) gap = true;
@@ -204,6 +213,7 @@ export async function forwardPass({
     let entry = intact ? indexed[id] : null;
     const same = await unchangedStat(io, file, entry);
     if (same && (!entry.receipt || outside.bound(entry, id))) {
+      restart.delete(id);
       describe(file, same);
       files[id] = entry;
       return;
@@ -255,13 +265,10 @@ export async function forwardPass({
           : null;
         unchanged = false;
       }
-      if (!entry) {
+      if (entry) restart.delete(id);
+      else {
         unchanged = false;
-        // A prepared row already established a position. If it can no
-        // longer be trusted, treating the replacement as cold history
-        // would allow completion before reading the replacement.
-        const replay = intact ? !prior.preparing || indexed[id] : indexed[id]?.fileId;
-        const split = replay ? 0 : await splitAt(handle, info.size, budget);
+        const split = restart.has(id) ? 0 : await splitAt(handle, info.size, budget);
         entry =
           split < 0
             ? { i, o: info.size, split: info.size, history: 0, pathVersion: 4, x: 1 }
@@ -293,12 +300,15 @@ export async function forwardPass({
   const generation = intact && !prior.preparing && !gap && start ? prior.generation : null;
   const basis = digest(['forward', base, floor, start, generation]);
   inventory.generation = digest([inventory.generation, randomUUID()]);
-  const saved = () => ({
+  // When a listed row has no trustworthy cursor, persist only its
+  // opaque ID. Never bless a floor-stale offset with a fresh seal.
+  const saved = (replay = []) => ({
     v: 1,
     files: sanitizeFiles(files, known),
     inventory,
     forward: {
-      ...checkpoint(files, { ...inventory, preparing: !ready }),
+      ...checkpoint(files, { ...inventory, preparing: !ready, replay }),
+      ...(replay.length ? { replay } : {}),
       ...(!ready ? { preparing: true } : {}),
       ...(held ? { hold } : prior?.retryCheck ? { retryCheck: true } : {}),
     },
@@ -473,7 +483,14 @@ export async function forwardPass({
   Object.assign(files, verifiedFiles);
   const anonymous = ledger.project(outside, verifiedFiles, files);
   for (const [id, due] of anonymous.remaining) if (checked) files[id].receipt.due = due;
-  const backlog = Object.values(files).filter((e) => e.o < e.s).length;
+  // Certification gate: every listed file must have a verified cursor
+  // through the snapshot end. A forced replay must also have no prefix
+  // delegated to nonblocking history.
+  let backlog = 0;
+  for (const id of seen) {
+    const entry = verifiedFiles[id];
+    if (!entry || entry.o !== entry.s || (restart.has(id) && entry.split !== 0)) backlog++;
+  }
   const complete =
     checked && !gap && !expired() && !known.ambiguous && anonymous.complete && !backlog;
   log?.('usage_read', {
@@ -493,7 +510,8 @@ export async function forwardPass({
   if (preparing && intact)
     for (const [id, entry] of Object.entries(previous.files))
       if (seen.has(id) && !files[id]) files[id] = entry;
-  const state = ready || preparing ? saved() : { ...previous, inventory };
+  const replay = preparing ? [...required].filter((id) => seen.has(id) && !files[id]) : [];
+  const state = ready || preparing ? saved(replay) : { ...previous, inventory };
   if (ready) {
     delete state.forward.retryCheck;
     if (exhausted) state.forward.hold = held ? hold : { files: candidates.length, ms: scanMs };

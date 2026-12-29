@@ -810,7 +810,7 @@ it.each([
   else expect(next.records).toEqual([]);
 });
 
-it.each(['replay-list', 'list-open', 'split-list', 'open-list', 'list-open-list'])(
+it.each(['replay-list', 'list-open', 'split-list', 'open-list', 'list-open-list', 'seal-open'])(
   'keeps replay blocking through disk reloads after %s',
   async (mode) => {
     let dev = 10n;
@@ -868,7 +868,11 @@ it.each(['replay-list', 'list-open', 'split-list', 'open-list', 'list-open-list'
     }
     if (mode !== 'replay-list')
       for (const failure of mode.replace('split-', '').split('-'))
-        expect((await step(failure)).coverage_complete).toBe(false);
+        if (failure === 'seal') {
+          const store = openStore(home);
+          store.source('usage').state.forward.seal = '0'.repeat(64);
+          store.save();
+        } else expect((await step(failure)).coverage_complete).toBe(false);
     dev = 11n;
     writeFileSync(
       file,
