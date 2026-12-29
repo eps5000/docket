@@ -526,6 +526,8 @@ describe('DKT-626 ordinary questions after planning', () => {
     expect(laterQuestion).toBeTruthy();
   });
 
+  // DKT-547 withdraws the open question and makes clarified_spec current again.
+  // DKT-626 expected the owner to answer it and complete the step.
   it('keeps an owner-returned epic in Planning through its document approval reset', async () => {
     const { id, runId, owner } = await verifiedPlanningEpic();
     expect(status(id)).toBe('ready');
