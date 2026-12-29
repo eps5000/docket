@@ -337,9 +337,9 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       expect(replacement).toBeTruthy();
       expect(replacement).not.toBe(ended.dispatch);
       // DKT-860 owns the wording for reserved slots.
-      // dispatcher.ts:953 recomputes cap_wait on each read, and :1298 excludes
-      // waiting dispatches from used_slots. Allow time for the queued replacement
-      // to count once the cap wait clears.
+      // Wait for the panel to include the queued replacement (about 0.9 s locally).
+      // Allow one 30 s Workers refresh cycle plus 5 s of margin. The cause of the
+      // delay is unconfirmed. DKT-860 covers when queued dispatches count.
       await expect(slots()).toContainText('4 of 4', { timeout: 35_000 });
       // Who must act is in Problems and Needs you, never here.
       await expect(list(page)).not.toContainText(/needs? you/i);
