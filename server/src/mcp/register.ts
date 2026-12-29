@@ -56,6 +56,8 @@ import {
 import {
   isNotImplemented,
   readContext,
+  runSessionRoutes,
+  type RunSessionRoute,
   type ReadContext,
   type ResumePurpose,
   type Services,
@@ -168,6 +170,48 @@ export function runSignal(
   const sameSession = !!row && !!session?.session_id && row.session_id === session.session_id;
   const live = sameSession && runtime.mcp.hasStream(session!.session_id);
   return { run_id: runId, kind: live ? 'session' : 'report', known: !!row };
+}
+
+function bindingRefusal(routes: RunSessionRoute[], runId: string): string {
+  const prefix = 'This run is bound to another MCP session.';
+  const messages = routes.map((route) => {
+    switch (route.kind) {
+      case 'ended':
+        return 'This run ended or expired. Use get_item without run_id to find the current lead.';
+      case 'live':
+        return 'Its stream is live. Continue there or ask that session to hand off the work.';
+      case 'recover':
+        return 'With the current resume_token saved by the client (no later lookup), use recover_run_session on an open stream with the original client and agent_label, role implementer, target_run_id and a fresh next_resume_token. Omit dispatch_id and previous_session_id.';
+      case 'replaceChild':
+        return 'Otherwise ask the lead to start a replacement child.';
+      case 'child':
+        return `Without proof, for run-labelled work only, use start_run with id ${route.itemId}, parent_run_id ${runId} and a new agent_label. Omit run_id, then write with the child's run_id. A child cannot renew or take over the lead.`;
+      case 'claim':
+        return `For lead duties without proof, ask ${route.claimant} to arrange claim_lead after lease expiry (${route.expires}) if still unclaimed.${route.sameProducer ? ' Pass the same producer for a held story.' : ''}`;
+      case 'takeover':
+        return 'For a parked lead, after silence and worktree checks pass, the producer can use claim_lead from the recorded connection.';
+      case 'replaceProducer':
+        return `If producer continuity is lost, ask the host coordinator for node tools/docket-producer-replace.mjs ${route.itemId} NEW-PRODUCER once matching runs are parked or expired and silent. The replacement must still pass claim_lead checks. If no safe route remains, ask the owner to hand off the producer role.`;
+      case 'release': {
+        const options = [];
+        if (route.producer)
+          options.push(
+            'ask the recorded producer to use release_lead with id, reason, take_over:true and its own lead run_id',
+          );
+        options.push(
+          `ask the host coordinator to run node tools/docket-lead-release.mjs ${route.itemId}`,
+        );
+        return `For a stranded lead, only after silence and worktree checks pass, ${options.join(' or, if unavailable, ')}.`;
+      }
+      case 'review':
+        return `For lead duties without proof, ask ${route.claimant} to resolve the review before handoff.`;
+    }
+  });
+  const intro =
+    routes[0]?.kind === 'recover' && routes[1]?.kind !== 'replaceChild'
+      ? ' Use the first applicable route: '
+      : ' ';
+  return prefix + intro + messages.join(' ');
 }
 
 /** Whether the run is parked. */
@@ -311,7 +355,13 @@ export async function callTool(
         .get(runId) as
         { session_id: string | null; resume_token_digest: string | null } | undefined;
       if (bound?.resume_token_digest && bound.session_id !== session?.session_id) {
-        throw new ToolError('forbidden', 'This run is bound to another MCP session.');
+        throw new ToolError(
+          'forbidden',
+          bindingRefusal(
+            runSessionRoutes(read, runId, runtime.config, (id) => runtime.mcp.hasStream(id)),
+            runId,
+          ),
+        );
       }
     }
     const signal = runId ? runSignal(runtime, runId, session) : null;
