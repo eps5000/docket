@@ -194,7 +194,14 @@ export async function forwardPass({
   const prior = previous.forward;
   const observationId = (stable, size) => digest(['listing', stable, size]).slice(0, 16);
   // An interrupted attempt has a wire generation but no new file seal.
-  const listingGeneration = (attempt) => digest(['listing', prior?.generation, attempt]);
+  const listingGeneration = (attempt) =>
+    digest(['listing', inventory.reader, prior?.generation, attempt]);
+  // scan_after records only the last interrupted reservation. A skipped
+  // floor cannot extend a series of locally observed interruptions.
+  const followsListing =
+    previous.pending_new !== undefined &&
+    previous.scan_after === listingGeneration(floor).slice(0, 16);
+  const contiguous = prior?.attempt === floor || followsListing;
   if (!listed) {
     // 322396. The last complete traversal owns all cursors and its seal.
     // Append only observations, including distinct sizes or identities seen
@@ -223,16 +230,14 @@ export async function forwardPass({
       unobserved.delete(id);
     });
     for (const id of unobserved) names.add(id);
-    const generation = !start
-      ? null
-      : previous.pending_new
-        ? listingGeneration(floor)
-        : (prior?.generation ?? null);
+    const generation =
+      start && contiguous ? (followsListing ? listingGeneration(floor) : prior.generation) : null;
     const basis = digest(['forward', base, floor, start, generation]);
     inventory.generation = listingGeneration(inventory.attempt);
     const state = {
       ...previous,
       inventory: { ...inventory, outcome: 'unresolved' },
+      scan_after: contiguous ? inventory.generation.slice(0, 16) : undefined,
       listed_ids: [...names],
       pending_new: [...observations],
       forward: { ...prior, identities: Object.fromEntries(identities) },
@@ -263,7 +268,7 @@ export async function forwardPass({
       : prior;
   const sealed = baseline && checkpoint(previous.files, baseline).seal === baseline.seal;
   const intact = sealed && prior.attempt === floor;
-  const interrupted = sealed && prior.attempt < floor && previous.pending_new !== undefined;
+  const interrupted = sealed && followsListing && prior.attempt < floor;
   // A combined device/inode/birth digest never carries an interval across
   // upgrade, even if all old files still match or have since disappeared.
   const migrating = Object.values(previous.files).some((entry) => entry.fileId);
@@ -323,8 +328,11 @@ export async function forwardPass({
     return { ...row, receipt: outside.receipt(row, to) };
   }
   const scanned = await visit(candidates, budget, async ({ file, id }) => {
-    let entry = intact ? indexed[id] : null;
-    const same = !recheck.has(id) && (await unchangedStat(io, file, entry));
+    // Only a previously sealed historical prefix can survive interruption.
+    // Reopen it and verify the boundary here, even on a matching stat.
+    const history = interrupted && historyOnly(priorRows.get(id)) && !required.has(id);
+    let entry = intact || history ? indexed[id] : null;
+    const same = !history && !recheck.has(id) && (await unchangedStat(io, file, entry));
     if (same && (!entry.receipt || outside.bound(entry, id))) {
       restart.delete(id);
       describe(file, same);

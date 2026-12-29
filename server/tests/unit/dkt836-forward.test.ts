@@ -1370,6 +1370,45 @@ it('322396 firstList: a newly observed identity survives reuse of its name', asy
   });
 });
 
+it.each(['kept', 'skipped floor'])(
+  '322396 historical prefix after interruption: %s',
+  async (mode) => {
+    const initial = await sourceModule.collect(
+      {
+        settings: {
+          enabled: true,
+          workspaces: [cwd],
+          session_check: null,
+          inventory: { basis: 'a'.repeat(64), floor: 0 },
+          coverage_start_at: null,
+        },
+        reserve() {},
+      },
+      { roots, limits: { maxBytes: 8192 } },
+    );
+    const read = (state: unknown, floor: number, io: object) =>
+      sourceModule.collect(
+        {
+          state,
+          reserve() {},
+          settings: {
+            enabled: true,
+            workspaces: [cwd],
+            session_check: null,
+            inventory: { basis: 'a'.repeat(64), floor },
+            coverage_start_at: '2026-12-01T12:00:00Z',
+          },
+        },
+        { roots, limits: { maxBytes: 8192 }, io: { open, stat, opendir, ...io } },
+      );
+    const partial = await read(initial.state, 1, interruptedListing());
+    const next = await read(partial.state, mode === 'kept' ? 2 : 3, {});
+    expect(next.coverage_complete).toBe(mode === 'kept');
+    expect(next.backlog_files).toBe(mode === 'kept' ? 0 : 1);
+    expect(Object.values(next.state.files)).toMatchObject([{ o: mode === 'kept' ? 100001 : 0 }]);
+  },
+);
+
 it('322396 listing interrupted at each point keeps successive observations until completion', async () => {
   const step = inventoryReader(sourceModule);
   const baseline = await step();
