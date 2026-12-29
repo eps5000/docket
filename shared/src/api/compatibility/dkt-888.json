@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-888 adds an optional codex_parse_status flag to the usage sync config settings and an optional malformed flag on a Codex provider scan. Older readers ignore the settings flag because settings strips unknown keys. The helper sends malformed only when the server advertises codex_parse_status, so older servers never receive it. malformed was refused for every client before and is now accepted for codex alone. No valid payload becomes invalid and no existing field changes meaning.",
+  "sources": [
+    "api/usage.ts"
+  ]
+}
