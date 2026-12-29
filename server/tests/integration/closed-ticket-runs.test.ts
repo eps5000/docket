@@ -197,7 +197,11 @@ describe('a ticket that closes ends its leftover lead runs', () => {
       'done',
     );
     expect(run(lead)).toMatchObject({ state: 'finished', end_reason: 'finished' });
-    expect(run(lead).summary).toBe(`Ended: ${t} is done; Docket ended its run`);
+    // DKT-559 replaces the rule where a run Docket ended on close read as
+    // finished even though its worker never finished.
+    expect(run(lead).summary).toBe(
+      `Docket ended the run because ${t} is done. Worker must call finish_run.`,
+    );
     expect(endedEvents(lead)).toEqual([
       {
         summary: `Lead run of codex · ${label} ended: ${t} is done`,

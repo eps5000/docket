@@ -2028,7 +2028,24 @@ describe('exact task stop and producer handoff', () => {
         },
       }),
     ).id;
-    d.sql.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(replacement);
+    // DKT-561: a Build split now needs producer triage and a scope pass before
+    // this Ready replacement can reach the paired model evidence gate.
+    d.sql
+      .prepare(
+        `UPDATE items SET status = 'ready', shared_none_at = ?,
+        midflight_reason = 'planning_miss', midflight_note = 'Original task exceeded its budget.',
+        estimate = '{"build":1,"review":0.5,"land":0.5}' WHERE id = ?`,
+      )
+      .run(at, replacement);
+    d.sql
+      .prepare(
+        `INSERT INTO scope_results
+        (id, item_id, result, reasons_json, label, item_version, note_event_seq, created_at, updated_at)
+        SELECT 'scope_replacement', id, 'pass', '["letter"]', 'verifier', version,
+          (SELECT max(seq) FROM events WHERE item_id = items.id), ?, ?
+        FROM items WHERE id = ?`,
+      )
+      .run(at, at, replacement);
     const contract = {
       ...first.contract,
       contract_id: `${replacement.toLowerCase()}-budget`,

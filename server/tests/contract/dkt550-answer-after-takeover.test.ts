@@ -7,6 +7,7 @@
  */
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { ORIGIN } from '../integration/harness.js';
 import {
@@ -55,8 +56,21 @@ const post = (path: string, body: unknown) =>
 
 const claim = (id: string, label: string, client: Client) => claimBranch(h, id, label, client);
 
+// DKT-623: the owner reappoints the same producer before it claims from
+// a different connection. The name alone cannot transfer the session.
+function reappointProducer() {
+  const rt = h.server.runtime;
+  const { version } = sql().prepare('SELECT version FROM items WHERE id = ?').get(EPIC) as {
+    version: number;
+  };
+  rt.write.run({ actor: OWNER_ACTOR, operation: 'test_owner_producer', args: {} }, (w) =>
+    rt.services.items.ownerPatch(w, { id: EPIC, expected_version: version, producer: PRODUCER }),
+  );
+}
+
 /** Client b leads `id`, has asked the owner. */
 async function askedOwner(id: string, label: string, form: object = askForm('Which scope?')) {
+  if (id === EPIC && label === PRODUCER) reappointProducer();
   const oldRun = await claim(id, label, h.b);
   const asked = await h.call('ask_owner', { id, run_id: oldRun, ...form }, h.b);
   const questionId = String(expectOk(asked).structured.question_id);
@@ -140,6 +154,7 @@ describe('DKT-550 the answer after a takeover', () => {
     const { oldRun, questionId } = await askedOwner(EPIC, PRODUCER);
     await answer(EPIC, questionId);
     await goSilent(h, EPIC, oldRun);
+    reappointProducer();
     const lead = await claim(EPIC, PRODUCER, next);
     expect(takeovers(EPIC)).toEqual([expect.objectContaining({ run_id: oldRun })]);
     expect(takeovers(EPIC)[0]).not.toHaveProperty('by_run_id');
@@ -208,6 +223,7 @@ describe('DKT-550 the answer after a takeover', () => {
     );
     expect(takeovers(EPIC)[0]).toMatchObject({ by_run_id: elsewhere });
     expect(await read(EPIC, elsewhere, h.a)).toBeNull();
+    reappointProducer();
     const lead = await claim(EPIC, PRODUCER, next);
     expect(await read(EPIC, elsewhere, h.a)).toBeNull();
     await expectOnlyReader(EPIC, questionId, lead, next);

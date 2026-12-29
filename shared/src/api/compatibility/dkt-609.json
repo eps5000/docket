@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-609 adds worker_restart_exhausted to the Problem kinds. Existing fields and requests are unchanged. Older clients can display the server-provided explanation.",
+  "sources": ["api/read.ts"]
+}

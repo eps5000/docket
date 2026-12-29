@@ -9,7 +9,7 @@
  * - **Only** paths, branch names, SHAs, counts, booleans and timestamps leave
  *   this file. `git status` output is counted and dropped, so a file name is
  *   never held, sent, stored or logged.
- * - **Bounded:** two worktrees at a time, 20 seconds each, two minutes a pass. A
+ * - **Bounded:** two worktrees at a time, 20 seconds each, 210 seconds a pass. A
  *   read with no answer is `timed_out`. What a pass didn't reach is left out and
  *   the scan is marked incomplete, so Docket removes nothing because of it, and
  *   the next pass starts where this one stopped.
@@ -22,7 +22,10 @@ import { join } from 'node:path';
 import { createGit } from '../lib/git.mjs';
 
 export const name = 'worktrees';
-export const intervalMs = 3 * 60_000;
+// DKT-540: the runner waits after posting. Keep long git reads off the serial
+// loop and leave room for both scans inside the ten-minute freshness window.
+export const intervalMs = 2 * 60_000;
+export const independent = true;
 
 /** At least one project has a repository the host can reach. */
 export const enabled = (settings) =>
@@ -32,7 +35,9 @@ export const enabled = (settings) =>
 export const DEFAULT_LIMITS = Object.freeze({
   perWorktreeMs: 20_000,
   perCallMs: 60_000,
-  passMs: 120_000,
+  // 675 trees at 438 per 120 s take 185 s. Allow another 25 s without
+  // increasing the number of concurrent git processes.
+  passMs: 210_000,
   workers: 2,
   headsPerCall: 200,
   countCap: 1_000,
@@ -487,4 +492,4 @@ export async function collect(ctx, options = {}) {
   };
 }
 
-export default { name, intervalMs, enabled, collect };
+export default { name, intervalMs, independent, enabled, collect };

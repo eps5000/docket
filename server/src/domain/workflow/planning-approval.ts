@@ -121,6 +121,8 @@ function latestApprovalRow(
     .get(epicId, kind) as ApprovalRow | undefined;
 }
 
+const PLANNING_RESET = 'sent back to Planning';
+
 function approvalFactsFromRows(
   epicId: string,
   outcome: ApprovalRow | undefined,
@@ -135,7 +137,8 @@ function approvalFactsFromRows(
     row.decision_scope_kind === 'epic' &&
     row.decision_scope_id === epicId;
   const documents = set ? pins(set.documents_json) : [];
-  const approved = ownerApproved(set);
+  const reset = set?.invalidated_reason === PLANNING_RESET;
+  const approved = !reset && ownerApproved(set);
   let current = false;
   if (approved && !set?.invalidated_at && documents.length > 0) {
     const currentByName = new Map(latest.map((doc) => [doc.name, doc.document_version_id]));
@@ -149,10 +152,13 @@ function approvalFactsFromRows(
   }
   return {
     has_rows: !!outcome || !!set,
-    owner_outcomes_confirmed: ownerApproved(outcome),
+    owner_outcomes_confirmed: !outcome?.invalidated_at && ownerApproved(outcome),
     // DKT-658: a request that was withdrawn, retired or not, leaves nothing to approve.
     planning_set_submitted:
-      !!set && set.invalidated_reason !== 'changes_requested' && set.withdrawn_question !== 1,
+      !!set &&
+      !reset &&
+      set.invalidated_reason !== 'changes_requested' &&
+      set.withdrawn_question !== 1,
     planning_set_approved: approved,
     approval_current: current,
     documents,
@@ -532,23 +538,21 @@ export function invalidateOnDocumentChange(
   };
 }
 
-/** Returning an epic to Planning ends its current document approval. The
- * outcome confirmation remains in history; a new packet must approve the
- * planning documents before the epic can become Ready again. */
-export function resetPlanningSetOnReturn(w: WriteContext, epicId: string): InverseOp | null {
-  const row = w.db.sqlite
+/** A reset ends all live approvals, including every version pinned by a set.
+ * Keep the records and documents for history, reapproval and Undo. */
+export function resetPlanningApprovals(w: WriteContext, epicId: string): InverseOp[] {
+  const rows = w.db.sqlite
     .prepare(
-      `SELECT id FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set
-       WHERE epic_id = ? AND kind = 'set' AND approved_at IS NOT NULL
-       AND invalidated_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1`,
+      `SELECT id FROM planning_approvals WHERE epic_id = ?
+       AND approved_at IS NOT NULL AND invalidated_at IS NULL`,
     )
-    .get(epicId) as { id: string } | undefined;
-  return row
-    ? w.update('planning_approvals', row.id, {
-        invalidated_at: w.now,
-        invalidated_reason: 'Returned to Planning by owner',
-      })
-    : null;
+    .all(epicId) as { id: string }[];
+  return rows.map(({ id }) =>
+    w.update('planning_approvals', id, {
+      invalidated_at: w.now,
+      invalidated_reason: PLANNING_RESET,
+    }),
+  );
 }
 
 /** Submission is a write, so the facts turn from shaping to awaiting approval immediately. */

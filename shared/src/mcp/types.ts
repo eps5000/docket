@@ -160,6 +160,9 @@ export const itemSummarySchema = z.object({
   type: itemTypeSchema,
   title: z.string(),
   status: statusSchema,
+  /** Present only while a stored status pin exists. */
+  status_pin: statusSchema.optional(),
+  status_pin_by: z.string().nullable().optional(),
   priority: prioritySchema,
   epic: z.string().nullable(),
   /** The epic's title (B3 resolution 9). */

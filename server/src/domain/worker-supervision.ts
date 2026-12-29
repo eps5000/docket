@@ -13,7 +13,7 @@ import { releaseLostWorkerLead } from './runs.js';
 import type { WriteContext } from './write.js';
 import { OWNER_STOPPED } from './owner-stop.js';
 
-const LOST_GRACE_MS = 2 * 60_000;
+export const LOST_GRACE_MS = 2 * 60_000;
 // Three 120 s creates can each need three 120 s partial deletes, followed by
 // thirty 15 s reach probes and setup. Bound a live start beyond that window.
 const START_GRACE_MS = 40 * 60_000;

@@ -1,7 +1,15 @@
 import { execFileSync } from 'node:child_process';
 import { assertDisposable, CONTAINER } from './fixtures/container';
 import { createHash, randomUUID } from 'node:crypto';
-import { expect, test, expectAxeClean, setTheme, THEMES, useSeededContainer } from './fixtures';
+import {
+  expect,
+  test,
+  expectAxeClean,
+  needsYouTitle,
+  setTheme,
+  THEMES,
+  useSeededContainer,
+} from './fixtures';
 import type { NoticeRecord, NoticeEvidence } from '@docket/shared';
 
 useSeededContainer();
@@ -195,7 +203,7 @@ db.close();`,
   const row = page.locator('[data-notice="feedback"]');
   const useful = row.getByRole('button', { name: 'Useful', exact: true });
   await expect(useful).toBeVisible();
-  const title = await page.title();
+  const title = await needsYouTitle(page);
   const path = '**/api/notices/feedback/useful';
   await page.route(
     path,

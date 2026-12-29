@@ -293,6 +293,47 @@ describe.skipIf(!HAS_GIT)('the collector, on a real repository', () => {
     },
   );
 
+  it('DKT-540: fits 599 + 76 trees at the slowest measured throughput before facts expire', async () => {
+    const real = gitLib.createGit({ env: env() });
+    const head = git(repo.repo, 'rev-parse', 'HEAD');
+    const projects = [599, 76].map((count, index) => {
+      const dir = join(tmp.dir, 'project' + index);
+      mkdirSync(dir);
+      const listing = Array.from({ length: count }, (_, i) => {
+        const path = join(dir, String(i));
+        mkdirSync(path);
+        return `worktree ${path}\nHEAD ${head.trim()}\ndetached\n\n`;
+      }).join('');
+      return { ...project(), key: index ? 'GF' : 'RCP', host_path: dir, listing };
+    });
+    let elapsed = 0;
+    const simulated = {
+      read: (dir: string, args: string[], options: Rec) => {
+        if (args[0] === 'config') return { status: 1, stdout: '' };
+        if (args[0] === 'worktree')
+          return { status: 0, stdout: projects.find((p) => p.host_path === dir)!.listing };
+        if (args.includes('status')) {
+          elapsed += 120_000 / 438;
+          return { status: 0, stdout: '', count: 0 };
+        }
+        if (args.includes('--absolute-git-dir'))
+          return { status: 0, stdout: join(repo.repo, '.git') };
+        return real.read(repo.repo, args, options);
+      },
+    };
+    const { records } = await source.collect(
+      { state: {}, settings: { enabled: true, projects } },
+      { git: simulated, now: () => Math.round(elapsed) },
+    );
+    expect(records.filter((r: Rec) => r.kind === 'scan')).toMatchObject([
+      { complete: true, tree_count: 599 },
+      { complete: true, tree_count: 76 },
+    ]);
+    expect(records.filter((r: Rec) => r.read === 'ok')).toHaveLength(675);
+    // Facts are stamped at scan start. Include both scans and the longest observed scheduling overhead.
+    expect(2 * elapsed + source.intervalMs + 34_000).toBeLessThan(600_000);
+  });
+
   it('a pass out of time is partial, and the next one carries on', async () => {
     let clock = 1_000_000_000_000;
     const real = gitLib.createGit({ env: env() });

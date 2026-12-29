@@ -6,7 +6,7 @@
  * - **Recorded:** `update_item { id: <epic>, producer }` stores the name, the
  *   time and a fingerprint of the caller's MCP session in `items.producer`,
  *   `producer_at` and `producer_session`. An agent may set it while it is
- *   empty, when it names itself again (a refresh), or, for a recorded
+ *   empty, when it proves continuity (a refresh), or, for a recorded
  *   coordinator on the epic's active run, once the producer has been silent
  *   past the grace (a takeover). The owner may always set or clear it.
  * - **Fallbacks** when nothing is recorded: the label of an open lead run on
@@ -28,7 +28,8 @@
 import { createHash } from 'node:crypto';
 import { OPEN_STATUSES, ToolError } from '@docket/shared';
 import type { Db } from '../db/client.js';
-import { OPEN_STORED_SQL, callerName, ms, requireItem, utcTime } from './model.js';
+import { canLeadReviewEpic } from './claim-takeover.js';
+import { type ItemRow, OPEN_STORED_SQL, callerName, ms, requireItem, utcTime } from './model.js';
 import { resolveSwitches } from './workflow-switches.js';
 import type { WriteContext } from './write.js';
 
@@ -263,8 +264,15 @@ function isRecordedCoordinator(w: WriteContext, epicId: string): boolean {
     .get(epicId, epicId, w.actor.session_id, w.actor.session_id, w.actor.client);
 }
 
+function producerConnectionError(id: string): ToolError {
+  return new ToolError(
+    'forbidden',
+    `Use ${id}'s recorded producer connection. After reconnecting, use recover_run_session on your active lead run, or ask the owner to hand off the producer role.`,
+  );
+}
+
 export function setEpicProducer(w: WriteContext, input: SetEpicProducerInput): void {
-  const epic = requireItem(w.db, input.id) as unknown as ProducerColumns;
+  const epic = requireItem(w.db, input.id) as ItemRow & ProducerColumns;
   if (epic.type !== 'Epic') {
     throw new ToolError(
       'validation',
@@ -302,8 +310,13 @@ export function setEpicProducer(w: WriteContext, input: SetEpicProducerInput): v
   if (epic.producer !== null) {
     if (owner)
       how = normaliseLabel(epic.producer) === normaliseLabel(next) ? 'refreshed' : 'recorded';
-    else if (normaliseLabel(epic.producer) === normaliseLabel(next)) how = 'refreshed';
-    else {
+    else if (normaliseLabel(epic.producer) === normaliseLabel(next)) {
+      // Refuse before writing. Even moving producer_at alone would
+      // extend the grace period and hide the prior lead from the continuity check.
+      if (epic.producer_session && !canLeadReviewEpic(w, epic, next))
+        throw producerConnectionError(epic.id);
+      how = 'refreshed';
+    } else {
       const seen = lastSeen(w.db, epic, w.now);
       const silentFor = seen ? ms(w.now) - ms(seen) : Infinity;
       if (silentFor < producerGraceMs) {
@@ -325,7 +338,7 @@ export function setEpicProducer(w: WriteContext, input: SetEpicProducerInput): v
       if (!isRecordedCoordinator(w, epic.id)) {
         throw new ToolError(
           'forbidden',
-          `Only ${epic.id}'s recorded coordinator or the owner can replace its producer. Ask that coordinator to re-record the producer after the grace, or ask the owner.`,
+          `Only ${epic.id}'s recorded coordinator or the owner can replace its producer. After reconnecting, the coordinator can use recover_run_session with its previous session and dispatch ID on a held run, then retry. Otherwise ask the owner.`,
         );
       }
       how = 'taken_over';
@@ -374,7 +387,7 @@ export class ProducerCannotLead extends ToolError {
   ) {
     super(
       'producer_cannot_lead',
-      `You are ${found.epic}'s producer, so you don't lead ${item.id} yourself. Start a separate implementer for it with producer: ${found.producer}. If nothing can start agents in this project, ask the owner to turn on solo mode in the Workflow notes.`,
+      `You are ${found.epic}'s producer, so you don't lead ${item.id} yourself. Start a separate implementer without the producer field. Docket reads the epic's record. If nothing can start agents in this project, ask the owner to turn on solo mode in the Workflow notes.`,
       { details: { ...found, ways_forward: ['dispatch', 'ask_owner_solo_mode'] } },
     );
     this.name = 'ProducerCannotLead';
@@ -391,18 +404,34 @@ export class ProducerCannotLead extends ToolError {
 }
 
 /**
- * The claim check (FR-113, FR-114), before anything is written. Throws
- * `ProducerCannotLead`; returns the producer-session flag for a claim that
- * passes from a recorded producer's session, else null. The owner, an Epic
- * or a Release, and solo mode are never checked.
+ * Bind a named producer in the epic claim transaction. For ticket claims
+ * (FR-113, FR-114), reject producers or flag a shared session. The owner,
+ * Releases and solo mode are exempt from the ticket check.
  */
 export function checkProducerClaim(
   w: WriteContext,
-  item: { id: string; project_key: string; type: string; epic_id: string | null },
+  item: ItemRow,
   input: { agent_label?: string | undefined; producer?: string | undefined },
 ): ProducerSessionFlag | null {
   if (w.actor.kind !== 'agent') return null;
-  if (item.type === 'Epic' || item.type === 'Release') return null;
+  if (item.type === 'Epic') {
+    const session = w.actor.session_id;
+    const label = input.agent_label ?? w.actor.label;
+    if (!session || !label) return null;
+    const producer = epicProducer(w.db, item.id);
+    if (producer?.source !== 'recorded' || normaliseLabel(label) !== normaliseLabel(producer.name))
+      return null;
+    const fingerprint = sessionFingerprint(session);
+    if (producer.session === fingerprint) return null;
+    if (producer.session && !canLeadReviewEpic(w, item, label)) {
+      throw producerConnectionError(item.id);
+    }
+    // The claim transaction records claim.granted. Binding its session does
+    // not change the appointment or move the cutoff for prior lead evidence.
+    w.update('items', item.id, { producer_session: fingerprint });
+    return null;
+  }
+  if (item.type === 'Release') return null;
   if (resolveSwitches(w.db, item.project_key).solo_mode.value === 'on') return null;
   const producers = openEpicProducers(w.db, item.project_key);
   const raw = input.agent_label ?? w.actor.label ?? null;

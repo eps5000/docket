@@ -526,6 +526,8 @@ describe('DKT-626 ordinary questions after planning', () => {
     expect(laterQuestion).toBeTruthy();
   });
 
+  // DKT-547 withdraws the open question and makes clarified_spec current again.
+  // DKT-626 expected the owner to answer it and complete the step.
   it('keeps an owner-returned epic in Planning through its document approval reset', async () => {
     const { id, runId, owner } = await verifiedPlanningEpic();
     expect(status(id)).toBe('ready');
@@ -542,34 +544,19 @@ describe('DKT-626 ordinary questions after planning', () => {
     ).toBe(200);
     reconcile();
     expect(status(id)).toBe('planning');
-    expect(steps(id).find((step) => step.key === 'clarified_spec')).toMatchObject({
-      state: 'blocked',
-      reason: 'Resolve 1 open owner question before continuing.',
-    });
-    expect(steps(id).find((step) => step.key === 'verification')).toMatchObject({
-      state: 'todo',
-      reason: 'Resolve 1 open owner question before verification.',
-    });
     expect(
-      (
-        await owner(
-          'POST',
-          `/api/items/${id}/answer`,
-          asRead(h.server.runtime.db.sqlite, {
-            question_id: question,
-            option: 'Use plain wording',
-          }),
-        )
-      ).status,
-    ).toBe(200);
-    reconcile();
-    expect(status(id)).toBe('planning');
+      h.server.runtime.db.sqlite
+        .prepare('SELECT withdrawn_at FROM questions WHERE id=?')
+        .get(question),
+    ).toMatchObject({ withdrawn_at: expect.any(String) });
+    expect(facts(id).verifier_pass_current).toBe(false);
+    expect(facts(id).owner_outcomes_confirmed).toBe(false);
     expect(
-      h.server.runtime.db.sqlite.prepare('SELECT status_pin FROM items WHERE id = ?').get(id),
+      h.server.runtime.db.sqlite.prepare('SELECT status_pin FROM items WHERE id=?').get(id),
     ).toEqual({ status_pin: null });
     expect(steps(id).find((step) => step.key === 'clarified_spec')).toMatchObject({
-      state: 'done',
-      reason: null,
+      state: 'current',
+      reason: 'Ask the owner to confirm the outcomes.',
     });
   });
 });

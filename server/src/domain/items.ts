@@ -9,6 +9,8 @@
  * page's *Move N to Ready*. US11 (T100) adds `Item.resume` and each run's
  * workspace (with its derived state) and `resume_ready`.
  */
+import type { StoredQuestion } from './questions/state.js';
+import { withdrawQuestion } from './questions/withdraw.js';
 import {
   OPEN_STATUSES,
   aliasNote,
@@ -175,7 +177,7 @@ const list = (ids: string[]) => ids.join(', ');
 const OPEN_SET: ReadonlySet<Status> = new Set(OPEN_STATUSES);
 
 /** The owner's status moves on `PATCH /api/items/:id` (UI_SPEC §6.3 contextual actions). */
-const OWNER_MOVES: Partial<Record<Status, Status[]>> = {
+export const OWNER_MOVES: Partial<Record<Status, Status[]>> = {
   inbox: ['planning'],
   planning: ['ready'],
   ready: ['planning'],
@@ -1037,6 +1039,20 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           // workspace and branch; Undo restores the status, never the claim.
           endLeadForOwner(w, before, 'owner_released', { reason: 'back to Planning' });
           endChildrenForPlanningReset(w, before);
+          if (before.type === 'Epic') {
+            const open = w.db.sqlite
+              .prepare(
+                'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
+              )
+              .all(before.id) as StoredQuestion[];
+            for (const question of open) {
+              withdrawQuestion(w, deps, question, {
+                by: 'Docket',
+                reason: 'sent back to Planning',
+                summary: `Docket withdrew a question when ${before.id} returned to Planning`,
+              });
+            }
+          }
           const packet = w.db.sqlite
             .prepare("SELECT id, round FROM packets WHERE item_id = ? AND state = 'open'")
             .get(before.id) as { id: string; round: number } | undefined;

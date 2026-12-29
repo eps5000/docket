@@ -1,9 +1,9 @@
-import { openDb } from '../../src/db/client.js';
+import { type Db, openDb } from '../../src/db/client.js';
 import { createHash } from 'node:crypto';
 import { queueTurn } from '../../src/domain/chat-turns.js';
 import { gunzipSync } from 'node:zlib';
 import { readFileSync, readdirSync } from 'node:fs';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { UsageRecord } from '@docket/shared';
 import { readUsageSlots } from '../../src/domain/usage-slots.js';
 import { backfillUsageStep } from '../../src/jobs/usage-slots.js';
@@ -472,6 +472,40 @@ it.each(['OV', 'OW'])(
   },
 );
 
+// Count response rows delivered to JS across all page reads in one transaction.
+// History materializes a page with all(), while chat streams both sources with
+// iterate(). Instrument the current connection even on the first resumed step.
+function measurePage(db: Db, pages: number[]) {
+  let rows = 0;
+  const prepare = db.sqlite.prepare.bind(db.sqlite);
+  const spy = vi.spyOn(db.sqlite, 'prepare').mockImplementation((query: string) => {
+    const statement = prepare(query);
+    if (/\b(?:usage_turns|usage_chat_logs)\b/i.test(query)) {
+      const all = statement.all.bind(statement);
+      const iterate = statement.iterate.bind(statement);
+      statement.all = (...args) => {
+        const result = all(...args);
+        rows += result.length;
+        return result;
+      };
+      statement.iterate = function* (...args) {
+        for (const row of iterate(...args)) {
+          rows++;
+          yield row;
+        }
+      };
+    }
+    return statement;
+  });
+  try {
+    const more = backfillUsageStep(db, to);
+    pages.push(rows);
+    return more;
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 it('bounds every history step with 203,502 responses in one quarter and 64 sessions', () => {
   settings([]);
   d.sql
@@ -482,17 +516,20 @@ it('bounds every history step with 203,502 responses in one quarter and 64 sessi
     )
     .run(from, from);
   const db = d.read().db;
+  const pages: number[] = [];
   let more = true,
     max = 0,
     steps = 0;
   while (more) {
     const start = performance.now();
-    more = backfillUsageStep(db, to);
+    more = measurePage(db, pages);
     max = Math.max(max, performance.now() - start);
     if (++steps > 10000) throw new Error('History did not finish');
   }
   console.info({ steps, max });
-  expect(max).toBeLessThan(50);
+  // Each full page reads one lookahead that the next page reads again.
+  expect(Math.max(...pages)).toBe(257);
+  expect(pages.reduce((sum, n) => sum + Math.min(n, 256), 0)).toBe(203502);
   expect(slots()).toHaveLength(64);
   expect(slots().reduce((n, r) => n + r.output, 0)).toBe(203502);
 }, 60000);
@@ -710,7 +747,7 @@ it.each(['LF', 'FL'])('A2 derives unpriced role in order %s', (order) => {
   expect(live).toMatchObject([{ role: 'producer' }]);
 });
 
-it('A3 pages 30000 archived responses in a priced quarter under 50 ms', () => {
+it('A3 pages 30000 archived responses in a priced quarter in bounded steps', () => {
   settings(['ws01']);
   d.clock.current = new Date('2026-12-01T00:12:00.000Z');
   finishProducerTurn('s0012', 0.01, 42, '2026-12-01T00:10:00.000Z');
@@ -722,6 +759,7 @@ it('A3 pages 30000 archived responses in a priced quarter under 50 ms', () => {
     )
     .run(from, from);
   d.sql.exec('DELETE FROM usage_slots');
+  const pages: number[] = [];
   let max = 0,
     steps = 0,
     more = true;
@@ -733,7 +771,7 @@ it('A3 pages 30000 archived responses in a priced quarter under 50 ms', () => {
         db = openDb(db.path);
       }
       const start = performance.now();
-      more = backfillUsageStep(db, to);
+      more = measurePage(db, pages);
       max = Math.max(max, performance.now() - start);
       if (++steps > 1000) throw new Error('Unfinished archive');
     }
@@ -742,8 +780,10 @@ it('A3 pages 30000 archived responses in a priced quarter under 50 ms', () => {
   }
   console.info({ steps, max });
   expect(slots()).toMatchObject([{ responses: 30001, output: 30002 }]);
-  expect(max).toBeLessThan(50);
   expect(steps).toBeGreaterThan(100);
+  expect(pages[50]).toBe(256);
+  expect(Math.max(...pages)).toBe(256);
+  expect(pages.reduce((sum, n) => sum + n, 0)).toBe(30000);
 });
 
 it('leaves the Work ETag write counter unchanged on a fresh database without usage', () => {

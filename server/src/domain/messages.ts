@@ -38,6 +38,10 @@ import {
   type QuestionForm,
   proposedQuestionGrantSchema,
 } from '@docket/shared';
+import type { GithubPrRecord } from '@docket/shared';
+import { dispatchesService } from './dispatches.js';
+import { claimedRunSql } from './requested-workers.js';
+import type { WriteContext } from './write.js';
 import type { MessagesService, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { evaluateGrant } from './owner-grants.js';
@@ -71,6 +75,7 @@ import {
 } from './questions/rules.js';
 import type { StoredQuestion } from './questions/state.js';
 import { storeQuestion } from './questions/store.js';
+import { parseQuestionForm } from './question-form.js';
 import { withdrawQuestion } from './questions/withdraw.js';
 import { preparePlanningForm, recordPlanningQuestion } from './workflow/planning-approval.js';
 import { openPendingScopeQuestion, scopeWithdrawalForm } from './workflow/scope.js';
@@ -468,6 +473,22 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           : `${who} withdrew a question: ${quote(q.text, 200)} Reason: ${reason}`,
         data: { run_id: q.run_id, moot: closingAnswered },
       });
+      // The withdrawn_at guard above and the write transaction make this
+      // one note per withdrawal, including when the caller retries.
+      if (!closingAnswered && item.type === 'Epic') {
+        const scope = parseQuestionForm(q.form)?.scope_decision;
+        if (scope) {
+          const action = w.actor.kind === 'owner' ? 'dismissed by the owner' : 'withdrawn';
+          const text = `The scope question for ${scope.ticket_id} was ${action}. Ask a verifier to check scope again. Reason: ${reason}`;
+          w.event({
+            type: 'producer_note.added',
+            item_id: scope.ticket_id,
+            project_key: item.project_key,
+            summary: text,
+            data: { text, to: 'producer', question_id: q.id },
+          });
+        }
+      }
       if (!closingAnswered && item.type === 'Epic' && deps.config.engineWrites.includes('build'))
         openPendingScopeQuestion(w, item.id, deps.config);
       return { id: q.id, text: q.text, withdrawn_at: w.now };
@@ -514,4 +535,52 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
     recordRelayAttempt: (w, input) => recordRelayAttempt(w, deps, input),
     recordRelayDiscard: (w, input) => recordRelayDiscard(w, deps, input),
   };
+}
+
+/** A ticket note is also the durable receipt if a collector loses and rediscovers a fact. */
+export function alertPrFailure(
+  w: WriteContext,
+  itemId: string,
+  pr: GithubPrRecord,
+  kind: 'checks' | 'queue' | 'push',
+  exitAt?: string,
+) {
+  const key = JSON.stringify([pr.repo, pr.number, exitAt ? 'queue' : kind, exitAt ?? pr.head_sha]);
+  if (
+    w.db.sqlite
+      .prepare(
+        "SELECT 1 FROM events WHERE item_id=? AND type IN ('note.added','producer_note.added') AND json_extract(data,'$.pr_failure')=? LIMIT 1",
+      )
+      .get(itemId, key)
+  )
+    return;
+  const item = requireItem(w.db, itemId);
+  const lead = activeLead(w.db, itemId);
+  const dispatch =
+    lead &&
+    (w.db.sqlite
+      .prepare(
+        `SELECT d.id FROM dispatches d WHERE d.item_id=? AND ${claimedRunSql('d')}=? AND d.state NOT IN ('queued','ending','ended','lost') AND d.end_outcome IS NULL LIMIT 1`,
+      )
+      .get(itemId, lead.id) as { id: string } | undefined);
+  const reason =
+    kind === 'checks'
+      ? 'checks failed'
+      : kind === 'push'
+        ? 'has new commits and is no longer queued'
+        : 'left the merge queue without merging';
+  const action =
+    kind === 'checks'
+      ? 'investigate before retrying'
+      : 'review the changes and request the queue again';
+  const next = lead ? 'Please' : 'Producer, assign someone to';
+  const text = `PR #${pr.number} ${reason}. ${next} ${action}. https://github.com/${pr.repo}/pull/${pr.number}${kind === 'checks' ? '/checks' : ''}`;
+  if (dispatch) dispatchesService.queueMessage(w, itemId, text, 'docket', dispatch.id);
+  w.event({
+    type: lead ? 'note.added' : 'producer_note.added',
+    item_id: itemId,
+    project_key: item.project_key,
+    summary: text,
+    data: { text, to: lead ? 'worker' : 'producer', pr_failure: key },
+  });
 }

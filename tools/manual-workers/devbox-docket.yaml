@@ -1,0 +1,9 @@
+# Docket worker box. PERSISTENT: 2026-12-21 both worker hosts were destroyed mid-work
+# because ephemeral boxes are deleted the moment they idle-stop, and Namespace idle
+# detection does not count a port-forward-only ssh tunnel as activity. Persistent boxes
+# survive a stop (storage kept, compute off = owner's "nothing idles" cost intent);
+# restart with the provision script. The tunnel also runs a keep-alive exec channel now.
+image: devbox/docket-worker
+size: m
+ephemeral: false
+platform: linux/amd64
