@@ -174,6 +174,41 @@ it.each(['append', 'new file'])(
   },
 );
 
+it('reads the shorter remaining tail first at equal modification times on either path', async () => {
+  rmSync(file);
+  const a = join(roots.claude, 'a.jsonl');
+  const b = join(roots.claude, 'b.jsonl');
+  function put(path: string, data: string, time: number) {
+    appendFileSync(path, data);
+    utimesSync(path, time, time);
+  }
+  const baseline = await pass();
+  // The larger file has the shorter unread tail in the first pair.
+  put(a, ' '.repeat(10000) + '\n', 100000);
+  put(b, '', 100000);
+  let result = await pass(baseline.state, undefined, false, { maxBytes: 65536 });
+  expect(result.coverage_complete).toBe(true);
+  for (const [short, long, first, second, time] of [
+    [a, b, 'x', 'much-longer', 200000],
+    [b, a, 'y', 'much-longer-again', 300000],
+  ] as const) {
+    put(short, line(first), time);
+    put(long, line(second), time);
+    result = await pass(result.state, undefined, false, { maxRecords: 1 });
+    expect(result).toMatchObject({
+      records: [{ key: 'claude-code:' + first }],
+      coverage_complete: false,
+      backlog_files: 1,
+    });
+    result = await pass(result.state, undefined, false, { maxRecords: 1 });
+    expect(result).toMatchObject({
+      records: [{ key: 'claude-code:' + second }],
+      coverage_complete: true,
+      backlog_files: 0,
+    });
+  }
+});
+
 it('reads a newly discovered file from zero over several budgets without losing a probe', async () => {
   const first = await pass();
   const added = join(roots.claude, 'added.jsonl');
