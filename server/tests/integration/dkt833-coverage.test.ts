@@ -1,4 +1,6 @@
 import {
+  readFileSync,
+  renameSync,
   truncateSync,
   writeFileSync,
   mkdirSync,
@@ -10,7 +12,7 @@ import { open, opendir, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { expect, it, vi, type TestContext } from 'vitest';
 import { listNotices } from '../../src/domain/notices/service.js';
 import { overviewHealthWords, type UsageSyncBody } from '@docket/shared';
 import { rule } from '../../src/domain/notices/rule.js';
@@ -36,9 +38,12 @@ const workspaces = [
   ...Array.from({ length: 27 }, (_, i) => '/workspaces/grove-' + i),
 ];
 
-it('finishes reading mixed registrations and checks notices after a full coverage window', async ({
-  onTestFinished,
-}) => {
+it('finishes reading mixed registrations and checks notices after a full coverage window', (ctx) =>
+  fullWindow(ctx));
+const damageCases = ['truncation', 'wrong version', 'broken sibling'] as const;
+it.for(damageCases)('recovers notice coverage after %s', (damage, ctx) => fullWindow(ctx, damage));
+
+async function fullWindow({ onTestFinished }: TestContext, damage?: (typeof damageCases)[number]) {
   const d = startDomain({ seed: false });
   addProject(d, 'FR');
   onTestFinished(() => d.cleanup());
@@ -86,10 +91,9 @@ it('finishes reading mixed registrations and checks notices after a full coverag
   let failScan = false;
   let clock = 0;
   let listingMs = 0;
-  const runner = createRunner({
+  const options = {
     docket,
     log,
-    store: openStore(join(temp, 'state')),
     now: () => d.clock.now().getTime(),
     sources: [
       {
@@ -121,7 +125,10 @@ it('finishes reading mixed registrations and checks notices after a full coverag
         },
       },
     ],
-  });
+  };
+  const home = join(temp, 'state');
+  const startRunner = () => createRunner({ ...options, store: openStore(home) });
+  const runner = startRunner();
   const health = () => listNotices(d.read(OWNER_ACTOR), { scope: 'all', limit: 50 }).health;
   const { settings } = await docket.readSource('usage');
   expect(settings.workspaces).toHaveLength(703);
@@ -152,6 +159,42 @@ it('finishes reading mixed registrations and checks notices after a full coverag
   expect(log).not.toHaveBeenCalledWith('usage_registration_ambiguous', {});
   expect(health().checked_at).not.toBeNull();
   expect(health().state).toBe('learn');
+  if (damage) {
+    const start = async () => (await docket.readSource('usage')).settings.coverage_start_at;
+    const previous = await start();
+    expect(previous).not.toBeNull();
+    const path = join(home, 'state.json');
+    if (damage === 'truncation') truncateSync(path, 1);
+    else {
+      const state = JSON.parse(readFileSync(path, 'utf8'));
+      if (damage === 'wrong version') state.version++;
+      else state.sources.other = { state: null };
+      const replacement = join(home, 'replacement.json');
+      writeFileSync(replacement, JSON.stringify(state));
+      renameSync(replacement, path);
+    }
+    const restarted = startRunner();
+    d.clock.advance(usage.intervalMs);
+    const fresh = d.clock.now().toISOString();
+    expect(fresh).not.toBe(previous);
+    const preserved = damage === 'broken sibling';
+    for (const delay of [0, 30000]) {
+      d.clock.advance(delay);
+      expect(await restarted.once()).toEqual({ usage: 'ran' });
+      expect(await start()).toBe(preserved ? previous : fresh);
+      expect(posts.at(-1)?.run).toMatchObject({
+        coverage_complete: preserved || delay > 0,
+        backlog_files: 0,
+      });
+      if (preserved) expect(health().state).toBe('learn');
+      else {
+        const line = overviewHealthWords(health(), d.clock.now().getTime());
+        expect(line).toMatch(/^Usage check unavailable/);
+        expect(line).not.toMatch(/checked/i);
+      }
+    }
+    return;
+  }
   // A successful sweep can still starve the reader. A previous check
   // timestamp must never turn the stalled pass into a checked health line.
   const checked = health().checked_at;
@@ -194,7 +237,7 @@ it('finishes reading mixed registrations and checks notices after a full coverag
     run: { ok: true, coverage_complete: true, backlog_files: 0, interval_ms: 300000 },
   });
   expect(health().state).toBe('unknown');
-});
+}
 
 // DKT-833 round 3: the runner posts every batch before its save confirmation.
 function receipt(
