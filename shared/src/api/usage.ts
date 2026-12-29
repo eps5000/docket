@@ -230,6 +230,7 @@ export const usageSyncConfigResponse = jsonResponse({
     workspaces: z.array(z.string()),
     /** Registered Orca worktrees in the same repository can supply dedicated review folders. */
     orca_worktrees: z.boolean(),
+    coverage_start_at: z.iso.datetime().nullable().optional(),
     inventory: z.strictObject({ floor: count, basis: inventoryDigest }).optional(),
     /** Present even when null on a server that accepts the optional upload fields. */
     session_check: z

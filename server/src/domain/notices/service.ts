@@ -40,6 +40,7 @@ const boundary = (at: number) => Math.floor(at / rule.quarter) * rule.quarter;
 
 type Pass = {
   inventory_attempt?: number | null;
+  source_gap?: string;
   state: string;
   at: string;
   coverage_start_at: string | null;
@@ -47,7 +48,7 @@ type Pass = {
   provider_scan: { logs_grew: number; usage_lines: number }[] | null;
 };
 // Existing closed gaps cannot be attributed retrospectively.
-type Gap = { start: string; end: string | null; cause?: 'unreadable' | 'stale' };
+type Gap = { start: string; end: string | null; cause?: 'unreadable' | 'stale' | 'source_gap' };
 type Progress = { through?: number; seen?: string; gaps: Gap[] };
 const key = 'usage_notice_progress';
 function setting<T>(r: ReadContext, name: string): T | undefined {
@@ -70,6 +71,7 @@ export function usageGaps(
 ): Gap[] {
   const start = seen ?? source;
   if (p.gaps.at(-1)?.end !== null) {
+    if (pass?.source_gap) return [...p.gaps, { start: pass.source_gap, end: null }];
     if (unreadable(pass) || !seen || Date.parse(now) - Date.parse(start) >= stale)
       return [...p.gaps, { start, end: null }];
   }
@@ -836,8 +838,10 @@ export function runNotices(r: ReadContext, decide = verdictFor, pass = completed
       refreshSessions(r, pass.at, decide);
       const last = p.gaps.at(-1);
       if (last?.end === null) {
-        if (!unreadable(pass)) last.end = pass.at;
-      } else if (unreadable(pass)) p.gaps.push({ start: pass.at, end: null, cause: 'unreadable' });
+        if (!unreadable(pass) && !pass.source_gap) last.end = pass.at;
+      } else if (pass.source_gap)
+        p.gaps.push({ start: pass.source_gap, end: null, cause: 'source_gap' });
+      else if (unreadable(pass)) p.gaps.push({ start: pass.at, end: null, cause: 'unreadable' });
       else if (p.seen && Date.parse(pass.at) - Date.parse(p.seen) >= stale)
         p.gaps.push({ start: p.seen, end: pass.at, cause: 'stale' });
       p.seen = pass.at;

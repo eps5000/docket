@@ -1,9 +1,25 @@
-import { writeFileSync, mkdirSync, mkdtempSync, rmSync, appendFileSync } from 'node:fs';
+import {
+  readFileSync,
+  renameSync,
+  truncateSync,
+  writeFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  appendFileSync,
+} from 'node:fs';
+import { open, opendir, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { expect, it, vi, type TestContext } from 'vitest';
 import { listNotices } from '../../src/domain/notices/service.js';
-import type { UsageSyncBody } from '@docket/shared';
+import {
+  healthWords,
+  overviewHealthWords,
+  overviewNoticeWords,
+  type UsageSyncBody,
+} from '@docket/shared';
 import { rule } from '../../src/domain/notices/rule.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { addProject, startDomain } from '../us1-helpers.js';
@@ -27,9 +43,17 @@ const workspaces = [
   ...Array.from({ length: 27 }, (_, i) => '/workspaces/grove-' + i),
 ];
 
-it('finishes reading mixed registrations and checks notices after a full coverage window', async ({
-  onTestFinished,
-}) => {
+it('finishes reading mixed registrations and checks notices after a full coverage window', (ctx) =>
+  fullWindow(ctx));
+const damageCases = ['truncation', 'wrong version', 'broken sibling'] as const;
+it.for(damageCases)('recovers notice coverage after %s', (damage, ctx) => fullWindow(ctx, damage));
+
+it('F1 shows a source gap from the last verified pass after unread deletion (322137)', (ctx) =>
+  fullWindow(ctx, 'deleted'));
+async function fullWindow(
+  { onTestFinished }: TestContext,
+  damage?: (typeof damageCases)[number] | 'deleted',
+) {
   const d = startDomain({ seed: false });
   addProject(d, 'FR');
   onTestFinished(() => d.cleanup());
@@ -43,6 +67,14 @@ it('finishes reading mixed registrations and checks notices after a full coverag
   onTestFinished(() => rmSync(temp, { recursive: true, force: true }));
   const roots = { claude: join(temp, 'claude'), codex: join(temp, 'codex') };
   for (const dir of Object.values(roots)) mkdirSync(dir);
+  // DKT-836. Sparse historical files exceed both the real cap and the entire
+  // simulated notice window. Only the live file can supply the expected fact.
+  for (let i = 0; i < 4; i++) {
+    const old = join(roots.claude, 'old-' + i + '.jsonl');
+    writeFileSync(old, '');
+    truncateSync(old, 70 * 1024 * 1024);
+    appendFileSync(old, '\n');
+  }
   const observe = () =>
     appendFileSync(
       join(roots.claude, 'fruit.jsonl'),
@@ -67,10 +99,11 @@ it('finishes reading mixed registrations and checks notices after a full coverag
     },
   });
   let failScan = false;
-  const runner = createRunner({
+  let clock = 0;
+  let listingMs = 0;
+  const options = {
     docket,
     log,
-    store: openStore(join(temp, 'state')),
     now: () => d.clock.now().getTime(),
     sources: [
       {
@@ -78,6 +111,15 @@ it('finishes reading mixed registrations and checks notices after a full coverag
         collect: async (ctx: unknown) => {
           const result = await usage.collect(ctx, {
             roots,
+            limits: { maxBytes: 65536 },
+            io: {
+              open,
+              stat,
+              opendir(path: string) {
+                if (path === roots.claude) clock += listingMs;
+                return opendir(path);
+              },
+            },
             now: d.clock.now().getTime(),
             orcaReply: {
               ok: true,
@@ -93,7 +135,10 @@ it('finishes reading mixed registrations and checks notices after a full coverag
         },
       },
     ],
-  });
+  };
+  const home = join(temp, 'state');
+  const startRunner = () => createRunner({ ...options, store: openStore(home) });
+  const runner = startRunner();
   const health = () => listNotices(d.read(OWNER_ACTOR), { scope: 'all', limit: 50 }).health;
   const { settings } = await docket.readSource('usage');
   expect(settings.workspaces).toHaveLength(703);
@@ -124,6 +169,110 @@ it('finishes reading mixed registrations and checks notices after a full coverag
   expect(log).not.toHaveBeenCalledWith('usage_registration_ambiguous', {});
   expect(health().checked_at).not.toBeNull();
   expect(health().state).toBe('learn');
+  if (damage === 'deleted') {
+    const start = async () => (await docket.readSource('usage')).settings.coverage_start_at;
+    const prior = await start();
+    // Historical backfill is still outstanding. Pruning it is safe.
+    rmSync(join(roots.claude, 'old-0.jsonl'));
+    d.clock.advance(usage.intervalMs);
+    await runner.once();
+    expect(await start()).toBe(prior);
+    expect(posts.at(-1)?.run.coverage_complete).toBe(true);
+    const verified = d.clock.now();
+    const live = join(roots.claude, 'fruit.jsonl');
+    appendFileSync(live, 'unfinished');
+    d.clock.advance(usage.intervalMs);
+    await runner.once();
+    expect(posts.at(-1)?.run.coverage_complete).toBe(false);
+    rmSync(live);
+    d.clock.advance(30000);
+    const fresh = d.clock.now().toISOString();
+    await startRunner().once();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(posts.at(-1)?.run.coverage_complete).toBe(false);
+    expect(await start()).toBe(fresh);
+    expect(health()).toMatchObject({ state: 'miss', attempted_at: verified.toISOString() });
+    const readTime = verified
+      .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+      .toLowerCase();
+    const gap = listNotices(d.read(OWNER_ACTOR), { scope: 'all', limit: 50 }).notices.find(
+      (n) => n.kind === 'missing' && !n.ended_at,
+    );
+    expect(gap?.started_at).toBe(verified.toISOString());
+    expect(overviewNoticeWords(gap!, 'all').title).toBe(`Usage isn’t known since ${readTime}.`);
+    expect(overviewHealthWords(health(), d.clock.now().getTime())).toBe(
+      healthWords('miss', { readTime }),
+    );
+    d.clock.advance(30000);
+    await startRunner().once();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(posts.at(-1)?.run.coverage_complete).toBe(true);
+    expect(await start()).toBe(fresh);
+    expect(health().state).not.toBe('miss');
+    return;
+  }
+  if (damage) {
+    const start = async () => (await docket.readSource('usage')).settings.coverage_start_at;
+    const previous = await start();
+    expect(previous).not.toBeNull();
+    const path = join(home, 'state.json');
+    if (damage === 'truncation') truncateSync(path, 1);
+    else {
+      const state = JSON.parse(readFileSync(path, 'utf8'));
+      if (damage === 'wrong version') state.version++;
+      else state.sources.other = { state: null };
+      const replacement = join(home, 'replacement.json');
+      writeFileSync(replacement, JSON.stringify(state));
+      renameSync(replacement, path);
+    }
+    const restarted = startRunner();
+    d.clock.advance(usage.intervalMs);
+    const fresh = d.clock.now().toISOString();
+    expect(fresh).not.toBe(previous);
+    const preserved = damage === 'broken sibling';
+    for (const delay of [0, 30000]) {
+      d.clock.advance(delay);
+      expect(await restarted.once()).toEqual({ usage: 'ran' });
+      expect(await start()).toBe(preserved ? previous : fresh);
+      expect(posts.at(-1)?.run).toMatchObject({
+        coverage_complete: preserved || delay > 0,
+        backlog_files: 0,
+      });
+      if (preserved) expect(health().state).toBe('learn');
+      else {
+        const line = overviewHealthWords(health(), d.clock.now().getTime());
+        expect(line).toMatch(/^Usage check unavailable/);
+        expect(line).not.toMatch(/checked/i);
+      }
+    }
+    return;
+  }
+  // A successful sweep can still starve the reader. A previous check
+  // timestamp must never turn the stalled pass into a checked health line.
+  const checked = health().checked_at;
+  clock = Date.now();
+  const timer = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  try {
+    listingMs = 5700;
+    d.clock.advance(usage.intervalMs);
+    observe();
+    for (let i = 0; i < 2; i++) {
+      expect(await runner.once()).toEqual({ usage: 'ran' });
+      expect(posts.at(-1)?.run).toMatchObject({
+        ok: true,
+        coverage_complete: false,
+        backlog_files: 1,
+      });
+      expect(health()).toMatchObject({ state: 'unknown', checked_at: checked });
+      const line = overviewHealthWords(health(), d.clock.now().getTime());
+      expect(line).toMatch(/^Usage check unavailable/);
+      expect(line).not.toMatch(/checked/i);
+      d.clock.advance(30000);
+    }
+  } finally {
+    timer.mockRestore();
+    listingMs = 0;
+  }
   failScan = true;
   expect(await runner.once()).toEqual({ usage: 'failed' });
   const reservation = posts.at(-2)?.reservation;
@@ -140,7 +289,7 @@ it('finishes reading mixed registrations and checks notices after a full coverag
     run: { ok: true, coverage_complete: true, backlog_files: 0, interval_ms: 300000 },
   });
   expect(health().state).toBe('unknown');
-});
+}
 
 // DKT-833 round 3: the runner posts every batch before its save confirmation.
 function receipt(
@@ -303,7 +452,18 @@ function inventoryFixture(cleanup: (fn: () => Promise<void>) => void) {
         "SELECT json_extract(value,'$.state') AS state FROM settings WHERE key='usage_helper_pass'",
       ).state === 'complete',
   });
-  return { reserve, witness, post, result };
+  const start = () => d.services.usage.syncConfig(d.read()).settings.coverage_start_at;
+  const forward = (generation: string, predecessor: string | null = null) => {
+    const { floor, basis } = snapshot();
+    return {
+      attempt: floor + 1,
+      generation: generation.repeat(64),
+      basis: createHash('sha256')
+        .update(JSON.stringify(['forward', basis, floor, start(), predecessor]))
+        .digest('hex'),
+    };
+  };
+  return { reserve, witness, post, result, forward, start, clock: d.clock };
 }
 
 it('Q3 A rejects a delayed success when an unwitnessed pass follows its reservation between gaps', ({
@@ -991,4 +1151,32 @@ it('a paired child with a distinct worktree ID leaves the local child eligible',
     outside_totals: [],
     run: { coverage_complete: true },
   });
+});
+
+it('binds forward reservations to a single saved predecessor and GET', ({ onTestFinished }) => {
+  const { reserve, post, result, forward, start, clock } = inventoryFixture(onTestFinished);
+  const a = forward('a');
+  reserve(a);
+  post(a);
+  const initial = start();
+  expect(initial).toBeTruthy();
+  clock.advance(60000);
+  const b = forward('b', a.generation);
+  const overlap = forward('c', a.generation);
+  reserve(b);
+  post(b);
+  expect(start()).toBe(initial);
+  reserve(overlap);
+  post(overlap);
+  expect(result().resolved).toBe(false);
+  expect(start()).toBeNull();
+  const fresh = forward('d');
+  reserve(fresh);
+  post(fresh);
+  expect(start()).not.toBe(initial);
+  expect(result().resolved).toBe(true);
+  const stale = forward('e', a.generation);
+  reserve(stale);
+  post(stale);
+  expect(result().resolved).toBe(false);
 });

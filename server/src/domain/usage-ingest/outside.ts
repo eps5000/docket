@@ -83,6 +83,9 @@ type Inventory = Scope & {
   gap?: number;
   receipts?: Receipts;
   since?: string;
+  forwardBasis?: string;
+  verifiedAt?: string;
+  sourceGap?: string;
   previousSeen?: string | null;
 };
 
@@ -99,6 +102,32 @@ export function inventoryBasis(db: Db, workspaces: string[], current = currentIn
     floor: current?.attempt ?? 0,
     basis: hash(JSON.stringify([workspaces, current?.gap])),
   };
+}
+
+// A confirmed, possibly still catching-up pass can carry its original
+// reservation time. An interrupted upload has no durable successor.
+function forwardStart(current?: Inventory) {
+  return current?.forwardBasis && projectInventory(current).finished
+    ? (current.since ?? null)
+    : null;
+}
+
+export function interruptForward(db: Db, now: string) {
+  const current = currentInventory(db);
+  if (!current?.forwardBasis) return;
+  const reset: Inventory = {
+    scope: 'inventory',
+    time: Date.parse(now),
+    generation: null,
+    attempt: current.attempt,
+    gap: current.attempt ?? undefined,
+    outcome: 'unresolved',
+  };
+  db.sqlite.prepare(putSql).run(inventoryKey, JSON.stringify(reset), now, now);
+}
+
+export function coverageStart(db: Db) {
+  return forwardStart(currentInventory(db));
 }
 
 // Union by position, with an absorbing failure for inconsistent evidence.
@@ -137,6 +166,7 @@ function projectInventory(inventory: Inventory) {
     pass: {
       at,
       inventory_attempt: inventory.attempt,
+      ...(inventory.sourceGap && !complete ? { source_gap: inventory.sourceGap } : {}),
       state: facts?.failed ? 'failed' : complete ? 'complete' : 'partial',
       coverage_start_at: complete ? (inventory.since ?? at) : null,
       backlog_files: finished?.backlog_files ?? null,
@@ -175,7 +205,41 @@ export function admitInventory(
     });
   const reservation = body.reservation;
   if (reservation) {
-    if (reservation.basis !== basis || reservation.attempt < floor) return null;
+    if (reservation.attempt < floor) return null;
+    // A forward reader commits to the GET and the exact predecessor saved
+    // locally. Keep the original basis protocol for full-reading helpers.
+    const start = forwardStart(current);
+    const proof = (generation: string | null) =>
+      hash(JSON.stringify(['forward', basis, floor, start, generation]));
+    // The helper can report loss, but only server observations date the gap.
+    const verifiedAt =
+      current?.outcome === 'resolved' ? new Date(current.time).toISOString() : current?.verifiedAt;
+    const openGap = current?.outcome === 'resolved' ? undefined : current?.sourceGap;
+    const lost =
+      reservation.basis === hash(JSON.stringify(['forward-gap', basis, floor, start, null]));
+    const fresh = lost || reservation.basis === proof(null);
+    const continuing =
+      start && current?.generation && reservation.basis === proof(current.generation);
+    if (reservation.basis !== basis) {
+      if (
+        reservation.attempt === floor &&
+        reservation.generation === current?.generation &&
+        reservation.basis === current.basis
+      )
+        return null;
+      if ((!fresh && !continuing) || reservation.attempt !== floor + 1) return interrupt(floor);
+      return save({
+        ...unresolved,
+        ...reservation,
+        forwardBasis: basis,
+        verifiedAt,
+        sourceGap: openGap ?? (lost ? (verifiedAt ?? start ?? seenAt ?? now) : undefined),
+        gap: current?.gap,
+        receipts: { batches: {} },
+        since: continuing ? start : now,
+        previousSeen: seenAt,
+      });
+    }
     if (reservation.attempt === floor) {
       if (!current?.generation || reservation.generation === current.generation) return null;
       return interrupt(current.gap);
@@ -207,7 +271,7 @@ export function admitInventory(
     witness.basis !== current.basis
   )
     return null;
-  if (witness.basis !== basis) return interrupt(floor);
+  if ((current.forwardBasis ?? witness.basis) !== basis) return interrupt(floor);
   if (body.outside_totals === undefined && body.run.ok && !body.run.error) return null;
   const receipts = join(current.receipts, body);
   if (receipts === current.receipts) return null;

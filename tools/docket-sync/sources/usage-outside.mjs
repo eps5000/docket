@@ -422,7 +422,7 @@ export function collectOutside(interpretation) {
     begin(entry) {
       members = entry.o ? { ...entry.receipt?.members } : {};
       due = new Set(entry.o ? entry.receipt?.due : []);
-      anchor = entry.o ? entry.receipt?.anchor : '';
+      anchor = entry.o ? (entry.receipt?.anchor ?? null) : '';
     },
     line(bytes) {
       if (typeof anchor === 'string') anchor = bytes ? extendAnchor(anchor, bytes) : null;
