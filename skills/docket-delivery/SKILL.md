@@ -28,6 +28,7 @@ Rare paths live in reference files: read one only when the table at the end says
 ## 1. Own it through delivery
 
 - Take your task through tested, merged and deployed, as far as the project allows. An open PR isn't finished work.
+- **Your machine may not hold the delivery credentials, and that is often deliberate.** Before your first PR, queue, check-rerun or deploy action, confirm the host you are running on can actually reach the code host; a remote box, container or sandbox is frequently provisioned without them, and a failing `gh auth status` (or equivalent) is the usual tell. If it cannot, **report that and route the delivery action to whoever's host owns it** — do not authenticate the box yourself, copy credentials onto it, or substitute raw API calls. Your brief should name that host and carry the PR-surface facts you need inline; if it doesn't, ask for them rather than inferring them from a half-visible PR.
 - Don't wait on or coordinate with other implementers unless you truly share a resource, such as one database, test environment or deploy slot.
 - **Where there's a merge queue,** let it decide the order. Queue your PR when it's ready. If another lands first, the queue retests yours.
 - **Where the queue batches PRs,** one run covers several. A failing batch may be split to find the culprit while the others merge. If yours is dequeued, read its failure before you queue it again.
