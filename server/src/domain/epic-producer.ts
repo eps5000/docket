@@ -387,7 +387,7 @@ export class ProducerCannotLead extends ToolError {
   ) {
     super(
       'producer_cannot_lead',
-      `You are ${found.epic}'s producer, so you don't lead ${item.id} yourself. Start a separate implementer for it with producer: ${found.producer}. If nothing can start agents in this project, ask the owner to turn on solo mode in the Workflow notes.`,
+      `You are ${found.epic}'s producer, so you don't lead ${item.id} yourself. Start a separate implementer without the producer field. Docket reads the epic's record. If nothing can start agents in this project, ask the owner to turn on solo mode in the Workflow notes.`,
       { details: { ...found, ways_forward: ['dispatch', 'ask_owner_solo_mode'] } },
     );
     this.name = 'ProducerCannotLead';
