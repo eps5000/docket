@@ -453,7 +453,14 @@ export async function collect(ctx, options = {}) {
     longLines: 0,
     providerScan: {
       'claude-code': { client: 'claude-code', logs_grew: 0, usage_lines: 0 },
-      codex: { client: 'codex', logs_grew: 0, usage_lines: 0 },
+      codex: {
+        client: 'codex',
+        logs_grew: 0,
+        usage_lines: 0,
+        // Only the forward reader distinguishes malformed appends from
+        // ordinary non-usage growth. Older servers reject extra scan fields.
+        ...(forward && settings.codex_parse_status === true ? { malformed: false } : {}),
+      },
     },
     byteEnd: limits.maxBytes,
     recordEnd: limits.maxRecords,
