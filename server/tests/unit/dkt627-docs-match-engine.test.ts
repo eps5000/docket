@@ -17,7 +17,7 @@ function instructions(markdown: string) {
   const pattern =
     /\bset_status[\s`"']+(?:\{[^}]*?\bstatus["']?\s*:\s*["']?)?(\w+)\b|\b(?:(?:owner|agent|producer|planner|you)\s+(?:makes?|moves?|sets?)|move|set)\s+(?:(?:the|their|an?|this)\s+)?epic\s+(?:to\s+)?(in progress|\w+)\b/gi;
   for (const match of markdown.matchAll(pattern)) {
-    const target = (match[1] ?? match[2]).toLowerCase().replace(/^in progress$/, 'progress');
+    const target = (match[1] ?? match[2]!).toLowerCase().replace(/^in progress$/, 'progress');
     if (!targets.has(target)) continue;
     const before = markdown.slice(0, match.index);
     const after = markdown.slice(match.index + match[0].length);
@@ -56,7 +56,7 @@ function disagreements(files: Map<string, string>, allowed: Exception[]) {
 
 it('bundled skills and references never instruct agents to make engine-owned moves', () => {
   const files = new Map<string, string>();
-  for (const file of readdirSync(skills, { recursive: true })) {
+  for (const file of readdirSync(skills, { recursive: true, encoding: 'utf8' })) {
     if (file.endsWith('.md'))
       files.set(file.replaceAll('\\', '/'), readFileSync(join(skills, file), 'utf8'));
   }
@@ -124,7 +124,7 @@ it('BUILD_SPEC §5.1 matches the status matrices', () => {
       original.slice(0, offset) + expected + original.slice(original.indexOf(end)),
     );
   }
-  const actual = readFileSync(spec, 'utf8').split(start)[1].split(end)[0];
+  const actual = readFileSync(spec, 'utf8').split(start)[1]!.split(end)[0];
   expect(actual, 'Regenerate with UPDATE_DKT627_TABLE=1 (docs/decisions/DKT-627.md)').toBe(
     expected,
   );
