@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DOCKET_DEFAULT,
+  BLOCKING_FACT_LABELS,
   ITEM_TYPES,
+  ToolError,
   WORKFLOW_FACT_NAMES,
   type WorkflowFactName,
   type NextActionRule,
@@ -110,6 +112,35 @@ describe('DKT-560 actionable next steps', () => {
       expect(JSON.stringify(context.structured)).not.toContain('declare_shared_changes ' + epic);
     },
   );
+  it('keeps different missing estimates distinct even when both skips are validation errors', () => {
+    const runtime = h.server.runtime;
+    let missing = ticket;
+    vi.spyOn(engine, 'evaluate').mockImplementation(() => {
+      throw new ToolError('validation', 'Estimate required', {
+        details: { reason: 'estimate_missing', tickets: [missing] },
+      });
+    });
+    const previous = runtime.db.sqlite
+      .prepare('SELECT max(id) AS id FROM items WHERE id < ?')
+      .get(epic) as { id: string };
+    for (const child of [ticket, ticket, 'RCP-42']) {
+      missing = child;
+      reconcileWorkflowBatch(runtime, {
+        after: previous.id,
+        limit: 1,
+      });
+    }
+    const notes = runtime.db.sqlite
+      .prepare(
+        "SELECT summary FROM events WHERE item_id=? AND type='producer_note.added' ORDER BY seq",
+      )
+      .all(epic);
+    expect(notes).toEqual(
+      [ticket, 'RCP-42'].map((id) => ({
+        summary: expect.stringMatching(new RegExp('Planner:.*estimate.*' + id)),
+      })),
+    );
+  });
   it('records a skipped move once across periodic scans', () => {
     const runtime = h.server.runtime;
     const evaluate = engine.evaluate;
@@ -140,90 +171,147 @@ const clear: WorkflowFactName[] = [
 ];
 const build: WorkflowFactName[] = ['epic_build_open', 'known_gaps_cleared'];
 const delivery: Witness[] = [
-  ['owner', 'Review the planned checkpoint', 'open_current_packet'],
-  ['implementer', 'Record RED', 'pr_merged', 'bug_regression_incomplete'],
-  ['implementer', 'Confirm', 'pr_merged', 'agent_checks_evidenced'],
-  ['implementer', 'Review and merge', 'pr_open'],
-  ['implementer', 'Resolve the named wait', 'run_parked'],
-  ['implementer', 'Build and verify', 'lead_active'],
+  ['owner', 'Review the planned checkpoint on {id}', 'open_current_packet'],
+  [
+    'implementer',
+    'Record RED <sha>; GREEN <sha> on the Regression test check for {id}',
+    'pr_merged',
+    'bug_regression_incomplete',
+  ],
+  [
+    'implementer',
+    'Confirm {id} reached the review environment with evidence',
+    'pr_merged',
+    'agent_checks_evidenced',
+  ],
+  ['implementer', 'Review and merge the PR for {id}', 'pr_open'],
+  ['implementer', 'Resolve the named wait on {id}', 'run_parked'],
+  ['implementer', 'Build and verify {id}', 'lead_active'],
 ];
 const witnesses: Record<'epic' | 'ticket' | 'release' | 'standalone', Witness[]> = {
   epic: [
-    ['owner', 'Answer the open owner question', 'item_canceled', 'owner_question_open'],
-    ['producer', 'Resolve pending cleanup', 'item_canceled', 'terminal_cleanup_pending'],
+    ['owner', 'Answer the open owner question on {id}', 'item_canceled', 'owner_question_open'],
+    [
+      'producer',
+      'Resolve pending cleanup or audit hold on {id}',
+      'item_canceled',
+      'terminal_cleanup_pending',
+    ],
     [
       'owner',
-      'Answer the open owner question',
+      'Answer the open owner question on {id}',
       'grandfathered',
       'owner_question_open',
       'item_done',
     ],
     [
       'producer',
-      'Record the postmortem',
+      'Record the postmortem and clear remaining resources for {id}',
       ...clear,
       'no_undecided_human_review',
       'release_checklist_complete',
     ],
     [
       'implementer',
-      'Fix the owner review findings',
+      'Fix the owner review findings for {id}',
       'epic_past_planning',
       'owner_bug_findings_open',
     ],
-    ['producer', 'Re-walk', 'epic_past_planning', 'owner_bug_findings_since_packet'],
-    ['owner', 'Review the failed-check addendum', ...clear, 'legacy_consent_pending'],
-    ['owner', 'Test and accept', ...clear, 'release_packet_sent'],
-    ['producer', 'Check integrated journeys', ...clear, 'checkpoint_named'],
-    ['producer', 'For DKT-1, finish', ...clear],
-    ['implementer', 'Complete the Build tickets', 'epic_past_planning', 'any_build_ticket_claimed'],
-    ['implementer', 'Claim an available Build ticket', 'approval_current', 'verifier_pass_current'],
+    [
+      'producer',
+      'Re-walk the integrated journeys and send a new packet for {id}',
+      'epic_past_planning',
+      'owner_bug_findings_since_packet',
+    ],
+    ['owner', 'Review the failed-check addendum for {id}', ...clear, 'legacy_consent_pending'],
+    ['owner', 'Test and accept or return findings on {id}', ...clear, 'release_packet_sent'],
+    [
+      'producer',
+      'Check integrated journeys and send the release packet for {id}',
+      ...clear,
+      'checkpoint_named',
+    ],
+    [
+      'producer',
+      'For {id}, finish the remaining review-environment release checks; the engine closes it',
+      ...clear,
+    ],
+    [
+      'implementer',
+      'Complete the Build tickets for {id}; {blocking}',
+      'epic_past_planning',
+      'any_build_ticket_claimed',
+    ],
+    [
+      'implementer',
+      'Claim an available Build ticket for {id}',
+      'approval_current',
+      'verifier_pass_current',
+    ],
     [
       'owner',
-      'Review the existing planning verification',
+      'Review the existing planning verification for {id}',
       'legacy_planning_cohort',
       'verifier_pass_current',
     ],
-    ['verifier', 'Verify every Build ticket', 'all_tickets_shaped', 'approval_current'],
-    ['planner', 'Write and shape', 'approval_current'],
-    ['owner', 'Approve the current spec', 'planning_set_submitted'],
-    ['planner', 'Resolve questions', 'owner_outcomes_confirmed'],
-    ['planner', 'Confirm outcomes', 'lead_claimed'],
-    ['producer', 'Claim DKT-1', 'planning_requested'],
-    ['owner', 'Start planning'],
+    [
+      'verifier',
+      'Verify every Build ticket for {id} against the approved set',
+      'all_tickets_shaped',
+      'approval_current',
+    ],
+    ['planner', 'Write and shape Build tickets for {id}', 'approval_current'],
+    ['owner', 'Approve the current spec, plan and prototype for {id}', 'planning_set_submitted'],
+    [
+      'planner',
+      'Resolve questions and prepare the spec, plan and prototype for {id}',
+      'owner_outcomes_confirmed',
+    ],
+    [
+      'planner',
+      'Confirm outcomes, scope, red lines and risks with the owner for {id}',
+      'lead_claimed',
+    ],
+    ['producer', 'Claim {id} and begin planning', 'planning_requested'],
+    ['owner', 'Start planning {id} when you want it shaped'],
   ],
   release: [
-    ['producer', 'Record the postmortem', 'item_done'],
-    ['owner', 'Review the Release packet', 'release_ticket_review'],
-    ['producer', 'Complete Release checks', 'release_ticket_progress'],
-    ['producer', 'Claim and complete'],
+    ['producer', 'Record the postmortem and clear remaining resources for {id}', 'item_done'],
+    ['owner', 'Review the Release packet for {id}', 'release_ticket_review'],
+    ['producer', 'Complete Release checks for {id}', 'release_ticket_progress'],
+    ['producer', 'Claim and complete Release checks for {id}'],
   ],
   ticket: [
     ...delivery,
-    ['planner', 'Set the build', ...build, 'estimate_missing'],
-    ['implementer', 'Wait for', ...build, 'blocker_open'],
-    ['implementer', 'Claim and build', ...build],
-    ['owner', 'Decide whether', 'added_mid_flight', 'scope_failed'],
+    [
+      'planner',
+      'Set the build, review and land estimate in hours on {id} with update_item',
+      ...build,
+      'estimate_missing',
+    ],
+    ['implementer', 'Wait for {blocking} before claiming {id}', ...build, 'blocker_open'],
+    ['implementer', 'Claim and build {id}', ...build],
+    ['owner', 'Decide whether to add, defer or drop {id}', 'added_mid_flight', 'scope_failed'],
     [
       'verifier',
-      'Recheck readiness',
+      'Recheck readiness for {id} after its planning changed',
       'added_mid_flight',
       'ticket_shaped',
       'scope_passed',
       'readiness_recorded',
     ],
-    ['verifier', 'Check readiness', 'added_mid_flight', 'ticket_shaped', 'scope_passed'],
-    ['verifier', 'Check DKT-1 against', 'added_mid_flight', 'ticket_shaped'],
-    ['producer', 'Write up and classify', 'added_mid_flight'],
-    ['planner', 'Wait for the epic', 'ticket_shaped'],
-    ['planner', 'Write the outcome'],
+    ['verifier', 'Check readiness for {id}', 'added_mid_flight', 'ticket_shaped', 'scope_passed'],
+    ['verifier', 'Check {id} against the approved scope', 'added_mid_flight', 'ticket_shaped'],
+    ['producer', 'Write up and classify the mid-flight ticket {id}', 'added_mid_flight'],
+    ['planner', 'Wait for the epic verification and Ready move for {id}', 'ticket_shaped'],
+    ['planner', 'Write the outcome, acceptance and shared declaration for {id}'],
   ],
   standalone: [
     ...delivery,
-    ['implementer', 'Wait for', 'standalone_ready', 'blocker_open'],
-    ['implementer', 'Claim and build', 'standalone_ready'],
-    ['producer', 'Write up and classify', 'ticket_inbox'],
-    ['planner', 'Write the outcome'],
+    ['implementer', 'Wait for {blocking} before claiming {id}', 'standalone_ready', 'blocker_open'],
+    ['implementer', 'Claim and build {id}', 'standalone_ready'],
+    ['producer', 'Write up and classify {id}', 'ticket_inbox'],
+    ['planner', 'Write the outcome and acceptance for {id}'],
   ],
 };
 function leaves(rule: NextActionRule): string[] {
@@ -244,21 +332,26 @@ for (const type of ITEM_TYPES) {
       const remaining = steps.flatMap((step) =>
         leaves(step.next_action).map((text) => ({ step, text })),
       );
-      for (const [actor, prefix, ...names] of witnesses[table]) {
-        const index = remaining.findIndex(({ text }) =>
-          text.replaceAll('{id}', 'DKT-1').startsWith(prefix),
-        );
-        expect(index, prefix).toBeGreaterThanOrEqual(0);
+      for (const [actor, template, ...names] of witnesses[table]) {
+        const index = remaining.findIndex(({ text }) => text === template);
+        expect(index, template).toBeGreaterThanOrEqual(0);
         const { step } = remaining.splice(index, 1)[0]!;
         const next = engine.evaluateFacts('DKT-1', type, step.status, facts(...names), {
           epic: table === 'ticket',
         });
-        expect(next, prefix).toMatchObject({
+        expect(next, template).toMatchObject({
           status: step.status,
           substatus: step.substatus,
           next_owner: actor,
         });
-        expect(next.next_action?.startsWith(prefix), prefix).toBe(true);
+        expect(next.next_action).toBe(
+          template
+            .replaceAll('{id}', 'DKT-1')
+            .replaceAll(
+              '{blocking}',
+              next.blocking.map((key) => BLOCKING_FACT_LABELS[key]).join(', '),
+            ),
+        );
         expect(next.next_action).not.toMatch(/\{id\}|\{blocking\}|declare_shared_changes DKT-1/);
       }
       expect(remaining).toEqual([]);

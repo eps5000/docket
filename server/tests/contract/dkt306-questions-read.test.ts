@@ -263,7 +263,8 @@ describe('an agent that knows only `open_question`', () => {
       },
       {
         textTokens: 323,
-        textHash: '49b774abbe95a9b2d079b14478d160b835b7da87fdbf71a480d79937946f02c9',
+        // DKT-560 removes the false declare_shared_changes hint for an epic.
+        textHash: 'b376f0d5f518962c10f3b100ac2b258c8a70fbe5bedbbc2f04ea2cdc6bfbd1af',
         bodyTokens: 622,
         bodyHash: '1ab59c3ff4a549fa5c23d6aa851957499851d6f5b13507695afbeeed09cc93ed',
       },
