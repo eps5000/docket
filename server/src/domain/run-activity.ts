@@ -67,6 +67,7 @@ export function namesCoordinator(
 // ---- Producer holds ----
 
 export interface HoldRow extends ProducerHold {
+  recorded: boolean;
   run_id: string;
 }
 
@@ -78,16 +79,18 @@ export interface HoldRow extends ProducerHold {
 export function producerHold(db: Db, itemId: string): HoldRow | null {
   const run = db.sqlite
     .prepare(
-      `SELECT r.* FROM runs r JOIN items i ON i.id = r.item_id
+      `SELECT r.*, e.producer AS recorded_producer FROM runs r JOIN items i ON i.id = r.item_id
+       LEFT JOIN items e ON e.id = i.epic_id
        WHERE r.item_id = ? AND r.is_lead = 1 AND i.status = 'progress'
          AND r.producer IS NOT NULL AND r.producer_hold_until IS NOT NULL
        ORDER BY r.created_at DESC, r.id DESC LIMIT 1`,
     )
-    .get(itemId) as RunRow | undefined;
+    .get(itemId) as (RunRow & { recorded_producer: string | null }) | undefined;
   if (!run) return null;
   return {
     run_id: run.id,
-    producer: run.producer!,
+    recorded: run.recorded_producer !== null,
+    producer: run.recorded_producer ?? run.producer!,
     until: run.producer_hold_until!,
     last_worker: actorName({ kind: 'agent', client: run.client, label: run.label }),
   };
@@ -98,7 +101,11 @@ export function producersByItem(db: Db): Map<string, { name: string; between_wor
   const out = new Map<string, { name: string; between_workers: boolean }>();
   for (const r of db.sqlite
     .prepare(
-      `SELECT r.item_id, r.producer, r.state FROM runs r JOIN items i ON i.id = r.item_id
+      `SELECT r.item_id, r.state,
+              CASE WHEN r.producer_hold_until IS NOT NULL THEN COALESCE(e.producer, r.producer)
+                   ELSE r.producer END AS producer
+       FROM runs r JOIN items i ON i.id = r.item_id
+       LEFT JOIN items e ON e.id = i.epic_id
        WHERE r.is_lead = 1 AND r.producer IS NOT NULL AND (
          r.state IN ('open', 'needs_input', 'parked')
          OR (r.producer_hold_until IS NOT NULL AND i.status = 'progress'))
