@@ -424,6 +424,19 @@ it.each(['workspace change', 'unavailable', 'accepted'])(
     const { createRunner } = await import(
       /* @vite-ignore */ new URL('../../../tools/docket-sync/lib/runner.mjs', import.meta.url).href
     );
+    const { createSessionCollector } = await import(
+      /* @vite-ignore */ new URL(
+        '../../../tools/docket-sync/sources/usage-session.mjs',
+        import.meta.url,
+      ).href
+    );
+    const launches = vi.fn();
+    // Keep the small session first in newest-first backfill so it remains
+    // fully placed after the registry changes, even under the tight budget.
+    const placed = join(roots.claude, 'placed.jsonl');
+    writeFileSync(placed, line('placed').replace('"one"', '"probe"'));
+    utimesSync(placed, 200000, 200000);
+    utimesSync(file, 100000, 100000);
     const db = openDb(':memory:');
     db.sqlite.exec(
       'CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, created_at TEXT, updated_at TEXT)',
@@ -440,7 +453,7 @@ it.each(['workspace change', 'unavailable', 'accepted'])(
       readSource: () => ({
         settings: {
           enabled: true,
-          session_check: null,
+          session_check: now === start ? null : { client: 'claude-code', session_id: 'probe' },
           workspaces,
           inventory: inventoryBasis(db, workspaces),
           coverage_start_at: coverageStart(db),
@@ -455,7 +468,14 @@ it.each(['workspace change', 'unavailable', 'accepted'])(
     };
     const source = {
       ...sourceModule,
-      collect: (ctx: unknown) => sourceModule.collect(ctx, { roots, limits: { maxBytes: 8192 } }),
+      collect: (ctx: unknown) =>
+        sourceModule.collect(ctx, {
+          roots,
+          now: Date.parse(now),
+          limits: { maxBytes: 8192 },
+          // A restart must enforce the hour using only the persisted check.
+          collectSession: createSessionCollector(launches),
+        }),
     };
     const step = async () => {
       const store = openStore(home);
@@ -466,26 +486,44 @@ it.each(['workspace change', 'unavailable', 'accepted'])(
     try {
       expect(await step()).toBe('ran');
       expect(floor()).toBe(1);
+      expect(delivered).toEqual(['claude-code:placed']);
+      delivered.length = 0;
       expect(coverageStart(db)).toBe(now);
       const baseline = (await stat(file)).size;
       now = '2026-12-01T12:05:00Z';
       appendFileSync(file, line('during'));
+      utimesSync(file, 100000, 100000);
       racing = true;
       expect(await step()).toBe(mode === 'unavailable' ? 'failed' : 'ran');
       expect(saved().forward.attempt).toBe(2);
       expect(floor()).toBe(mode === 'accepted' ? 2 : 1);
+      expect(launches).toHaveBeenCalledTimes(mode === 'unavailable' ? 0 : 1);
       racing = false;
       now = '2026-12-01T12:10:00Z';
       appendFileSync(file, line('after'));
+      utimesSync(file, 100000, 100000);
       expect(await step()).toBe('ran');
       expect(floor()).toBe(mode === 'accepted' ? 3 : 2);
       expect(saved().forward.attempt).toBe(floor());
-      expect(Object.values(saved().files)).toMatchObject([
-        { o: (await stat(file)).size, split: baseline },
+      const placedSize = (await stat(placed)).size;
+      const rows = Object.values(saved().files);
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ o: (await stat(file)).size, split: baseline }),
+          expect.objectContaining({ o: placedSize, split: placedSize, history: placedSize }),
+        ]),
+      );
+      expect(delivered).toEqual([
+        'claude-code:during',
+        'claude-code:after',
+        ...(mode === 'workspace change' ? ['claude-code:placed'] : []),
       ]);
-      expect(delivered).toEqual(['claude-code:during', 'claude-code:after']);
       expect(saved().inventory.outcome).toBe('resolved');
       expect(coverageStart(db)).toBe(mode === 'workspace change' ? now : start);
+      now = '2026-12-01T12:15:00Z';
+      expect(await step()).toBe('ran');
+      expect(launches).toHaveBeenCalledTimes(1);
     } finally {
       db.sqlite.close();
     }

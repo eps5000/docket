@@ -419,7 +419,12 @@ export async function collect(ctx, options = {}) {
     previous.forward?.attempt === settings.inventory.floor + 1 &&
     previous.retry?.forward?.attempt === settings.inventory.floor
   )
-    previous = { ...previous.retry, files: { ...previous.files, ...previous.retry.files } };
+    previous = {
+      ...previous.retry,
+      files: { ...previous.files, ...previous.retry.files },
+      // Retrying file reads must not repeat a session check already launched.
+      session: previous.session,
+    };
   if (!forward && previous.forward) previous = { v: 1, files: {} };
   if (basis && !forward) await ctx.reserve(reservationKey(inventory, basis));
   if (!acceptsExtras && known.set.size === 0)
