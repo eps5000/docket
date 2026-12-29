@@ -646,6 +646,8 @@ describe('DKT-669 epic Ready after a hand Planning move', () => {
     expect(row(epic)).toMatchObject({ status: 'ready', status_pin: null });
   });
 
+  // DKT-547 clears the pin even without a document approval to end.
+  // DKT-669 expected status_pin to remain 'planning'.
   it('leaves a returned epic unpinned when there was no document approval to end', async () => {
     const epic = (
       expectOk(
