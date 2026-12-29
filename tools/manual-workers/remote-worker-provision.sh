@@ -169,7 +169,7 @@ else
   # Not -N: run a chatty keep-alive loop so the session is an active exec channel with
   # periodic traffic — Namespace idle detection ignores port-forward-only sessions and
   # idle-stops the box (2026-12-21 incident: both worker hosts destroyed mid-work).
-  powershell -NoProfile -Command "Start-Process -WindowStyle Hidden -FilePath \$env:DOCKET_SSH -ArgumentList '-T','-o','ExitOnForwardFailure=yes','-o','ServerAliveInterval=30','-o','StrictHostKeyChecking=accept-new','-L','127.0.0.1:${PORT}:127.0.0.1:6768','-R','7420:127.0.0.1:7420','-R','7421:127.0.0.1:7421','$ALIAS','while true; do echo keepalive; sleep 120; done'"
+  powershell -NoProfile -Command "Start-Process -WindowStyle Hidden -FilePath \$env:DOCKET_SSH -ArgumentList '-T','-o','ExitOnForwardFailure=yes','-o','ServerAliveInterval=30','-o','StrictHostKeyChecking=accept-new','-L','127.0.0.1:${PORT}:127.0.0.1:6768','$ALIAS','while true; do echo keepalive; sleep 120; done'"
   for i in $(seq 1 10); do
     netstat -ano 2>/dev/null | grep -q "127.0.0.1:$PORT .*LISTENING" && break
     [ "$i" = 10 ] && { say "tunnel never started listening on $PORT"; exit 1; }
