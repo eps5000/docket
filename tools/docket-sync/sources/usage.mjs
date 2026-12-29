@@ -133,7 +133,13 @@ async function readNew(file, entry, known, records, budget, io) {
   try {
     if (file.forward) {
       const info = await handle.stat({ bigint: true });
-      if (String(info.ino) !== entry.i || info.size < file.size) throw Error('changed_file');
+      if (
+        typeof file.device !== 'bigint' ||
+        info.dev !== file.device ||
+        String(info.ino) !== entry.i ||
+        info.size < file.size
+      )
+        throw Error('changed_file');
     }
     if (file.client === 'codex') {
       budget.ledger.reset(entry);
@@ -327,21 +333,32 @@ async function findLogs(root, client, limits, out, io) {
     const { dir, depth } = stack.pop();
     let entries;
     try {
-      entries = await io.opendir(dir);
+      entries = await io.opendir(dir, { encoding: 'buffer' });
     } catch (error) {
       if (error?.code !== 'ENOENT') complete = false;
       continue;
     }
     try {
       for await (const item of entries) {
+        // Decoding arbitrary POSIX bytes can alias two different entries.
+        // Never open a guessed path or claim a complete traversal.
+        const name = item.name.toString();
+        if (
+          Buffer.isBuffer(item.name)
+            ? !item.name.equals(Buffer.from(name))
+            : name.includes('\uFFFD')
+        ) {
+          complete = false;
+          continue;
+        }
         if (item.isDirectory()) {
-          if (depth < MAX_DEPTH) stack.push({ dir: join(dir, item.name), depth: depth + 1 });
-        } else if (item.isFile() && item.name.endsWith('.jsonl')) {
+          if (depth < MAX_DEPTH) stack.push({ dir: join(dir, name), depth: depth + 1 });
+        } else if (item.isFile() && name.endsWith('.jsonl')) {
           if (out.length >= limits.maxFiles) {
             complete = false;
             break;
           }
-          out.push({ path: join(dir, item.name), client });
+          out.push({ path: join(dir, name), client });
         }
       }
     } catch {
@@ -450,6 +467,7 @@ export async function collect(ctx, options = {}) {
   const candidates = logs.map((file) => ({ file, id: shortHash(file.path) }));
   candidates.sort((a, b) => a.id.localeCompare(b.id));
   const seen = new Set(candidates.map(({ id }) => id));
+  const listed = completeCodex && completeClaude && seen.size === candidates.length;
   if (forward)
     return forwardPass({
       ctx,
@@ -462,13 +480,13 @@ export async function collect(ctx, options = {}) {
       now,
       io,
       readNew,
-      listed: completeCodex && completeClaude,
+      listed,
       collector: options.collectSession ?? collectSession,
     });
   const work = [];
   const waitingDone = new Set();
   const prefixes = [];
-  const listed = completeCodex && completeClaude;
+
   // Listing is much cheaper than metadata lookup. Remember only path hashes so
   // a newly listed log is reachable even when old metadata spans many passes.
   // An unfinished new file remains urgent until its offset catches up.

@@ -40,6 +40,7 @@ const boundary = (at: number) => Math.floor(at / rule.quarter) * rule.quarter;
 
 type Pass = {
   inventory_attempt?: number | null;
+  source_gap?: string;
   state: string;
   at: string;
   coverage_start_at: string | null;
@@ -69,6 +70,7 @@ export function usageGaps(
 ): Gap[] {
   const start = seen ?? source;
   if (p.gaps.at(-1)?.end !== null) {
+    if (pass?.source_gap) return [...p.gaps, { start: pass.source_gap, end: null }];
     if (unreadable(pass) || !seen || Date.parse(now) - Date.parse(start) >= stale)
       return [...p.gaps, { start, end: null }];
   }
@@ -824,8 +826,9 @@ export function runNotices(r: ReadContext, decide = verdictFor, pass = completed
       refreshSessions(r, pass.at, decide);
       const last = p.gaps.at(-1);
       if (last?.end === null) {
-        if (!unreadable(pass)) last.end = pass.at;
-      } else if (unreadable(pass)) p.gaps.push({ start: pass.at, end: null });
+        if (!unreadable(pass) && !pass.source_gap) last.end = pass.at;
+      } else if (pass.source_gap) p.gaps.push({ start: pass.source_gap, end: null });
+      else if (unreadable(pass)) p.gaps.push({ start: pass.at, end: null });
       else if (p.seen && Date.parse(pass.at) - Date.parse(p.seen) >= stale)
         p.gaps.push({ start: p.seen, end: pass.at });
       p.seen = pass.at;

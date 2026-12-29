@@ -5,7 +5,7 @@ import { reservationKey, sanitizeFiles } from '../sources/usage-outside.mjs';
 import { sessionRevision, sealPlacement, validPlacement } from '../sources/usage-session.mjs';
 
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-function checkpoint(files, { generation, attempt, preparing, replay, cold }) {
+function checkpoint(files, { generation, attempt, preparing, replay, cold, identities }) {
   const rows = Object.entries(files)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([id, e]) => [
@@ -26,6 +26,7 @@ function checkpoint(files, { generation, attempt, preparing, replay, cold }) {
   if (preparing) rows.push(['preparing']);
   if (replay?.length) rows.push(['replay', replay]);
   if (cold?.length) rows.push(['cold', cold]);
+  if (identities) rows.push(['identities', Object.entries(identities).sort()]);
   return { generation, attempt, seal: digest([generation, attempt, rows]) };
 }
 
@@ -80,6 +81,7 @@ function describe(file, info) {
   const times = { mtimeMs: Number(info.mtimeMs), ctimeMs: Number(info.ctimeMs) };
   Object.assign(file, {
     size,
+    device: info.dev,
     mtime: times.mtimeMs,
     revision: sessionRevision(times),
     forward: true,
@@ -201,22 +203,37 @@ export async function forwardPass({
   // Only the first snapshot of a fresh source can establish a historical
   // prefix. The runner may already have allocated its inventory attempt.
   const initial = Object.keys(ctx.state ?? {}).every((key) => key === 'inventory');
-  // Every listed or previously known ID starts outstanding, including the
-  // old preparation format's "cold" IDs. Only verified rows discharge work.
+  // The identity map also records replay membership. If an ID in the
+  // array was damaged, use the redundant list only when it reproduces
+  // the saved seal. This never restores offset or interval authority.
+  const identityIds = Object.keys(prior?.identities ?? {});
+  const replayIds =
+    !intact &&
+    identityIds.length &&
+    checkpoint(previous.files, { ...prior, replay: identityIds }).seal === prior.seal
+      ? identityIds
+      : [...(prior?.replay ?? []), ...identityIds];
   const required = new Set([
-    ...seen,
-    ...Object.keys(previous.files),
-    ...(prior?.replay ?? []),
+    ...replayIds,
     ...(prior?.cold ?? []),
     ...(previous.listed_ids ?? []),
     ...(previous.pending_new ?? []),
     ...(previous.waiting ?? []),
   ]);
-  const restart = new Set(required);
-  if (intact && !prior.preparing && listed)
-    for (const [id, e] of Object.entries(previous.files)) {
-      if (!seen.has(id) && e.o < e.s) gap = true;
+  for (const [id, row] of Object.entries(previous.files))
+    if (!intact || row.o !== row.s) required.add(id);
+  const restart = new Set([...seen, ...required]);
+  const positions = new Map();
+  if (intact)
+    for (const id of required) {
+      const row = previous.files[id];
+      if (row?.stableId) positions.set(row.stableId, id);
     }
+  function moveRow(row, from, to) {
+    if (!row.receipt || !outside.bound(row, from)) return { ...row };
+    outside.begin(row);
+    return { ...row, receipt: outside.receipt(row, to) };
+  }
   const scanned = await visit(candidates, budget, async ({ file, id }) => {
     let entry = intact ? indexed[id] : null;
     const same = await unchangedStat(io, file, entry);
@@ -227,11 +244,17 @@ export async function forwardPass({
       return;
     }
     if (budget.expired()) throw Error('budget');
-    const handle = await io.open(file.path, 'r');
+    let handle;
     try {
+      handle = await io.open(file.path, 'r');
       const raw = await handle.stat({ bigint: true });
       describe(file, raw);
       const proof = evidence(raw);
+      file.identity = proof.stableId;
+      // A path is a lookup hint. Verify the prior boundary on this handle
+      // before adopting an unread position from a different path.
+      const from = positions.get(proof.stableId);
+      if (from && from !== id) entry = moveRow(indexed[from], from, id);
       const info = { size: file.size };
       const i = String(raw.ino);
       if (entry?.fileId) {
@@ -294,11 +317,62 @@ export async function forwardPass({
       if (!unchanged) entry.boundary = await boundary(handle, entry, budget);
       files[id] = entry;
       if (verifiedPosition || initial) restart.delete(id);
+    } catch (error) {
+      // Failed opens have no cursor. A path stat can bind work to a file
+      // for later discovery, but can never authorize an offset.
+      if (!file.identity && !budget.expired()) {
+        try {
+          file.identity = evidence(await io.stat(file.path, { bigint: true })).stableId;
+        } catch {
+          // Keep the name pending even if metadata is also unavailable.
+        }
+      }
+      throw error;
     } finally {
-      await handle.close();
+      await handle?.close();
     }
   });
   const ready = listed && scanned;
+  const missing = new Set();
+  const pendingIds = new Map();
+  const observed = new Set(
+    Object.values(files)
+      .map((entry) => entry.stableId)
+      .filter(Boolean),
+  );
+  for (const { id, file } of candidates) {
+    if (!files[id]) {
+      const stable = file.identity ?? previous.files[id]?.stableId ?? prior?.identities?.[id];
+      if (!stable || !observed.has(stable)) pendingIds.set(id, stable);
+    }
+  }
+  // Traversal is not atomic. A file can move into an already visited
+  // directory and disappear from the listing without leaving the root.
+  // Include its obligation in the same verification gate as listed rows.
+  for (const id of required) {
+    const row = previous.files[id];
+    const stable = row?.stableId ?? prior?.identities?.[id];
+    if (stable && observed.has(stable)) continue;
+    // The original name may already refer to a different file. Keep the
+    // displaced row in a separate local slot until its identity returns.
+    let slot = id;
+    if (seen.has(id)) {
+      if (!stable || pendingIds.get(id) === stable || (!intact && files[id])) continue;
+      slot = digest(['unread', stable]).slice(0, 16);
+      while (seen.has(slot) || required.has(slot)) slot = digest(slot).slice(0, 16);
+    }
+    seen.add(slot);
+    gap = true;
+    if (ready) missing.add(slot);
+    pendingIds.set(slot, stable);
+    if (intact && row) files[slot] = moveRow(row, id, slot);
+  }
+  // Keep the missing identities in the pre-reservation checkpoint. Only
+  // a successful break can discharge them in the new interval.
+  let replay = [...pendingIds.keys()];
+  let identities = [...pendingIds.values()].some(Boolean)
+    ? Object.fromEntries([...pendingIds].filter(([, stable]) => stable))
+    : undefined;
   const scanMs = Date.now() - budget.started;
   // A single retry is allowed for a missed sweep. A held inventory only
   // gets another attempt when smaller or at least a quarter faster to scan.
@@ -307,38 +381,59 @@ export async function forwardPass({
   const held =
     !!hold && candidates.length >= hold.files && (hold.ms === 0 || scanMs > hold.ms * 0.75);
   const generation = intact && !prior.preparing && !gap && start ? prior.generation : null;
-  const basis = digest(['forward', base, floor, start, generation]);
+  const basis = digest([missing.size ? 'forward-gap' : 'forward', base, floor, start, generation]);
   inventory.generation = digest([inventory.generation, randomUUID()]);
   // When a listed row has no trustworthy cursor, persist only its
   // opaque ID. Never bless a floor-stale offset with a fresh seal.
-  const saved = (replay = []) => ({
+  const saved = () => ({
     v: 1,
     files: sanitizeFiles(files, known),
     inventory,
     forward: {
-      ...checkpoint(files, { ...inventory, preparing: !ready, replay }),
+      ...checkpoint(files, { ...inventory, preparing: !ready, replay, identities }),
+      ...(identities ? { identities } : {}),
       ...(replay.length ? { replay } : {}),
       ...(!ready ? { preparing: true } : {}),
       ...(held ? { hold } : prior?.retryCheck ? { retryCheck: true } : {}),
     },
   });
-  // Persist obligations before the reservation can fail. Only a full
-  // listing can retire missing IDs. An interrupted listing keeps the old
+  // Persist obligations before reservation. An interrupted listing keeps the old
   // rows without renewing their authority at the new floor.
   function snapshotState() {
-    if (!listed)
-      return { ...previous, inventory, forward: { preparing: true, replay: [...required] } };
+    if (!listed && !intact)
+      return {
+        ...previous,
+        inventory,
+        forward: {
+          preparing: true,
+          replay: [...new Set([...required, ...seen])],
+          identities: { ...prior?.identities, ...identities },
+        },
+      };
     if (ready) return saved();
     // Retry from the last authenticated position on a transient failure.
     // These rows still need revalidation before they can supply coverage.
     if (intact)
       for (const [id, entry] of Object.entries(previous.files))
-        if (seen.has(id) && !files[id]) files[id] = entry;
-    return saved([...required].filter((id) => seen.has(id) && !files[id]));
+        if (
+          (!listed || seen.has(id)) &&
+          !files[id] &&
+          (!pendingIds.get(id) || pendingIds.get(id) === entry.stableId)
+        )
+          files[id] = entry;
+    return saved();
   }
   const snapshot = snapshotState();
   await ctx.reserve(reservationKey(inventory, basis), snapshot);
 
+  if (missing.size) {
+    for (const id of missing) {
+      delete files[id];
+    }
+    replay = [];
+    identities = undefined;
+    log?.('usage_source_gap', { files: missing.size });
+  }
   const verifiedFiles = {};
   const pending = [];
   const originals = new Map();

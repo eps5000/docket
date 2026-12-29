@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi, type TestContext } from 'vitest';
 import { listNotices } from '../../src/domain/notices/service.js';
-import { overviewHealthWords, type UsageSyncBody } from '@docket/shared';
+import { healthWords, overviewHealthWords, type UsageSyncBody } from '@docket/shared';
 import { rule } from '../../src/domain/notices/rule.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { addProject, startDomain } from '../us1-helpers.js';
@@ -43,7 +43,12 @@ it('finishes reading mixed registrations and checks notices after a full coverag
 const damageCases = ['truncation', 'wrong version', 'broken sibling'] as const;
 it.for(damageCases)('recovers notice coverage after %s', (damage, ctx) => fullWindow(ctx, damage));
 
-async function fullWindow({ onTestFinished }: TestContext, damage?: (typeof damageCases)[number]) {
+it('F1 shows a source gap from the last verified pass after unread deletion (322137)', (ctx) =>
+  fullWindow(ctx, 'deleted'));
+async function fullWindow(
+  { onTestFinished }: TestContext,
+  damage?: (typeof damageCases)[number] | 'deleted',
+) {
   const d = startDomain({ seed: false });
   addProject(d, 'FR');
   onTestFinished(() => d.cleanup());
@@ -159,6 +164,43 @@ async function fullWindow({ onTestFinished }: TestContext, damage?: (typeof dama
   expect(log).not.toHaveBeenCalledWith('usage_registration_ambiguous', {});
   expect(health().checked_at).not.toBeNull();
   expect(health().state).toBe('learn');
+  if (damage === 'deleted') {
+    const start = async () => (await docket.readSource('usage')).settings.coverage_start_at;
+    const prior = await start();
+    // Historical backfill is still outstanding. Pruning it is safe.
+    rmSync(join(roots.claude, 'old-0.jsonl'));
+    d.clock.advance(usage.intervalMs);
+    await runner.once();
+    expect(await start()).toBe(prior);
+    expect(posts.at(-1)?.run.coverage_complete).toBe(true);
+    const verified = d.clock.now();
+    const live = join(roots.claude, 'fruit.jsonl');
+    appendFileSync(live, 'unfinished');
+    d.clock.advance(usage.intervalMs);
+    await runner.once();
+    expect(posts.at(-1)?.run.coverage_complete).toBe(false);
+    rmSync(live);
+    d.clock.advance(30000);
+    const fresh = d.clock.now().toISOString();
+    await startRunner().once();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(posts.at(-1)?.run.coverage_complete).toBe(false);
+    expect(await start()).toBe(fresh);
+    expect(health()).toMatchObject({ state: 'miss', attempted_at: verified.toISOString() });
+    const readTime = verified
+      .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+      .toLowerCase();
+    expect(overviewHealthWords(health(), d.clock.now().getTime())).toBe(
+      healthWords('miss', { readTime }),
+    );
+    d.clock.advance(30000);
+    await startRunner().once();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(posts.at(-1)?.run.coverage_complete).toBe(true);
+    expect(await start()).toBe(fresh);
+    expect(health().state).not.toBe('miss');
+    return;
+  }
   if (damage) {
     const start = async () => (await docket.readSource('usage')).settings.coverage_start_at;
     const previous = await start();

@@ -84,6 +84,8 @@ type Inventory = Scope & {
   receipts?: Receipts;
   since?: string;
   forwardBasis?: string;
+  verifiedAt?: string;
+  sourceGap?: string;
   previousSeen?: string | null;
 };
 
@@ -164,6 +166,7 @@ function projectInventory(inventory: Inventory) {
     pass: {
       at,
       inventory_attempt: inventory.attempt,
+      ...(inventory.sourceGap && !complete ? { source_gap: inventory.sourceGap } : {}),
       state: facts?.failed ? 'failed' : complete ? 'complete' : 'partial',
       coverage_start_at: complete ? (inventory.since ?? at) : null,
       backlog_files: finished?.backlog_files ?? null,
@@ -208,7 +211,13 @@ export function admitInventory(
     const start = forwardStart(current);
     const proof = (generation: string | null) =>
       hash(JSON.stringify(['forward', basis, floor, start, generation]));
-    const fresh = reservation.basis === proof(null);
+    // The helper can report loss, but only server observations date the gap.
+    const verifiedAt =
+      current?.outcome === 'resolved' ? new Date(current.time).toISOString() : current?.verifiedAt;
+    const openGap = current?.outcome === 'resolved' ? undefined : current?.sourceGap;
+    const lost =
+      reservation.basis === hash(JSON.stringify(['forward-gap', basis, floor, start, null]));
+    const fresh = lost || reservation.basis === proof(null);
     const continuing =
       start && current?.generation && reservation.basis === proof(current.generation);
     if (reservation.basis !== basis) {
@@ -223,6 +232,8 @@ export function admitInventory(
         ...unresolved,
         ...reservation,
         forwardBasis: basis,
+        verifiedAt,
+        sourceGap: openGap ?? (lost ? (verifiedAt ?? start ?? seenAt ?? now) : undefined),
         gap: current?.gap,
         receipts: { batches: {} },
         since: continuing ? start : now,

@@ -132,6 +132,11 @@ function usageState(state) {
     const f = state.forward;
     const replay = hashes(f?.replay) ?? [];
     const cold = hashes(f?.cold);
+    const identities = isMap(f?.identities)
+      ? Object.fromEntries(
+          Object.entries(f.identities).filter(([id, value]) => opaque(id, 16) && opaque(value)),
+        )
+      : undefined;
     let damaged =
       state.v !== 1 ||
       !isMap(state.files) ||
@@ -151,6 +156,7 @@ function usageState(state) {
     if (!damaged && opaque(f?.seal) && opaque(f.generation) && number(f.attempt))
       out.forward = {
         seal: f.seal,
+        ...(identities ? { identities } : {}),
         ...(cold?.length ? { cold } : {}),
         ...(replay?.length ? { replay } : {}),
         ...(f.preparing === true ? { preparing: true } : {}),
@@ -165,7 +171,7 @@ function usageState(state) {
     // Even an empty set here signals uncertain membership. This marker
     // survives another save but grants no offset or predecessor authority.
     else if (damaged || Object.hasOwn(state, 'forward'))
-      out.forward = { preparing: true, replay: [...new Set(replay)] };
+      out.forward = { preparing: true, replay: [...new Set(replay)], identities };
     for (const field of ['listed_ids', 'pending_new', 'waiting']) out[field] = hashes(state[field]);
     for (const field of ['scan_after', 'urgent_after'])
       if (opaque(state[field], 16)) out[field] = state[field];

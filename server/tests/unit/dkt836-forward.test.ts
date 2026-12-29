@@ -850,6 +850,7 @@ const interruptions = [
 ];
 it.each(interruptions)('keeps replay blocking through disk reloads after %s', async (scenario) => {
   const [mode = '', damage] = scenario.split(':');
+  const log = vi.fn();
   const secondFile = join(roots.claude, 'second.jsonl');
   const pair = damage && !['seal', 'generation', 'attempt', 'row'].includes(damage);
   if (pair) writeFileSync(secondFile, '');
@@ -888,7 +889,7 @@ it.each(interruptions)('keeps replay blocking through disk reloads after %s', as
       },
     };
     const result = await reader.collect(
-      { settings, state: source.state, reserve() {} },
+      { settings, log, state: source.state, reserve() {} },
       { roots: { ...roots, claude: '.' }, io, limits: { maxBytes } },
     );
     source.state = result.state;
@@ -959,6 +960,12 @@ it.each(interruptions)('keeps replay blocking through disk reloads after %s', as
     expect((await step('list')).coverage_complete).toBe(false);
   }
   const first = await step();
+  if (mode === 'list-open' || mode === 'seal-open') {
+    // DKT-836 note 322137. The denied identity may have moved. The
+    // replacement can only finish coverage after a visible interval break.
+    expect(first).toMatchObject({ coverage_complete: false, backlog_files: 2 });
+    expect(log).toHaveBeenCalledWith('usage_source_gap', { files: 1 });
+  }
   const second = await step();
   expect(second).toMatchObject({ coverage_complete: false, backlog_files: 1, records: [] });
   for (const pass of [first, second]) {
@@ -1119,7 +1126,7 @@ it.each(laterFailures)('verified offset survives %s during append', async (fault
 const checkpointFields = {
   state:
     'v files forward inventory listed_ids pending_new waiting scan_after urgent_after next session',
-  forward: 'seal generation attempt preparing replay cold hold retryCheck',
+  forward: 'seal generation attempt preparing replay cold identities hold retryCheck',
   inventory: 'scope generation reader attempt time outcome',
   row: 'i o s split history skipHistory x replayUntil stableId fileId stamp boundary revision receipt proof pin attempts ambiguous needsBytes sid code pathVersion workspaceCode u',
   receipt: 'source interpretation generation offset inode anchor members due misses',
@@ -1207,3 +1214,150 @@ it.each([...fields, ...structural])('keeps unread bytes after damage to %s', asy
     expect(openStore(home).state.sources.other).toBeUndefined();
   }
 });
+
+// Inventory races use real entries. Only the read-handle swap substitutes
+// device/inode metadata. Reopen the durable checkpoint on every pass.
+function inventoryReader() {
+  let floor = 0;
+  return async (overrides: object = {}, maxBytes = 8192) => {
+    const store = openStore(home);
+    const source = store.source('usage');
+    const settings = {
+      enabled: true,
+      workspaces: [cwd],
+      session_check: null,
+      inventory: { floor, basis: 'a'.repeat(64) },
+      coverage_start_at: floor ? '2026-12-01T12:00:00Z' : null,
+    };
+    const log = vi.fn();
+    const result = await reader.collect(
+      { settings, log, state: source.state, reserve() {} },
+      { roots, io: { open, opendir, stat, ...overrides }, limits: { maxBytes } },
+    );
+    source.state = result.state;
+    store.save();
+    floor++;
+    return { ...result, sourceGap: log.mock.calls.some(([name]) => name === 'usage_source_gap') };
+  };
+}
+
+it.each(['denied', 'preparing', 'partial', 'visible', 'reused'])(
+  'F1 keeps the unread identity across a rename: %s',
+  async (mode) => {
+    rmSync(file);
+    const child = join(roots.claude, 'child');
+    mkdirSync(child);
+    const original = join(child, 'a.jsonl');
+    const step = inventoryReader();
+    await step();
+    await step();
+    const deny = {
+      open: async () => {
+        throw Error('denied');
+      },
+    };
+    const prefix = mode === 'denied' ? '' : line('first');
+    writeFileSync(original, prefix + unread());
+    const first = await step(mode === 'denied' ? deny : {});
+    expect(first.coverage_complete).toBe(false);
+    if (mode !== 'denied') expect(first.records).toMatchObject([{ key: 'claude-code:first' }]);
+    if (mode === 'preparing') {
+      appendFileSync(original, '\n');
+      expect((await step(deny)).coverage_complete).toBe(false);
+    }
+    if (mode === 'visible') renameSync(original, file);
+    else {
+      const moved = await step({
+        opendir(path: string) {
+          if (path === child) {
+            renameSync(original, file);
+            if (mode === 'reused') writeFileSync(original, '');
+          }
+          return opendir(path);
+        },
+      });
+      expect(moved.coverage_complete).toBe(false);
+      expect(moved.backlog_files).toBeGreaterThan(0);
+      if (mode === 'reused') rmSync(original);
+      // Note 322137. A missed rename breaks the interval. A subsequent
+      // discovery in the fresh interval must read the whole file again.
+      expect(moved.sourceGap).toBe(true);
+      expect(await step({}, 262144)).toMatchObject({
+        coverage_complete: true,
+        backlog_files: 0,
+        records: [...(prefix ? [{ key: 'claude-code:first' }] : []), { key: 'claude-code:unread' }],
+      });
+      return;
+    }
+    const found = await step();
+    expect(found).toMatchObject({ coverage_complete: false, backlog_files: 1, records: [] });
+    expect(Object.values(found.state.files)).toMatchObject([{ o: Buffer.byteLength(prefix) }]);
+    expect(await step({}, 262144)).toMatchObject({
+      coverage_complete: true,
+      backlog_files: 0,
+      records: [{ key: 'claude-code:unread' }],
+    });
+  },
+);
+
+it.skipIf(process.platform === 'win32').each(['single', 'collision'])(
+  'F2 rejects non-round-tripping POSIX names: %s',
+  async (mode) => {
+    rmSync(file);
+    const step = inventoryReader();
+    await step();
+    const raw = Buffer.concat([
+      Buffer.from(roots.claude + '/'),
+      Buffer.from([255]),
+      Buffer.from('.jsonl'),
+    ]);
+    writeFileSync(raw, line('unread'));
+    if (mode === 'collision') writeFileSync(join(roots.claude, '\uFFFD.jsonl'), '');
+    const attempts = vi.fn(open);
+    for (let i = 0; i < 2; i++)
+      expect((await step({ open: attempts })).coverage_complete).toBe(false);
+    if (mode === 'single') expect(attempts).not.toHaveBeenCalled();
+    renameSync(raw, file);
+    expect(await step()).toMatchObject({
+      coverage_complete: false,
+      records: [{ key: 'claude-code:unread' }],
+    });
+    expect((await step()).coverage_complete).toBe(true);
+  },
+);
+
+it('F2 rejects repeated inventory IDs even with round-tripping names', async () => {
+  const step = inventoryReader();
+  roots.codex = roots.claude;
+  const result = await step();
+  expect(result.coverage_complete).toBe(false);
+});
+
+it.each(['device', 'differentInode'])(
+  'F3 rejects data from a different read handle: %s',
+  async (mode) => {
+    rmSync(file);
+    const step = inventoryReader();
+    await step();
+    const other = join(home, 'alternate');
+    writeFileSync(file, line('unread'));
+    writeFileSync(other, ' '.repeat(Buffer.byteLength(line('unread')) - 1) + '\n');
+    let opens = 0;
+    const result = await step({
+      async open(path: string) {
+        if (++opens !== 2) return open(path, 'r');
+        const h = await open(other, 'r');
+        const info = await stat(path, { bigint: true });
+        info.dev += 1n;
+        if (mode === 'differentInode') info.ino += 1n;
+        return { stat: async () => info, read: h.read.bind(h), close: () => h.close() };
+      },
+    });
+    expect(result).toMatchObject({ coverage_complete: false, backlog_files: 1, records: [] });
+    expect(Object.values(result.state.files)).toMatchObject([{ o: 0 }]);
+    expect(await step()).toMatchObject({
+      coverage_complete: true,
+      records: [{ key: 'claude-code:unread' }],
+    });
+  },
+);
