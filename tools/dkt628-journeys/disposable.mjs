@@ -58,7 +58,7 @@ export async function withSeededInstance(port, drive, record) {
   );
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   record({ name, port, sha, start: new Date(start).toISOString() });
-  docker('tag', 'j628r2-267ace1', name);
+  docker('tag', process.env.JOURNEY_IMAGE ?? 'j628r2-267ace1', name);
   try {
     const id = docker(...args);
     assert.match(id, /^[a-f0-9]{64}$/);

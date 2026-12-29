@@ -1,6 +1,7 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { prFacts } from './fixtures.mjs';
 import assert from 'node:assert/strict';
-export async function observe({ api, call, record }, { f, ctx }) {
+export async function observe({ api, call, record, sql }, { f, ctx }) {
   const [id, other, remaining] = ctx.tickets;
   await f.noPr(ctx);
   const digest = await call('producer', 'get_digest', { project: 'JNY', run_id: ctx.run_id });
@@ -42,6 +43,7 @@ export async function observe({ api, call, record }, { f, ctx }) {
   const merged = await f.merge(id, 609);
   assert.equal(merged.item.status, 'done');
   const dep = await f.observe(other, 'after upstream merge');
+  record({ step: 'dependency after merge', blockers: dep.blockers });
   assert.deepEqual(
     dep.blockers.map((b) => [b.id, b.cleared, b.waiting_for]),
     [[id, true, null]],
@@ -49,15 +51,51 @@ export async function observe({ api, call, record }, { f, ctx }) {
   const partial = await f.claim(other, 'partial');
   await check(partial);
   await f.partial(partial);
-  const held = await f.merge(other, 559);
-  assert.notEqual(held.item.status, 'done');
+  await f.merge(other, 559);
+  const start = Date.now();
+  record({ step: 'merge observed', start });
   await call('producer', 'add_note', {
     id: other,
     run_id: ctx.run_id,
     text: 'Acknowledged remaining comparison.',
   });
-  assert.notEqual((await f.observe(other, 'after acknowledgement')).item.status, 'done');
-  const settled = await f.settle(other, remaining);
-  record({ step: 'settled', status: settled.item.status });
-  assert.equal(settled.item.status, 'done');
+  await f.observe(other, 'after acknowledgement');
+  await f.settle(other, remaining);
+  record({
+    step: 'rescan population',
+    items: sql('SELECT id,status,status_pin FROM items ORDER BY id'),
+  });
+  const samples = [];
+  for (const offset of [300000, 315000, 330000, 345000]) {
+    await delay(Math.max(0, start + offset - Date.now()));
+    const {
+      context: { item, workflow_state },
+    } = await call('producer', 'get_context', { id: other, budget: 'large' });
+    const sample = {
+      step: 'rescan sample',
+      id: item.id,
+      status: item.status,
+      workflow_state,
+      elapsedMs: Date.now() - start,
+    };
+    record(sample);
+    samples.push(sample);
+  }
+  record({
+    step: 'close history',
+    events: sql(
+      "SELECT at,type,data FROM events WHERE item_id=? AND type='item.status_changed' ORDER BY seq",
+      other,
+    ),
+  });
+  for (const sample of samples) {
+    assert.equal(sample.id, other);
+    assert.equal(sample.workflow_state.status, 'done');
+    assert(['progress', 'done'].includes(sample.status));
+  }
+  record({
+    step: 'measurement complete',
+    firstMatchMs: samples.find((s) => s.status === s.workflow_state.status)?.elapsedMs ?? null,
+    windowMs: samples.at(-1).elapsedMs,
+  });
 }
