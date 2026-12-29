@@ -68,7 +68,6 @@ export function useReleaseLead(data: ItemDetailResponse) {
   const release = async (run: Run) => {
     setBusy(true);
     const epic = item.type === 'Epic';
-    const startedEpic = epic && item.status === 'progress';
     const res = await steer(
       () =>
         epic
@@ -81,7 +80,7 @@ export function useReleaseLead(data: ItemDetailResponse) {
               body: { expected_version: item.version },
             }),
       epic
-        ? `Released ${leadName(run)}’s claim. ${item.id} stays ${startedEpic ? 'In progress' : item.status === 'planning' ? 'in Planning' : 'Ready'} for its next producer.`
+        ? `Released ${leadName(run)}’s claim. ${item.id} stays ${STATUS_LABELS[item.status]} for its next producer.`
         : (result) =>
             `Released ${leadName(run)}’s claim. ${item.id} is now ${STATUS_LABELS[result.item.status]}.`,
     );
@@ -94,7 +93,6 @@ export function useReleaseLead(data: ItemDetailResponse) {
     dialog: releasing ? (
       <ReleaseDialog
         itemId={item.id}
-        epic={item.type === 'Epic'}
         epicStatus={item.type === 'Epic' ? item.status : undefined}
         run={releasing}
         busy={busy}
@@ -120,7 +118,6 @@ export function silentFor(since: string, now: Date = new Date()): string {
  */
 function ReleaseDialog({
   itemId,
-  epic,
   epicStatus,
   run,
   busy,
@@ -128,8 +125,7 @@ function ReleaseDialog({
   onConfirm,
 }: {
   itemId: string;
-  epic: boolean;
-  epicStatus?: string;
+  epicStatus?: ItemDetailResponse['item']['status'];
   run: Run;
   busy: boolean;
   onCancel: () => void;
@@ -152,7 +148,7 @@ function ReleaseDialog({
       }
     >
       <p className="mt0">
-        {epic
+        {epicStatus
           ? `${who} currently leads this epic. Releasing will:`
           : `${who} has been ${run.run_state === 'parked' ? 'parked' : 'silent'} for ${silentFor(since)}. Releasing will:`}
       </p>
@@ -162,8 +158,8 @@ function ReleaseDialog({
         </li>
         <li>keep its checklist, log and partial work on the ticket</li>
         <li>
-          {epic
-            ? `keep ${itemId} ${epicStatus === 'progress' ? 'In progress' : epicStatus === 'planning' ? 'in Planning' : 'Ready'} so another producer can claim it immediately`
+          {epicStatus
+            ? `keep ${itemId} ${STATUS_LABELS[epicStatus]} so another producer can claim it immediately`
             : `update ${itemId} from its remaining work`}
         </li>
       </ul>
