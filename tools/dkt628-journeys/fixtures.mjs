@@ -68,7 +68,7 @@ export function prFacts(id, number, now = Date.now()) {
 }
 export const batch = (pr) => ({ records: [pr], run: { ok: true, interval_ms: 60000 } });
 
-export function fixtures({ call, api, record }) {
+export function fixtures({ call, api, record, coordinatorSession }) {
   const get = (path) => api('GET', path);
   let producerRole = 'producer';
   const producer = (tool, args) => call(producerRole, tool, args);
@@ -89,7 +89,7 @@ export function fixtures({ call, api, record }) {
     record({ step, id, status: context.item.status, workflow_state: context.workflow_state });
     return context;
   }
-  async function planning() {
+  async function planning(coordinator) {
     const epic = await create({
       project,
       type: 'Epic',
@@ -98,7 +98,19 @@ export function fixtures({ call, api, record }) {
       status: 'planning',
       acceptance: [outcome],
     });
-    const { run_id } = await producer('claim_lead', { id: epic, agent_label: 'export-producer' });
+    const claim = { id: epic, agent_label: 'export-producer' };
+    if (coordinator) {
+      const { item } = await producer('get_item', { id: epic, view: 'summary' });
+      await producer('update_item', {
+        id: epic,
+        expected_version: item.version,
+        producer: claim.agent_label,
+      });
+      const session_id = await coordinatorSession(coordinator);
+      assert(session_id);
+      claim.orchestrator = { name: coordinator, session_id };
+    }
+    const { run_id } = await producer('claim_lead', claim);
     assert(run_id);
     await observe(epic, 'Planning');
     return { epic, run_id };

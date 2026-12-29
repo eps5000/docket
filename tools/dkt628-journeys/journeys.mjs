@@ -1,4 +1,4 @@
-// Deliberately no live command. A stub describes what remains to observe.
+// Shared setup and planned observations. Live results are in RUN.md.
 import { fixtures } from './fixtures.mjs';
 
 export const journeys = [
@@ -25,7 +25,7 @@ export const journeys = [
       'DKT-625 and real producer loss in each phase. Review needs an eligible packet on this disposable.',
     async prepare(io) {
       const f = fixtures(io);
-      return { f, ctx: await f.planning() };
+      return { f, ctx: await f.planning('replacement') };
     },
     steps: [
       'Lose producer in Planning, then Build, then Review. Capture refusal verbatim each time.',
@@ -36,14 +36,14 @@ export const journeys = [
   {
     id: 'J2',
     name: 'Full reset',
-    needs: 'DKT-842. DKT-621 concerns older epics only.',
+    needs: 'Retest after DKT-842. DKT-621 concerns older epics only.',
     async prepare(io) {
       const f = fixtures(io);
       return { f, ctx: await f.build() };
     },
     steps: [
       'Record approved outcomes, set, verification and builder. Back to Planning and check all invalidated, with no pin.',
-      'Undo immediately and compare approvals, status and runs. Repeat on a clean target for re-approval.',
+      'Undo immediately and compare approvals, status and runs. Reset the restored epic again for re-approval.',
       'Release builder, reclaim producer, re-approve unchanged documents, verify anew and observe both Ready without further owner writes.',
     ],
   },
@@ -66,7 +66,8 @@ export const journeys = [
   {
     id: 'J5',
     name: 'Scope withdrawal',
-    needs: 'DKT-605, DKT-554 and DKT-534. Check DKT-566 resume separately when parked.',
+    needs:
+      'DKT-605 and DKT-534. DKT-554 is in this build. Check DKT-566 resume separately when parked.',
     async prepare(io) {
       const f = fixtures(io);
       const ctx = await f.build();

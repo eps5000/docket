@@ -1,4 +1,4 @@
-// No CLI entry point. Only a future live driver may call withSeededInstance.
+// No external target option. The live driver owns a new container for each attempt.
 import { createInterface } from 'node:readline';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -91,7 +91,7 @@ export async function withSeededInstance(port, drive, record) {
             '--filter',
             'event=health_status: healthy',
             '--until',
-            '90s',
+            new Date(Date.now() + 90000).toISOString(),
           ],
           { timeout: 95000, stdio: ['ignore', 'pipe', 'inherit'] },
         );
@@ -107,7 +107,26 @@ export async function withSeededInstance(port, drive, record) {
       record({ healthyMs: Date.now() - start });
       const token = docker('exec', id, 'docket', 'agent-token');
       assert(token);
-      await seed('http://127.0.0.1:' + port, token, drive, record);
+      const approvals = (epic) => {
+        assert.match(epic, /^JNY-\d+$/);
+        const rows = JSON.parse(
+          docker(
+            'exec',
+            id,
+            'node',
+            '--disable-warning=ExperimentalWarning',
+            '-e',
+            `
+          const db=new (require('node:sqlite').DatabaseSync)('/data/docket.db',{readOnly:true});
+          const rows=db.prepare('SELECT id,kind,approved_at,invalidated_at,decision_id FROM planning_approvals WHERE epic_id=? ORDER BY id').all(process.argv[1]);
+          console.log(JSON.stringify(rows));db.close();`,
+            epic,
+          ),
+        );
+        record({ step: 'approval rows', epic, rows });
+        return rows;
+      };
+      await seed('http://127.0.0.1:' + port, token, (io) => drive({ ...io, approvals }), record);
     } finally {
       docker('stop', id);
     }
@@ -122,6 +141,7 @@ export async function withSeededInstance(port, drive, record) {
 async function seed(url, token, drive, record) {
   const store = mkdtempSync(join(tmpdir(), 'journeys628-'));
   const clients = new Map();
+  const streams = new AbortController();
   try {
     const bridge = createRequire(import.meta.url)('/workspaces/_producer/docket-mcp.cjs');
     async function call(role, tool, args) {
@@ -162,9 +182,27 @@ async function seed(url, token, drive, record) {
       return data;
     }
     await api('POST', '/api/projects', { key: 'JNY', name: 'Seeded journeys' });
-    await drive({ api, call, record, url });
+    async function coordinatorSession(role) {
+      const { session_id } = await call(role, 'whoami', {});
+      assert(session_id);
+      const response = await fetch(url + '/mcp', {
+        headers: { accept: 'text/event-stream', 'mcp-session-id': session_id },
+        signal: streams.signal,
+        redirect: 'error',
+      });
+      assert(response.ok, 'coordinator event stream ' + response.status);
+      return session_id;
+    }
+    async function disconnect(role) {
+      const c = clients.get(role);
+      await c.close();
+      clients.delete(role);
+      record({ step: 'disconnected ' + role });
+    }
+    await drive({ api, call, record, url, disconnect, coordinatorSession });
   } finally {
     try {
+      streams.abort();
       await Promise.all(
         [...clients.values()].map(async (c) => {
           await c.close();

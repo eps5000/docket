@@ -39,5 +39,12 @@ assert.deepEqual(
 );
 for (const { id, name, needs, steps } of journeys)
   console.log(
-    JSON.stringify({ id, name, status: 'stubbed', needs, planned: steps, observations: [] }),
+    JSON.stringify({
+      id,
+      name,
+      status: 'offline preview',
+      needs,
+      planned: steps,
+      observations: [],
+    }),
   );
