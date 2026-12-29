@@ -160,3 +160,36 @@ it('routes parked epic recovery to its recorded producer without suggesting leas
     await h.close();
   }
 });
+
+it('orders a ticket producer ahead of host release and never suggests takeover by a child', async () => {
+  const h = await startHarness();
+  try {
+    const id = 'RCP-17';
+    const producer = 'rcp-1-producer';
+    const sql = h.server.runtime.db.sqlite;
+    sql.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = ?").run(id);
+    const { version } = sql.prepare("SELECT version FROM items WHERE id = 'RCP-1'").get() as {
+      version: number;
+    };
+    expectOk(
+      await h.call('update_item', { id: 'RCP-1', expected_version: version, producer }, h.b),
+    );
+    expectOk(await h.call('claim_lead', { id: 'RCP-1', agent_label: producer }, h.b));
+    const run_id = expectOk(
+      await h.call('claim_lead', {
+        id,
+        producer,
+        agent_label: 'ticket-worker',
+        resume_capability: true,
+      }),
+    ).structured.run_id;
+    await (h.a.transport as StreamableHTTPClientTransport).terminateSession();
+    await h.a.close();
+    const { message } = expectForbidden(await h.call('heartbeat', { run_id }, h.b));
+    expect(message).toMatch(
+      /start_run.*claim_lead.*recorded producer.*release_lead.*own lead run.*docket-lead-release/,
+    );
+  } finally {
+    await h.close();
+  }
+});

@@ -62,10 +62,10 @@ import {
 } from '../domain/contracts.js';
 import { epicProducer } from '../domain/epic-producer.js';
 import { assertTicketStartAllowed } from '../domain/epic-readiness.js';
+import { newId } from '../domain/ids.js';
 import { getRun, isRunOpen, leaseExpired, requireItem } from '../domain/model.js';
 import { openPacketOf } from '../domain/packets.js';
 import { projectPause } from '../domain/project-pause.js';
-import { newId } from '../domain/ids.js';
 import { mapDbError, type Actor, type WriteContext } from '../domain/write.js';
 import type { Runtime } from '../runtime.js';
 import type { McpSessionInfo, ResultMode } from './server.js';
@@ -186,12 +186,12 @@ function bindingRefusal(runtime: Runtime, runId: string, now: Date): string {
     );
   if (run.session_id && mcp.hasStream(run.session_id))
     return prefix + ' Its stream is live. Continue there or ask that session to hand off the work.';
-  const routes = [
-    'With the current saved resume_token (no lookup), use recover_run_session on an open stream with the original client and agent_label, role implementer, target_run_id and a fresh next_resume_token. Omit dispatch_id and previous_session_id.',
-  ];
+  const recover =
+    'With the current resume_token saved by the client (no later lookup), use recover_run_session on an open stream with the original client and agent_label, role implementer, target_run_id and a fresh next_resume_token. Omit dispatch_id and previous_session_id.';
   if (!run.is_lead)
-    return prefix + ' ' + routes[0] + ' Otherwise ask the lead to start a replacement child.';
+    return prefix + ' ' + recover + ' Otherwise ask the lead to start a replacement child.';
 
+  const routes = [recover];
   const item = requireItem(db, run.item_id);
   const parked = run.state === 'parked';
   let childAllowed = !parked || !projectPause(db, item.project_key);
@@ -209,12 +209,13 @@ function bindingRefusal(runtime: Runtime, runId: string, now: Date): string {
     );
 
   const epicId = item.type === 'Epic' ? item.id : item.epic_id;
-  const producer = epicId && epicProducer(db, epicId)?.source === 'recorded';
+  const producer = !!epicId && epicProducer(db, epicId)?.source === 'recorded';
   const claim = producer ? 'the recorded producer' : 'the coordinator';
   if (!parked && run.lease_expires_at)
     routes.push(
-      `For lead duties without proof, ask ${claim} to arrange claim_lead after lease expiry (${run.lease_expires_at}) if still unclaimed.`,
+      `For lead duties without proof, ask ${claim} to arrange claim_lead after lease expiry (${run.lease_expires_at}) if still unclaimed.${run.producer ? ' Pass the same producer for a held story.' : ''}`,
     );
+  // These are conditional handoffs. The takeover transaction checks fresh worktree facts.
   const packet = openPacketOf(db, item.id);
   const review = item.status === 'review' || !!packet;
   const epic = item.type === 'Epic';
@@ -230,7 +231,7 @@ function bindingRefusal(runtime: Runtime, runId: string, now: Date): string {
     const options = [];
     if (producer)
       options.push(
-        'ask the recorded producer to use release_lead with take_over:true from its own lead run',
+        'ask the recorded producer to use release_lead with id, reason, take_over:true and its own lead run_id',
       );
     options.push(`ask the host coordinator to run node tools/docket-lead-release.mjs ${item.id}`);
     routes.push(
