@@ -92,9 +92,20 @@ it('changes the session of a stale producer without resetting planning', async (
   });
   const session = () => sql().prepare('SELECT producer_session FROM items WHERE id=?').get(id);
   const old = session();
-  expectOk(await h.call('update_item', { id, expected_version: version(), producer }, h.b));
-  expect(session()).not.toEqual(old);
+  const refusal = expectToolError(
+    await h.call('update_item', { id, expected_version: version(), producer }, h.b),
+    'forbidden',
+  );
+  expect(refusal.message).toContain('recover_run_session');
+  expect(session()).toEqual(old);
+  expectToolError(await h.call('claim_lead', claim, h.b), 'forbidden');
+  // The owner reappoints the same producer, allowing a new connection to bind.
+  rt.write.run({ actor: OWNER_ACTOR, operation: 'items.ownerPatch', args: {} }, (w) =>
+    rt.services.items.ownerPatch(w, { id, expected_version: version(), producer }),
+  );
   expectOk(await h.call('claim_lead', claim, h.b));
+  expect(session()).toEqual({ producer_session: expect.any(String) });
+  expect(session()).not.toEqual(old);
   unchanged();
   expect(approvals()).toEqual(before);
 });
@@ -120,10 +131,11 @@ it.each(['expiry', 'claim'])(
       expire();
       unchanged();
     }
-    const winner = expectOk(await h.call('claim_lead', args, h.b)).structured.run_id;
+    expectToolError(await h.call('claim_lead', args, h.b), 'forbidden');
+    const winner = expectOk(await h.call('claim_lead', args, h.a)).structured.run_id;
     if (first === 'claim') expire();
     expect(hold().producer_hold_until).toBeNull();
-    expectToolError(await h.call('claim_lead', args, h.a), 'conflict');
+    expectToolError(await h.call('claim_lead', args, h.b), 'conflict');
     expect(
       sql().prepare("SELECT id FROM runs WHERE item_id=? AND is_lead=1 AND state='open'").all(id),
     ).toEqual([{ id: winner }]);
@@ -153,7 +165,9 @@ it.each(['lease', 'lost worker', 'release'])('preserves Build after %s', async (
     });
   }
   unchanged();
-  expectOk(await h.call('claim_lead', claim, h.b));
+  expectToolError(await h.call('claim_lead', claim, h.b), 'forbidden');
+  expectOk(await h.call('claim_lead', claim, h.a));
+  unchanged();
 });
 
 it('still allows the owner to restart a started epic at Planning', async () => {

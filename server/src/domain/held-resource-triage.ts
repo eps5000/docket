@@ -113,18 +113,22 @@ export function heldResourceTriage(db: Db, now: string, scope = 'all'): HeldReso
         : null
       : holdAt;
     const noteAfter = stopAuthorized ? event?.stop_seq : event?.hold_seq;
+    // MCP add_note carries a run ID but no agent label. Only its own epic
+    // lead can supply the missing label. The event still has to prove the session.
     const notes = producer?.session
       ? (db.sqlite
           .prepare(
             `
-          SELECT e.seq, e.summary, e.label,
+          SELECT e.seq, e.summary, coalesce(e.label, lead.label) AS label,
                  json_extract(e.data, '$.author_session') AS author_session
-          FROM events e WHERE e.item_id = ? AND e.type = 'producer_note.added'
+          FROM events e LEFT JOIN runs lead
+            ON lead.id = e.run_id AND lead.item_id = ? AND lead.is_lead = 1
+          WHERE e.item_id = ? AND e.type = 'producer_note.added'
             AND e.actor_kind = 'agent' AND e.at >= ? AND e.seq > ?
           ORDER BY e.seq DESC LIMIT 40
         `,
           )
-          .all(row.item_id, noteSince, noteAfter ?? 0) as {
+          .all(row.epic_id, row.item_id, noteSince, noteAfter ?? 0) as {
           seq: number;
           summary: string;
           label: string | null;
