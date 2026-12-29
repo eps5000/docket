@@ -116,3 +116,23 @@ it('changing feedback is versioned, independent across notices and leaves the re
   await d.cleanup();
   expect(await replay(true)).toBe(first);
 });
+
+it('records the source gap cause in notice progress', () => {
+  fixture();
+  const at = d.clock.now().toISOString();
+  const source_gap = new Date(Date.parse(at) - rule.quarter).toISOString();
+  runNotices(d.read(), verdictFor, {
+    at,
+    source_gap,
+    state: 'complete',
+    coverage_start_at: null,
+    backlog_files: 1,
+    provider_scan: null,
+  });
+  const row = d.row<{ value: string }>(
+    "SELECT value FROM settings WHERE key='usage_notice_progress'",
+  );
+  expect(JSON.parse(row!.value).gaps).toEqual([
+    { start: source_gap, end: null, cause: 'source_gap' },
+  ]);
+});

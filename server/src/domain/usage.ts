@@ -60,7 +60,12 @@ import { OVERVIEW_WINDOW_MS } from './overview.js';
 import { endedAt, parseJson } from './recovery-model.js';
 import type { readUsageShares as shareReader } from './usage-shares.js';
 import { latestUsageLimits } from './usage-limits.js';
-import { admitInventory, inventoryBasis } from './usage-ingest/outside.js';
+import {
+  admitInventory,
+  coverageStart,
+  interruptForward,
+  inventoryBasis,
+} from './usage-ingest/outside.js';
 import { ingestUsageExtras } from './usage-ingest/index.js';
 import { sessionRequest } from './usage-ingest/session.js';
 
@@ -938,6 +943,7 @@ export function createUsageService(
       if (next.enabled === was.enabled && !foldersChanged) return settingsView(w.db, w.now);
       writeSettingValue(w.db, SETTING_KEY, next, w.now);
       // A disabled interval or a changed folder set breaks continuous coverage.
+      interruptForward(w.db, w.now);
       writeSettingValue(
         w.db,
         PASS_KEY,
@@ -988,6 +994,7 @@ export function createUsageService(
           ? {
               enabled: true,
               workspaces,
+              coverage_start_at: coverageStart(r.db),
               inventory: inventoryBasis(r.db, workspaces),
               orca_worktrees: true,
               session_check: sessionRequest(r.db),

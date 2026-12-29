@@ -65,8 +65,16 @@ function proof(p) {
 function cursor(entry) {
   if (!isMap(entry) || !number(entry.o) || !/^\d+$/.test(entry.i)) return;
   const out = { o: entry.o, i: String(entry.i) };
-  for (const field of ['s', 'x', 'replayUntil'])
+  for (const field of ['s', 'x', 'replayUntil', 'split', 'history', 'skipHistory'])
     if (number(entry[field])) out[field] = entry[field];
+  if (opaque(entry.stableId) && opaque(entry.stamp)) {
+    out.stableId = entry.stableId;
+    out.stamp = entry.stamp;
+  } else if (opaque(entry.fileId) && opaque(entry.stamp)) {
+    out.fileId = entry.fileId;
+    out.stamp = entry.stamp;
+  }
+  if (opaque(entry.boundary)) out.boundary = entry.boundary;
   if (entry.attempts === 1) out.attempts = 1;
   if (entry.ambiguous === true) out.ambiguous = true;
   if (entry.needsBytes === true) out.needsBytes = true;
@@ -114,15 +122,58 @@ function cursor(entry) {
   }
   return out;
 }
-function usageState(state) {
+function usageState(state, includeRetry = true) {
   const out = {};
-  if (state?.v === 1 && isMap(state.files)) {
+  // A new source can have just the runner's inventory attempt. Any other
+  // readable checkpoint must retain evidence of work even if its schema broke.
+  if (isMap(state) && Object.keys(state).some((key) => key !== 'inventory')) {
     out.v = 1;
     out.files = {};
-    for (const [id, value] of Object.entries(state.files)) {
+    // Only one pre-read checkpoint, subject to the same privacy allowlist.
+    if (includeRetry && isMap(state.retry)) out.retry = usageState(state.retry, false);
+    const f = state.forward;
+    const replay = hashes(f?.replay) ?? [];
+    const cold = hashes(f?.cold);
+    const identities = isMap(f?.identities)
+      ? Object.fromEntries(
+          Object.entries(f.identities).filter(([id, value]) => opaque(id, 16) && opaque(value)),
+        )
+      : undefined;
+    let damaged =
+      state.v !== 1 ||
+      !isMap(state.files) ||
+      (f?.replay !== undefined && (!Array.isArray(f.replay) || replay.length !== f.replay.length));
+    for (const [id, value] of Object.entries(isMap(state.files) ? state.files : {})) {
+      if (!opaque(id, 16)) {
+        damaged = true;
+        continue;
+      }
       const clean = cursor(value);
-      if (opaque(id, 16) && clean) out.files[id] = clean;
+      if (clean) out.files[id] = clean;
+      else {
+        damaged = true;
+        replay.push(id);
+      }
     }
+    if (!damaged && opaque(f?.seal) && opaque(f.generation) && number(f.attempt))
+      out.forward = {
+        seal: f.seal,
+        ...(identities ? { identities } : {}),
+        ...(cold?.length ? { cold } : {}),
+        ...(replay?.length ? { replay } : {}),
+        ...(f.preparing === true ? { preparing: true } : {}),
+        generation: f.generation,
+        attempt: f.attempt,
+        ...(number(f.hold?.ms) && number(f.hold.files)
+          ? { hold: { ms: f.hold.ms, files: f.hold.files } }
+          : f.retryCheck === true
+            ? { retryCheck: true }
+            : {}),
+      };
+    // Even an empty set here signals uncertain membership. This marker
+    // survives another save but grants no offset or predecessor authority.
+    else if (damaged || Object.hasOwn(state, 'forward'))
+      out.forward = { preparing: true, replay: [...new Set(replay)], identities };
     for (const field of ['listed_ids', 'pending_new', 'waiting']) out[field] = hashes(state[field]);
     for (const field of ['scan_after', 'urgent_after'])
       if (opaque(state[field], 16)) out[field] = state[field];
@@ -195,7 +246,15 @@ function parseState(text) {
     return null;
   }
   if (!isMap(parsed) || parsed.version !== STATE_VERSION || !isMap(parsed.sources)) return null;
-  if (!Object.values(parsed.sources).every((s) => isMap(s) && isMap(s.state))) return null;
+  // A broken usage subtree must not turn readable state into a cold start.
+  if (Object.hasOwn(parsed.sources, 'usage') && !isMap(parsed.sources.usage?.state)) {
+    const usage = parsed.sources.usage;
+    parsed.sources.usage = { ...(isMap(usage) ? usage : {}), state: { forward: null } };
+  }
+  // Sources own independent checkpoints. Isolate a damaged sibling before
+  // serialization so its failure cannot reset a readable usage inventory.
+  for (const [name, source] of Object.entries(parsed.sources))
+    if (!isMap(source) || !isMap(source.state)) delete parsed.sources[name];
   const sources = Object.fromEntries(
     Object.entries(parsed.sources).map(([name, s]) => [name, { ...emptySource(), ...s }]),
   );
@@ -229,8 +288,8 @@ function scrubArtifacts(home) {
 
 /**
  * Opens the state. A missing file is a first run. A file that can't be parsed
- * leaves a size-only diagnostic and the sources start again: every record is idempotent,
- * so that costs one full read and loses nothing. A file the OS won't let us
+ * leaves a size-only diagnostic and the sources start cold, losing prior
+ * replay obligations and coverage continuity. A file the OS won't let us
  * read is left alone: this throws `state_unavailable`.
  */
 export function openStore(home, now = Date.now) {

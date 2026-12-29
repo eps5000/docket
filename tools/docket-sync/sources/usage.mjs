@@ -29,6 +29,7 @@
  *   is the key, in any file, so subagent logs and resumed sessions count once.
  *   The largest value of each field wins, here and on the server.
  */
+import { forwardPass, recoverContext } from '../lib/usage-forward.mjs';
 import { canonicalize } from '../lib/usage-paths.mjs';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -130,9 +131,21 @@ async function listOrcaWorktrees() {
 async function readNew(file, entry, known, records, budget, io) {
   const handle = await io.open(file.path, 'r');
   try {
+    if (file.forward) {
+      const info = await handle.stat({ bigint: true });
+      if (
+        typeof file.device !== 'bigint' ||
+        info.dev !== file.device ||
+        String(info.ino) !== entry.i ||
+        info.size < file.size
+      )
+        throw Error('changed_file');
+    }
     if (file.client === 'codex') {
       budget.ledger.reset(entry);
-      if (entry.o && !entry.ambiguous) {
+      if (entry.o && file.forward) {
+        await recoverContext(handle, entry, known, budget);
+      } else if (entry.o && !entry.ambiguous) {
         const receipt = entry.receipt ?? { offset: entry.o, inode: entry.i };
         const context = budget.ledger.context(known);
         // Leave room for the append. A second missed opportunity ends
@@ -158,11 +171,15 @@ async function readNew(file, entry, known, records, budget, io) {
     let parts = [];
     let held = 0;
     let skipping = entry.x === 1;
-    while (!budget.spent(records)) {
+    while (!budget.spent(records) && (!file.forward || position < file.size)) {
       const { bytesRead } = await handle.read(
         chunk,
         0,
-        Math.min(chunk.length, budget.byteEnd - budget.bytes),
+        Math.min(
+          chunk.length,
+          budget.byteEnd - budget.bytes,
+          file.forward ? file.size - position : Infinity,
+        ),
         position,
       );
       if (bytesRead === 0) break;
@@ -241,7 +258,11 @@ async function readNew(file, entry, known, records, budget, io) {
       delete entry.x;
     }
     if (entry.replayUntil !== undefined && entry.o >= entry.replayUntil) delete entry.replayUntil;
-    if (file.client === 'codex' && sessionRevision(await handle.stat()) !== file.revision)
+    if (
+      !file.forward &&
+      file.client === 'codex' &&
+      sessionRevision(await handle.stat()) !== file.revision
+    )
       throw Error('changed_context');
     return observedEnd;
   } finally {
@@ -312,27 +333,41 @@ async function findLogs(root, client, limits, out, io) {
     const { dir, depth } = stack.pop();
     let entries;
     try {
-      entries = await io.opendir(dir);
+      entries = await io.opendir(dir, { encoding: 'buffer' });
     } catch (error) {
       if (error?.code !== 'ENOENT') complete = false;
       continue;
     }
     try {
       for await (const item of entries) {
+        // Decoding arbitrary POSIX bytes can alias two different entries.
+        // Never open a guessed path or claim a complete traversal.
+        const name = item.name.toString();
+        if (
+          Buffer.isBuffer(item.name)
+            ? !item.name.equals(Buffer.from(name))
+            : name.includes('\uFFFD')
+        ) {
+          complete = false;
+          continue;
+        }
         if (item.isDirectory()) {
-          if (depth < MAX_DEPTH) stack.push({ dir: join(dir, item.name), depth: depth + 1 });
-        } else if (item.isFile() && item.name.endsWith('.jsonl')) {
+          if (depth < MAX_DEPTH) stack.push({ dir: join(dir, name), depth: depth + 1 });
+        } else if (item.isFile() && /\.jsonl$/.test(name)) {
           if (out.length >= limits.maxFiles) {
             complete = false;
             break;
           }
-          out.push({ path: join(dir, item.name), client });
+          out.push({ path: join(dir, name), client });
         }
       }
     } catch {
       complete = false;
     }
-    if (out.length >= limits.maxFiles) break;
+    if (out.length >= limits.maxFiles && stack.length) {
+      complete = false;
+      break;
+    }
   }
   return complete;
 }
@@ -357,7 +392,7 @@ function becameKnown(entry, known) {
  */
 export async function collect(ctx, options = {}) {
   const { state, log, signal, settings } = ctx;
-  const previous = state && state.v === 1 && state.files ? state : { v: 1, files: {} };
+  let previous = state && state.v === 1 && state.files ? state : { v: 1, files: {} };
 
   // Checked before anything touches the disk. Off, no log file is opened or even listed.
   if (!enabled(settings)) return emptyRead(previous);
@@ -376,7 +411,22 @@ export async function collect(ctx, options = {}) {
     generation: known.inventory(reserved.reader, settings.orca_worktrees),
   };
   const basis = ctx.reserve ? settings.inventory?.basis : undefined;
-  if (basis) await ctx.reserve(reservationKey(inventory, basis));
+  const forward = basis && outside && Object.hasOwn(settings, 'coverage_start_at');
+  // Resolve a pending reservation before indexing cursors. The normal
+  // forward seal and handle checks still apply to the selected snapshot.
+  if (
+    forward &&
+    previous.forward?.attempt === settings.inventory.floor + 1 &&
+    previous.retry?.forward?.attempt === settings.inventory.floor
+  )
+    previous = {
+      ...previous.retry,
+      files: { ...previous.files, ...previous.retry.files },
+      // Retrying file reads must not repeat a session check already launched.
+      session: previous.session,
+    };
+  if (!forward && previous.forward) previous = { v: 1, files: {} };
+  if (basis && !forward) await ctx.reserve(reservationKey(inventory, basis));
   if (!acceptsExtras && known.set.size === 0)
     return emptyRead({ ...previous, files: sanitizeFiles(previous.files, known) });
 
@@ -394,6 +444,7 @@ export async function collect(ctx, options = {}) {
   const files = { ...indexed };
   const budget = {
     ledger,
+    started,
     checked: new Map(),
     expired: () => signal?.aborted || Date.now() - started >= limits.maxMs,
     planLimits: Object.hasOwn(settings, 'session_check') ? collectLimits(now) : null,
@@ -429,10 +480,26 @@ export async function collect(ctx, options = {}) {
   const candidates = logs.map((file) => ({ file, id: shortHash(file.path) }));
   candidates.sort((a, b) => a.id.localeCompare(b.id));
   const seen = new Set(candidates.map(({ id }) => id));
+  const listed = completeCodex && completeClaude && seen.size === candidates.length;
+  if (forward)
+    return forwardPass({
+      ctx,
+      inventory,
+      previous,
+      known,
+      candidates,
+      indexed,
+      budget,
+      now,
+      io,
+      readNew,
+      listed,
+      collector: options.collectSession ?? collectSession,
+    });
   const work = [];
   const waitingDone = new Set();
   const prefixes = [];
-  const listed = completeCodex && completeClaude;
+
   // Listing is much cheaper than metadata lookup. Remember only path hashes so
   // a newly listed log is reachable even when old metadata spans many passes.
   // An unfinished new file remains urgent until its offset catches up.

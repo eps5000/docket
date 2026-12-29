@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-836 adds optional coverage_start_at to usage settings. Its absence selects the full reader. Older readers ignore it and continue reserving with the original basis. Forward readers bind the existing digest to the GET and saved predecessor. Upload fields are unchanged.",
+  "sources": ["api/usage.ts"]
+}

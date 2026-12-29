@@ -207,7 +207,10 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
         try {
           inventory = source.attempt(entry.state, settings, now());
           entry.state = { ...entry.state, inventory };
-          store.save({ immediate: true });
+          // Forward readers persist the attempt together with the file
+          // snapshot in reserve(), before the first upload.
+          if (!settings.inventory || !Object.hasOwn(settings, 'coverage_start_at'))
+            store.save({ immediate: true });
         } catch {
           attemptFailed = true;
           log('usage_attempt_unavailable', {});
@@ -217,7 +220,11 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
         ...(inventory || attemptFailed ? { inventory, attemptFailed } : {}),
         ...(inventory && !attemptFailed && settings.inventory
           ? {
-              reserve: (key) => {
+              reserve: (key, snapshot) => {
+                if (snapshot) {
+                  entry.state = snapshot;
+                  store.save({ immediate: true });
+                }
                 reservation = key;
                 return deliver({ docket, source, signal, key });
               },
@@ -250,7 +257,10 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       entry.last_error = null;
       entry.last_success_at = new Date(now()).toISOString();
       entry.records_sent += sent;
-      entry.next_at = now() + source.intervalMs;
+      entry.next_at =
+        source.name === 'usage' && result.catchUp
+          ? Date.parse(entry.last_attempt_at) + TICK_MS
+          : now() + source.intervalMs;
       store.save();
       if (reservation) await deliver({ docket, source, signal, key, capabilities, confirm: true });
       if (source.name === 'usage') result?.afterUsageSave?.();
@@ -288,7 +298,9 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
             if (runSignal.aborted) break;
             await runSource(source, { signal: runSignal });
           }
-          await wait(tickMs, runSignal);
+          const usage = serial.find((source) => source.name === 'usage');
+          const due = usage ? store.source(usage.name).next_at - now() : tickMs;
+          await wait(Math.max(1, Math.min(tickMs, due)), runSignal);
         }
       };
       const independentLoop = async (source) => {
