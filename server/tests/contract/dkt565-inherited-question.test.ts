@@ -8,7 +8,7 @@
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { computeFacts } from '../../src/domain/workflow/facts.js';
-import { SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { OWNER_ACTOR, SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { ORIGIN } from '../integration/harness.js';
 import {
@@ -113,8 +113,21 @@ const withdraw = (
 const asked = async (id: string, run_id: string, client: Client) =>
   String(expectOk(await ask(id, run_id, client, 'Which scope?')).structured.question_id);
 
+// DKT-623: the owner reappoints the same producer before it claims from
+// a different connection. The name alone cannot transfer the session.
+function reappointProducer() {
+  const rt = h.server.runtime;
+  const { version } = sql().prepare('SELECT version FROM items WHERE id = ?').get(EPIC) as {
+    version: number;
+  };
+  rt.write.run({ actor: OWNER_ACTOR, operation: 'test_owner_producer', args: {} }, (w) =>
+    rt.services.items.ownerPatch(w, { id: EPIC, expected_version: version, producer: PRODUCER }),
+  );
+}
+
 /** Client b leads `id` and has asked the owner. */
 async function askedOwner(id: string, label = 'old-worker') {
+  if (id === EPIC && label === PRODUCER) reappointProducer();
   const oldRun = await claim(id, label, h.b);
   return { oldRun, questionId: await asked(id, oldRun, h.b) };
 }
@@ -297,6 +310,7 @@ describe('DKT-565 the open question of an agent that has ended', () => {
   it('a claim that takes over a stale epic: its new lead may withdraw it', async () => {
     const { oldRun, questionId } = await askedOwner(EPIC, PRODUCER);
     await goSilent(EPIC, oldRun);
+    reappointProducer();
     const lead = await claim(EPIC, PRODUCER, next);
     expect(runState(oldRun)).toBe('interrupted');
     await expectMayWithdraw(EPIC, questionId, lead, next);
@@ -316,6 +330,7 @@ describe('DKT-565 the open question of an agent that has ended', () => {
           await h.call('release_lead', { id: EPIC, run_id: producer, reason: 'Handing over.' }),
         );
       } else await goSilent(EPIC, oldRun);
+      if (kind === 'epic') reappointProducer();
       const lead = await claim(id, kind === 'ticket' ? 'new-worker' : PRODUCER, next);
       const response = await post(
         `/api/items/${id}/answer`,
@@ -650,6 +665,7 @@ describe('DKT-565 a planning request, a permission and Docket’s own question',
         .prepare('UPDATE questions SET form = ? WHERE id = ?')
         .run(JSON.stringify({ ...JSON.parse(row.form), gap: undefined, ...own }), questionId);
       await finish(oldRun, h.b);
+      reappointProducer();
       const lead = await claim(EPIC, PRODUCER, next);
       // DKT-662: with several questions on, the lead asks its own beside it (FR-001);
       // Docket's question can't be replaced, only answered by the owner (DKT-666).
