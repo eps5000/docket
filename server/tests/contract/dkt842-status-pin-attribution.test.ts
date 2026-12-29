@@ -41,9 +41,31 @@ it('identifies the script holding eight Ready tickets absent from startable work
     await patch(ticket);
     ids.push(ticket.id);
   }
-  const ready = expectOk(await h.call('search_items', { project: 'RCP', filter: 'ready_to_start' }))
-    .structured.items as { id: string }[];
-  expect(ready.filter((row) => ids.includes(row.id))).toEqual([]);
+  const ready = expectOk(
+    await h.call('search_items', { project: 'RCP', epic, filter: 'ready_to_start' }),
+  ).structured.items as { id: string }[];
+  expect(ready).toEqual([]);
+  const summaries = expectOk(
+    await h.call('search_items', {
+      project: 'RCP',
+      epic,
+      status: ['ready'],
+      fields: ['status', 'status_pin', 'status_pin_by'],
+    }),
+  ).structured.items;
+  expect(summaries).toHaveLength(8);
+  expect(summaries).toEqual(
+    expect.arrayContaining(
+      ids.map((id) =>
+        expect.objectContaining({
+          id,
+          status: 'ready',
+          status_pin: 'ready',
+          status_pin_by: by,
+        }),
+      ),
+    ),
+  );
   for (const id of ids) {
     const result = expectOk(await h.call('get_item', { id }));
     expect(result.text).toContain('held at ready by ' + by + '.');
@@ -61,9 +83,9 @@ it('reports the hold in owner detail as well as MCP workflow text and PATCH', as
   expect(result.text).toContain('held at ready');
   const detail = await (await h.server.app.request(ORIGIN + '/api/items/' + ticket.id)).json();
   const pin = { status_pin: 'ready', status_pin_by: by };
-  expect(detail.item).toMatchObject(pin);
+  expect(detail).toMatchObject({ item: pin });
   expect(result.structured.item).toMatchObject(pin);
-  expect(patched.item).toMatchObject(pin);
+  expect(patched).toMatchObject({ item: pin });
 });
 it('excludes a new script Planning pin from the owner repair scan and preserves old owner attribution', async () => {
   const old = await create('Old owner pin', epic);
@@ -73,7 +95,7 @@ it('excludes a new script Planning pin from the owner repair scan and preserves 
   db.prepare(
     "UPDATE items SET status_pin='planning',status_pin_by='owner',status_pin_at=? WHERE id=?",
   ).run(h.server.clock.now().toISOString(), old.id);
-  const scan = () => reconcileWorkflowBatch(h.server.runtime, { after: old.id, limit: 25 });
+  const scan = () => reconcileWorkflowBatch(h.server.runtime, { after: epic, limit: 25 });
   await patch(ticket, 'planning');
   const first = scan();
   expect(first.complete).toBe(true);
