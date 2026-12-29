@@ -436,7 +436,8 @@ describe('the agent bar (B20)', () => {
       const dialog = screen.getByRole('dialog', { name: 'Release lead claim on RCP-17?' });
       expect(
         within(dialog).getByText(
-          status === 'planning' ? /keep RCP-17 in Planning/ : /keep RCP-17 Ready/,
+          // DKT-841: The dialog dropped "in" before Planning when it adopted shared status labels.
+          status === 'planning' ? /keep RCP-17 Planning/ : /keep RCP-17 Ready/,
         ),
       ).toBeTruthy();
     },
