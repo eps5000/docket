@@ -52,6 +52,25 @@ import { lastBuildBoundaries } from './last-build-close.js';
 import { reviewWork, type ReviewWork, type ReviewWorkItem } from './review-work.js';
 
 export type FactSet = Record<WorkflowFactName, boolean>;
+type ReadinessRow = { result: string; note_event_seq: number };
+
+function applyReadiness(
+  facts: FactSet,
+  ticket: { type: string; from_review?: string | null },
+  readiness: ReadinessRow | undefined,
+  lastChange: number | null | undefined,
+) {
+  const needsReadiness =
+    ticket.type === 'Design' ||
+    ticket.type === 'Exploration' ||
+    (ticket.type !== 'Bug' && !!ticket.from_review);
+  const current = !!readiness && readiness.note_event_seq > (lastChange ?? 0);
+  facts.readiness_recorded = !!readiness;
+  facts.readiness_failed = current && readiness.result === 'gaps';
+  // Optional checks can be skipped only until a verifier records a result.
+  facts.readiness_current = readiness ? current && readiness.result === 'pass' : !needsReadiness;
+}
+
 export type PrFactSource = 'sync' | 'reported' | 'unknown';
 
 interface ReportedPr {
@@ -797,7 +816,7 @@ export function pageTicketFacts(
     )
     .all(JSON.stringify(ids)) as (ScopeResult & { item_id: string })[])
     scopeResults.set(result.item_id, result);
-  const readinessResults = new Map<string, { result: string; note_event_seq: number }>();
+  const readinessResults = new Map<string, ReadinessRow>();
   for (const result of db.sqlite
     .prepare(
       `SELECT r.item_id, r.result, r.note_event_seq FROM json_each(?) wanted
@@ -805,7 +824,7 @@ export function pageTicketFacts(
          SELECT latest.id FROM readiness_results latest INDEXED BY readiness_results_item
          WHERE latest.item_id = wanted.value ORDER BY latest.note_event_seq DESC LIMIT 1)`,
     )
-    .all(JSON.stringify(ids)) as { item_id: string; result: string; note_event_seq: number }[])
+    .all(JSON.stringify(ids)) as (ReadinessRow & { item_id: string })[])
     readinessResults.set(result.item_id, result);
   for (const packet of db.sqlite
     .prepare(
@@ -917,18 +936,7 @@ export function pageTicketFacts(
       row.last_join_at > since;
     const shaped = facts.ticket_shaped;
     if (facts.added_mid_flight && !row.midflight_reason) facts.ticket_shaped = false;
-    const needsReadiness =
-      row.type === 'Design' ||
-      row.type === 'Exploration' ||
-      (row.type !== 'Bug' && !!row.from_review);
-    const readiness = readinessResults.get(row.id);
-    facts.readiness_recorded = !!readiness;
-    const readinessCurrent =
-      !needsReadiness ||
-      !!(
-        readiness?.result === 'pass' && readiness.note_event_seq > (row.last_shape_change_seq ?? 0)
-      );
-    facts.readiness_current = readinessCurrent;
+    applyReadiness(facts, row, readinessResults.get(row.id), row.last_shape_change_seq);
     const scope = scopeResults.get(row.id);
     const lastScopeChange = Math.max(
       scopeChanges.tickets.get(row.id) ?? 0,
@@ -1072,22 +1080,12 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     const shape = db.sqlite
       .prepare('SELECT last_shape_change_seq AS seq FROM workflow_event_summary WHERE item_id = ?')
       .get(itemId) as { seq: number } | undefined;
-    const needsReadiness =
-      item.type === 'Design' ||
-      item.type === 'Exploration' ||
-      (item.type !== 'Bug' && !!(item as ItemRow & { from_review?: string | null }).from_review);
-    const readiness = needsReadiness
-      ? (db.sqlite
-          .prepare(
-            'SELECT result, note_event_seq FROM readiness_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
-          )
-          .get(itemId) as { result: string; note_event_seq: number } | undefined)
-      : null;
-    facts.readiness_recorded = !!readiness;
-    const readinessCurrent =
-      !needsReadiness ||
-      !!(readiness?.result === 'pass' && readiness.note_event_seq > (shape?.seq ?? 0));
-    facts.readiness_current = readinessCurrent;
+    const readiness = db.sqlite
+      .prepare(
+        'SELECT result, note_event_seq FROM readiness_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
+      )
+      .get(itemId) as ReadinessRow | undefined;
+    applyReadiness(facts, item, readiness, shape?.seq);
     const lastScopeChange = scope ? scopeChangeSeq(db, itemId, item.epic_id) : 0;
     const reviewBug = ownerReviewBug(
       item.type,

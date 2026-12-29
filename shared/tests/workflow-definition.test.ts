@@ -82,8 +82,8 @@ describe('Docket default workflow definition', () => {
   it('matches the runtime review environment default for an unset Workflow switch', () => {
     expect(DOCKET_DEFAULT.switches.review_env).toBe('merge');
   });
-  it('invalidates known tokens for release results without a production gate', () => {
-    expect(DOCKET_DEFAULT.version).toBe(23);
+  it('invalidates known tokens for mid-flight readiness failures', () => {
+    expect(DOCKET_DEFAULT.version).toBe(24);
   });
 
   it('has plain-language blocker labels for every workflow fact', () => {
