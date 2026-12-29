@@ -809,3 +809,84 @@ it.each([
   if (changed) expect(next.records).toMatchObject([{ key: 'claude-code:replacement' }]);
   else expect(next.records).toEqual([]);
 });
+
+it.each(['replay-list', 'list-open', 'split-list', 'open-list', 'list-open-list'])(
+  'keeps replay blocking through disk reloads after %s',
+  async (mode) => {
+    let dev = 10n;
+    let floor = 0;
+    const inspect = async () =>
+      Object.assign(await stat(file, { bigint: true }), {
+        dev,
+        ino: 9007199254740992n,
+        birthtimeNs: 100n,
+        mtimeNs: 200n,
+        ctimeNs: 200n,
+      });
+    async function step(failure = '', maxBytes = 8192) {
+      const store = openStore(home);
+      const source = store.source('usage');
+      const settings = {
+        enabled: true,
+        workspaces: [cwd],
+        session_check: null,
+        inventory: { basis: 'a'.repeat(64), floor },
+        coverage_start_at: floor ? '2026-12-01T12:00:00Z' : null,
+      };
+      const io = {
+        stat: inspect,
+        opendir(path: string) {
+          if (failure === 'list' && path !== '.') throw Error('listing');
+          return opendir(path === '.' ? roots.claude : path);
+        },
+        async open(path: string) {
+          if (failure === 'open' || path.endsWith('bad.jsonl')) throw Error('open');
+          const handle = await open(file, 'r');
+          return { read: handle.read.bind(handle), close: () => handle.close(), stat: inspect };
+        },
+      };
+      const result = await reader.collect(
+        { settings, state: source.state, reserve() {} },
+        { roots: { ...roots, claude: '.' }, io, limits: { maxBytes } },
+      );
+      source.state = result.state;
+      store.save();
+      expect(result.state.inventory.attempt).toBe(++floor);
+      return result;
+    }
+    if (mode === 'split-list') {
+      const bad = join(roots.claude, 'bad.jsonl');
+      writeFileSync(bad, '');
+      expect((await step()).state.forward.preparing).toBe(true);
+      rmSync(bad);
+    } else {
+      copyFileSync(
+        new URL('../fixtures/dkt836-d41577fb-preparing.json', import.meta.url),
+        join(home, 'state.json'),
+      );
+      floor = 1;
+    }
+    if (mode !== 'replay-list')
+      for (const failure of mode.replace('split-', '').split('-'))
+        expect((await step(failure)).coverage_complete).toBe(false);
+    dev = 11n;
+    writeFileSync(
+      file,
+      (' '.repeat(50000) + '\n' + line('replacement')).padEnd(100000, ' ') + '\n',
+    );
+    if (mode === 'replay-list') {
+      expect((await step()).backlog_files).toBe(1);
+      expect((await step('list')).coverage_complete).toBe(false);
+    }
+    const first = await step();
+    const second = await step();
+    expect(second).toMatchObject({ coverage_complete: false, backlog_files: 1, records: [] });
+    for (const pass of [first, second])
+      expect(Object.values(pass.state.files)).toMatchObject([{ o: 0, split: 0 }]);
+    expect(await step('', 262144)).toMatchObject({
+      coverage_complete: true,
+      backlog_files: 0,
+      records: [{ key: 'claude-code:replacement' }],
+    });
+  },
+);
