@@ -266,12 +266,13 @@ test('an idle ticket: Decide… moves it through the real API, and Undo puts it 
 }) => {
   const title = 'Synthetic export to calendar';
   const id = await ready('Task', title);
-  // Let the engine retain an abandoned Progress state after the lead ends.
+  // A failed run can leave work In progress with no lead. A clean finish returns it to Ready.
   await ownerClearStatusPin(id);
   const claim = await ok(worker, 'claim_lead', { id, agent_label: 'e2e-worker' });
   await ok(worker, 'finish_run', {
     run_id: claim.run_id,
-    result: 'finished',
+    result: 'failed',
+    error: 'Synthetic: calendar export failed.',
     summary: 'Synthetic: stopped without handing off.',
   });
   expect(await statusOf(id)).toBe('progress');

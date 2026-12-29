@@ -7,6 +7,7 @@ type EpicVerdict = (typeof EPIC_VERDICTS)[number];
 export const PROBLEM_HEADLINE_TITLES = {
   stale_run: 'An agent stopped responding.',
   failed_run: 'An agent stopped before finishing.',
+  worker_restart_exhausted: 'The worker reached the restart limit without opening a pull request.',
   cleanup_failed: 'Docket could not clear expired work.',
   github_sync: 'Updates from the code host are delayed.',
   merge_queue_failure: 'A change could not pass its final checks.',
