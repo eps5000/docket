@@ -207,8 +207,9 @@ describe('the claim check (FR-113)', () => {
       producer: 'rcp-1-producer',
       matched_by: 'label',
     });
+    // DKT-625 supersedes the instruction to pass the producer explicitly.
     expect(err.message).toBe(
-      "You are RCP-1's producer, so you don't lead RCP-16 yourself. Start a separate implementer for it with producer: rcp-1-producer. If nothing can start agents in this project, ask the owner to turn on solo mode in the Workflow notes.",
+      "You are RCP-1's producer, so you don't lead RCP-16 yourself. Start a separate implementer without the producer field. Docket reads the epic's record. If nothing can start agents in this project, ask the owner to turn on solo mode in the Workflow notes.",
     );
     expectRefused(await claim({ id: 'RCP-16', agent_label: 'rcp1-producer' }, h.b), {
       epic: 'RCP-1',
