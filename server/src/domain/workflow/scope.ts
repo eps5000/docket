@@ -36,11 +36,9 @@ export function openScopeQuestion(
     return; // Keep the failed result; route its question when this one is answered.
   }
   const lead = activeLead(w.db, epic.id);
-  if (!lead)
-    throw new ToolError(
-      'conflict',
-      `${epic.id} needs its producer lead to route the scope answer.`,
-    );
+  // Route now with a lead. Otherwise keep the failure in scope_results for the next
+  // epic claim, without rolling back the answer or cancellation that freed this slot.
+  if (!lead) return;
   const id = newId('q', ms(w.now));
   const form = {
     context: `${ticket.id} was added while ${epic.id} was being built and failed the approved scope test.`,
