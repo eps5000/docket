@@ -3,7 +3,7 @@
  * later cycles catch facts that changed without an item write. */
 import { ToolError, type Status } from '@docket/shared';
 import type { Runtime } from '../runtime.js';
-import { evaluate } from '../domain/workflow/engine.js';
+import { evaluate, readyRefusalAction } from '../domain/workflow/engine.js';
 import { applyTransitions, reconcileEpicReady } from '../domain/workflow/transitions.js';
 import { routinePlanningPin } from '../domain/workflow/epic-ready.js';
 import { requireItem } from '../domain/model.js';
@@ -34,12 +34,8 @@ export function reconcileWorkflowBatch(
       });
       const item = requireItem(runtime.db, id);
       const routine = routinePlanningPin(runtime.db, item);
-      if (
-        (!state.flags.disagrees && !routine) ||
-        (state.flags.pinned && !routine) ||
-        state.flags.grandfathered
-      )
-        continue;
+      // The transition writer enforces cutover protection for older epics too.
+      if (!routine && (!state.flags.disagrees || state.flags.pinned)) continue;
       const result = runtime.write.run(
         {
           actor: SYSTEM_ACTOR,
@@ -69,6 +65,11 @@ export function reconcileWorkflowBatch(
       // periodic cycle revisits the same item after the source is corrected.
       const reason = error instanceof ToolError ? error.code : 'unexpected_error';
       runtime.log(`Workflow reconciliation skipped ${id}: ${reason}.`);
+      try {
+        recordSkip(runtime, id, reason, readyRefusalAction(error));
+      } catch {
+        runtime.log(`Could not record workflow skip for ${id}.`);
+      }
     }
   }
   return {
@@ -77,6 +78,34 @@ export function reconcileWorkflowBatch(
     moved,
     complete: rows.length < limit,
   };
+}
+
+// The refused move rolled back. Use a separate write and check under the
+// lock so overlapping scans cannot post the same remedy twice.
+function recordSkip(runtime: Runtime, id: string, reason: string, action: string | null): void {
+  const text =
+    action ??
+    `Producer: investigate the failed workflow move on ${id} (${reason}) and correct the source before the next automatic retry.`;
+  runtime.write.run(
+    { actor: SYSTEM_ACTOR, operation: 'workflow.reconcileSkipped', args: { id, reason } },
+    (w) => {
+      const known = w.db.sqlite
+        .prepare(
+          `SELECT 1 FROM events WHERE item_id=? AND type='producer_note.added'
+ AND json_extract(data,'$.reconcile_skip')=? AND summary=? LIMIT 1`,
+        )
+        .get(id, reason, text);
+      if (known) return;
+      const item = requireItem(w.db, id);
+      w.event({
+        type: 'producer_note.added',
+        item_id: id,
+        project_key: item.project_key,
+        summary: text,
+        data: { text, to: 'producer', reconcile_skip: reason },
+      });
+    },
+  );
 }
 
 export function startWorkflowReconciler(

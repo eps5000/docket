@@ -1,4 +1,6 @@
 import {
+  finishDisposition,
+  MAX_RESTARTS,
   WORKFLOW_FACT_NAMES,
   OPEN_STATUSES,
   parseSwitches,
@@ -6,6 +8,7 @@ import {
   type WorkflowFactName,
   type WorkflowState,
 } from '@docket/shared';
+import { parseJson, workspaceFacts } from '../recovery-model.js';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { waiverView } from '../packet-check-waivers.js';
@@ -27,6 +30,7 @@ import {
   checkRows,
   requireItem,
   type ItemRow,
+  type RunRow,
 } from '../model.js';
 import {
   decisionsOf,
@@ -266,9 +270,154 @@ export interface FactOptions {
   open_build?: { value: boolean };
 }
 
+// Both readers must use the same evidence for document-only delivery.
+const DOCUMENT_OUTPUT = `CASE WHEN i.type IN ('Exploration','Design')
+  AND (i.type='Exploration' OR EXISTS (SELECT 1 FROM documents d WHERE d.item_id=i.id))
+  THEN (SELECT coalesce(group_concat(a.text, char(10)), '') FROM acceptance_criteria a WHERE a.item_id=i.id)
+  END`;
+
+function documentOnly(criteria: string | null): boolean {
+  return criteria !== null && !/\b(?:code|PRs?|pull requests?)\b/i.test(criteria);
+}
+
+/** The ending is recorded on run.ended, which already wakes the producer once per event. */
+export interface TicketEnding {
+  disposition: ReturnType<typeof finishDisposition>;
+  problem?: 'worker_restart_exhausted' | 'unpushed_work';
+  restarts: number;
+  head: string | null;
+  action: string;
+}
+
+/** Read the last lead ending only. Child runs and later sync events cannot replay it. */
+const LEAD_EVENT = `(e.type='claim.granted' OR (e.type='run.ended' AND json_extract(e.data,'$.is_lead')=1))`;
+const LAST_LEAD_EVENT = `SELECT json_extract(e.data, '$.ticket_ending')
+  FROM events e WHERE e.item_id=i.id AND ${LEAD_EVENT} ORDER BY e.seq DESC LIMIT 1`;
+
+/** A subsequent claim supersedes the Problem even if both events have the same timestamp. */
+export function exhaustedRestarts(db: Db, ids: string[]) {
+  if (!ids.length) return [];
+  return db.sqlite
+    .prepare(
+      `
+    SELECT latest.item_id, latest.at, json_extract(latest.data,'$.run_id') AS run_id
+    FROM json_each(?) wanted JOIN events latest ON latest.seq = (
+      SELECT e.seq FROM events e WHERE e.item_id = wanted.value AND ${LEAD_EVENT}
+      ORDER BY e.seq DESC LIMIT 1)
+    WHERE json_extract(latest.data,'$.ticket_ending.problem')='worker_restart_exhausted'
+  `,
+    )
+    .all(JSON.stringify(ids)) as { item_id: string; at: string; run_id: string }[];
+}
+
+export function ticketEnding(db: Db, id: string): TicketEnding | null {
+  const row = db.sqlite
+    .prepare(`SELECT (${LAST_LEAD_EVENT}) AS ending FROM items i WHERE i.id=?`)
+    .get(id) as { ending: string | null };
+  return parseJson<TicketEnding>(row.ending);
+}
+
+/** Compute once while the claimed run and its evidence are still available. */
+export function finishWithoutPr(
+  db: Db,
+  item: ItemRow,
+  run: RunRow,
+  now: string,
+): TicketEnding | null {
+  if (
+    !run.is_lead ||
+    item.status !== 'progress' ||
+    !['Implementation', 'Bug', 'Design', 'Exploration'].includes(item.type)
+  )
+    return null;
+  const facts = computeFacts(db, item.id, now);
+  if (facts.pr_open || facts.pr_merged || facts.open_current_packet) return null;
+
+  const work = workspaceFacts(db, [run], new Map());
+  const unpushed = work.merged.dirty === true || (work.unpushed_commits ?? 0) > 0;
+  const head = work.merged.pushed_sha ?? null;
+  const previous = db.sqlite
+    .prepare(
+      `SELECT json_extract(data,'$.ticket_ending') AS ending
+    FROM events WHERE item_id=? AND type='run.ended' AND json_extract(data,'$.is_lead')=1
+    ORDER BY seq DESC LIMIT 1`,
+    )
+    .get(item.id) as { ending: string | null } | undefined;
+  const prior = parseJson<TicketEnding>(previous?.ending);
+  const restarts =
+    prior && prior.disposition === 'back_to_ready' && prior.head === head ? prior.restarts + 1 : 0;
+
+  const question = facts.owner_question_open
+    ? holding({ db, now }, item.id)[0]?.question
+    : undefined;
+  const dependency = facts.blocker_open
+    ? new BlockIndex(db, item.id, now).state(item.id, now).blocked_by[0]
+    : undefined;
+  const resource = db.sqlite
+    .prepare(
+      'SELECT label FROM run_resources WHERE run_id=? AND released_at IS NULL ORDER BY started_at,id LIMIT 1',
+    )
+    .get(run.id) as { label: string } | undefined;
+  const blocker = question
+    ? `The producer must follow up on question ${question.id}.`
+    : dependency
+      ? `The producer must wait for ${dependency} to clear.`
+      : resource
+        ? `The producer must arrange release of ${resource.label}.`
+        : null;
+  const outputComplete =
+    (item.type === 'Exploration' || item.type === 'Design') &&
+    facts.reached_review_env &&
+    facts.agent_checks_evidenced &&
+    facts.no_undecided_human_review &&
+    (!facts.checkpoint_named || facts.checkpoint_decided);
+  const disposition = finishDisposition({
+    outputComplete,
+    unpushed,
+    restartLimitReached: restarts >= MAX_RESTARTS,
+    blocker,
+  });
+  const action = {
+    closes: 'The recorded output completes the ticket.',
+    problem: unpushed
+      ? 'The producer must recover and push the remaining work.'
+      : 'The restart limit was reached. The producer must review the stalled work.',
+    waits: blocker,
+    back_to_ready: 'The producer can assign another worker.',
+  }[disposition];
+  if (!action) throw new Error('A waiting ticket needs a recorded blocker.');
+  return {
+    disposition,
+    restarts,
+    head,
+    action,
+    ...(disposition === 'problem'
+      ? { problem: unpushed ? 'unpushed_work' : 'worker_restart_exhausted' }
+      : {}),
+  };
+}
+
+/** Dropping the Progress fact lets the normal Ready and dependency rules decide. */
+function applyEnding(facts: FactSet, ending: TicketEnding | null, standalone: boolean): number {
+  if (!ending || facts.lead_active || !facts.work_in_progress || facts.pr_open || facts.pr_merged)
+    return 0;
+  if (ending.disposition === 'problem') return 1;
+  if (
+    ending.disposition === 'back_to_ready' ||
+    (ending.disposition === 'waits' && facts.blocker_open)
+  ) {
+    facts.work_in_progress = false;
+    if (standalone) facts.standalone_ready = true;
+  }
+  return 0;
+}
+
 export interface TicketFactSnapshot {
   item: Pick<ItemRow, 'id' | 'type' | 'status' | 'epic_id' | 'project_key'>;
   facts: FactSet;
+  /** Detail for next actions, never new gate facts. */
+  parent_unclaimed?: boolean;
+  checks?: Pick<RegressionCheck, 'state' | 'text' | 'evidence'>[];
   pr_fact_source: PrFactSource;
   open_pr?: string;
   owner_waits: number;
@@ -278,6 +427,34 @@ export interface TicketFactSnapshot {
   blocker_id?: string;
   blocker_snapshot?: TicketFactSnapshot;
   parked_owner?: WorkflowState['next_owner'];
+}
+
+interface ScopeResult {
+  result: string;
+  note_event_seq: number;
+  owner_choice: string | null;
+  withdrawn: number;
+}
+
+// The question belongs to the epic. An explicit withdrawal or owner dismissal
+// releases the owner wait only for results covered by that question.
+const SCOPE_RESULT_SQL = `s.result, s.note_event_seq, s.owner_choice,
+  CASE WHEN s.result = 'fail' AND s.owner_choice IS NULL THEN EXISTS (
+    SELECT 1 FROM questions q
+    WHERE q.item_id = (SELECT epic_id FROM items WHERE id = s.item_id)
+      AND q.withdrawn_at IS NOT NULL AND q.withdrawn_by != 'Docket'
+      AND q.answered_at IS NULL
+      AND CASE WHEN json_valid(q.form) THEN json_extract(q.form, '$.scope_decision.ticket_id') END = s.item_id
+      AND CASE WHEN json_valid(q.form) THEN json_extract(q.form, '$.scope_decision.withdrawn_through_seq') END >= s.note_event_seq
+  ) ELSE 0 END AS withdrawn`;
+
+function currentScopeFailure(scope: ScopeResult | undefined, lastScopeChange: number): boolean {
+  return (
+    scope?.result === 'fail' &&
+    !scope.owner_choice &&
+    !scope.withdrawn &&
+    scope.note_event_seq > lastScopeChange
+  );
 }
 
 /** Batch all ticket inputs for one visible page; the shared definition still
@@ -296,8 +473,10 @@ export function pageTicketFacts(
     .prepare(
       `
     SELECT i.id, i.type, i.status, i.epic_id, i.project_key, i.outcome_md, i.regression_gate,
+      ${DOCUMENT_OUTPUT} AS document_output,
+      CASE WHEN i.status='progress' THEN (${LAST_LEAD_EVENT}) END AS ending,
       i.estimate, i.estimate_gate,
-      i.shared_none_at, i.archived_at, i.split_from, i.status_pin,
+      i.shared_none_at, i.archived_at, i.status_pin,
       i.midflight_reason, i.from_review, i.known_gaps,
       s.last_join_at, s.last_join_epic_id, s.last_shape_change_seq,
       EXISTS (SELECT 1 FROM acceptance_criteria a WHERE a.item_id = i.id) AS has_acceptance,
@@ -307,6 +486,7 @@ export function pageTicketFacts(
       OR EXISTS (SELECT 1 FROM github_pr_links l WHERE l.item_id = i.id AND l.kind = 'primary') AS has_pr_link,
       (SELECT r.state FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_state,
       (SELECT r.waiting_on FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_waiting_on,
+      NOT EXISTS (SELECT 1 FROM runs r WHERE r.item_id = i.epic_id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL}) AS parent_unclaimed,
       EXISTS (SELECT 1 FROM links l WHERE l.to_id = i.id AND l.type = 'blocks') AS has_link,
       EXISTS (SELECT 1 FROM part_overlaps o WHERE o.state = 'sequenced' AND o.link_id IS NULL
         AND json_extract(o.evidence, '$.internal_wait') = 1
@@ -314,6 +494,10 @@ export function pageTicketFacts(
       ${PR_INPUT_COLUMNS},
       EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id) AS has_hr,
       EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id) AS has_checks,
+      (SELECT json_object('state', c.state, 'text', c.text, 'evidence', c.evidence)
+        FROM agent_checks c WHERE c.item_id = i.id AND lower(c.text) NOT LIKE 'production smoke%'
+        ORDER BY c.state IN ('pass', 'skipped'), coalesce(trim(c.evidence), '') <> '', c.position, c.id
+        LIMIT 1) AS first_check,
       EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
         AND c.state = 'pass' AND c.evidence IS NOT NULL AND trim(c.evidence) <> '')
       AND NOT EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
@@ -339,7 +523,6 @@ export function pageTicketFacts(
     outcome_md: string;
     shared_none_at: string | null;
     archived_at: string | null;
-    split_from: string | null;
     status_pin: string | null;
     last_join_at: string | null;
     last_join_epic_id: string | null;
@@ -352,6 +535,8 @@ export function pageTicketFacts(
     estimate_gate: number;
     has_acceptance: number;
     has_shared: number;
+    document_output: string | null;
+    ending: string | null;
     has_commit: number;
     has_pr_link: number;
     lead_state: string | null;
@@ -362,6 +547,8 @@ export function pageTicketFacts(
     reported_prs: string;
     has_hr: number;
     has_checks: number;
+    first_check: string | null;
+    parent_unclaimed: number;
     checks_evidenced: number;
     no_undecided_review: number;
     unplaced_review_count: number;
@@ -544,23 +731,15 @@ export function pageTicketFacts(
       blockerByItem.set(wait.to_id, wait.from_id);
   }
   const latestPackets = new Map<string, { id: string; state: 'open' | 'decided' | 'withdrawn' }>();
-  const scopeResults = new Map<
-    string,
-    { result: string; note_event_seq: number; owner_choice: string | null }
-  >();
+  const scopeResults = new Map<string, ScopeResult>();
   for (const result of db.sqlite
     .prepare(
-      `SELECT s.item_id, s.result, s.note_event_seq, s.owner_choice FROM json_each(?) wanted
+      `SELECT s.item_id, ${SCOPE_RESULT_SQL} FROM json_each(?) wanted
        JOIN scope_results s ON s.id = (
          SELECT latest.id FROM scope_results latest INDEXED BY scope_results_item_seq
          WHERE latest.item_id = wanted.value ORDER BY latest.note_event_seq DESC LIMIT 1)`,
     )
-    .all(JSON.stringify(ids)) as {
-    item_id: string;
-    result: string;
-    note_event_seq: number;
-    owner_choice: string | null;
-  }[])
+    .all(JSON.stringify(ids)) as (ScopeResult & { item_id: string })[])
     scopeResults.set(result.item_id, result);
   const readinessResults = new Map<string, { result: string; note_event_seq: number }>();
   for (const result of db.sqlite
@@ -649,7 +828,7 @@ export function pageTicketFacts(
     facts.pr_merged = !facts.pr_open && pr.merged;
     const reviewEnv = pageReviewEnv(row.project_key);
     facts.reached_review_env =
-      (row.type === 'Exploration' && !row.has_commit && !row.has_pr_link) ||
+      (documentOnly(row.document_output) && !row.has_commit && !row.has_pr_link) ||
       (facts.pr_merged &&
         (reviewEnv === 'merge' || observedDeploys.get(row.id)?.has(reviewEnv) === true));
     facts.bug_regression_incomplete = !regressionDone;
@@ -677,7 +856,6 @@ export function pageTicketFacts(
       !!since &&
       row.archived_at === null &&
       row.status !== 'canceled' &&
-      row.split_from === null &&
       row.last_join_epic_id === row.epic_id &&
       !!row.last_join_at &&
       row.last_join_at > since;
@@ -711,11 +889,7 @@ export function pageTicketFacts(
             (scope?.result === 'pass' || scope?.owner_choice === 'add') &&
             scope.note_event_seq > lastScopeChange
           )));
-    facts.scope_failed =
-      facts.added_mid_flight &&
-      scope?.result === 'fail' &&
-      !scope.owner_choice &&
-      scope.note_event_seq > lastScopeChange;
+    facts.scope_failed = facts.added_mid_flight && currentScopeFailure(scope, lastScopeChange);
     facts.owner_scope_answered = !!scope?.owner_choice;
     out.set(row.id, {
       item: {
@@ -726,6 +900,12 @@ export function pageTicketFacts(
         project_key: row.project_key,
       },
       facts,
+      parent_unclaimed: !!row.epic_id && !!row.parent_unclaimed,
+      // The highest priority check suffices for next_action; keep page reads bounded.
+      checks:
+        row.first_check && facts.pr_merged && !facts.agent_checks_evidenced
+          ? [JSON.parse(row.first_check) as Pick<RegressionCheck, 'state' | 'text' | 'evidence'>]
+          : [],
       pr_fact_source: pr.source,
       open_pr: pr.openIdentity,
       owner_waits: holds.get(row.id)?.length ?? 0,
@@ -733,7 +913,7 @@ export function pageTicketFacts(
       first_declared_review: row.first_declared_review
         ? (JSON.parse(row.first_declared_review) as { id: string; text: string })
         : null,
-      problems: 0,
+      problems: applyEnding(facts, parseJson<TicketEnding>(row.ending), !row.epic_id),
       ...(blockerId ? { blocker_id: blockerId } : {}),
       ...(row.lead_state === 'parked'
         ? {
@@ -822,7 +1002,6 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       !!since &&
       item.archived_at === null &&
       item.status !== 'canceled' &&
-      item.split_from === null &&
       join?.last_join_epic_id === item.epic_id &&
       !!join.last_join_at &&
       join.last_join_at > since;
@@ -831,10 +1010,9 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     if (facts.added_mid_flight && !reason) facts.ticket_shaped = false;
     const scope = db.sqlite
       .prepare(
-        'SELECT result, note_event_seq, owner_choice FROM scope_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
+        `SELECT ${SCOPE_RESULT_SQL} FROM scope_results s WHERE s.item_id = ? ORDER BY s.note_event_seq DESC LIMIT 1`,
       )
-      .get(itemId) as
-      { result: string; note_event_seq: number; owner_choice: string | null } | undefined;
+      .get(itemId) as ScopeResult | undefined;
     const shape = db.sqlite
       .prepare('SELECT last_shape_change_seq AS seq FROM workflow_event_summary WHERE item_id = ?')
       .get(itemId) as { seq: number } | undefined;
@@ -870,11 +1048,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
             (scope?.result === 'pass' || scope?.owner_choice === 'add') &&
             scope.note_event_seq > lastScopeChange
           )));
-    facts.scope_failed =
-      facts.added_mid_flight &&
-      scope?.result === 'fail' &&
-      !scope.owner_choice &&
-      scope.note_event_seq > lastScopeChange;
+    facts.scope_failed = facts.added_mid_flight && currentScopeFailure(scope, lastScopeChange);
     facts.owner_scope_answered = !!scope?.owner_choice;
     const pr = workflowPrFacts(db, itemId, now);
     if (opts.pr_source) opts.pr_source.value = pr.source;
@@ -883,7 +1057,14 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.pr_merged = !facts.pr_open && pr.merged;
     const reviewEnv = reviewEnvFor(db, item.project_key);
     const noCodeChange =
-      item.type === 'Exploration' &&
+      (item.type === 'Exploration' || item.type === 'Design') &&
+      documentOnly(
+        (
+          db.sqlite
+            .prepare(`SELECT ${DOCUMENT_OUTPUT} AS criteria FROM items i WHERE i.id=?`)
+            .get(itemId) as { criteria: string | null }
+        ).criteria,
+      ) &&
       !db.sqlite.prepare('SELECT 1 FROM commits WHERE item_id = ? LIMIT 1').get(itemId) &&
       !db.sqlite
         .prepare("SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'pr' LIMIT 1")
@@ -955,6 +1136,8 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
         epic?.status === 'progress' ||
         (epic?.status === 'review' && !!epic.open_bug);
     }
+    if (!lead && facts.work_in_progress)
+      applyEnding(facts, ticketEnding(db, itemId), !item.epic_id);
   } else {
     facts.grandfathered = !!db.sqlite
       .prepare('SELECT 1 FROM workflow_grandfathered WHERE epic_id = ?')

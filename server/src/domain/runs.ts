@@ -43,6 +43,7 @@ import {
   type ReceiptContext,
   type InstructionReportInput,
   type RunSignalInput,
+  type ResumePurpose,
   type RunsService,
   type ServiceDeps,
 } from './contracts.js';
@@ -88,6 +89,8 @@ import {
   type RunRow,
 } from './model.js';
 import { evaluate } from './workflow/engine.js';
+import { openPendingScopeQuestion } from './workflow/scope.js';
+import { finishWithoutPr } from './workflow/facts.js';
 import {
   assertNotPaused,
   pausedParkNote,
@@ -113,7 +116,9 @@ import {
 import {
   assertStaleTriageAllowed,
   canLeadReviewEpic,
+  hostCanRecoverEpic,
   isClaimantRecordedProducer,
+  returnsToReadyOnRelease,
   takeOver,
   takeOverForEpicClaim,
 } from './claim-takeover.js';
@@ -138,6 +143,7 @@ import {
   applyTransitions,
   manualStatusMove,
   ownerStatusPinFields,
+  statusPinBy,
   releaseStatusProjection,
 } from './workflow/transitions.js';
 import {
@@ -225,7 +231,7 @@ export function releaseLostWorkerLead(
   if (!holder || holder.id !== runId) return false;
   const lead = endLeadForOwner(w, item, 'released', { reason: evidence });
   if (!lead) return false;
-  if (item.status === 'progress') {
+  if (returnsToReadyOnRelease(requireItem(w.db, item.id))) {
     const inverse = releaseStatusProjection(w, item.id, {
       status_pin: null,
       status_pin_at: null,
@@ -241,7 +247,7 @@ export function releaseLostWorkerLead(
     });
     if (config.engineWrites.includes('build'))
       applyTransitions(w, [item.id], { event_seq: statusSeq }, w.now, config);
-  }
+  } else w.update('items', item.id, {});
   return true;
 }
 
@@ -374,8 +380,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     });
     endChildrenForParent(w, run.id);
     if (item.status === 'progress' && !hold) {
-      if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
-        applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
+      if (!returnsToReadyOnRelease(item)) w.update('items', item.id, {});
       else {
         const buildWriter = deps.config.engineWrites.includes('build');
         const inverse = releaseStatusProjection(w, item.id, {
@@ -579,14 +584,13 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     w: WriteContext,
     run: RunRow,
     by?: RunStatusUpdate,
-    allowDoneClose = false,
+    purpose: ResumePurpose = 'work',
   ): void {
     const item = requireItem(w.db, run.item_id);
-    // A parked lead can still report or close after its ticket reaches Done.
-    // The start gate remains in claim() and startRun() for new work. DKT-783: the
-    // close ends parked leads, so this is for the gap until the next sweep (a
-    // ticket closed before that rule, or an undo restoring Done).
-    if (item.type !== 'Epic' && !(allowDoneClose && item.status === 'done'))
+    // Exits relinquish work. A heartbeat resumes work unless it only reports
+    // on a Done ticket awaiting the DKT-783 sweep.
+    const resumesWork = purpose === 'work' || (purpose === 'heartbeat' && item.status !== 'done');
+    if (item.type !== 'Epic' && resumesWork)
       assertTicketStartAllowed(w.db, item, deps.config, w.now);
     // DKT-650: only a question needed now makes it wait.
     const asked = resumesWaiting(w, deps, run.id);
@@ -1472,8 +1476,11 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           const lease = lead.lease_expires_at
             ? ` (lease until ${utcTime(lead.lease_expires_at, w.now)})`
             : '';
+          const next = hostCanRecoverEpic(w, item, lead)
+            ? `${lead.workspace ? '' : 'The lead recorded no workspace. '}Ask the host coordinator to run node tools/docket-lead-release.mjs ${item.id} after the silence window, then retry.`
+            : 'Pick another item.';
           throw new ClaimConflict(
-            `${item.id} is led by ${holder}${lease}. Pick another item.`,
+            `${item.id} is led by ${holder}${lease}. ${next}`,
             current,
             (rw) => {
               rw.event({
@@ -1490,7 +1497,12 @@ export function createRunsService(deps: ServiceDeps): RunsService {
 
       // Decision 42: between workers, the story is its producer's. One active lead still holds.
       const hold = producerHold(w.db, item.id);
-      if (hold && hold.producer !== (input.producer ?? null)) {
+      // Only an explicit epic appointment can stand in for an omitted name.
+      const claimantProducer = input.producer ?? (hold?.recorded ? hold.producer : null);
+      if (
+        hold &&
+        (!claimantProducer || normaliseLabel(hold.producer) !== normaliseLabel(claimantProducer))
+      ) {
         const current = {
           producer: hold.producer,
           hold_until: hold.until,
@@ -1568,7 +1580,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         if (unclaimedParentEpics(w.db, [item.id]).has(item.id)) {
           throw new ToolError(
             'validation',
-            `${item.id} can't be claimed until parent epic ${parent.id} has a held lead claim. Claim ${parent.id} first, then claim this ticket after its existing start gates pass.`,
+            `${item.id} can't be claimed until parent epic ${parent.id} has a held lead claim. Ask the producer to claim ${parent.id} first, then have an implementer claim this ticket after its existing start gates pass.`,
             {
               details: { epic: parent.id, epic_status: parent.status, parent_claim_required: true },
             },
@@ -1630,7 +1642,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         // Conservative until the adapter classifies the claiming call (§5.4).
         last_signal_kind: 'report',
         lease_expires_at: leaseUntil,
-        producer: input.producer ?? null,
+        producer: hold?.producer ?? claimantProducer,
         ...columns,
       });
       // The hold has done its job: this worker now leads the story.
@@ -1664,7 +1676,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           lease_expires_at: leaseUntil,
           resumed: status === 'progress',
           ...(input.branch ? { branch: input.branch } : {}),
-          ...(input.producer ? { producer: input.producer } : {}),
+          ...(claimantProducer ? { producer: hold?.producer ?? claimantProducer } : {}),
           ...(hold ? { handoff: true, from_run_id: hold.run_id } : {}),
           ...(pickedUp ? { planning_request_picked_up: true } : {}),
           ...(producerSession
@@ -1702,6 +1714,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           files: input.instructions.files as InstructionReportInput['files'],
         });
       }
+      // Resume the oldest still-current scope failure once its producer can receive it.
+      if (item.type === 'Epic') openPendingScopeQuestion(w, item.id, deps.config);
       const hint = claimBranchHint(w.db, item, input.branch ?? input.workspace?.branch);
       // Decision 56: an install that's behind hears how to take the update.
       const update = input.instructions?.install_id
@@ -1799,8 +1813,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       }
       if (handoff) w.update('items', item.id, {});
       else if (item.status === 'progress') {
-        if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
-          applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
+        if (!returnsToReadyOnRelease(item)) w.update('items', item.id, {});
         else if (deps.config.engineWrites.includes('build')) {
           // Project away the working-status fact after the lead ends. The
           // engine then chooses Ready, Progress or Done from the remaining
@@ -1920,7 +1933,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           ? w.update('items', item.id, {
               status_pin: 'ready',
               status_pin_at: w.now,
-              status_pin_by: 'owner',
+              status_pin_by: statusPinBy(w),
             })
           : null;
       if (lead) expire(w, lead, { toReady: true });
@@ -1973,9 +1986,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           !isRunOpen(parent.state) ||
           activeLead(w.db, item.id)?.id !== parent.id
         )
-          throw new ToolError('validation', 'Triage needs the existing lead run on this ticket.');
-        if (item.type === 'Epic')
-          throw new ToolError('validation', 'Triage applies only to ticket leads.');
+          throw new ToolError('validation', 'Triage needs the existing lead run on this item.');
         const sessionGone =
           !!parent.session_id &&
           !!deps.liveSession &&
@@ -2244,8 +2255,23 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (!isRunOpen(run.state) || leaseExpired(run, w.now)) throw runEndedError(w.db, run, w.now);
       const item = requireItem(w.db, run.item_id);
       checkExit(w.db, input.exit);
-      // Decision 42: a worker under a producer finishing its part leaves the story held.
-      const keep = run.is_lead === 1 && !!run.producer && item.status === 'progress';
+      const ending =
+        // System budget stops already record their own producer handoff.
+        w.actor.kind === 'agent' &&
+        input.result === 'finished' &&
+        deps.config.engineWrites.includes('build')
+          ? finishWithoutPr(w.db, item, run, w.now)
+          : null;
+      // A producer hold is for a handoff, not a ticket returned to the dispatch queue.
+      const keep = !ending && run.is_lead === 1 && !!run.producer && item.status === 'progress';
+      const missing =
+        item.type === 'Implementation' || item.type === 'Bug'
+          ? 'No pull request.'
+          : 'The required output is incomplete.';
+      const notice =
+        ending && ending.disposition !== 'closes'
+          ? `${missing} “${input.summary}” ${ending.action}`
+          : null;
       const leftItems = leftOf(input.exit);
       endRun(w, run, input.result, input.result, {
         summary: endedSummary(input.summary, exitShape(input.exit, leftItems)),
@@ -2254,17 +2280,34 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       });
       const endedSeq = w.event({
         type: 'run.ended',
-        summary: `${run.is_lead ? 'Lead run' : `Child run ${run.label ?? run.id}`} ${input.result}: ${input.summary}`,
+        summary: notice
+          ? `${item.id} — ${notice}`
+          : `${run.is_lead ? 'Lead run' : `Child run ${run.label ?? run.id}`} ${input.result}: ${input.summary}`,
         item_id: item.id,
         project_key: item.project_key,
         data: {
           run_id: run.id,
           end_reason: input.result,
+          ...(ending ? { ticket_ending: ending } : {}),
           is_lead: run.is_lead === 1,
           ...(input.exit ? { exit: input.exit.outcome } : {}),
         },
         objects: [{ kind: 'run', id: run.id }],
       });
+      // The ending event wakes a hosted producer synchronously. Otherwise leave one
+      // addressed digest note in this same transaction, never a second chat wake.
+      if (
+        notice &&
+        !w.db.sqlite.prepare('SELECT 1 FROM chat_wakes WHERE event_cursor=?').get(endedSeq)
+      ) {
+        w.event({
+          type: 'producer_note.added',
+          item_id: item.id,
+          project_key: item.project_key,
+          summary: notice,
+          data: { text: notice, to: 'producer', run_id: run.id, ending_seq: endedSeq },
+        });
+      }
       endChildrenForParent(w, run.id);
       if (input.exit) {
         recordExit(
@@ -2361,7 +2404,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (projectPause(w.db, requireItem(w.db, run.item_id).project_key)) {
         return { resumed: false };
       }
-      resumeRun(w, run, undefined, input.allowDoneClose);
+      resumeRun(w, run, undefined, input.purpose);
       return { resumed: true };
     },
 
@@ -2613,6 +2656,10 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           data: { run_id: run.id, end_reason: 'producer_hold_expired' },
           objects: [{ kind: 'run', id: run.id }],
         });
+        if (!returnsToReadyOnRelease(item)) {
+          w.update('items', item.id, {});
+          continue;
+        }
         const inverse = releaseStatusProjection(w, item.id, {
           status_pin: null,
           status_pin_at: null,

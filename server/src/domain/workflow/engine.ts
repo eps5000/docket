@@ -1,5 +1,6 @@
 import {
   BLOCKING_FACT_LABELS,
+  ToolError,
   DOCKET_DEFAULT,
   EPIC_CLEAR_PIN_LABEL,
   TICKET_CLEAR_PIN_LABEL,
@@ -20,6 +21,11 @@ import {
   requireItem,
   type ItemRow,
 } from '../model.js';
+import { unclaimedParentEpics } from '../parent-claims.js';
+import { unestimatedTickets } from '../estimate.js';
+import { latestReadiness } from '../epic-planning.js';
+import { epicSharedChangesOf } from '../shared-changes.js';
+import { assertEpicTicketKnockOnsReady } from '../readiness.js';
 import { obsoleteProductionSmoke } from '../production-check.js';
 import { openPartialExit } from '../exit-reports.js';
 import { declaredOwnerSteps } from '../owner-step-requirements.js';
@@ -89,6 +95,66 @@ export interface EvaluateOptions {
   question_facts?: QuestionFactsCache;
 }
 
+function estimateAction(ticket: string): string {
+  return `Planner: set the missing build, review and land estimate in hours on ${ticket} with update_item.`;
+}
+
+/** Only Ready refusals with a known remedy are suitable for an item note. */
+export function readyRefusalAction(error: unknown): string | null {
+  if (!(error instanceof ToolError)) return null;
+  if (error.code === 'not_declared') return `Planner: ${error.message}`;
+  const tickets = error.details?.tickets;
+  if (
+    error.details?.reason === 'estimate_missing' &&
+    Array.isArray(tickets) &&
+    typeof tickets[0] === 'string'
+  )
+    return estimateAction(tickets[0]);
+  return null;
+}
+
+// Read the same prerequisites as the Ready writer. These are instructions,
+// never extra transition gates or a change to the computed status.
+function planningAction(db: Db, id: string, state: WorkflowState): string | null {
+  if (state.substatus === 'verify') {
+    const check = latestReadiness(db, id);
+    if (check?.result === 'gaps') {
+      const current = check.tickets.filter((ticket) => ticket.current);
+      if (current.length)
+        return `Planner: resolve the verifier's gaps on ${current.map((t) => t.id).join(', ')}, then ask for another readiness check.`;
+    }
+  }
+  if (state.substatus === 'breakdown' || state.substatus === 'approved') {
+    const missing = epicSharedChangesOf(db, id).undeclared.tickets[0];
+    if (missing)
+      return `Planner: record the missing shared changes with declare_shared_changes ${missing} (or none).`;
+  }
+  if (state.substatus === 'approved') {
+    try {
+      assertEpicTicketKnockOnsReady(db, id);
+    } catch (error) {
+      const next = readyRefusalAction(error);
+      if (!next) throw error;
+      return next;
+    }
+  }
+  const missing = unestimatedTickets(db, id)[0];
+  return missing ? estimateAction(missing) : null;
+}
+
+function checkAction(db: Db, id: string, rows: TicketFactSnapshot['checks']): string {
+  // Match agent_checks_evidenced, including its legacy smoke prefix exclusion.
+  const checks = (rows ?? checkRows(db, id)).filter((row) => !/^production smoke/i.test(row.text));
+  if (!checks.length)
+    return `Implementer: add the missing acceptance checks for ${id} with set_checks and record evidence.`;
+  const incomplete = checks.find((c) => c.state !== 'pass' && c.state !== 'skipped');
+  if (incomplete)
+    return `Implementer: complete check "${incomplete.text}" on ${id} and record evidence.`;
+  const missing = checks.find((c) => !c.evidence?.trim());
+  if (missing) return `Implementer: record evidence for check "${missing.text}" on ${id}.`;
+  return `Implementer: record a passing check with evidence for ${id}.`;
+}
+
 /** Pure definition evaluator. It never alters stored status. */
 export function evaluateFacts(
   id: string,
@@ -108,18 +174,23 @@ export function evaluateFacts(
           : definition.standalone;
   let index = steps.findIndex((step) => matches(step.when, facts));
   if (index < 0) index = steps.length - 1;
+  const planningFallback = ['planning', 'inbox'].includes(steps[index]?.phase ?? '');
   // A historical Done item can lack today's delivery facts. Its stored close
   // still outranks a Planning fallback; missing evidence remains visible in
   // the facts instead of reassigning the closed item to a planner.
-  if (storedStatus === 'done' && ['planning', 'inbox'].includes(steps[index]?.phase ?? '')) {
+  if (storedStatus === 'done' && planningFallback) {
     const done = steps.findLastIndex((step) => step.status === 'done');
     if (done >= 0) index = done;
   }
-  // Existing work predates the planning approval model. Evaluate its present
-  // phase forward without inventing a missing planning gate as a regression.
+  // Started epics keep their Build floor even when planning checks go stale.
+  // A deliberate restart stores Planning. Fresh re-approval with only
+  // pre-approval claims still computes Ready (DKT-312).
   if (
     type === 'Epic' &&
-    (facts.grandfathered || storedStatus === 'review' || opts.review_history)
+    (facts.grandfathered ||
+      (storedStatus === 'progress' && planningFallback) ||
+      storedStatus === 'review' ||
+      opts.review_history)
   ) {
     const reviewReset =
       storedStatus === 'review' &&
@@ -558,6 +629,44 @@ export function evaluate(
       owner_waits,
       dynamic_owner,
     });
+  }
+  if (
+    !closed &&
+    item.epic_id &&
+    (state.substatus === 'claimable' || (item.type === 'Release' && state.status === 'ready')) &&
+    (opts.snapshot?.parent_unclaimed ?? unclaimedParentEpics(db, [itemId]).has(itemId))
+  ) {
+    state.next_owner = 'producer';
+    state.next_action = `Producer: claim ${item.epic_id} first. ${itemId} needs a held parent lead before it can start.`;
+  }
+  if (
+    item.type === 'Epic' &&
+    item.status === 'planning' &&
+    ['breakdown', 'verify', 'approved'].includes(state.substatus)
+  ) {
+    const action = planningAction(db, itemId, state);
+    if (action) {
+      state.next_owner = 'planner';
+      state.next_action = action;
+    }
+  }
+  if (
+    item.type === 'Epic' &&
+    state.substatus === 'approved' &&
+    state.next_owner === 'implementer' &&
+    !activeLead(db, itemId)
+  ) {
+    state.next_owner = 'producer';
+    state.next_action = `Producer: claim ${itemId} before dispatching a Build ticket.`;
+  }
+  if (
+    !closed &&
+    facts.pr_merged &&
+    !facts.agent_checks_evidenced &&
+    state.substatus === 'reaching_review_env'
+  ) {
+    state.next_owner = 'implementer';
+    state.next_action = checkAction(db, itemId, opts.snapshot?.checks);
   }
   const openPrIdentity = opts.snapshot?.open_pr ?? openPr.value;
   if (facts.pr_open && openPrIdentity && state.next_action) {

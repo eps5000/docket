@@ -151,6 +151,7 @@ import {
   type RoadmapPromoteInput,
   type RoadmapReorderInput,
 } from '@docket/shared';
+import { computeRunSessionRoutes } from './run-session-routes.js';
 import type { Config, SecretStore } from '../config.js';
 import type { UsageService } from './usage.js';
 import type { answer, listNotices, readNotice, scheduleNotices } from './notices/service.js';
@@ -195,6 +196,23 @@ export type ReceiptContext = ReadContext;
 
 export function readContext(db: Db, actor: Actor, now: Date | string): ReadContext {
   return { db, actor, now: typeof now === 'string' ? now : now.toISOString() };
+}
+
+export type RunSessionRoute =
+  | { kind: 'ended' | 'live' | 'recover' | 'replaceChild' | 'takeover' }
+  | { kind: 'child' | 'replaceProducer'; itemId: string }
+  | { kind: 'claim'; claimant: string; expires: string; sameProducer: boolean }
+  | { kind: 'release'; itemId: string; producer: boolean }
+  | { kind: 'review'; claimant: string };
+
+/** §5.88. Ordered guidance for a refused write, without signalling the run. */
+export function runSessionRoutes(
+  read: ReadContext,
+  runId: string,
+  config: Config,
+  hasStream: (sessionId: string) => boolean,
+): RunSessionRoute[] {
+  return computeRunSessionRoutes(read, runId, config, hasStream);
 }
 
 // ---- Not implemented yet ----
@@ -358,6 +376,8 @@ export interface ItemsService {
   moveLabelToReady(w: WriteContext, input: RouteParams<'labels.moveToReady'>): string[];
 }
 
+export type ResumePurpose = 'work' | 'exit' | 'heartbeat';
+
 /** Lead claims, leases and runs (§5.3, §5.4). */
 export interface RunsService {
   claim(w: WriteContext, input: In<'claim_lead'>, resumeToken?: string): Out<'claim_lead'>;
@@ -426,10 +446,7 @@ export interface RunsService {
    * `open`, lease renewed; event `run.resumed`). The MCP signal hook calls it;
    * read-only tools never do (decision 42).
    */
-  resume(
-    w: WriteContext,
-    input: { run_id: string; allowDoneClose?: boolean },
-  ): { resumed: boolean };
+  resume(w: WriteContext, input: { run_id: string; purpose?: ResumePurpose }): { resumed: boolean };
   /**
    * Decision 42 (`update_run_status`): a named coordinator sets the item's lead
    * run's current action, park reason or waiting-on, or resumes it. Never the

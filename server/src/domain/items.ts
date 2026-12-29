@@ -9,6 +9,8 @@
  * page's *Move N to Ready*. US11 (T100) adds `Item.resume` and each run's
  * workspace (with its derived state) and `resume_ready`.
  */
+import type { StoredQuestion } from './questions/state.js';
+import { withdrawQuestion } from './questions/withdraw.js';
 import {
   OPEN_STATUSES,
   aliasNote,
@@ -98,7 +100,7 @@ import { assertNotDiscussed } from './packets.js';
 import { addReportedBranch } from './radar.js';
 import { producerHold } from './run-activity.js';
 import { splitItem } from './split.js';
-import { declaredOwnerSteps, ownerStepsOf } from './owner-step-requirements.js';
+import { declaredOwnerSteps, ownerStepsOf, visibleOwnerSteps } from './owner-step-requirements.js';
 import {
   approveGaps,
   assertGapsApproved,
@@ -175,7 +177,7 @@ const list = (ids: string[]) => ids.join(', ');
 const OPEN_SET: ReadonlySet<Status> = new Set(OPEN_STATUSES);
 
 /** The owner's status moves on `PATCH /api/items/:id` (UI_SPEC §6.3 contextual actions). */
-const OWNER_MOVES: Partial<Record<Status, Status[]>> = {
+export const OWNER_MOVES: Partial<Record<Status, Status[]>> = {
   inbox: ['planning'],
   planning: ['ready'],
   ready: ['planning'],
@@ -823,29 +825,40 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           );
         }
         const old = declaredOwnerSteps(before);
-        const next = input.owner_steps;
-        const keys = next.map((step) => `${step.kind}:${step.target}`);
-        if (new Set(keys).size !== keys.length)
-          throw new ToolError('validation', 'Each owner step kind and target may appear once.');
+        let next = input.owner_steps;
         if (before.status !== 'inbox' && before.status !== 'planning') {
           if (!input.owner_steps_reason)
             throw new ToolError(
               'validation',
               'Give owner_steps_reason for a new owner step after Planning; existing steps stay protected.',
             );
-          if (
-            old.some(
+          // Clients may echo either the stored prefix or the public projection.
+          // Restore the originals before validating keys and persisting the suffix.
+          const startsWith = (steps: typeof old) =>
+            steps.every(
               (step, index) =>
-                step.kind !== next[index]?.kind ||
-                step.target !== next[index]?.target ||
-                step.text !== next[index]?.text,
-            )
-          )
-            throw new ToolError(
-              'validation',
-              'Existing owner steps cannot be changed or removed after Planning; append a new step with a reason.',
+                step.kind === next[index]?.kind &&
+                step.target === next[index]?.target &&
+                step.text === next[index]?.text,
             );
+          if (!startsWith(old)) {
+            const visible = visibleOwnerSteps(old);
+            if (!startsWith(visible))
+              throw new ToolError(
+                'validation',
+                'Existing owner steps cannot be changed or removed after Planning; append a new step with a reason.',
+              );
+            next = [...old, ...next.slice(visible.length)];
+            if (next.length > 12)
+              throw new ToolError(
+                'validation',
+                'At most 12 owner steps are allowed, including historical production declarations.',
+              );
+          }
         }
+        const keys = next.map((step) => `${step.kind}:${step.target}`);
+        if (new Set(keys).size !== keys.length)
+          throw new ToolError('validation', 'Each owner step kind and target may appear once.');
         const by = callerName(w.db, w.actor);
         const stored = next.map((step) => {
           const prior = old.find(
@@ -1037,6 +1050,20 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           // workspace and branch; Undo restores the status, never the claim.
           endLeadForOwner(w, before, 'owner_released', { reason: 'back to Planning' });
           endChildrenForPlanningReset(w, before);
+          if (before.type === 'Epic') {
+            const open = w.db.sqlite
+              .prepare(
+                'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
+              )
+              .all(before.id) as StoredQuestion[];
+            for (const question of open) {
+              withdrawQuestion(w, deps, question, {
+                by: 'Docket',
+                reason: 'sent back to Planning',
+                summary: `Docket withdrew a question when ${before.id} returned to Planning`,
+              });
+            }
+          }
           const packet = w.db.sqlite
             .prepare("SELECT id, round FROM packets WHERE item_id = ? AND state = 'open'")
             .get(before.id) as { id: string; round: number } | undefined;

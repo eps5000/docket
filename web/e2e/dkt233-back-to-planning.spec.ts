@@ -12,6 +12,13 @@ test('owner confirms the epic reset, children stay put, and planning can restart
   await page.getByRole('menuitem', { name: 'Back to Planning' }).click();
   const confirm = page.getByRole('group', { name: 'Move RCP-1 back to Planning' });
   await expect(confirm.getByRole('button', { name: 'Keep item' })).toBeFocused();
+  await expect(confirm).toContainText('confirm the outcomes');
+  await expect(confirm).toContainText(
+    'approve every planning document again, including unchanged documents',
+  );
+  await expect(confirm).toContainText('A verifier must check the tickets again');
+  await expect(confirm).toContainText('Open questions on this epic are withdrawn');
+  await expect(confirm).toContainText('planner or verifier runs');
   await expect(confirm).toContainText('children keep their statuses');
   await expect(confirm).toContainText('No child can start again until this epic is Ready');
   await expectAxeClean(page, 'DKT-233 epic confirmation', { include: '[data-back-to-planning]' });

@@ -49,6 +49,7 @@ export const PROBLEM_TITLES: Record<Problem['kind'], string> = {
   check_in_overdue: 'Check-in overdue',
   missed_pickup: 'Blocked: handoff not picked up',
   discussion_quiet: 'A discussion went quiet',
+  worker_restart_exhausted: 'Worker reached the restart limit',
   start_stopped: 'Docket stopped starting it',
   requested_worker_lost: 'A requested worker was lost',
   wait_missing_wake: 'Waiting without a clear wake',

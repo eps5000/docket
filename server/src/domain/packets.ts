@@ -55,7 +55,11 @@ import { assertExplorationFinish, assertReleaseClear, gatedEpicOf } from './rele
 import { addReportedBranch } from './radar.js';
 import { evaluate } from './workflow/engine.js';
 import { manualStatusMove, ownerManualStatusMove } from './workflow/transitions.js';
-import { applyTransitions, engineWrites } from './workflow/transitions.js';
+import {
+  applyTransitions,
+  assertEngineOwnedStatusMove,
+  engineWrites,
+} from './workflow/transitions.js';
 import { releaseTicketOf } from './release.js';
 import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
 import { lastBuildClose } from './workflow/last-build-close.js';
@@ -700,10 +704,21 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       );
       const eligible = all.filter((h) => work.eligible.some((candidate) => candidate.id === h.id));
       if (eligible.length === 0) {
-        const next =
-          item.type === 'Epic' && engineWrites(deps.config, 'release')
-            ? 'Pass an agent check with evidence from the review environment or a disposable instance; finish remaining release checks so the engine closes it.'
-            : 'Close it with set_status "done" instead.';
+        let next = 'Close it with set_status "done" instead.';
+        if (item.type === 'Epic') {
+          if (engineWrites(deps.config, 'release'))
+            next =
+              'Pass an agent check with evidence from the review environment or a disposable instance; finish remaining release checks so the engine closes it.';
+        } else {
+          // Use the same guard as set_status, including its Release and Exploration exceptions.
+          try {
+            assertEngineOwnedStatusMove(w, item.id, 'done', deps.config);
+          } catch (error) {
+            if (!(error instanceof ToolError) || error.code !== 'engine_owned') throw error;
+            next =
+              'Complete the remaining Build checks and delivery gates so the engine closes it. Follow workflow_state.next_action.';
+          }
+        }
         throw new ToolError(
           'validation',
           `${item.id} has no declared human review items, so there is nothing for the owner to verify. ${next}`,

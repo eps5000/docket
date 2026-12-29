@@ -1989,7 +1989,7 @@ it('DKT-888 opens a gap for malformed forward JSON and closes it after repair', 
   appendFileSync(path, 'broken\n');
   const broken = await read(initial.state);
   expect(broken.coverage_complete).toBe(false);
-  expect(check(broken).gaps).toEqual([{ start: at, end: null }]);
+  expect(check(broken).gaps).toEqual([{ start: at, end: null, cause: 'unreadable' }]);
   truncateSync(path, size);
   appendFileSync(path, contextLine);
   // Replacing the damaged bytes breaks the saved boundary. A full replay
@@ -2000,7 +2000,7 @@ it('DKT-888 opens a gap for malformed forward JSON and closes it after repair', 
   expect(repaired.coverage_complete).toBe(true);
   const end = '2026-12-01T16:05:00.000Z';
   expect(check(repaired, end)).toMatchObject({
-    gaps: [{ start: at, end }],
+    gaps: [{ start: at, end, cause: 'unreadable' }],
     through: Date.parse(at),
   });
 });
@@ -2041,5 +2041,5 @@ it('DKT-888 preserves unknown for a legacy complete report with growth and no us
   const legacy = await pass(initial.state);
   expect(legacy.coverage_complete).toBe(true);
   expect(legacy.provider_scan).toContainEqual({ client: 'codex', logs_grew: 1, usage_lines: 0 });
-  expect(check(legacy).gaps).toEqual([{ start: at, end: null }]);
+  expect(check(legacy).gaps).toEqual([{ start: at, end: null, cause: 'unreadable' }]);
 });

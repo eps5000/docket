@@ -1,5 +1,6 @@
 import { ToolError, type Status } from '@docket/shared';
 import type { Config } from '../../config.js';
+import { openPartialExit } from '../exit-reports.js';
 import { requireItem } from '../model.js';
 import { onItemClosed } from '../shared-changes.js';
 import type { WriteContext } from '../write.js';
@@ -16,7 +17,7 @@ import {
   routinePlanningPin,
 } from './epic-ready.js';
 export { heldEpicPlanningChild, heldEpicPlanningChildAction } from './epic-ready.js';
-import { resetPlanningSetOnReturn } from './planning-approval.js';
+import { resetPlanningApprovals } from './planning-approval.js';
 import { midflightTicketOf } from '../midflight.js';
 import { cutoverBlocksTransition } from './cutover.js';
 import { assertEpicTicketKnockOnsReady, assertKnockOnsReady } from '../readiness.js';
@@ -53,6 +54,16 @@ export function engineWrites(config: Config, group: Group): boolean {
   return config.engineWrites.includes(group);
 }
 
+/** The local API runs scripts with owner permissions. Its CSRF middleware
+ * bounds and sanitizes the User-Agent, which is not proof of identity. */
+export function statusPinBy({ actor }: WriteContext): string {
+  if (actor.kind === 'agent') return actor.label ? `agent ${actor.label}` : 'an agent';
+  if (actor.kind === 'system') return 'the system';
+  return actor.via?.via === 'script'
+    ? `a script (self-reported User-Agent: ${actor.via.agent})`
+    : 'owner';
+}
+
 /** Decide a manual owner's pin against the definition after projecting the
  * requested stored status. Standalone Ready is itself an authority fact, so
  * comparing only with the pre-move Planning evaluation would pin a valid move. */
@@ -84,7 +95,7 @@ export function ownerStatusPinFields(
   return {
     status_pin: pin,
     status_pin_at: pin ? w.now : null,
-    status_pin_by: pin ? 'owner' : null,
+    status_pin_by: pin ? statusPinBy(w) : null,
   };
 }
 
@@ -331,6 +342,9 @@ export function applyTransitions(
     if (!engineWrites(config, group)) continue;
     if (item.type === 'Bug' && to === 'ready' && !bugRegressionOf(w.db, id).ready) continue;
     if (item.type === 'Bug' && to === 'done' && !bugRegressionOf(w.db, id).done) continue;
+    // recordExit already addressed run.finished_partly to the producer once
+    // per exit sequence. Reconciliation must neither repeat it nor settle it.
+    if (to === 'done' && item.type !== 'Epic' && openPartialExit(w.db, id)) continue;
     const firstReady = to === 'ready' && (from === 'inbox' || from === 'planning');
     // DKT-365: the epic's Ready refusal names these; a later one waits for its estimate.
     if (firstReady && estimateMissing(item)) continue;
@@ -414,13 +428,25 @@ export function ownerManualStatusMove(
 ): InverseOp[] {
   const before = requireItem(w.db, id);
   const from = before.status;
-  const approvalReset =
-    before.type === 'Epic' && to === 'planning' && from !== 'inbox'
-      ? resetPlanningSetOnReturn(w, id)
-      : null;
+  if (before.type === 'Epic' && to === 'planning' && from !== 'inbox') {
+    const inverse = resetPlanningApprovals(w, id);
+    const moved = manualStatusMove(
+      w,
+      id,
+      to,
+      {
+        ...otherFields,
+        status_pin: null,
+        status_pin_at: null,
+        status_pin_by: null,
+      },
+      overrideReason,
+    );
+    return [...inverse, moved];
+  }
   const moved = manualStatusMove(w, id, to, otherFields, overrideReason);
   if (from === 'inbox' && to === 'planning') return [moved];
   const pin = ownerStatusPinFields(w, id, to, config, group);
-  const inverse = approvalReset ? [approvalReset, moved] : [moved];
+  const inverse = [moved];
   return pin ? [...inverse, w.update('items', id, pin)] : inverse;
 }

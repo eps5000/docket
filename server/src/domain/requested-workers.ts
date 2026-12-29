@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { ToolError } from '@docket/shared';
+import { MAX_RESTARTS, ToolError } from '@docket/shared';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
@@ -299,8 +299,6 @@ export function requestedCheckout(db: Db, runId: string): Checkout {
       null,
   );
 }
-
-const MAX_RESTARTS = 2;
 
 /**
  * DKT-686: a lost worker's request is queued again, on a new child run with its own brief, in the
