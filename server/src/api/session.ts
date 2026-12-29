@@ -243,32 +243,33 @@ function pruneForeignCookies(c: Context, sessions: OwnerSessions): void {
   // without extracting or decoding foreign values.
   if (!header || header.length <= COOKIE_PRESSURE_BYTES) return;
   const own = new Set([sessions.cookieName(SESSION_COOKIE), sessions.cookieName(CSRF_COOKIE)]);
-  const scopes = new Map<string, { names: Set<string>; bytes: number }>();
+  const scopes = new Map<string, number>();
   const scopedNames = /(?:^|;)[ \t]*(docket_(?:owner|csrf)_([a-f0-9]{24}))[ \t]*=/g;
   for (const match of header.matchAll(scopedNames)) {
     const name = match[1]!;
     if (own.has(name)) continue;
     const id = match[2]!;
-    const scope = scopes.get(id) ?? { names: new Set<string>(), bytes: 0 };
     const end = header.indexOf(';', match.index + match[0].length);
-    scope.names.add(name);
-    scope.bytes += (end < 0 ? header.length : end) - match.index;
+    let width = (end < 0 ? header.length : end) - match.index;
     // The first pair has no leading separator. Charge its following one.
-    if (match.index === 0 && end >= 0) scope.bytes += header[end + 1] === ' ' ? 2 : 1;
-    scopes.set(id, scope);
+    if (match.index === 0 && end >= 0) width += header[end + 1] === ' ' ? 2 : 1;
+    scopes.set(id, (scopes.get(id) ?? 0) + width);
   }
 
   // Client application cap, not a transport limit: curl 8.5 captured all 146
   // expiry fields but applied only 50. Chromium applied all 146. Reserve ten
   // slots for current and legacy cookies; later requests drain the rest.
+  // curl may omit one half of a stored pair. Expire both names even if only
+  // one was sent, charging both fields but only the observed request bytes.
+  const bases = [SESSION_COOKIE, CSRF_COOKIE];
   let remaining = 40;
   let bytes = header.length;
-  for (const { names, bytes: removed } of scopes.values()) {
-    if (bytes <= COOKIE_PRESSURE_BYTES || names.size > remaining) break;
-    for (const name of names) {
-      setCookie(c, name, '', { path: '/', maxAge: 0, sameSite: 'Strict' });
+  for (const [id, removed] of scopes) {
+    if (bytes <= COOKIE_PRESSURE_BYTES || bases.length > remaining) break;
+    for (const base of bases) {
+      setCookie(c, `${base}_${id}`, '', { path: '/', maxAge: 0, sameSite: 'Strict' });
     }
-    remaining -= names.size;
+    remaining -= bases.length;
     bytes -= removed;
   }
 }
