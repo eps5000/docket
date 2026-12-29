@@ -100,7 +100,7 @@ import { assertNotDiscussed } from './packets.js';
 import { addReportedBranch } from './radar.js';
 import { producerHold } from './run-activity.js';
 import { splitItem } from './split.js';
-import { declaredOwnerSteps, ownerStepsOf } from './owner-step-requirements.js';
+import { declaredOwnerSteps, ownerStepsOf, visibleOwnerSteps } from './owner-step-requirements.js';
 import {
   approveGaps,
   assertGapsApproved,
@@ -825,29 +825,40 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           );
         }
         const old = declaredOwnerSteps(before);
-        const next = input.owner_steps;
-        const keys = next.map((step) => `${step.kind}:${step.target}`);
-        if (new Set(keys).size !== keys.length)
-          throw new ToolError('validation', 'Each owner step kind and target may appear once.');
+        let next = input.owner_steps;
         if (before.status !== 'inbox' && before.status !== 'planning') {
           if (!input.owner_steps_reason)
             throw new ToolError(
               'validation',
               'Give owner_steps_reason for a new owner step after Planning; existing steps stay protected.',
             );
-          if (
-            old.some(
+          // Clients may echo either the stored prefix or the public projection.
+          // Restore the originals before validating keys and persisting the suffix.
+          const startsWith = (steps: typeof old) =>
+            steps.every(
               (step, index) =>
-                step.kind !== next[index]?.kind ||
-                step.target !== next[index]?.target ||
-                step.text !== next[index]?.text,
-            )
-          )
-            throw new ToolError(
-              'validation',
-              'Existing owner steps cannot be changed or removed after Planning; append a new step with a reason.',
+                step.kind === next[index]?.kind &&
+                step.target === next[index]?.target &&
+                step.text === next[index]?.text,
             );
+          if (!startsWith(old)) {
+            const visible = visibleOwnerSteps(old);
+            if (!startsWith(visible))
+              throw new ToolError(
+                'validation',
+                'Existing owner steps cannot be changed or removed after Planning; append a new step with a reason.',
+              );
+            next = [...old, ...next.slice(visible.length)];
+            if (next.length > 12)
+              throw new ToolError(
+                'validation',
+                'At most 12 owner steps are allowed, including historical production declarations.',
+              );
+          }
         }
+        const keys = next.map((step) => `${step.kind}:${step.target}`);
+        if (new Set(keys).size !== keys.length)
+          throw new ToolError('validation', 'Each owner step kind and target may appear once.');
         const by = callerName(w.db, w.actor);
         const stored = next.map((step) => {
           const prior = old.find(
