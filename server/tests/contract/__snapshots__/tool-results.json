@@ -1466,6 +1466,9 @@
                     "cleared": {
                       "type": "boolean"
                     },
+                    "merge_detail": {
+                      "type": "string"
+                    },
                     "waiting_for": {
                       "anyOf": [
                         {
@@ -1538,6 +1541,9 @@
                     "cleared": {
                       "type": "boolean"
                     },
+                    "merge_detail": {
+                      "type": "string"
+                    },
                     "waiting_for": {
                       "anyOf": [
                         {
@@ -1609,6 +1615,9 @@
                     },
                     "cleared": {
                       "type": "boolean"
+                    },
+                    "merge_detail": {
+                      "type": "string"
                     },
                     "waiting_for": {
                       "anyOf": [
@@ -5076,6 +5085,9 @@
                     "cleared": {
                       "type": "boolean"
                     },
+                    "merge_detail": {
+                      "type": "string"
+                    },
                     "waiting_for": {
                       "type": [
                         "string",
@@ -7912,6 +7924,9 @@
                     },
                     "cleared": {
                       "type": "boolean"
+                    },
+                    "merge_detail": {
+                      "type": "string"
                     },
                     "waiting_for": {
                       "type": [

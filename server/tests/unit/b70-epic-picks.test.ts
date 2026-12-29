@@ -168,6 +168,9 @@ describe('can finish on its own', () => {
     const done = make('Task', 'Unmerged', other);
     const a = make('Task', 'A', e);
     forceBlocks(done, a, 'merged');
+    d.write(planner, (w, s) =>
+      s.evidence.linkArtifact(w, { id: done, kind: 'pr', label: 'PR #1', state: 'open' }),
+    );
     forceStatus(d, done, 'done');
     expect(row(e).self_contained).toBe(0);
   });
@@ -296,6 +299,9 @@ describe('a closed ticket', () => {
     const later = make('Task', 'Waits for the merge', g);
     blocks(a, f);
     forceBlocks(closed, later, 'merged');
+    d.write(planner, (w, s) =>
+      s.evidence.linkArtifact(w, { id: closed, kind: 'pr', label: 'PR #1', state: 'open' }),
+    );
     forceStatus(d, closed, 'done');
     expect(row(e).unblocks_elsewhere).toBe(0);
   });
