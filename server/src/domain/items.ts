@@ -1638,23 +1638,21 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       const result = summary(w, item.id);
       if (to !== 'done' || !agent) return result;
       const blockers = new BlockIndex(w.db);
-      if (blockers.hasMergedPr(item.id)) return result;
-      const waiting = [
-        ...new Set(
-          (blockers.dependents.get(item.id) ?? [])
-            .filter(
-              (link) =>
-                blockers.rule(link) === 'merged' &&
-                OPEN_SET.has(blockers.status(link.to_id) ?? 'done'),
-            )
-            .map((link) => link.to_id),
-        ),
-      ];
-      if (waiting.length === 0) return result;
+      const links = (blockers.dependents.get(item.id) ?? []).filter(
+        (link) =>
+          blockers.rule(link) === 'merged' && OPEN_SET.has(blockers.status(link.to_id) ?? 'done'),
+      );
+      const waiting = links.filter((link) => blockers.waitingFor(link) === 'merge');
+      if (!waiting.length && (!links.length || blockers.hasMergedPr(item.id))) return result;
+      const affected = waiting.length ? waiting : links;
+      const ids = [...new Set(affected.map((l) => l.to_id))];
+      const detail = waiting.map((l) => blockers.mergeDetail(l)).find(Boolean);
       const status_warning: StatusWarning = {
         code: 'merged_pr_missing',
-        text: `No merged PR is known for ${item.id}. ${list(waiting)} still wait for its merge; link the merged PR with link_artifact.`,
-        items: waiting,
+        text: waiting.length
+          ? `${list(ids)} still wait for ${item.id}. ${detail ?? 'Producer: check the sequencing requirement and link the merged PR with link_artifact'}.`
+          : `${item.id} has no known merge. ${list(ids)} cleared (cleared_no_merge). Report any missing PR with link_artifact.`,
+        items: ids,
       };
       return { ...result, status_warning };
     },
@@ -1931,6 +1929,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         satisfied_when: index.rule(l),
         cleared: waiting === null,
         waiting_for: waiting,
+        merge_detail: index.mergeDetail(l),
       };
     };
 

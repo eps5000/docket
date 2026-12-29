@@ -742,12 +742,13 @@ describe('DKT-247 workflow facts', () => {
         "INSERT INTO links (id, from_id, to_id, type, satisfied_when, created_by, created_at, updated_at) VALUES ('link_fact_modes', ?, ?, 'blocks', 'merged', 'producer', ?, ?)",
       )
       .run(blocker, ticket, now(), now());
-    expect(facts(ticket).blocker_open).toBe(true);
     sql()
       .prepare(
-        "INSERT INTO artifacts (id, item_id, kind, label, state, created_at, updated_at) VALUES ('art_fact_merge', ?, 'pr', 'Merged PR', 'merged', ?, ?)",
+        "INSERT INTO artifacts (id, item_id, kind, label, state, created_at, updated_at) VALUES ('art_fact_merge', ?, 'pr', 'PR #1', 'open', ?, ?)",
       )
       .run(blocker, now(), now());
+    expect(facts(ticket).blocker_open).toBe(true);
+    sql().prepare("UPDATE artifacts SET state = 'merged' WHERE id = 'art_fact_merge'").run();
     expect(facts(ticket).blocker_open).toBe(false);
     sql()
       .prepare("UPDATE links SET satisfied_when = 'verified' WHERE id = 'link_fact_modes'")

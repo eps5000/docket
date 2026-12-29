@@ -53,8 +53,20 @@ describe('merged PR links', () => {
     status(waiter, 'ready');
     await blocks(merged, waiter, 'merged');
     await blocks(active, waiter, 'done');
-    expectOk(await h.call('set_status', { id: merged, status: 'done' }));
+    syncedPr(merged, 'open');
+    const close = expectOk(await h.call('set_status', { id: merged, status: 'done' }));
+    expect(close.structured.warnings).toEqual([
+      expect.objectContaining({
+        code: 'merged_pr_missing',
+        items: [waiter],
+        text: expect.stringContaining(
+          'Producer: confirm merge or closure of https://github.com/synthetic/repo/pull/1',
+        ),
+      }),
+    ]);
 
+    const waitingContext = expectOk(await h.call('get_context', { id: waiter, budget: 'small' }));
+    expect(waitingContext.text).toContain('https://github.com/synthetic/repo/pull/1');
     const work = async () =>
       (await (await h.server.request('/api/work?scope=RCP&layout=list')).json()) as {
         items: { id: string; wait?: { kind: string } }[];
@@ -63,7 +75,7 @@ describe('merged PR links', () => {
       items.find((item) => item.id === waiter)!;
     h.server.clock.advance(minutes(20));
     expect(row((await work()).items).wait?.kind).toBe('blocked');
-    syncedPr(merged, 'merged');
+    h.server.runtime.db.sqlite.prepare("UPDATE github_prs SET state='merged'").run();
     expect(row((await work()).items).wait?.kind).toBe('queued');
     const context = expectOk(await h.call('get_context', { id: waiter, budget: 'small' }));
     expect((context.structured.context as { wait_kind?: { kind: string } }).wait_kind?.kind).toBe(
@@ -91,6 +103,7 @@ describe('merged PR links', () => {
         text: expect.stringContaining('link_artifact'),
       }),
     ]);
+    expect(absent.text).toContain('cleared_no_merge');
     const present = expectOk(await h.call('set_status', { id: known, status: 'done' }));
     expect(present.structured.warnings).toBeUndefined();
   });

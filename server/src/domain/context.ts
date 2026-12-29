@@ -288,6 +288,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
       status: b.status,
       cleared: waiting === null,
       waiting_for: waiting,
+      merge_detail: index.mergeDetail(link),
       outcome_first_line: firstLine(b.outcome_md),
     };
   });

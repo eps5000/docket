@@ -80,7 +80,7 @@ const readyToStart = async (project = 'RCP') =>
   ).map((i) => i.id);
 
 describe('MCP_SPEC §7.11: stricter dependency, wait for the merge', () => {
-  it('RCP-16 waits for RCP-19 to be merged, not just done; the reported merge clears it', async () => {
+  it('RCP-16 clears its ordinary wait when RCP-19 finishes without a PR', async () => {
     h = await startHarness();
     const owner = await ownerApi();
 
@@ -118,16 +118,17 @@ describe('MCP_SPEC §7.11: stricter dependency, wait for the merge', () => {
     ).toEqual({ status: 'done' });
 
     summary = await step('get_item', { id: 'RCP-16', view: 'summary' });
-    expect((summary.structured.item as S).blocked_by).toEqual(['DOC-4', 'RCP-19']);
+    expect((summary.structured.item as S).blocked_by).toEqual(['DOC-4']);
     const standard = await step('get_item', { id: 'RCP-16' });
     expect(standard.text).toContain(
-      'blocked_by: DOC-4 progress waiting for done (no reason given), RCP-19 done waiting for merge (no reason given)',
+      'blocked_by: DOC-4 progress waiting for done (no reason given) · cleared: RCP-19 done · cleared_no_merge (no reason given)',
     );
     const blockers = ((standard.structured.item as S).links as { blocked_by: S[] }).blocked_by;
     expect(blockers.find((b) => b.id === 'RCP-19')).toMatchObject({
       satisfied_when: 'merged',
-      cleared: false,
-      waiting_for: 'merge',
+      cleared: true,
+      waiting_for: null,
+      merge_detail: 'cleared_no_merge',
     });
 
     await step('link_artifact', {
@@ -180,6 +181,7 @@ describe('MCP_SPEC §10 test 14: satisfied_when gates ready_to_start', () => {
     await step('set_status', { id: blocker, status: 'done' });
     expect(await readyToStart()).toContain(dep);
 
+    await step('link_artifact', { id: blocker, kind: 'pr', label: 'PR #9', state: 'open' });
     // The owner sets the project rule to PR merged: blocked again, with the toast's count.
     const patched = await owner('PATCH', '/api/projects/RCP', { default_satisfied_when: 'merged' });
     expect(patched.status).toBe(200);

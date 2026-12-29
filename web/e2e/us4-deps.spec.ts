@@ -7,9 +7,8 @@
  *   More pills with the drag hint, drag to pan, Fit width, reset and zoom steps;
  *   the seed's largest epic renders in under 1 s.
  * - Work → Map with "Outside this view".
- * - The project rule select with its toast and Undo; the blocked chip
- *   "(needs merge)" and "done · waiting for merge"; an agent-reported merge
- *   clears it.
+ * - The PR merged rule keeps Done blockers clear without a PR. With an open
+ *   PR, the select re-blocks with a toast and Undo until the agent reports a merge.
  * - The cycle fix from the Dependencies tab, with Undo.
  * - axe on the map, the Dependencies tab and Settings, both themes.
  *
@@ -224,8 +223,28 @@ test.describe('stricter dependencies', () => {
     await shoot(page, 'settings-rule', page.locator('[data-project="RCP"]'));
     await expectAxeClean(page, 'Settings');
 
+    // Without a PR, Done still clears RCP-11 under the merged rule.
     await select.selectOption('merged');
     const toast = page.locator('.toast').filter({ hasText: 'Blocker rule for' }).last();
+    await expect(toast).toHaveText('Blocker rule for Sample · Recipe App set to PR merged.Undo');
+    await expect(select).toHaveValue('merged');
+    await page.goto('/items/RCP-12');
+    await expect(page.getByRole('tab', { name: /^Dependencies/ })).toBeVisible();
+    await expect(page.locator('[data-open-blockers]')).toHaveCount(0);
+    await expect(page.locator('[data-wait]')).toHaveCount(0);
+
+    await page.goto('/settings');
+    await select.selectOption('done');
+    await expect(select).toHaveValue('done');
+    const opened = await agent.call('link_artifact', {
+      id: 'RCP-11',
+      kind: 'pr',
+      label: 'PR #41',
+      url: 'https://github.com/example/recipes/pull/41',
+      state: 'open',
+    });
+    expect(opened.isError, opened.text).toBe(false);
+    await select.selectOption('merged');
     await expect(toast).toContainText(/set to PR merged\. \d+ items? (is|are) blocked again\./);
     await expect(select).toHaveValue('merged');
 
@@ -237,19 +256,20 @@ test.describe('stricter dependencies', () => {
     await expect(select).toHaveValue('merged');
 
     // The header says what the done blocker still needs, and the Dependencies tab says it too.
-    // Decision 57: nobody is merging it, so the wait needs attention and says why.
     await page.goto('/items/RCP-12');
     await expect(page.locator('[data-open-blockers]')).toHaveText(
       'Open blockers: RCP-11 (needs merge)',
     );
-    await expect(page.locator('[data-wait="blocked"]')).toHaveText(
-      '⊘ Blocked · RCP-11 has no next step: nobody has merged it',
-    );
+    await expect(page.locator('[data-wait]')).toContainText('Queued · Starts after RCP-11');
     await page.getByRole('tab', { name: /^Dependencies/ }).click();
     const blocker = page.locator('[data-hop] .pm-node[data-pid="RCP-11"]');
     await expect(blocker).toContainText('Done');
-    await expect(blocker).toContainText('waiting for merge');
-    await expect(blocker.locator('.pm-wait')).toHaveAttribute('title', /reported by the agent/);
+    const wait = blocker.locator('.pm-wait');
+    await expect(wait).toHaveText('· waiting for merge');
+    await expect(wait).toHaveAttribute(
+      'title',
+      "This link needs RCP-11's PR merged (reported by the agent).",
+    );
     await shoot(page, 'deps-waiting-merge', page.locator('[data-section="deps"]'));
     await expectAxeClean(page, 'Dependencies tab (waiting for merge)');
 
