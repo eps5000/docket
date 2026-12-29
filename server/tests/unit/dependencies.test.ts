@@ -181,7 +181,7 @@ describe('satisfied_when: done', () => {
 // ---- merged ----
 
 describe('satisfied_when: merged', () => {
-  it('primary PR state controls the wait and related PRs are ignored', () => {
+  it('only a primary synced merged PR or a merged artifact clears a done blocker', () => {
     const { a, b } = pair('merged');
     finish(a);
     expect(block(b).blocked).toBe(false);
@@ -190,7 +190,7 @@ describe('satisfied_when: merged', () => {
     d.sql.prepare("UPDATE github_prs SET state = 'merged'").run();
     expect(block(b).blocked).toBe(false);
     d.sql.prepare("UPDATE github_pr_links SET kind = 'related'").run();
-    expect(block(b).blocked).toBe(false);
+    expect(block(b).waiting_for[a]).toBe('merge');
     reportPr(a, 'merged');
     expect(block(b).blocked).toBe(false);
   });

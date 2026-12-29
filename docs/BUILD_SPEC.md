@@ -300,9 +300,9 @@ The table shows the default workflow with all writers enabled. Docket owns the m
   **Ordinary merge waits (DKT-618).** Use an ordinary `merged` link when work can finish without a PR but an open PR must settle. Do not use this rule as proof of delivery or to release a sequenced overlap. Evaluate in order.
 
   1. Apply the sequenced overlap exception above first. Otherwise require Done.
-  2. Use the newest `pr` artifact per PR and primary synced GitHub state for matching PRs. Ignore related-only GitHub links. With no PR or only closed unmerged PRs, clear with `cleared_no_merge`.
+  2. Use the newest `pr` artifact per PR and synced GitHub state for matching PRs. Count every PR, including related links. With no PR or only closed unmerged PRs, clear with `cleared_no_merge`.
   3. Any open PR keeps the link waiting even alongside a merged PR. Name it and direct the producer to confirm its merge or closure. An unknown PR state also waits for confirmation.
-  4. With a merged PR and no outstanding PR, clear normally. Recompute on reads, including after PRs are reported or synced after Done.
+  4. With a merge and no outstanding PR, require a merged PR artifact or a primary synced merged PR. A related merge alone cannot clear the link. Recompute on reads, including after PRs are reported or synced after Done.
 
   - Until then the predecessor is **unresolved**.
   - `link_items` with `verified` on a blocker that has no human review items returns `validation`: "Declare human review on X, or use done."

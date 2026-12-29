@@ -675,7 +675,10 @@ export class BlockIndex {
       this.status(link.from_id) !== 'done'
     )
       return undefined;
-    return this.ordinaryResult(link.from_id).detail;
+    const result = this.ordinaryResult(link.from_id);
+    if (result.waiting === null && !this.merged.has(link.from_id))
+      return 'Producer: link the merged PR with link_artifact';
+    return result.detail;
   }
 
   /** What an unresolved blocker waits for, or null when it is cleared. */
@@ -687,7 +690,11 @@ export class BlockIndex {
     // A canceled blocker never clears (§5.2): it still waits to be done.
     if (status !== 'done') return 'done';
     const rule = this.rule(link);
-    if (rule === 'merged' && this.ordinaryResult(link.from_id).waiting) return 'merge';
+    if (
+      rule === 'merged' &&
+      (this.ordinaryResult(link.from_id).waiting ?? !this.merged.has(link.from_id))
+    )
+      return 'merge';
     if (rule === 'verified') {
       const r = this.review.get(link.from_id);
       if (!r || r.total === 0 || r.approved < r.total) return 'verification';

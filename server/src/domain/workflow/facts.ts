@@ -124,14 +124,12 @@ function reportedPrIdentity(pr: ReportedPr): { url?: string; number?: number } {
     : { url: pr.url };
 }
 
-function prIdentities(inputs: PrInputs, primaryOnly = false) {
+function prIdentities(inputs: PrInputs) {
   const reports = (JSON.parse(inputs.reported_prs) as ReportedPr[]).map((report) => ({
     ...report,
     ...reportedPrIdentity(report),
   }));
-  const observations = (JSON.parse(inputs.pr_observations) as ObservedPr[]).filter(
-    (pr) => !primaryOnly || pr.kind === 'primary',
-  );
+  const observations = JSON.parse(inputs.pr_observations) as ObservedPr[];
   const urlsByNumber = new Map<number, Set<string>>();
   for (const { url, number } of [
     ...reports,
@@ -236,10 +234,10 @@ export function workflowPrFacts(db: Db, itemId: string, now: string): WorkflowPr
 
 /** Use only for ordinary merged links after Done. Never substitute this for
  * overlapSequenceWaitingFor or for proof of delivery. Newest report wins per
- * PR, then primary sync, with no freshness requirement for ordinary links. */
+ * PR, then sync. A null wait defers to the existing artifact/primary proof. */
 export function ordinaryMerge(inputs: PrInputs) {
   const latest = new Map<string, { state: string | null; name: string; at: string }>();
-  const { reports, observations, urlsByNumber } = prIdentities(inputs, true);
+  const { reports, observations, urlsByNumber } = prIdentities(inputs);
   for (const pr of reports) {
     const matches = pr.number === undefined ? undefined : urlsByNumber.get(pr.number);
     const key =
@@ -259,10 +257,11 @@ export function ordinaryMerge(inputs: PrInputs) {
     prs.find((p) => p.state !== 'merged' && p.state !== 'closed');
   if (pending)
     return { waiting: true, detail: 'Producer: confirm merge or closure of ' + pending.name };
+  const hasMerge = prs.some((p) => p.state === 'merged');
   return {
-    waiting: false,
+    waiting: hasMerge ? null : false,
     settledAt: prs.reduce((last, p) => (p.at > last ? p.at : last), ''),
-    detail: prs.some((p) => p.state === 'merged') ? undefined : 'cleared_no_merge',
+    detail: hasMerge ? undefined : 'cleared_no_merge',
   };
 }
 
@@ -683,6 +682,9 @@ export function pageTicketFacts(
           blocker.status AS blocker_status, project.default_satisfied_when AS default_rule,
           EXISTS (SELECT 1 FROM part_overlaps o
             WHERE o.state = 'sequenced' AND o.link_id = l.id) AS overlap_sequence,
+          EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = l.from_id AND a.kind = 'pr' AND lower(a.state) = 'merged') AS artifact_merged,
+          EXISTS (SELECT 1 FROM github_pr_links pl JOIN github_prs pr ON pr.id = pl.pr_id
+            WHERE pl.item_id = l.from_id AND pl.kind = 'primary' AND pr.state = 'merged') AS github_merged,
           (SELECT count(*) FROM hr_items h WHERE h.item_id = l.from_id) AS review_total,
           (SELECT count(*) FROM hr_items h WHERE h.item_id = l.from_id AND h.state = 'approved') AS review_approved
          FROM links l INDEXED BY links_to
@@ -703,6 +705,8 @@ export function pageTicketFacts(
     blocker_status: string | null;
     default_rule: string | null;
     overlap_sequence: number;
+    artifact_merged: number;
+    github_merged: number;
     review_total: number;
     review_approved: number;
   }[];
@@ -770,7 +774,9 @@ export function pageTicketFacts(
             overlapFacts.get(link.from_id),
           ) !== null
         : link.blocker_status !== 'done' ||
-          (rule === 'merged' && ordinary.get(link.from_id)?.waiting) ||
+          (rule === 'merged' &&
+            (ordinary.get(link.from_id)?.waiting ??
+              (!link.artifact_merged && !link.github_merged))) ||
           (rule === 'verified' &&
             (link.review_total === 0 || link.review_approved < link.review_total));
     if (unresolved && !blockerByItem.has(link.to_id)) blockerByItem.set(link.to_id, link.from_id);
