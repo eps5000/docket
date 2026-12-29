@@ -7,6 +7,7 @@ import { readContext } from '../../src/domain/contracts.js';
 import { dispatchesService } from '../../src/domain/dispatches.js';
 import { readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { ownerStopped } from '../../src/domain/owner-stop.js';
+import { sweepOnce } from '../../src/jobs/sweeper.js';
 import { resumeIfParked } from '../../src/mcp/register.js';
 import {
   OWNER_ACTOR,
@@ -407,13 +408,77 @@ describe('DKT-738 Start after the owner stopped a worker', () => {
     expect(queued()).toMatchObject([{ restarts: 0, run_id: null }]);
   });
 
+  it.each(['released', 'parked'])(
+    'DKT-853: a silent stopped worker ends and Start queues a new dispatch (lead %s)',
+    async (lead) => {
+      pass();
+      const { id, token, run_id } = working();
+      heartbeat(id, token, 'alive');
+      // The idle heartbeat already queued Docket's prompt. Start must add nothing.
+      const messages = () => sql().prepare('SELECT * FROM worker_messages').all();
+      const before = messages();
+      expect((await stop(id)).status).toBe(200);
+      if (lead === 'released')
+        expect((await owner('/api/items/RCP-2/release', {}, false)).status).toBe(200);
+
+      s.clock.advance(2 * MINUTE - 1);
+      sweepOnce(s.runtime);
+      expect(row(id).state).toBe('working');
+      expect((await start()).status).toBe(409);
+      expect(messages()).toEqual(before);
+      expect((await stop(id)).status).toBe(200);
+
+      s.clock.advance(1);
+      sweepOnce(s.runtime);
+      expect(row(id)).toMatchObject({
+        state: 'ended',
+        end_outcome: 'interrupted',
+        end_reason: 'Stopped by the owner',
+        ended_at: now(),
+        lease_until: now(),
+      });
+      const ended = row(id);
+      sweepOnce(s.runtime);
+      pass();
+      expect(row(id)).toEqual(ended);
+      expect(queued()).toEqual([]);
+      expect((await start()).status).toBe(200);
+      expect(queued()).toMatchObject([{ run_id: lead === 'released' ? null : run_id }]);
+      expect(queued()[0]!.id).not.toBe(id);
+      expect(() => system((w) => dispatchesService.state(w, id, token, 'working'))).toThrow(
+        'This dispatch has no current claim.',
+      );
+    },
+  );
+
+  it('DKT-853: a reporting runner keeps time to finish the stop itself', async () => {
+    pass();
+    const { id, token } = working();
+    await stop(id);
+    s.clock.advance(MINUTE);
+    heartbeat(id, token, 'alive');
+    s.clock.advance(MINUTE);
+    sweepOnce(s.runtime);
+    expect(row(id).state).toBe('working');
+    system((w) => dispatchesService.end(w, id, token, { outcome: 'failed', reason: 'Stopped' }));
+    const ended = row(id);
+    expect(ended).toMatchObject({ state: 'ended', end_outcome: 'interrupted' });
+    s.clock.advance(2 * MINUTE);
+    sweepOnce(s.runtime);
+    expect(row(id)).toEqual(ended);
+  });
+
+  // DKT-853 replaces the one-minute promise. The conflict and no-message rule still apply.
   it('a stopped worker its runner has not parked yet: Start says to try again, no message', async () => {
     pass();
     const { id } = working();
     await stop(id);
     expect(await start()).toMatchObject({
       status: 409,
-      body: { message: "RCP-2's worker is still stopping. Try Start again in a minute." },
+      body: {
+        message:
+          "RCP-2's worker is still stopping. If the runner stops reporting, Docket will finish the stop automatically. Try Start again once the stop finishes.",
+      },
     });
     expect(sql().prepare('SELECT 1 FROM worker_messages').all()).toEqual([]);
   });

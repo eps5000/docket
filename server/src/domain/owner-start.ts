@@ -66,7 +66,9 @@ export function ownerStart(w: WriteContext, config: Config, itemId: string, over
       refuse(`${itemId} already has a worker. Send it a message instead.`);
     // Its runner hasn't carried the stop out yet: a message now would reach a worker going away.
     if (open.state !== 'parked')
-      refuse(`${itemId}'s worker is still stopping. Try Start again in a minute.`);
+      refuse(
+        `${itemId}'s worker is still stopping. If the runner stops reporting, Docket will finish the stop automatically. Try Start again once the stop finishes.`,
+      );
     // A message after the stop: the heartbeat that wakes it lifts the stop in its own write.
     dispatchesService.ownerMessage(w, open.id, OWNER_WAKE_TEXT);
     return answer(open.id, item, open, 'Wakes with your message', false);
