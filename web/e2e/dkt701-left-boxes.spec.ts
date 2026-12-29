@@ -333,8 +333,11 @@ test('each box left behind has one line, and "This box is gone" clears it', asyn
       );
       // The clean no-PR finish returned the ticket to Ready. Its queued replacement
       // reserves a fourth slot alongside the three boxes, even before it has a box.
-      expect(await host.queuedOnNamespace(ids.ended)).not.toBe(ended.dispatch);
-      await expect(slots()).toContainText('4 of 4 slots busy');
+      const replacement = await host.queuedOnNamespace(ids.ended);
+      expect(replacement).toBeTruthy();
+      expect(replacement).not.toBe(ended.dispatch);
+      // DKT-860 owns the wording for reserved slots.
+      await expect(slots()).toContainText('4 of 4');
       // Who must act is in Problems and Needs you, never here.
       await expect(list(page)).not.toContainText(/needs? you/i);
       await check(page, 'three lines open', true);
