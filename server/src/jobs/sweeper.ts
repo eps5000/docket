@@ -1,3 +1,5 @@
+import { settleSilentStops } from '../domain/dispatches.js';
+import { LOST_GRACE_MS } from '../domain/worker-supervision.js';
 import { sweepInvestigators } from '../domain/notices/investigate.js';
 /**
  * The sweeper (BUILD_SPEC §5.3, §5.4; tasks.md T072).
@@ -341,6 +343,9 @@ export function sweepOnce(runtime: Runtime): {
       runtime.services.chatTurns.expire(w, id);
       return [];
     },
+  );
+  runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'sweeper.stopped-workers', args: {} }, (w) =>
+    settleSilentStops(w, LOST_GRACE_MS),
   );
   // Pending uploads and retained chat files use the same data-volume lifecycle as documents.
   runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'chat.attachments.sweep', args: {} }, (w) =>
