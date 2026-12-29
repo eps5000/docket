@@ -426,6 +426,11 @@ export const VALID_ARGS: Record<ToolName, Record<string, unknown>> = {
   list_shared_parts: { project: 'RCP' },
   take_lease: { id: 'RCP-14', part: 'model:Recipe' },
   release_lease: { id: 'RCP-14', part: 'model:Recipe' },
+  save_worker_machine: {
+    run_id: 'run_01JA',
+    machine: { name: 'Local', kind: 'local', slots: 1, sort: 0, config: {} },
+  },
+  list_worker_machines: {},
   propose_resolution: {
     id: 'RCP-14',
     kind: 'split',

@@ -1,11 +1,12 @@
-/** DKT-441: owner-managed, nonsecret worker capacity records. */
+/** DKT-441: owner and agent-managed, nonsecret worker capacity records. */
 import { ToolError, type RouteBody } from '@docket/shared';
 import type { ReadContext } from './contracts.js';
 import type { WriteContext } from './write.js';
+import { assertCallerRun } from './model.js';
 import { newId } from './ids.js';
 import { clearProviderHealth } from './provider-health.js';
 
-type MachineInput = RouteBody<'workers.createMachine'>;
+type MachineInput = Omit<RouteBody<'workers.createMachine'>, 'idempotency_key'>;
 type SettingsInput = RouteBody<'workers.saveSettings'>;
 type MachineRow = {
   id: string;
@@ -45,9 +46,17 @@ function objectJson(value: string): Record<string, unknown> {
   }
 }
 
+function machineActor(w: WriteContext): string {
+  if (w.actor.kind === 'owner') return 'Owner';
+  if (w.actor.kind === 'agent' && w.actor.run_id) {
+    const run = assertCallerRun(w.db, w.actor, w.now);
+    if (run && run.client === w.actor.client) return run.label ?? w.actor.client ?? 'Agent';
+  }
+  throw new ToolError('forbidden', 'Use a live run to save a worker machine.');
+}
 function owner(w: WriteContext): void {
   if (w.actor.kind !== 'owner')
-    throw new ToolError('forbidden', 'Only the owner can change worker settings or machines.');
+    throw new ToolError('forbidden', 'Only the owner can change worker settings.');
 }
 function project(r: ReadContext, key: string): void {
   const row = r.db.sqlite
@@ -179,7 +188,7 @@ export const workerMachinesService = {
     return { machines: rows.map(machineView) };
   },
   createMachine(w: WriteContext, input: MachineInput) {
-    owner(w);
+    const by = machineActor(w);
     checkConfig(input);
     if (input.project_key) project(read(w), input.project_key);
     const id = newId('wm');
@@ -194,7 +203,7 @@ export const workerMachinesService = {
     const after = machineView(machine(read(w), id));
     changed(
       w,
-      'Owner added a worker machine',
+      `${by} added a worker machine`,
       input.project_key ?? null,
       [{ kind: 'worker_machine', id }],
       null,
@@ -204,7 +213,7 @@ export const workerMachinesService = {
     return { machine: after };
   },
   updateMachine(w: WriteContext, id: string, input: MachineInput, expected: number) {
-    owner(w);
+    const by = machineActor(w);
     checkConfig(input);
     if (input.project_key) project(read(w), input.project_key);
     const before = machine(read(w), id);
@@ -218,7 +227,7 @@ export const workerMachinesService = {
     const after = machineView(machine(read(w), id));
     changed(
       w,
-      'Owner changed a worker machine',
+      `${by} changed a worker machine`,
       input.project_key ?? null,
       [{ kind: 'worker_machine', id }],
       { id, version: before.version },

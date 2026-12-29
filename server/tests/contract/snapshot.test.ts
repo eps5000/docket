@@ -3,7 +3,7 @@
  * official MCP client SDK against the in-process server:
  * - `initialize` returns the §2 instructions verbatim and advertises
  *   `tools` and `prompts` (each `listChanged: false`);
- * - `tools/list` for docket-relay has all 60 §5 tools, in order, each with its §5
+ * - `tools/list` for docket-relay has all 62 §5 tools, in order, each with its §5
  *   description verbatim, its fields, defaults and limits, and the §3
  *   annotations;
  * - `prompts/list` has exactly the §5.11 `onboard` prompt, with its
@@ -85,8 +85,8 @@ describe('initialize', () => {
 });
 
 describe('tools/list: names and descriptions (§5)', () => {
-  it('lists exactly 60 tools, in MCP_SPEC §5 order', () => {
-    expect(tools).toHaveLength(60);
+  it('lists exactly 62 tools, in MCP_SPEC §5 order', () => {
+    expect(tools).toHaveLength(62);
     expect(tools.map((t) => t.name)).toEqual(specDescriptions().map(([name]) => name));
   });
 
@@ -107,6 +107,7 @@ describe('tools/list: names and descriptions (§5)', () => {
  * `take_lease` and `release_lease` are writes that are not retry-safe (B38).
  */
 const READ_TOOLS = [
+  'list_worker_machines',
   'whoami',
   'list_projects',
   'search_items',
@@ -142,7 +143,7 @@ describe('tools/list: annotations (§3)', () => {
   it('the §3 counts hold: 14 read tools, 37 mutating', () => {
     expect(SPEC).toContain('`true` for the 14 read tools');
     expect(SPEC).toContain('accepted only by the 37 mutating tools');
-    expect(READ_TOOLS).toHaveLength(15);
+    expect(READ_TOOLS).toHaveLength(16);
   });
 });
 
@@ -426,6 +427,11 @@ const INPUTS: Record<string, [string[], string[]]> = {
   list_shared_parts: [['project'], ['include_archived', 'full']],
   take_lease: [['id', 'part'], []],
   release_lease: [['id', 'part'], []],
+  save_worker_machine: [
+    ['run_id', 'machine'],
+    ['id', 'expected_version'],
+  ],
+  list_worker_machines: [[], ['project']],
   propose_resolution: [
     ['kind', 'plan_md', 'reason'],
     ['problem', 'id'],
@@ -521,6 +527,8 @@ const OUTPUTS: Record<string, string[]> = {
   list_shared_parts: ['project', 'parts'],
   take_lease: ['part', 'item_id', 'held_until', 'renewed'],
   release_lease: ['part', 'item_id', 'released'],
+  save_worker_machine: ['machine'],
+  list_worker_machines: ['machines'],
   propose_resolution: ['resolution', 'superseded'],
 };
 
@@ -629,7 +637,7 @@ describe('tools/list: input schemas (§3, §5)', () => {
   });
 
   it('session recovery and relay bookkeeping reject run_id before the parked-run signal hook', () => {
-    expect(MUTATING).toHaveLength(44);
+    expect(MUTATING).toHaveLength(45);
     for (const t of tools) {
       const props = input(t.name).properties!;
       if (
@@ -1018,7 +1026,7 @@ describe('text-only sessions (§3 Results)', () => {
     expect(await t.a.getPrompt(args)).toEqual(await other.getPrompt(args));
   });
 
-  it('lists 59 ordinary tools in order with the §5 descriptions verbatim', () => {
+  it('lists 61 ordinary tools in order with the §5 descriptions verbatim', () => {
     const ordinary = specDescriptions().filter(
       ([name]) => name !== 'record_question_relay_discard',
     );
