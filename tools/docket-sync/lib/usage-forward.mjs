@@ -612,10 +612,14 @@ export async function forwardPass({
     if (!history && next.o > offset) budget.providerScan[file.client].logs_grew++;
   }
   const recent = candidates.sort((a, b) => b.file.mtime - a.file.mtime);
-  // A large new transcript must not take the byte allowance ahead of
-  // every small append. Break ties by recency, as for history.
+  // Give the newest turns the first share of the pass budget. Prefer
+  // shorter appends only when the modification times are identical.
   const forward = ready
-    ? [...recent].sort((a, b) => a.file.size - files[a.id].o - (b.file.size - files[b.id].o))
+    ? [...recent].sort(
+        (a, b) =>
+          b.file.mtime - a.file.mtime ||
+          a.file.size - files[a.id].o - (b.file.size - files[b.id].o),
+      )
     : [];
   // Leave the final verification its own time and byte allowance.
   const expired = budget.expired;

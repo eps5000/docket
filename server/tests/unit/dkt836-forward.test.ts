@@ -71,7 +71,12 @@ const reader = {
     return sourceModule.collect(ctx, options);
   },
 };
-function pass(state?: { inventory: { attempt: number } }, reserve = () => {}, legacy = false) {
+function pass(
+  state?: { inventory: { attempt: number } },
+  reserve = () => {},
+  legacy = false,
+  limits = {},
+) {
   return reader.collect(
     {
       state,
@@ -84,7 +89,7 @@ function pass(state?: { inventory: { attempt: number } }, reserve = () => {}, le
         ...(legacy ? {} : { coverage_start_at: state ? '2026-12-01T12:00:00Z' : null }),
       },
     },
-    { roots, limits: { maxBytes: 8192 } },
+    { roots, limits: { maxBytes: 8192, ...limits } },
   );
 }
 it('leaves old servers on full reads', async () => {
@@ -128,6 +133,46 @@ it.each([false, true])('deletion with unread forward bytes = %s', async (unread)
   rmSync(file);
   expect((await pass(next.state)).coverage_complete).toBe(!unread);
 });
+
+it.each(['append', 'new file'])(
+  'delivers a mid-catch-up turn on the next pass: %s',
+  async (mode) => {
+    writeFileSync(file, '');
+    const step = (state?: Parameters<typeof pass>[0], reserve?: () => void) =>
+      pass(state, reserve, false, { maxRecords: 1 });
+    const baseline = await step();
+    const older = Array.from({ length: 6 }, (_, i) => 'old-' + i);
+    for (const [i, id] of older.entries()) {
+      const path = join(roots.claude, id + '.jsonl');
+      writeFileSync(path, line(id));
+      utimesSync(path, 100000 + i, 100000 + i);
+    }
+    // The live turn is larger than every older obligation. Write after the
+    // inventory snapshot so only the next pass can deliver it.
+    const during = await step(baseline.state, () => {
+      const live = mode === 'append' ? file : join(roots.claude, 'new.jsonl');
+      appendFileSync(live, line('live-during-catch-up'));
+      utimesSync(live, 200000, 200000);
+    });
+    const keys = (result: { records: { key: string }[] }) => result.records.map((row) => row.key);
+    expect(during.coverage_complete).toBe(false);
+    expect(during.backlog_files).toBeGreaterThan(0);
+    expect(keys(during)).not.toContain('claude-code:live-during-catch-up');
+    let next = await step(during.state);
+    expect(keys(next)).toContain('claude-code:live-during-catch-up');
+    expect(next.coverage_complete).toBe(false);
+    expect(next.backlog_files).toBeGreaterThan(0);
+    const delivered = [...keys(during), ...keys(next)];
+    for (let i = 0; i < older.length && !next.coverage_complete; i++) {
+      next = await step(next.state);
+      delivered.push(...keys(next));
+    }
+    expect(next).toMatchObject({ coverage_complete: true, backlog_files: 0 });
+    expect(delivered.sort()).toEqual(
+      ['live-during-catch-up', ...older].map((id) => 'claude-code:' + id),
+    );
+  },
+);
 
 it('reads a newly discovered file from zero over several budgets without losing a probe', async () => {
   const first = await pass();
