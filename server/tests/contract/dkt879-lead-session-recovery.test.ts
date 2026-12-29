@@ -1,5 +1,8 @@
 import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { expect, it } from 'vitest';
+import { loadConfig } from '../../src/config.js';
+import { readContext, runSessionRoutes } from '../../src/domain/contracts.js';
+import { createTestDb, insertItem, insertProject } from '../helpers.js';
 import { newRunResumeToken, runResumeDigest } from '../../src/run-resume.js';
 import { CLIENT_A, expectForbidden, expectToolError, expectOk, startHarness } from './harness.js';
 
@@ -191,5 +194,38 @@ it('orders a ticket producer ahead of host release and never suggests takeover b
     );
   } finally {
     await h.close();
+  }
+});
+
+it.each([
+  ['open', true, ['live']],
+  ['open', false, ['recover', 'child', 'claim', 'release']],
+  ['parked', false, ['recover', 'child', 'release']],
+] as const)('computes %s lead routes with stream live=%s without MCP', (state, live, expected) => {
+  const { db, dir, cleanup } = createTestDb();
+  try {
+    insertProject(db);
+    insertItem(db, { id: 'RCP-1' });
+    const now = '2026-11-14T12:00:00.000Z';
+    const expires = '2026-11-14T12:05:00.000Z';
+    db.sqlite
+      .prepare(
+        `INSERT INTO runs (id,item_id,client,is_lead,state,session_id,lease_expires_at,
+        last_signal_at,last_signal_kind,created_at,updated_at)
+       VALUES ('lead','RCP-1','codex',1,?,'bound',?,?,'session',?,?)`,
+      )
+      .run(state, expires, now, now, now);
+    const config = loadConfig({}, { dataDir: dir });
+    const routes = (at: string) =>
+      runSessionRoutes(
+        readContext(db, { kind: 'agent', client: 'codex', label: null }, at),
+        'lead',
+        config,
+        (id) => live && id === 'bound',
+      ).map((route) => route.kind);
+    expect(routes(now)).toEqual(expected);
+    expect(routes(expires)).toEqual(state === 'parked' ? expected : ['ended']);
+  } finally {
+    cleanup();
   }
 });

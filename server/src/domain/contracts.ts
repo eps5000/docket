@@ -151,6 +151,7 @@ import {
   type RoadmapPromoteInput,
   type RoadmapReorderInput,
 } from '@docket/shared';
+import { computeRunSessionRoutes } from './run-session-routes.js';
 import type { Config, SecretStore } from '../config.js';
 import type { UsageService } from './usage.js';
 import type { answer, listNotices, readNotice, scheduleNotices } from './notices/service.js';
@@ -195,6 +196,23 @@ export type ReceiptContext = ReadContext;
 
 export function readContext(db: Db, actor: Actor, now: Date | string): ReadContext {
   return { db, actor, now: typeof now === 'string' ? now : now.toISOString() };
+}
+
+export type RunSessionRoute =
+  | { kind: 'ended' | 'live' | 'recover' | 'replaceChild' | 'takeover' }
+  | { kind: 'child' | 'replaceProducer'; itemId: string }
+  | { kind: 'claim'; claimant: string; expires: string; sameProducer: boolean }
+  | { kind: 'release'; itemId: string; producer: boolean }
+  | { kind: 'review'; claimant: string };
+
+/** §5.88. Ordered guidance for a refused write, without signalling the run. */
+export function runSessionRoutes(
+  read: ReadContext,
+  runId: string,
+  config: Config,
+  hasStream: (sessionId: string) => boolean,
+): RunSessionRoute[] {
+  return computeRunSessionRoutes(read, runId, config, hasStream);
 }
 
 // ---- Not implemented yet ----
