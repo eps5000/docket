@@ -46,7 +46,8 @@ type Pass = {
   backlog_files: number | null;
   provider_scan: { logs_grew: number; usage_lines: number }[] | null;
 };
-type Gap = { start: string; end: string | null };
+// Existing closed gaps cannot be attributed retrospectively.
+type Gap = { start: string; end: string | null; cause?: 'unreadable' | 'stale' };
 type Progress = { through?: number; seen?: string; gaps: Gap[] };
 const key = 'usage_notice_progress';
 function setting<T>(r: ReadContext, name: string): T | undefined {
@@ -796,27 +797,38 @@ function completedPass(r: ReadContext) {
   if (pass && pass.at === setting<string>(r, 'usage_helper_seen_at')) return pass;
   return undefined;
 }
+// Keep diagnostics independent of the transaction and omit raw errors and provider data.
+function noticeWarning(reason: string, pass?: Pass) {
+  console.warn('usage_notice', { reason, at: pass?.at, attempt: pass?.inventory_attempt });
+}
+
 export function scheduleNotices(r: ReadContext, services?: Services) {
   try {
     const pass = completedPass(r);
-    if (!pass || (!pass.inventory_attempt && pass.at !== r.now)) return;
+    if (!pass) return noticeWarning('completion_missing');
+    if (!pass.inventory_attempt && pass.at !== r.now) return noticeWarning('legacy_mismatch', pass);
     setImmediate(() => {
       try {
         // A matching failure can invalidate a queued modern completion.
         if (pass.inventory_attempt && JSON.stringify(completedPass(r)) !== JSON.stringify(pass))
-          return;
+          return noticeWarning('superseded', pass);
         runNotices(r, verdictFor, pass);
+      } catch {
+        return noticeWarning('evaluation_failed', pass);
+      }
+      try {
         if (services && usageSetting(r.db).enabled) scheduleBugs(r, services);
       } catch {
-        // The transaction rolled back. Retry at the next complete reading.
+        noticeWarning('bug_scheduling_failed', pass);
       }
     });
   } catch {
-    // Never turn a notice settings failure into a failed usage POST.
+    noticeWarning('scheduling_failed');
   }
 }
 export function runNotices(r: ReadContext, decide = verdictFor, pass = completedPass(r)) {
-  if (!pass || !usageSetting(r.db).enabled) return;
+  if (!pass) return;
+  if (!usageSetting(r.db).enabled) return noticeWarning('disabled', pass);
   const sql = r.db.sqlite;
   sql
     .transaction(() => {
@@ -825,9 +837,9 @@ export function runNotices(r: ReadContext, decide = verdictFor, pass = completed
       const last = p.gaps.at(-1);
       if (last?.end === null) {
         if (!unreadable(pass)) last.end = pass.at;
-      } else if (unreadable(pass)) p.gaps.push({ start: pass.at, end: null });
+      } else if (unreadable(pass)) p.gaps.push({ start: pass.at, end: null, cause: 'unreadable' });
       else if (p.seen && Date.parse(pass.at) - Date.parse(p.seen) >= stale)
-        p.gaps.push({ start: p.seen, end: pass.at });
+        p.gaps.push({ start: p.seen, end: pass.at, cause: 'stale' });
       p.seen = pass.at;
       if (
         !unreadable(pass) &&
