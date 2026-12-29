@@ -127,10 +127,11 @@ function usageState(state) {
   if (state?.v === 1 && isMap(state.files)) {
     out.v = 1;
     const f = state.forward;
+    const replay = hashes(f?.replay);
     if (opaque(f?.seal) && opaque(f.generation) && number(f.attempt))
       out.forward = {
         seal: f.seal,
-        ...(Array.isArray(f.replay) ? { replay: hashes(f.replay) } : {}),
+        ...(replay?.length ? { replay } : {}),
         ...(f.preparing === true ? { preparing: true } : {}),
         generation: f.generation,
         attempt: f.attempt,
@@ -140,6 +141,10 @@ function usageState(state) {
             ? { retryCheck: true }
             : {}),
       };
+    // A damaged envelope can still require work. Keep only validated
+    // IDs in a provisional marker with no attempt, seal or generation.
+    // It cannot authorize a cursor or supply a predecessor on reload.
+    else if (replay?.length) out.forward = { preparing: true, replay };
     out.files = {};
     for (const [id, value] of Object.entries(state.files)) {
       const clean = cursor(value);
@@ -251,8 +256,8 @@ function scrubArtifacts(home) {
 
 /**
  * Opens the state. A missing file is a first run. A file that can't be parsed
- * leaves a size-only diagnostic and the sources start again: every record is idempotent,
- * so that costs one full read and loses nothing. A file the OS won't let us
+ * leaves a size-only diagnostic and the sources start cold, losing prior
+ * replay obligations and coverage continuity. A file the OS won't let us
  * read is left alone: this throws `state_unavailable`.
  */
 export function openStore(home, now = Date.now) {
