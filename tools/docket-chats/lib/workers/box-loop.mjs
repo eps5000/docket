@@ -77,23 +77,29 @@ export function boxStop(dispatch, reason) {
 }
 
 // Transport stays local to the runner. Settings only receives the public preset fields.
-export async function docketLink(machine, path = new URL('../../providers.json', import.meta.url)) {
-  let link = machine.config?.docket_link;
-  if (link === undefined) {
-    const provider = machine.config?.provider ?? machine.provider;
-    let presets;
+async function transport(machine, path = new URL('../../providers.json', import.meta.url)) {
+  const provider = machine.config?.provider ?? machine.provider;
+  let preset;
+  if (provider) {
     try {
-      presets = JSON.parse(await readFile(path, 'utf8'));
+      const presets = JSON.parse(await readFile(path, 'utf8'));
+      preset = Object.values(presets ?? {}).find(
+        (row) => row?.config?.provider === provider,
+      )?.config;
     } catch {
-      return 'forward';
+      // A local preset is optional.
     }
-    const preset = Object.values(presets ?? {}).find(
-      (row) => provider && row?.config?.provider === provider,
-    );
-    link = preset?.config?.docket_link ?? 'forward';
   }
+  const { docket_link: link = preset?.docket_link ?? 'forward' } = machine.config ?? {};
   if (!['forward', 'stream'].includes(link)) throw new Error('Unknown box Docket link');
-  return link;
+  return {
+    docket_link: link,
+    reach_each_connect: (machine.config?.reach_each_connect ?? preset?.reach_each_connect) === true,
+  };
+}
+
+export async function docketLink(machine, path) {
+  return (await transport(machine, path)).docket_link;
 }
 
 export function createBoxLoop({ options, adapter, clock, state, host }) {
@@ -325,7 +331,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   }
   async function ownMachine(entry, machine) {
     const config = { ...machine.config };
-    config.docket_link = await docketLink(machine, options.providersPath);
+    Object.assign(config, await transport(machine, options.providersPath));
     if (typeof config.target === 'string')
       config.target = config.target.replaceAll('{name}', entry.name);
     entry.machine = { ...machine, config };
@@ -502,7 +508,12 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     stopped.catch(() => {});
     const unlessStopped = (step) => Promise.race([step, stopped]);
     entry.early = [];
-    entry.launch = { launchId: key, signal, onLink: (heard) => onLink(entry, heard) };
+    entry.launch = {
+      launchId: key,
+      signal,
+      reach: (retrySignal) => entry.commands().reach(entry.name, { signal: retrySignal }),
+      onLink: (heard) => onLink(entry, heard),
+    };
     let asked = false;
     // G12: a run that exists goes on; without one the worker starts fresh.
     const resuming = !!body?.continue_run && !!entry.runId && (!requested(entry) || entry.bound);
