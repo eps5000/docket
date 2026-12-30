@@ -81,6 +81,8 @@ async function sshd(t, options = {}) {
     `AUTHORIZED_KEY=${publicKey}`,
     '-e',
     `GATEWAY_PORTS=${options.gatewayPorts ? 'yes' : 'no'}`,
+    '-e',
+    `ALLOW_FORWARDING=${options.noForward ? 'no' : 'remote'}`,
     '-p',
     '127.0.0.1::22',
     image,
@@ -2392,3 +2394,72 @@ test(
     assert.equal(await exists(`${work}/.docket-runner/${last.id}/sign-in`), false);
   },
 );
+
+for (const stream of [false, true]) {
+  test(`DKT-767 ticket and note over ${stream ? 'stdio without forwarding' : 'default reverse forwarding'}`, async (t) => {
+    const host = await sshd(t, { noForward: stream });
+    const seen = [];
+    const docket = createServer(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const rpc = body ? JSON.parse(body) : null;
+      seen.push([req.url, rpc?.params, req.headers['x-docket-gateway-key']]);
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc?.id,
+          result: rpc?.params.name === 'get_item' ? { title: 'Ticket' } : { saved: true },
+        }),
+      );
+    });
+    docket.listen(0, '127.0.0.1');
+    await once(docket, 'listening');
+    t.after(() => docket.close());
+    const adapter = createSshAdapter({
+      home: host.root,
+      sshConfigPath: host.config,
+      bridgePath: await installClient(host.root),
+      baseUrl: `http://127.0.0.1:${docket.address().port}`,
+    });
+    t.after(() => adapter.close());
+    const machine = {
+      config: {
+        target: 'docket-test',
+        work_dir: '/workspace/workers',
+        ...(stream ? { docket_link: 'stream' } : {}),
+      },
+    };
+    const bridge = await adapter.openBridge({ machine, dispatch: { id: 'dp_link' } });
+    try {
+      assert.equal(Boolean(bridge.remoteForwardPort), !stream);
+      const source = `
+ const {proxyPort,proxyKey}=require('/workspace/workers/.docket-runner/dp_link/bridge.json');
+ const url='http://127.0.0.1:'+proxyPort+'/'+proxyKey;
+ async function call(name,args){
+ const response=await fetch(url+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+ return (await response.json()).result;
+ }
+ (async()=>{
+ const item=await call('get_item',{id:'DKT-767'});
+ const note=await call('add_note',{id:'DKT-767',text:item.title});
+ const statuses=await Promise.all(['/agent/changes/wait?after=1','/api/workers','/mcp?other=1','/'].map(async path=>(await fetch(url+path)).status));
+ console.log(JSON.stringify([item,note,statuses]));
+ })();`;
+      const { stdout } = await exec('docker', ['exec', host.name, 'node', '-e', source], {
+        timeout: 15000,
+      });
+      assert.deepEqual(JSON.parse(stdout), [
+        { title: 'Ticket' },
+        { saved: true },
+        [200, 403, 403, 403],
+      ]);
+      assert.deepEqual(seen, [
+        ['/mcp', { name: 'get_item', arguments: { id: 'DKT-767' } }, undefined],
+        ['/mcp', { name: 'add_note', arguments: { id: 'DKT-767', text: 'Ticket' } }, undefined],
+        ['/agent/changes/wait?after=1', undefined, undefined],
+      ]);
+    } finally {
+      await bridge.close();
+    }
+  });
+}
