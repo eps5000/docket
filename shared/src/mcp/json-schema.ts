@@ -123,6 +123,18 @@ export function inputJsonSchema(tool: Pick<AnyToolDef, 'input'>): JsonSchema {
   // The optional planning form is fully validated by Zod on receipt. Its nested
   // union would exceed ask_owner's definition budget on every tool-list read.
   if (props?.form) props.form = { type: 'object' };
+  // DKT-769: advertise adapter fields, leaving repeated command bounds and
+  // the nested account schema to HTTP-equivalent validation on receipt.
+  const machine = props?.machine?.properties as Record<string, JsonSchema> | undefined;
+  const adapters = machine?.config?.anyOf as JsonSchema[] | undefined;
+  for (const adapter of adapters ?? []) {
+    const fields = adapter.properties as Record<string, JsonSchema> | undefined;
+    if (!fields?.box_settings) continue;
+    fields.box_settings = { type: 'object' };
+    for (const [key, field] of Object.entries(fields)) {
+      if (field.type === 'array') fields[key] = { type: 'array', items: { type: 'string' } };
+    }
+  }
   if (props?.gap) props.gap = permissionGap(props.gap);
   if (props?.agreed) props.agreed = { type: 'array', items: { type: 'string' } };
   // DKT-657: submit_packet's lines are checked on receipt (LIMITS.packet_line, document_name),
