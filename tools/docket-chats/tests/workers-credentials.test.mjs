@@ -258,9 +258,7 @@ test('DKT-765 only the provider child gets a key, even across concurrent calls',
   assert.ok(logs.length > 0 && !JSON.stringify(logs).includes(key));
 });
 
-test('DKT-765 manage prompts securely and never echoes the entry', async (t) => {
-  const root = await folder(t);
-  const key = randomUUID();
+async function promptForKey(t, root, key) {
   const shell = ['pwsh', 'powershell'].find(
     (name) => spawnSync(name, ['-NoProfile', '-Command', 'exit']).status === 0,
   );
@@ -272,6 +270,17 @@ test('DKT-765 manage prompts securely and never echoes the entry', async (t) => 
       '-NonInteractive',
       '-Command',
       `
+ function Get-ScheduledTask {
+   $app = Join-Path $env:LOCALAPPDATA 'docket-chats/app'
+   $launcher = Join-Path $app 'launch.ps1'
+   $config = Join-Path $env:LOCALAPPDATA 'custom config.json'
+   $action = [pscustomobject]@{
+     WorkingDirectory = $app
+     Execute = Join-Path $PSHOME 'powershell.exe'
+     Arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $launcher + '" -Node "node" -Config "' + $config + '" -DocketUrl "http://127.0.0.1:7420" -HostKeyFile "host"'
+   }
+   [pscustomobject]@{TaskName='Docket Chats'; TaskPath='\\'; Actions=@($action)}
+ }
  function Read-Host([switch]$AsSecureString,[string]$Prompt) {
    if (!$AsSecureString) { throw 'Visible input' }
    ConvertTo-SecureString ([Console]::ReadLine()) -AsPlainText -Force
@@ -279,7 +288,7 @@ test('DKT-765 manage prompts securely and never echoes the entry', async (t) => 
  & ./tools/docket-chats/manage.ps1 save-provider-key daytona
  exit $LASTEXITCODE`,
     ],
-    { env: { ...process.env, LOCALAPPDATA: root } },
+    { env: { ...process.env, WINDIR: process.env.WINDIR || root, LOCALAPPDATA: root } },
   );
   let output = '';
   child.stdout.on('data', (chunk) => (output += chunk));
@@ -287,11 +296,52 @@ test('DKT-765 manage prompts securely and never echoes the entry', async (t) => 
   child.stdin.on('error', () => {});
   child.stdin.end(key + '\n');
   const [code] = await once(child, 'close');
-  assert.equal(code, 0);
   assert.ok(!output.includes(key) && !child.spawnargs.join(' ').includes(key));
-  assert.match(output, /saved for daytona/);
+  return { code, output };
+}
+
+test('DKT-765 manage prompts securely and never echoes the entry', async (t) => {
+  const root = await folder(t);
+  const key = randomUUID();
   const home = join(root, 'docket-chats', 'home');
+  await writeFile(join(root, 'custom config.json'), JSON.stringify({ home }));
+  const result = await promptForKey(t, root, key);
+  if (!result) return;
+  assert.equal(result.code, 0);
+  assert.match(result.output, /saved for daytona/);
   assert.ok((await createCredentials({ home }).readProviderKey('daytona')) === key);
+});
+
+test('DKT-765 rotation follows the installed task and leaves the default home untouched', async (t) => {
+  const root = await folder(t);
+  const home = join(root, 'custom home');
+  const fallback = join(root, 'docket-chats', 'home');
+  const config = join(root, 'custom config.json');
+  await mkdir(join(root, 'docket-chats'));
+  await writeFile(join(root, 'docket-chats', 'config.json'), JSON.stringify({ home: fallback }));
+  await writeFile(config, JSON.stringify({ home }));
+  const other = randomUUID();
+  await saveProviderKey(fallback, 'daytona', other);
+  await saveProviderKey(home, 'daytona', randomUUID());
+  const replacement = randomUUID();
+  const runner = createCredentials({ home });
+  assert.ok((await runner.readProviderKey('daytona')) !== replacement);
+  const result = await promptForKey(t, root, replacement);
+  if (!result) return;
+  assert.equal(result.code, 0);
+  assert.ok(
+    (await runner.readProviderKey('daytona')) === replacement,
+    'installed runner still reads the old key',
+  );
+  assert.ok((await createCredentials({ home: fallback }).readProviderKey('daytona')) === other);
+  const failed = await promptForKey(t, root, 'invalid-short');
+  assert.equal(failed.code, 1);
+  assert.ok((await runner.readProviderKey('daytona')) === replacement);
+  await writeFile(config, '{}');
+  const missing = await promptForKey(t, root, randomUUID());
+  assert.equal(missing.code, 1);
+  assert.ok((await runner.readProviderKey('daytona')) === replacement);
+  assert.ok((await createCredentials({ home: fallback }).readProviderKey('daytona')) === other);
 });
 
 test('DKT-765 a saved provider key stays out of box records and outgoing actions', async (t) => {

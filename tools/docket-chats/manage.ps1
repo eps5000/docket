@@ -145,10 +145,18 @@ function Invoke-Manage {
       # The second positional argument is the provider for this action.
       if ($Config -cnotmatch '^[a-z][a-z0-9-]{0,39}$') { throw 'Use save-provider-key followed by a provider such as daytona.' }
       if (-not $Node) { $Node = (Get-Command node -ErrorAction Stop).Source }
-      $runnerHome = Join-Path $paths.Root 'home'
+      # Follow the same configuration as the installed runner, including Install -Config.
+      $task = @(Get-Task $TaskName)
+      if ($task.Count -ne 1 -or -not (Test-OwnedTask $task[0] $paths)) {
+        throw 'Cannot identify the installed runner. Check the task name with -Action Verify.'
+      }
+      if ($task[0].Actions[0].Arguments -notmatch ' -Config "([^"]+)" -DocketUrl ') {
+        throw 'Cannot identify the installed runner configuration.'
+      }
+      $runnerConfig = $Matches[1]
       $save = Join-Path $PSScriptRoot 'lib/workers/credentials.mjs'
       $secure = Read-Host -AsSecureString "API key for $Config"
-      [Net.NetworkCredential]::new('', $secure).Password | & $Node $save $runnerHome $Config | Out-Host
+      [Net.NetworkCredential]::new('', $secure).Password | & $Node $save $runnerConfig $Config | Out-Host
       if ($LASTEXITCODE -ne 0) { throw 'The provider key was not saved.' }
       return 0
     }

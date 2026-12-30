@@ -32,7 +32,7 @@ Other failures exit nonzero with a masked, fixed `unclear: <word>`. Never print 
 
 ## Provider keys
 
-Run `./manage.ps1 save-provider-key daytona` in the runner folder and enter the key at the hidden prompt. Repeat to replace it. Use a lowercase provider identifier starting with a letter, up to 40 letters, digits or hyphens. Keys contain 16–4096 visible ASCII characters. The runner stores one file per provider under its private home in `provider-keys`. Protect that directory as you do the runner's other credentials.
+Run `./manage.ps1 save-provider-key daytona` in the runner folder and enter the key at the hidden prompt. Repeat to replace it. The command reads the installed scheduled task’s configuration. If you installed under a different task name, pass the same `-TaskName`. The task must belong to this runner and its configuration must specify an absolute home path. If lookup fails, the command leaves existing keys untouched. Use a lowercase provider identifier starting with a letter, up to 40 letters, digits or hyphens. Keys contain 16–4096 visible ASCII characters. The runner stores one file per provider under its private home in `provider-keys`. Protect that directory as you do the runner's other credentials.
 
 The runner reads the current key for each provider command, registers it for masking and sets `DOCKET_BOX_KEY` only in that child's environment. Never put it in arguments, diagnostics, records, exports, SSH configuration or a box. A wrapper must keep it out of child processes and telemetry. Setup, agent and SSH commands receive no provider key.
 

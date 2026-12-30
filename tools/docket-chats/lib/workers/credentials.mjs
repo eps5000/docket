@@ -7,7 +7,7 @@ import { mkdir, readdir, readFile, rm, writeFile, chmod, rename, stat } from 'no
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { homedir as userHome } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { maskText } from './box-record.mjs';
 
 /** Only these preset agents have a sign-in file that the runner knows how to copy. */
@@ -85,8 +85,14 @@ export async function saveProviderKey(home, provider, key) {
 // manage.ps1 pipes one hidden entry. No input or filesystem errors reach the terminal.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const [, , home, provider] = process.argv;
-    if (!home || process.stdin.isTTY || process.argv.length !== 4) throw new Error();
+    const [, , config, provider] = process.argv;
+    if (!config || !isAbsolute(config) || process.stdin.isTTY || process.argv.length !== 4)
+      throw new Error();
+    const { home } = JSON.parse(await readFile(config, 'utf8'));
+    // A relative path would resolve against the caller instead of the scheduled task's app folder.
+    if (typeof home !== 'string' || !isAbsolute(home)) throw new Error();
+    // Windows also calls a path rooted on the current drive absolute.
+    if (process.platform === 'win32' && /^[\\/](?![\\/])/.test(home)) throw new Error();
     let input = '';
     for await (const chunk of process.stdin) input += chunk;
     await saveProviderKey(home, provider, input.replace(/\r?\n$/, ''));
