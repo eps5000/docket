@@ -165,3 +165,10 @@ test('Daytona rejects only the saved key used for the call and rotates without r
     /fake-daytona-/,
   );
 });
+test('vendored Daytona SDK contains no OpenTelemetry runtime or imports', async () => {
+  const bundle = await readFile(new URL('../vendor/daytona-sdk.mjs', import.meta.url), 'utf8');
+  assert.equal(
+    /opentelemetry|OTLPTraceExporter|BatchSpanProcessor|DAYTONA_\w*OTEL/i.test(bundle),
+    false,
+  );
+});
