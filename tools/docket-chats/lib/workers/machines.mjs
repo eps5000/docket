@@ -227,6 +227,7 @@ export function createMachineReport({
   ssh,
   agents,
   boxCommands = createBoxCommands,
+  readProviderKey,
   freemem = osFreemem,
   clock = { now: () => Date.now() },
   log = () => {},
@@ -321,7 +322,7 @@ export function createMachineReport({
     };
     let commands;
     try {
-      commands = boxCommands(machine.config, { log: heard, mask });
+      commands = boxCommands(machine.config, { log: heard, mask, readProviderKey });
     } catch (error) {
       return {
         state: 'unavailable',

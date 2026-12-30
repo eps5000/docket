@@ -233,6 +233,23 @@ const githubTokens = (value: string | undefined) =>
       ]
         .slice(0, 50)
         .sort();
+// DKT-765: accept a complete status snapshot or leave the last fact alone.
+const providerStatus = z.record(
+  z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{0,39}$/)
+    .refine((name) => !/^(con|prn|aux|nul|com[0-9]|lpt[0-9]|constructor)$/.test(name)),
+  z.strictObject({ saved_at: z.iso.datetime({ precision: 3 }) }),
+);
+function providerKeys(value: string | undefined): RunnerCan['providerKeys'] {
+  if (!value || value.length > 4096 || !/^[A-Za-z0-9_-]+$/.test(value)) return undefined;
+  try {
+    return providerStatus.parse(JSON.parse(Buffer.from(value, 'base64url').toString('utf8')));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * DKT-787: the runner's box presets. No header (an older runner) is undefined: Docket keeps what it
  * had. A header over its bound, or not base64url JSON of a list, is ignored the same way, never
@@ -256,6 +273,7 @@ const runnerCan = (c: Context): RunnerCan => ({
   bindsRuns: c.req.header('x-docket-runner-can') === 'requested-workers',
   runsBoxes: c.req.header('x-docket-runner-boxes') === 'yes',
   skips: skips(c.req.header('x-docket-runner-skip')),
+  providerKeys: providerKeys(c.req.header('x-docket-runner-provider-keys')),
   githubTokens: githubTokens(c.req.header('x-docket-runner-github-tokens')),
   boxPresets: boxPresets(c.req.header(BOX_PRESET_HEADER)),
 });
