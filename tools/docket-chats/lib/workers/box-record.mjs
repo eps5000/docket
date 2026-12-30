@@ -84,6 +84,7 @@ const SECRET_TEXT = [
   /\bauthorization\s*:\s*(?!bearer\b)[a-z]+\s+\S{8,}/gi,
   /\bbearer\s+[a-z0-9\-._~+/]{12,}=*/gi,
   /\bsk-[a-z0-9][a-z0-9_-]{15,}/gi,
+  /\bdtn_[A-Za-z0-9._-]+/gi,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
   /\bxox[abeoprs]-[A-Za-z0-9-]{10,}/g,

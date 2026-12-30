@@ -3,7 +3,9 @@
  * their usual files here and GitHub tokens in the runner's private home; their values are known
  * secrets from the moment they are read, so that every log, record and reason masks them.
  */
-import { mkdir, readdir, readFile, rm, writeFile, chmod } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile, chmod, rename, stat } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { homedir as userHome } from 'node:os';
 import { join } from 'node:path';
 import { maskText } from './box-record.mjs';
@@ -59,6 +61,42 @@ export async function removeToken(home, project) {
   await rm(join(tokenFolder(home), project), { force: true });
 }
 
+// Provider identifiers are also filenames and heartbeat fields. Reserve Windows device names.
+const providerId = (name) =>
+  typeof name === 'string' &&
+  /^[a-z][a-z0-9-]{0,39}$/.test(name) &&
+  !/^(con|prn|aux|nul|com[0-9]|lpt[0-9]|constructor)$/.test(name);
+const validKey = (key) => typeof key === 'string' && /^[!-~]{16,4096}$/.test(key);
+const providerFolder = (home) => join(home, 'provider-keys');
+
+export async function saveProviderKey(home, provider, key) {
+  if (!providerId(provider) || !validKey(key)) throw new Error('Invalid provider or key');
+  const dir = providerFolder(home);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const temp = join(dir, '.' + randomUUID());
+  try {
+    await writeFile(temp, key, { mode: 0o600, flag: 'wx' });
+    await rename(temp, join(dir, provider));
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
+// manage.ps1 pipes one hidden entry. No input or filesystem errors reach the terminal.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const [, , home, provider] = process.argv;
+    if (!home || process.stdin.isTTY || process.argv.length !== 4) throw new Error();
+    let input = '';
+    for await (const chunk of process.stdin) input += chunk;
+    await saveProviderKey(home, provider, input.replace(/\r?\n$/, ''));
+    console.log('Provider key saved for ' + provider + '.');
+  } catch {
+    console.error('Provider key not saved. Check the provider name and key.');
+    process.exitCode = 1;
+  }
+}
+
 export function createCredentials({ home, env = process.env, homedir = userHome() }) {
   const known = new Set();
   const learn = (value) => {
@@ -68,7 +106,45 @@ export function createCredentials({ home, env = process.env, homedir = userHome(
   let saved; // undefined until read: unknown, not "none"
   let savedAt = -Infinity;
   let reading = null;
+  let providers;
+  let checkedAt = -Infinity;
+  let checking = false;
   return {
+    async readProviderKey(provider) {
+      if (!providerId(provider)) return null;
+      const key = await readFile(join(providerFolder(home), provider), 'utf8').catch(() => null);
+      if (!validKey(key)) return null;
+      learn(key);
+      return key;
+    },
+    async providerKeyStatus() {
+      const dir = providerFolder(home);
+      const names = await readdir(dir).catch((error) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      const status = {};
+      for (const name of names.filter(providerId).sort()) {
+        const file = await stat(join(dir, name));
+        if (file.isFile()) status[name] = { saved_at: file.mtime.toISOString() };
+      }
+      return status;
+    },
+    providerKeyStatusNow() {
+      if (!checking && Date.now() - checkedAt >= 30000) {
+        checking = true;
+        this.providerKeyStatus()
+          .then((value) => {
+            providers = value;
+          })
+          .catch(() => {})
+          .finally(() => {
+            checkedAt = Date.now();
+            checking = false;
+          });
+      }
+      return providers;
+    },
     known: () => [...known],
     mask: (text) => maskText(String(text), [...known]),
     /** The projects with a saved token: their keys, never a value. */

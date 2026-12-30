@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -254,4 +254,40 @@ test('DKT-765 only the provider child gets a key, even across concurrent calls',
   assert.equal((await echo.create('box')).result, 'unclear');
   assert.equal((await echo.list()).result, 'unclear');
   assert.ok(logs.length > 0 && !JSON.stringify(logs).includes(key));
+});
+
+test('DKT-765 manage prompts securely and never echoes the entry', async (t) => {
+  const root = await folder(t);
+  const key = randomUUID();
+  const shell = ['pwsh', 'powershell'].find(
+    (name) => spawnSync(name, ['-NoProfile', '-Command', 'exit']).status === 0,
+  );
+  if (!shell) return t.skip('PowerShell is absent');
+  const child = spawn(
+    shell,
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `
+ function Read-Host([switch]$AsSecureString,[string]$Prompt) {
+   if (!$AsSecureString) { throw 'Visible input' }
+   ConvertTo-SecureString ([Console]::ReadLine()) -AsPlainText -Force
+ }
+ & ./tools/docket-chats/manage.ps1 save-provider-key daytona
+ exit $LASTEXITCODE`,
+    ],
+    { env: { ...process.env, LOCALAPPDATA: root } },
+  );
+  let output = '';
+  child.stdout.on('data', (chunk) => (output += chunk));
+  child.stderr.on('data', (chunk) => (output += chunk));
+  child.stdin.on('error', () => {});
+  child.stdin.end(key + '\n');
+  const [code] = await once(child, 'close');
+  assert.equal(code, 0);
+  assert.ok(!output.includes(key) && !child.spawnargs.join(' ').includes(key));
+  assert.match(output, /saved for daytona/);
+  const home = join(root, 'docket-chats', 'home');
+  assert.ok((await createCredentials({ home }).readProviderKey('daytona')) === key);
 });

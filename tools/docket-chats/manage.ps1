@@ -1,7 +1,7 @@
 # Headless per-user Scheduled Task. Install copies only the named runner files;
 # Remove unregisters the task and deletes only those installed code files.
 param(
-  [ValidateSet('Install', 'Remove', 'Verify', 'CheckMachine', 'GitHubToken')][string]$Action,
+  [ValidateSet('Install', 'Remove', 'Verify', 'CheckMachine', 'GitHubToken', 'save-provider-key')][string]$Action,
   [string]$Config,
   [string]$DocketUrl = 'http://127.0.0.1:7420',
   [string]$HostKeyFile,
@@ -139,6 +139,17 @@ function Invoke-Manage {
       if (-not $Node) { $Node = (Get-Command node -ErrorAction Stop).Source }
       & $Node (Join-Path $PSScriptRoot 'check-ssh.mjs') $Config $Target $WorkDir
       if ($LASTEXITCODE -ne 0) { throw 'SSH machine check failed.' }
+      return 0
+    }
+    if ($Action -eq 'save-provider-key') {
+      # The second positional argument is the provider for this action.
+      if ($Config -cnotmatch '^[a-z][a-z0-9-]{0,39}$') { throw 'Use save-provider-key followed by a provider such as daytona.' }
+      if (-not $Node) { $Node = (Get-Command node -ErrorAction Stop).Source }
+      $runnerHome = Join-Path $paths.Root 'home'
+      $save = Join-Path $PSScriptRoot 'lib/workers/credentials.mjs'
+      $secure = Read-Host -AsSecureString "API key for $Config"
+      [Net.NetworkCredential]::new('', $secure).Password | & $Node $save $runnerHome $Config | Out-Host
+      if ($LASTEXITCODE -ne 0) { throw 'The provider key was not saved.' }
       return 0
     }
     if ($Action -eq 'GitHubToken') {
