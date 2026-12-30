@@ -14,6 +14,7 @@ import { createSshAdapter } from '../lib/workers/ssh.mjs';
 import { readPresets } from '../lib/agent-checks.mjs';
 import { bridgeServerForAgent } from '../lib/bridge.mjs';
 import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
+import { docketLink } from '../lib/workers/box-loop.mjs';
 import { boxName } from '../lib/workers/boxes.mjs';
 
 const exec = promisify(execFile);
@@ -2398,6 +2399,17 @@ test(
 for (const stream of [false, true]) {
   test(`DKT-767 ticket and note over ${stream ? 'stdio without forwarding' : 'default reverse forwarding'}`, async (t) => {
     const host = await sshd(t, { noForward: stream });
+    const presets = join(host.root, 'providers.json');
+    await writeFile(
+      presets,
+      JSON.stringify({
+        test: { config: { provider: 'fixture', ...(stream ? { docket_link: 'stream' } : {}) } },
+      }),
+    );
+    if (stream)
+      await writeFile(join(host.root, 'provider-hosts'), await readFile(host.config), {
+        mode: 0o600,
+      });
     const seen = [];
     const docket = createServer(async (req, res) => {
       let body = '';
@@ -2417,7 +2429,7 @@ for (const stream of [false, true]) {
     t.after(() => docket.close());
     const adapter = createSshAdapter({
       home: host.root,
-      sshConfigPath: host.config,
+      sshConfigPath: stream ? undefined : host.config,
       bridgePath: await installClient(host.root),
       baseUrl: `http://127.0.0.1:${docket.address().port}`,
     });
@@ -2426,25 +2438,41 @@ for (const stream of [false, true]) {
       config: {
         target: 'docket-test',
         work_dir: '/workspace/workers',
-        ...(stream ? { docket_link: 'stream' } : {}),
+        docket_link: await docketLink({ provider: 'fixture' }, presets),
       },
     };
     const bridge = await adapter.openBridge({ machine, dispatch: { id: 'dp_link' } });
     try {
       assert.equal(Boolean(bridge.remoteForwardPort), !stream);
-      const source = `
- const {proxyPort,proxyKey}=require('/workspace/workers/.docket-runner/dp_link/bridge.json');
- const url='http://127.0.0.1:'+proxyPort+'/'+proxyKey;
- async function call(name,args){
- const response=await fetch(url+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
- return (await response.json()).result;
- }
- (async()=>{
- const item=await call('get_item',{id:'DKT-767'});
- const note=await call('add_note',{id:'DKT-767',text:item.title});
- const statuses=await Promise.all(['/agent/changes/wait?after=1','/api/workers','/mcp?other=1','/'].map(async path=>(await fetch(url+path)).status));
- console.log(JSON.stringify([item,note,statuses]));
- })();`;
+      async function worker() {
+        const { readFile } = await import('node:fs/promises');
+        const { proxyPort, proxyKey } = JSON.parse(
+          await readFile('/workspace/workers/.docket-runner/dp_link/bridge.json', 'utf8'),
+        );
+        const url = `http://127.0.0.1:${proxyPort}/${proxyKey}`;
+        async function call(name, args) {
+          const response = await fetch(url + '/mcp', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 1,
+              method: 'tools/call',
+              params: { name, arguments: args },
+            }),
+          });
+          return (await response.json()).result;
+        }
+        const item = await call('get_item', { id: 'DKT-767' });
+        const note = await call('add_note', { id: 'DKT-767', text: item.title });
+        const statuses = await Promise.all(
+          ['/agent/changes/wait?after=1', '/api/workers', '/mcp?other=1', '/'].map(
+            async (path) => (await fetch(url + path)).status,
+          ),
+        );
+        console.log(JSON.stringify([item, note, statuses]));
+      }
+      const source = `(${worker.toString()})();`;
       const { stdout } = await exec('docker', ['exec', host.name, 'node', '-e', source], {
         timeout: 15000,
       });
