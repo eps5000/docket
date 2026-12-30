@@ -1986,41 +1986,6 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
     assert.equal((await x.finish()).clean, true);
   });
 
-  await t.test(
-    'without the runner the agent stops after 90 seconds by the wall clock',
-    async () => {
-      const x = await box('worker');
-      await on(
-        ({ fs, sh }, a) => {
-          fs.writeFileSync(`${a.folder}/agent.json`, JSON.stringify(a.spec));
-          fs.copyFileSync(a.file, `${a.folder}/remote-agent.cjs`);
-          fs.writeFileSync(`${a.folder}/passed`, '0');
-          const passed = `Number(require('fs').readFileSync('${a.folder}/passed'))`;
-          const clock = `const now=Date.now;Date.now=()=>now()+1000*${passed};`;
-          fs.writeFileSync(`${a.folder}/clock.cjs`, clock);
-          sh(`chown -R worker ${a.folder}`);
-        },
-        {
-          ...x,
-          spec: { command: 'sleep', args: ['600'], cwd: x.cwd },
-          file: '/repo/tools/docket-chats/lib/workers/remote-agent.cjs',
-        },
-      );
-      const env = `DOCKET_LAUNCH_ID=${x.launchId} NODE_OPTIONS=--require=${x.folder}/clock.cjs`;
-      const command = `env ${env} node ${x.folder}/remote-agent.cjs ${x.folder}/agent.json`;
-      const link = spawn('ssh', ['-F', host.config, '-T', x.machine.config.target, command]);
-      const pass = (seconds) =>
-        on(({ sh }, text) => sh(text), `echo ${seconds} > ${x.folder}/passed`);
-      await until(async () => (await x.pids()) === 2, 'the agent');
-      await pass(85);
-      await new Promise((done) => setTimeout(done, 2000));
-      assert.equal(await x.pids(), 2);
-      await pass(91);
-      await gone(x);
-      link.kill();
-    },
-  );
-
   await t.test('a real run moves between this PC and a box, and its credential stays private', () =>
     journey(t, { host, on }),
   );
@@ -2546,3 +2511,164 @@ for (const stream of [false, true]) {
     await observed.check(host, key);
   });
 }
+
+test(
+  'DKT-768 stream recovers both SSH ends and reports sustained loss',
+  { timeout: 110_000 },
+  async (t) => {
+    const host = await sshd(t, { noForward: true });
+    const on = control(t, host.name);
+    const launchId = 'dp_relay:1:launch:7';
+    const commands = [];
+    const spawnChild = ChildProcess.prototype.spawn;
+    t.mock.method(ChildProcess.prototype, 'spawn', function (options) {
+      const result = spawnChild.call(this, options);
+      if (options.file === 'ssh' && options.args.at(-1).includes('DOCKET_LAUNCH_ID=' + launchId))
+        commands.push(this);
+      return result;
+    });
+    const started = Promise.withResolvers();
+    const docket = createServer((req, res) => {
+      if (req.url.startsWith('/agent/changes/wait')) return started.resolve();
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { title: 'Recovered' } }));
+    });
+    docket.listen(0, '127.0.0.1');
+    await once(docket, 'listening');
+    t.after(() => {
+      docket.closeAllConnections();
+      docket.close();
+    });
+    const adapter = createSshAdapter({
+      home: host.root,
+      sshConfigPath: host.config,
+      bridgePath: await installClient(host.root),
+      baseUrl: 'http://127.0.0.1:' + docket.address().port,
+    });
+    t.after(() => adapter.close());
+    const reached = [],
+      events = [];
+    let blocked = false;
+    const bridge = await adapter.openBridge({
+      machine: {
+        config: {
+          target: 'docket-test',
+          work_dir: '/workspace/workers',
+          docket_link: 'stream',
+          reach_each_connect: true,
+        },
+      },
+      dispatch: { id: 'dp_relay' },
+      launchId,
+      onLink: (event) => events.push(event),
+      reach: async () => {
+        reached.push(commands.length);
+        return { result: blocked ? 'refused' : 'done' };
+      },
+    });
+    try {
+      const call = (path) =>
+        exec(
+          'docker',
+          [
+            'exec',
+            host.name,
+            'node',
+            '-e',
+            `
+      const {proxyPort,proxyKey}=require('/workspace/workers/.docket-runner/dp_relay/bridge.json');
+      fetch('http://127.0.0.1:'+proxyPort+'/'+proxyKey+process.argv[1],process.argv[1].endsWith('/mcp') ? {
+        method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'get_item',arguments:{id:'DKT-768'}}})
+      }:{}).then(r=>r.text()).then(console.log)
+    `,
+            path,
+          ],
+          { timeout: 10000 },
+        );
+      const wait = call('/agent/changes/wait?after=1').catch(() => null);
+      await started.promise;
+      commands[0].kill('SIGKILL');
+      await wait;
+      const recovered = async (count) => {
+        await until(() => commands.length >= count, 'replacement SSH command');
+        await until(
+          async () => (await call('/mcp').catch(() => null))?.stdout.includes('Recovered'),
+          'same-port MCP',
+        );
+        assert.deepEqual(
+          reached,
+          Array.from({ length: count - 1 }, (_, i) => i + 1),
+        );
+        assert.deepEqual(events, []);
+      };
+      await recovered(2);
+      await on(({ pids }, id) => process.kill(Number(pids(id)[0]), 'SIGKILL'), launchId);
+      await recovered(3);
+      blocked = true;
+      const since = performance.now();
+      commands[2].kill('SIGKILL');
+      await until(() => events.length, 'link_lost', 65000);
+      assert.ok(performance.now() - since >= 60000);
+      assert.deepEqual(reached, [1, 2, 3, 3, 3]);
+      assert.deepEqual(events, [{ launch_id: launchId, state: 'link_lost' }]);
+    } finally {
+      await bridge.close();
+    }
+  },
+);
+
+async function launchRelay(host, x) {
+  const command = `env DOCKET_LAUNCH_ID=${x.launchId} node /repo/tools/docket-chats/lib/workers/remote-proxy.cjs ${x.folder}/proxy.json`;
+  await x.on(
+    ({ fs }, folder) =>
+      fs.writeFileSync(folder + '/proxy.json', JSON.stringify({ upstream: 'stdio' })),
+    x.folder,
+  );
+  const relay = spawn('ssh', ['-F', host.config, '-T', x.machine.config.target, command]);
+  await once(relay.stdout, 'data');
+  return relay;
+}
+
+test('DKT-768 finish stops a live stream relay by launch ID', async (t) => {
+  const { host, box } = await boxes(t);
+  const x = await box('worker');
+  const relay = await launchRelay(host, x);
+  t.after(() => relay.kill());
+  assert.equal(await x.pids(), 1);
+  assert.equal((await x.finish()).stopped, true);
+  await gone(x);
+});
+
+test('DKT-768 without the runner the agent stops after 90 seconds by the wall clock', async (t) => {
+  const { host, on, box } = await boxes(t);
+  const x = await box('worker');
+  await on(
+    ({ fs, sh }, a) => {
+      fs.writeFileSync(`${a.folder}/agent.json`, JSON.stringify(a.spec));
+      fs.copyFileSync(a.file, `${a.folder}/remote-agent.cjs`);
+      fs.writeFileSync(`${a.folder}/passed`, '0');
+      const passed = `Number(require('fs').readFileSync('${a.folder}/passed'))`;
+      const clock = `const now=Date.now;Date.now=()=>now()+1000*${passed};`;
+      fs.writeFileSync(`${a.folder}/clock.cjs`, clock);
+      sh(`chown -R worker ${a.folder}`);
+    },
+    {
+      ...x,
+      spec: { command: 'sleep', args: ['600'], cwd: x.cwd },
+      file: '/repo/tools/docket-chats/lib/workers/remote-agent.cjs',
+    },
+  );
+  const env = `DOCKET_LAUNCH_ID=${x.launchId} NODE_OPTIONS=--require=${x.folder}/clock.cjs`;
+  const command = `env ${env} node ${x.folder}/remote-agent.cjs ${x.folder}/agent.json`;
+  const link = spawn('ssh', ['-F', host.config, '-T', x.machine.config.target, command]);
+  const relay = await launchRelay(host, x);
+  t.after(() => relay.kill());
+  const pass = (seconds) => on(({ sh }, text) => sh(text), `echo ${seconds} > ${x.folder}/passed`);
+  await until(async () => (await x.pids()) === 3, 'the agent and relay');
+  await pass(85);
+  await new Promise((done) => setTimeout(done, 2000));
+  assert.equal(await x.pids(), 3);
+  await pass(91);
+  await gone(x);
+  link.kill();
+});
