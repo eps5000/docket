@@ -851,6 +851,9 @@ describe('DKT-769 Daytona project settings', () => {
       expect(JSON.stringify(invalid.body)).toContain(field);
     }
     expect((await save(id, 'RCP', sandbox)).status).toBe(200);
+    expect((await save(id, 'RCP', sandbox)).status).toBe(409);
+    const saved = await s.request(`/api/projects/RCP/worker-machines/${id}/sandbox`);
+    expect(await saved.json()).toMatchObject({ settings: sandbox, version: 1 });
     pass();
     const dispatch = queued()[0]!.id as string;
     const claim = () =>
@@ -898,6 +901,38 @@ describe('DKT-769 Daytona project settings', () => {
         .pluck()
         .get(dispatch),
     ).toBeCloseTo(0.365);
+    insertItem(s.runtime.db, { id: 'ALT-1', project: 'ALT', status: 'progress' });
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='ALT'").run();
+    sql()
+      .prepare(
+        `INSERT INTO dispatches(id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at)
+    VALUES('dp_alt','ALT','ALT-1','reviewer',?,'codex','queued','Review','docket',?)`,
+      )
+      .run(id, now());
+    const alt = system((w) =>
+      dispatchesService.claim(w, 'dp_alt', 'runner', 'claim-alt', KEY, 'aaaaaaaa', {
+        bindsRuns: true,
+        runsBoxes: true,
+      }),
+    );
+    expect(alt).toMatchObject({
+      machine: {
+        config: {
+          box_settings: {
+            ...account,
+            size: { vcpu: 8, ram_gib: 16, disk_gib: 10 },
+            auto_delete_min: 'never',
+            dockerfile: 'tools/Dockerfile',
+          },
+        },
+      },
+    });
+    expect(
+      sql()
+        .prepare("SELECT hourly_price_usd FROM worker_boxes WHERE dispatch_id='dp_alt'")
+        .pluck()
+        .get(),
+    ).toBeCloseTo(0.725);
     expect(claim()).toMatchObject({ machine: { config: { box_settings: sandbox } } });
   });
 });

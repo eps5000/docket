@@ -199,6 +199,23 @@ function changed(
   });
 }
 
+export const SANDBOX_WAIT =
+  "Set this project's Daytona sandbox size, auto-delete and tools in Settings > Workers.";
+export function sandboxProjects(r: Pick<ReadContext, 'db'>) {
+  const projects = new Map<string, Set<string>>();
+  const rows = r.db.sqlite
+    .prepare(
+      `SELECT m.id,s.project_key FROM worker_machines m LEFT JOIN box_project_settings s ON s.machine_id=m.id AND json_type(m.config_json,'$.box_settings')='object'
+ WHERE m.kind='box' AND json_extract(m.config_json,'$.provider')='daytona'`,
+    )
+    .all() as { id: string; project_key: string | null }[];
+  for (const row of rows) {
+    const keys = projects.get(row.id) ?? new Set<string>();
+    if (row.project_key) keys.add(row.project_key);
+    projects.set(row.id, keys);
+  }
+  return projects;
+}
 type SandboxRow = { id: string; project_key: string; settings_json: string; version: number };
 function sandboxRows(r: ReadContext, id: string) {
   return r.db.sqlite
