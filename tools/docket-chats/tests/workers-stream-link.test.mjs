@@ -5,7 +5,7 @@ import { connect } from 'node:http2';
 import { Duplex, PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { createGateway } from '../lib/workers/gateway.mjs';
-import { readProxy } from '../lib/workers/stream-link.mjs';
+import { readProxy, watchStream } from '../lib/workers/stream-link.mjs';
 
 test(
   'stream retains the gateway key check and carries calls while a wait is open',
@@ -72,3 +72,46 @@ test(
     assert.deepEqual(seen, ['/agent/changes/wait?after=1', '/mcp']);
   },
 );
+
+test('closing during a reach cancels recovery even if the provider answers late', async () => {
+  const tunnel = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  const late = Promise.withResolvers();
+  let signal;
+  let calls = 0;
+  const stop = watchStream({
+    tunnel,
+    reach(slot) {
+      signal = slot;
+      return late.promise;
+    },
+    connect: () => calls++,
+    lost: assert.fail,
+  });
+  tunnel.emit('exit');
+  stop();
+  assert.equal(signal.aborted, true);
+  late.resolve({ result: 'done' });
+  await late.promise;
+  assert.equal(calls, 0);
+});
+
+test('without reach, a drop reconnects directly and close prevents another retry', async () => {
+  const child = () => Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  const tunnel = child(),
+    replacement = child();
+  let attempts = 0;
+  const stop = watchStream({
+    tunnel,
+    connect: async () => {
+      attempts++;
+      return replacement;
+    },
+    lost: assert.fail,
+  });
+  tunnel.emit('exit');
+  await Promise.resolve();
+  assert.equal(replacement.listenerCount('exit'), 1);
+  stop();
+  replacement.emit('exit');
+  assert.equal(attempts, 1);
+});
