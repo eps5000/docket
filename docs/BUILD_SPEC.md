@@ -1969,6 +1969,10 @@ Boxes and remote worktrees are registered resources (`box`, `remote_worktree`) t
 | `GET /agent/dispatches/:id/messages` | Returns queued message IDs, author, body and order for that claimed dispatch. `?ack=<comma-separated message IDs>` acknowledges at most 50 IDs and returns the remaining queue; duplicate acknowledgements are no-ops. The runner repeats a failed acknowledgment in the background while its worker stays parked, and never prompts a message twice (DKT-686). |
 | `POST /agent/boxes/events` | Reports box create, reach, setup, delete or failure with dispatch ID, Docket-owned box name, provider and observed time; returns registered resource and cleanup state. Unknown boxes are never made owned by this report alone. |
 
+#### Provider keys for box commands (DKT-765)
+
+The runner saves and replaces a provider key on this PC through `manage.ps1 save-provider-key <provider>`. Only a command of that provider receives `DOCKET_BOX_KEY`. The heartbeat reports saved providers and UTC save times in `x-docket-runner-provider-keys`. GET /api/workers exposes only that metadata as the local machine's `provider_keys` fact. See the [box provider command contract](box-provider-contract.md) for commands, answers, key isolation, link modes and optional snapshots.
+
 ### 5.76 Epic headline classification and owner words (DKT-497)
 
 An epic's headline is computed from its current records by `classifyEpic`, never stored or written by an agent. When several facts apply, the first row below wins. Within a row, the listed state keys have a fixed tie order. The same facts and typed record values produce the same headline. The server sends the verdict key and its word together, including on Work and Roadmap. `server/src/domain/headline-words.ts` alone supplies the verdict words, sentences, second lines, button labels and wait reasons; the reader passes record-specific names, numbers and dates. The prototype's example table remains for the kit only. A button has an action only when the reader supplies its destination.

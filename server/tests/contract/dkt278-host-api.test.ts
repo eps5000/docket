@@ -1,5 +1,6 @@
 // DKT-757: the runner's machine list for idle checks, and a machine report's reason on its row.
 // DKT-787: the runner's box presets, in a heartbeat header, kept as the local machine's fact.
+import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import {
   BOX_PRESET_HEADER,
@@ -369,7 +370,21 @@ it('DKT-765 only saved times on the local machine survive the heartbeat', async 
   const header = 'x-docket-runner-provider-keys';
   const report = (value: unknown) =>
     heartbeat([], { [header]: Buffer.from(JSON.stringify(value)).toString('base64url') });
-  const status = { daytona: { saved_at: '2026-12-30T00:00:00.000Z' } };
+  const runner = (await import(
+    pathToFileURL(
+      `${process.cwd().replace(/[\\/]server$/, '')}/tools/docket-chats/lib/workers/credentials.mjs`,
+    ).href
+  )) as {
+    saveProviderKey(home: string, provider: string, key: string): Promise<void>;
+    createCredentials(options: { home: string }): {
+      providerKeyStatus(): Promise<{ daytona: { saved_at: string } }>;
+    };
+  };
+  const key = randomUUID();
+  const home = server.dataDir + '-runner';
+  await runner.saveProviderKey(home, 'daytona', key);
+  const status = await runner.createCredentials({ home }).providerKeyStatus();
+  expect(JSON.stringify(status).includes(key)).toBe(false);
   await report(status);
   const response = await server.request('/api/workers');
   const { machines } = (await response.json()) as {
@@ -377,9 +392,10 @@ it('DKT-765 only saved times on the local machine survive the heartbeat', async 
   };
   expect(machines.find((m) => m.id === 'wm_local')?.facts.provider_keys).toEqual(status);
   expect((await stored('wm_home')).facts.provider_keys).toBeUndefined();
-  await heartbeat([]);
+  await heartbeat([{ id: 'wm_local', state: 'ready', facts: { load: 1 } }]);
+  expect((await stored('wm_local')).facts.provider_keys).toEqual(status);
   for (const bad of [
-    { daytona: { ...status.daytona, key: 'unexpected' } },
+    { daytona: { ...status.daytona, key } },
     { daytona: { saved_at: 'yesterday' } },
     { '../x': status.daytona },
     { dtn_fake: status.daytona },
@@ -387,6 +403,8 @@ it('DKT-765 only saved times on the local machine survive the heartbeat', async 
     await report(bad);
     expect((await stored('wm_local')).facts.provider_keys).toEqual(status);
   }
+  expect(server.runtime.db.sqlite.serialize().includes(Buffer.from(key))).toBe(false);
+  expect((await (await server.request('/api/workers')).text()).includes(key)).toBe(false);
   await report({});
   expect((await stored('wm_local')).facts.provider_keys).toEqual({});
 });

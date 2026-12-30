@@ -5,10 +5,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { readdir, readFile, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createCredentials, signInMethod } from '../lib/workers/credentials.mjs';
+import { randomUUID, createHash } from 'node:crypto';
+import { createBoxCommands } from '../lib/workers/boxes.mjs';
+
+import { boxRecordPath, openBoxStore } from '../lib/workers/box-record.mjs';
+import { createCredentials, saveProviderKey, signInMethod } from '../lib/workers/credentials.mjs';
 
 const script = resolve('tools/docket-chats/save-github-token.mjs');
 const TOKEN = `github_pat_${'Made0Up'.repeat(8)}`;
@@ -163,22 +167,17 @@ test('the method comes from the claim answer; no entry means the machine signs i
   );
 });
 
-import { randomUUID, createHash } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
-import * as keys from '../lib/workers/credentials.mjs';
-import { createBoxCommands } from '../lib/workers/boxes.mjs';
-
 test('DKT-765 private replacement, metadata and masking', async (t) => {
   const home = await folder(t);
   const credentials = createCredentials({ home });
   const first = randomUUID();
   const second = randomUUID();
   assert.ok(!credentials.mask('dtn_' + first).includes(first));
-  await assert.rejects(keys.saveProviderKey(home, '../escape', first));
-  await assert.rejects(keys.saveProviderKey(home, 'daytona', ''));
-  await keys.saveProviderKey(home, 'daytona', first);
+  await assert.rejects(saveProviderKey(home, '../escape', first));
+  await assert.rejects(saveProviderKey(home, 'daytona', ''));
+  await saveProviderKey(home, 'daytona', first);
   assert.ok((await credentials.readProviderKey('daytona')) === first);
-  await keys.saveProviderKey(home, 'daytona', second);
+  await saveProviderKey(home, 'daytona', second);
   assert.ok((await credentials.readProviderKey('daytona')) === second);
   assert.equal(await credentials.readProviderKey('other'), null);
   assert.ok([first, second].every((value) => !credentials.mask(value).includes(value)));
@@ -196,8 +195,11 @@ test('DKT-765 private replacement, metadata and masking', async (t) => {
   if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
 });
 
-test('DKT-765 only the provider child gets a key, even across concurrent calls', async () => {
+test('DKT-765 only the provider child gets a key, even across concurrent calls', async (t) => {
+  const home = await folder(t);
   const key = randomUUID();
+  await saveProviderKey(home, 'daytona', key);
+  const { readProviderKey } = createCredentials({ home });
   const digest = createHash('sha256').update(key).digest('hex');
   const probe = [
     process.execPath,
@@ -222,7 +224,7 @@ test('DKT-765 only the provider child gets a key, even across concurrent calls',
         setup: [process.execPath, '-e', 'if(process.env.DOCKET_BOX_KEY) process.exit(1)'],
       },
       {
-        readProviderKey: async (name) => (name === 'daytona' ? key : null),
+        readProviderKey,
         log: (line) => logs.push(line),
       },
     );
@@ -249,7 +251,7 @@ test('DKT-765 only the provider child gets a key, even across concurrent calls',
       delete: [...probe, '{name}'],
       list: [process.execPath, '-e', 'console.log(JSON.stringify([process.env.DOCKET_BOX_KEY]))'],
     },
-    { readProviderKey: async () => key, log: (line) => logs.push(line) },
+    { readProviderKey, log: (line) => logs.push(line) },
   );
   assert.equal((await echo.create('box')).result, 'unclear');
   assert.equal((await echo.list()).result, 'unclear');
@@ -290,4 +292,35 @@ test('DKT-765 manage prompts securely and never echoes the entry', async (t) => 
   assert.match(output, /saved for daytona/);
   const home = join(root, 'docket-chats', 'home');
   assert.ok((await createCredentials({ home }).readProviderKey('daytona')) === key);
+});
+
+test('DKT-765 a saved provider key stays out of box records and outgoing actions', async (t) => {
+  const home = await folder(t);
+  const credentials = createCredentials({ home });
+  const key = randomUUID();
+  await saveProviderKey(home, 'daytona', key);
+  await credentials.readProviderKey('daytona');
+  const actions = [];
+  const store = await openBoxStore(home, { send: async (_, action) => actions.push(action) });
+  const dispatchId = 'dp_provider';
+  try {
+    await store.start(0);
+    for (const secret of credentials.known()) store.addKnownSecret(secret);
+    await store.begin({
+      dispatchId,
+      claimAttempt: 1,
+      provider: 'daytona',
+      boxName: 'box-provider',
+    });
+    await store.advance(
+      dispatchId,
+      { type: 'want', want: 'end', by: 'worker', reason: 'Provider returned ' + key },
+      1,
+    );
+    const record = await readFile(boxRecordPath(home, dispatchId), 'utf8');
+    assert.ok(!record.includes(key) && record.includes('[masked secret]'));
+    assert.ok(!JSON.stringify(actions).includes(key));
+  } finally {
+    await store.close();
+  }
 });
