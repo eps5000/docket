@@ -162,3 +162,96 @@ test('the method comes from the claim answer; no entry means the machine signs i
     'signed_in_on_machine',
   );
 });
+
+import { randomUUID, createHash } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import * as keys from '../lib/workers/credentials.mjs';
+import { createBoxCommands } from '../lib/workers/boxes.mjs';
+
+test('DKT-765 private replacement, metadata and masking', async (t) => {
+  const home = await folder(t);
+  const credentials = createCredentials({ home });
+  const first = randomUUID();
+  const second = randomUUID();
+  assert.ok(!credentials.mask('dtn_' + first).includes(first));
+  await assert.rejects(keys.saveProviderKey(home, '../escape', first));
+  await assert.rejects(keys.saveProviderKey(home, 'daytona', ''));
+  await keys.saveProviderKey(home, 'daytona', first);
+  assert.ok((await credentials.readProviderKey('daytona')) === first);
+  await keys.saveProviderKey(home, 'daytona', second);
+  assert.ok((await credentials.readProviderKey('daytona')) === second);
+  assert.equal(await credentials.readProviderKey('other'), null);
+  assert.ok([first, second].every((value) => !credentials.mask(value).includes(value)));
+  const status = await credentials.providerKeyStatus();
+  assert.ok(Number.isFinite(Date.parse(status.daytona.saved_at)));
+  assert.ok(
+    JSON.stringify(status) === JSON.stringify({ daytona: { saved_at: status.daytona.saved_at } }),
+  );
+  const paths = await readdir(home, { recursive: true, withFileTypes: true });
+  const files = paths.filter((p) => p.isFile());
+  assert.equal(files.length, 1);
+  const file = join(files[0].parentPath, files[0].name);
+  assert.equal(files[0].parentPath, join(home, 'provider-keys'));
+  assert.ok(!(await readFile(file, 'utf8')).includes(first));
+  if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
+});
+
+test('DKT-765 only the provider child gets a key, even across concurrent calls', async () => {
+  const key = randomUUID();
+  const digest = createHash('sha256').update(key).digest('hex');
+  const probe = [
+    process.execPath,
+    '-e',
+    `
+ const key=process.env.DOCKET_BOX_KEY;
+ const valid=key && require('node:crypto').createHash('sha256').update(key).digest('hex')===process.argv[1];
+ if(key && process.argv.some(arg=>arg.includes(key))) process.exit(2);
+ console.log(JSON.stringify([valid?'present':key?'wrong':'absent']));
+ `.replaceAll('\n', ' '),
+    digest,
+  ];
+  const logs = [];
+  const commands = (provider) =>
+    createBoxCommands(
+      {
+        provider,
+        list: probe,
+        create: [...probe, '{name}'],
+        reach: [...probe, '{name}'],
+        delete: [...probe, '{name}'],
+        setup: [process.execPath, '-e', 'if(process.env.DOCKET_BOX_KEY) process.exit(1)'],
+      },
+      {
+        readProviderKey: async (name) => (name === 'daytona' ? key : null),
+        log: (line) => logs.push(line),
+      },
+    );
+  const daytona = commands('daytona');
+  const [one, two, setup] = await Promise.all([
+    daytona.list(),
+    commands('other').list(),
+    daytona.setup('box'),
+  ]);
+  assert.deepEqual(one.names, ['present']);
+  assert.deepEqual(two.names, ['absent']);
+  assert.equal(setup.result, 'done');
+  assert.ok(!Object.values(process.env).includes(key));
+  const echo = createBoxCommands(
+    {
+      provider: 'daytona',
+      create: [
+        process.execPath,
+        '-e',
+        'console.error(process.env.DOCKET_BOX_KEY);process.exit(1)',
+        '{name}',
+      ],
+      reach: [...probe, '{name}'],
+      delete: [...probe, '{name}'],
+      list: [process.execPath, '-e', 'console.log(JSON.stringify([process.env.DOCKET_BOX_KEY]))'],
+    },
+    { readProviderKey: async () => key, log: (line) => logs.push(line) },
+  );
+  assert.equal((await echo.create('box')).result, 'unclear');
+  assert.equal((await echo.list()).result, 'unclear');
+  assert.ok(logs.length > 0 && !JSON.stringify(logs).includes(key));
+});

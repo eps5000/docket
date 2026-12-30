@@ -363,3 +363,30 @@ describe('the runner’s box presets (DKT-787)', () => {
         ).toBe(shape[key]!.safeParse(value).success);
   });
 });
+
+it('DKT-765 only saved times on the local machine survive the heartbeat', async () => {
+  setUp();
+  const header = 'x-docket-runner-provider-keys';
+  const report = (value: unknown) =>
+    heartbeat([], { [header]: Buffer.from(JSON.stringify(value)).toString('base64url') });
+  const status = { daytona: { saved_at: '2026-12-30T00:00:00.000Z' } };
+  await report(status);
+  const response = await server.request('/api/workers');
+  const { machines } = (await response.json()) as {
+    machines: { id: string; facts: Record<string, unknown> }[];
+  };
+  expect(machines.find((m) => m.id === 'wm_local')?.facts.provider_keys).toEqual(status);
+  expect((await stored('wm_home')).facts.provider_keys).toBeUndefined();
+  await heartbeat([]);
+  for (const bad of [
+    { daytona: { ...status.daytona, key: 'unexpected' } },
+    { daytona: { saved_at: 'yesterday' } },
+    { '../x': status.daytona },
+    { dtn_fake: status.daytona },
+  ]) {
+    await report(bad);
+    expect((await stored('wm_local')).facts.provider_keys).toEqual(status);
+  }
+  await report({});
+  expect((await stored('wm_local')).facts.provider_keys).toEqual({});
+});
