@@ -1,3 +1,5 @@
+import { readProxy } from './stream-link.mjs';
+import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, readdir, rm } from 'node:fs/promises';
@@ -94,6 +96,11 @@ function remoteNodeCommand(script, configPath, launchId) {
 
 function sshArgs(config, machine, command, reverse) {
   const { target } = placement(machine);
+  const hosts = config.home && join(config.home, 'provider-hosts');
+  const file =
+    machine.config.docket_link === 'stream' && hosts && existsSync(hosts)
+      ? hosts
+      : config.sshConfigPath;
   return [
     '-T',
     '-o',
@@ -108,7 +115,8 @@ function sshArgs(config, machine, command, reverse) {
     'ControlPath=none',
     '-o',
     'ConnectTimeout=10',
-    ...(config.sshConfigPath ? ['-F', config.sshConfigPath] : []),
+    ...(file ? ['-F', file] : []),
+    ...(machine.config.docket_link === 'stream' ? ['-o', 'ClearAllForwardings=yes'] : []),
     ...(reverse ? ['-o', 'ExitOnForwardFailure=yes', '-R', reverse] : []),
     '--',
     target,
@@ -807,17 +815,20 @@ export function createSshAdapter(settings) {
       const gate = await gateway.open({ dispatchId: dispatch.id });
       let tunnel;
       try {
-        const forwardPort = Number(
-          await remoteCommand(
-            config,
-            machine,
-            `
+        const stream = machine.config.docket_link === 'stream';
+        const forwardPort = stream
+          ? null
+          : Number(
+              await remoteCommand(
+                config,
+                machine,
+                `
           const net=require('node:net');const server=net.createServer();
           server.listen(0,'127.0.0.1',()=>{const port=server.address().port;server.close(()=>process.stdout.write(String(port)));});
         `,
-          ),
-        );
-        if (!Number.isInteger(forwardPort) || forwardPort < 1)
+              ),
+            );
+        if (!stream && (!Number.isInteger(forwardPort) || forwardPort < 1))
           throw new Error('Remote forward port unavailable');
         const proxyKey =
           previous?.proxyKey || randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
@@ -827,6 +838,7 @@ export function createSshAdapter(settings) {
           'mcp-stdio.cjs': await readFile(join(here, '../mcp-stdio.cjs'), 'utf8'),
           'docket-mcp.cjs': await readFile(config.bridgePath, 'utf8'),
           'proxy.json': JSON.stringify({
+            upstream: stream ? 'stdio' : 'forward',
             forwardPort,
             key: gate.key,
             proxyKey,
@@ -841,8 +853,9 @@ export function createSshAdapter(settings) {
             remoteNodeCommand(
               remotePath.join(folder, 'remote-proxy.cjs'),
               remotePath.join(folder, 'proxy.json'),
+              stream ? launch : undefined,
             ),
-            `127.0.0.1:${forwardPort}:127.0.0.1:${gate.address.port}`,
+            stream ? undefined : `127.0.0.1:${forwardPort}:127.0.0.1:${gate.address.port}`,
           ),
           { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
         );
@@ -852,21 +865,7 @@ export function createSshAdapter(settings) {
         if (signal?.aborted) stopTunnel();
         let limit;
         const ready = await Promise.race([
-          new Promise((resolve, reject) => {
-            let line = '';
-            tunnel.stdout.on('data', (chunk) => {
-              line += chunk;
-              if (line.includes('\n')) {
-                try {
-                  resolve(JSON.parse(line.slice(0, line.indexOf('\n'))));
-                } catch {
-                  reject(new Error('Remote gateway readiness invalid'));
-                }
-              }
-            });
-            tunnel.once('error', reject);
-            tunnel.once('exit', () => reject(new Error('SSH gateway tunnel exited')));
-          }),
+          readProxy(tunnel, stream ? gate.address.port : null),
           new Promise((_, reject) => {
             const late = new Error('SSH gateway tunnel did not become ready');
             limit = setTimeout(() => reject(late), 15_000);
@@ -879,10 +878,12 @@ export function createSshAdapter(settings) {
           (previous && ready.port !== previous.proxyPort)
         )
           throw new Error('Remote gateway port unavailable');
-        const publicBind = await remoteJson(
-          config,
-          machine,
-          `
+        const publicBind =
+          !stream &&
+          (await remoteJson(
+            config,
+            machine,
+            `
           const os=require('node:os');const net=require('node:net');
           const addresses=Object.values(os.networkInterfaces()).flat().filter(x=>x&&!x.internal).map(x=>x.address);
           const reaches=(host)=>new Promise(resolve=>{const socket=net.connect({host,port:payload.port});
@@ -890,8 +891,8 @@ export function createSshAdapter(settings) {
             socket.once('error',()=>resolve(false));socket.once('timeout',()=>{socket.destroy();resolve(false)});});
           process.stdout.write(JSON.stringify(!addresses.length||(await Promise.all(addresses.map(reaches))).some(Boolean)));
         `,
-          { port: forwardPort },
-        );
+            { port: forwardPort },
+          ));
         if (publicBind) throw new Error('SSH public reverse bind refused');
         await installFiles(config, machine, dispatch, {
           'bridge.json': JSON.stringify({ proxyPort: ready.port, proxyKey }),
