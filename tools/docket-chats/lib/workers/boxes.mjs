@@ -302,11 +302,16 @@ function listedNames(bytes, sentence) {
 
 const plain = (bytes) => stripVTControlCharacters(String(bytes ?? ''));
 
-function answerOf(kind, name, known, call) {
+function answerOf(kind, name, known, call, builtin) {
   const unclear = (why) => ({ result: 'unclear', why });
   if (call.ended !== 'exit') return unclear(call.ended);
   if (call.code === null) return unclear('killed');
   if (call.cut && (kind === 'list' || call.code !== 0)) return unclear('output_cut');
+  if (builtin && call.code !== 0 && !call.stdout.length) {
+    const why = /^refused: (exists|capacity|key)\r?\n?$/.exec(String(call.stderr))?.[1];
+    if (why)
+      return { result: 'refused', why, ...(kind === 'create' && { capacity: why === 'capacity' }) };
+  }
   if (kind === 'list') {
     if (call.code !== 0) return unclear('failed');
     if (NOT_WHOLE.test(plain(call.stderr))) return unclear('not_whole');
@@ -360,12 +365,14 @@ export function createBoxCommands(
     if (!commands[kind]) return { result: 'done' };
     const argv = commands[kind].map((part) => part.replaceAll('{name}', name));
     // Setup runs project code. Only provider lifecycle commands can use the key.
-    const key = kind === 'setup' ? null : await readProviderKey?.(commands.provider);
+
     const builtin =
       kind !== 'setup' &&
       commands.provider === 'daytona' &&
       argv[0] === 'docket-box' &&
       argv[1] === 'daytona';
+    const observation = builtin ? {} : undefined;
+    const key = kind === 'setup' ? null : await readProviderKey?.(commands.provider, observation);
     if (builtin) {
       if (!key) return { result: 'refused', why: 'no_key' };
       if (argv[2] !== kind) return { result: 'refused', why: 'name_or_argument' };
@@ -384,7 +391,9 @@ export function createBoxCommands(
       key,
       daytonaTestUrl: builtin ? daytonaTestUrl : undefined,
     });
-    const answer = answerOf(kind, name, KNOWN.get(commands.provider), ran);
+    const answer = answerOf(kind, name, KNOWN.get(commands.provider), ran, builtin);
+    if (answer.result === 'done' || answer.why === 'key')
+      await observation?.record?.(answer.result === 'done');
     // Never log keyed output, even a truncated fragment. Only list returns provider text.
     if (key && answer.names?.some((value) => value.includes(key)))
       return { result: 'unclear', why: 'not_a_list' };

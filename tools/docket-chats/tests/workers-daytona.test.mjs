@@ -172,3 +172,15 @@ test('vendored Daytona SDK contains no OpenTelemetry runtime or imports', async 
     false,
   );
 });
+
+test('a late refusal cannot mark the replacement key and missing keys never contact Daytona', async (t) => {
+  const { home, credentials, fake, box } = await fixture(t);
+  const observation = {};
+  await credentials.readProviderKey('daytona', observation);
+  await saveProviderKey(home, 'daytona', 'fake-daytona-third-value');
+  await observation.record(false);
+  assert.equal((await credentials.providerKeyStatus()).daytona.accepted, undefined);
+  await rm(join(home, 'provider-keys', 'daytona'));
+  assert.equal(await box.check(), 'no key saved');
+  assert.equal(fake.calls.length, 0);
+});
