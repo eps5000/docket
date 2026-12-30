@@ -252,27 +252,27 @@ describe('an agent that knows only `open_question`', () => {
   it('one question matches the pre-activation projection and stays at most 5% longer', async () => {
     // DKT-649 off-path outputs captured on main Merge #1293, before removing
     // the switch. The hashes preserve exact text and structured equivalence;
-    // only reach is new. DKT-824 re-pins hashes using main with just the
-    // workflow version changed to 23. Keep the original token counts and 5% limit.
+    // only reach is new. DKT-534 re-pins hashes using e9bed2d5 with just the
+    // workflow version changed to 24. Keep the original token counts and 5% limit.
     const baseline = [
       {
         textTokens: 214,
-        textHash: '205ef15b33005343b1392d9c94f44d68a082040611a97afb42f4c2b75f09e912',
+        textHash: '65910db3d397637fc9669a4ef47d3ba9b151d0053eca9b70f26e343c4ffbb46b',
         bodyTokens: 723,
-        bodyHash: '271c8feedc1a59af8cf8d945a4890e6c0466baf2144a67ded72c2f7c6b9e30ce',
+        bodyHash: 'a08b33c3a6be641daa7b537faf5091f498b22764d2ec322b64aeee1ab08c4f24',
       },
       {
         textTokens: 323,
         // DKT-560 removes the false declare_shared_changes hint for an epic.
-        textHash: 'b376f0d5f518962c10f3b100ac2b258c8a70fbe5bedbbc2f04ea2cdc6bfbd1af',
+        textHash: '3446a1a9a384b22d7c9441295a9d939c7953ed5d14741560a972ea72f42445db',
         bodyTokens: 622,
-        bodyHash: '1ab59c3ff4a549fa5c23d6aa851957499851d6f5b13507695afbeeed09cc93ed',
+        bodyHash: '1e88ce640e71c47865454ba3cb4c89eeb9b5f8b6d3e76ad4a99b2f1c3c8ef2e1',
       },
       {
         textTokens: 280,
-        textHash: 'af228f7352cd4baca7dc8c32f85120b73843bc31a8d7a5ff04b8617b32db9102',
+        textHash: '19f5ada2d9443c4a948d9b8c0d07ebb503dde89c02935fde6e4893f8a1975263',
         bodyTokens: 843,
-        bodyHash: 'fd6da52e0747b3d3cf2b2e89082851a00664e3e23a979a304388f8acad9c2a97',
+        bodyHash: '44163d4c17e79c2f5e86a65c1f22f3d15cce4d2c35855a238d0aba410dce900a',
       },
     ] as const;
     await start();
