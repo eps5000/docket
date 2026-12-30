@@ -348,11 +348,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
         openScopeQuestion(w, item.id, scope.reasons, deps.config);
       if (readiness) {
         recordReadiness(w, { item, seq }, readiness);
-        if (
-          readiness.result === 'pass' &&
-          item.type !== 'Epic' &&
-          engineWrites(deps.config, 'build')
-        )
+        if (item.type !== 'Epic' && engineWrites(deps.config, 'build'))
           applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
         if (
           readiness.result === 'pass' &&

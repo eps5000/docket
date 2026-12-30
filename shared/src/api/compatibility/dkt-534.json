@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-534 adds a readiness_failed workflow fact and its blocking label, so the published fact enum gains one value and nothing is removed or renamed. Older browser tabs and host clients receive the same result shape; an unknown blocking value renders through the generic blocking row and may be ignored. The readiness_check substatus, status and next_owner are unchanged. Workflow v24 invalidates known tokens without changing the API shape.",
+  "sources": ["workflow/facts.ts"]
+}

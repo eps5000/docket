@@ -294,6 +294,14 @@ const witnesses: Record<'epic' | 'ticket' | 'release' | 'standalone', Witness[]>
     ['owner', 'Decide whether to add, defer or drop {id}', 'added_mid_flight', 'scope_failed'],
     [
       'verifier',
+      "Verifier: recheck {id} after the failed readiness check's gaps are fixed",
+      'added_mid_flight',
+      'ticket_shaped',
+      'scope_passed',
+      'readiness_failed',
+    ],
+    [
+      'verifier',
       'Recheck readiness for {id} after its planning changed',
       'added_mid_flight',
       'ticket_shaped',
