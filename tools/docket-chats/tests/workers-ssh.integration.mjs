@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { execFile, spawn } from 'node:child_process';
+import { ChildProcess, execFile, spawn } from 'node:child_process';
 import { inspect, promisify } from 'node:util';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -2396,6 +2396,49 @@ test(
   },
 );
 
+// Observe even short-lived SSH installation commands. Only report the surface
+// that failed, never the fixture key, command lines or environment values.
+function observeLink(t) {
+  const commands = [];
+  const logs = [];
+  const launch = ChildProcess.prototype.spawn;
+  t.mock.method(ChildProcess.prototype, 'spawn', function (options) {
+    const result = launch.call(this, options);
+    if (options.file === 'ssh' || options.file === process.execPath) {
+      assert.ok(Array.isArray(options.envPairs) && options.envPairs.length > 0);
+      commands.push({ file: options.file, args: options.args, env: options.envPairs });
+      this.stderr?.on('data', (chunk) => logs.push(chunk.toString()));
+    }
+    return result;
+  });
+  for (const output of [process.stdout, process.stderr]) {
+    const write = output.write;
+    t.mock.method(output, 'write', function (chunk, ...rest) {
+      logs.push(chunk.toString());
+      return write.call(this, chunk, ...rest);
+    });
+  }
+  return {
+    log: (text) => logs.push(text),
+    async check(host, key) {
+      assert.ok(/^[a-zA-Z0-9_-]{43}$/.test(key));
+      const ssh = commands.filter((command) => command.file === 'ssh');
+      assert.ok(ssh.some((command) => command.args.at(-1) === 'node -'));
+      assert.ok(ssh.some((command) => command.args.at(-1).includes('node -e')));
+      assert.ok(commands.some((command) => command.file === process.execPath));
+      const sshd = await exec('docker', ['logs', host.name]);
+      assert.ok(sshd.stderr.includes('Accepted publickey'));
+      for (const [surface, values] of [
+        ['runner arguments', [...process.execArgv, ...process.argv]],
+        ['SSH arguments', ssh.flatMap((command) => command.args)],
+        ['child environments', commands.flatMap((command) => command.env)],
+        ['runner and SSH logs', [logs.join(''), sshd.stdout, sshd.stderr]],
+      ])
+        assert.equal(values.join('\n').includes(key), false, surface);
+    },
+  };
+}
+
 for (const stream of [false, true]) {
   test(`DKT-767 ticket and note over ${stream ? 'stdio without forwarding' : 'default reverse forwarding'}`, async (t) => {
     const host = await sshd(t, { noForward: stream });
@@ -2427,7 +2470,9 @@ for (const stream of [false, true]) {
     docket.listen(0, '127.0.0.1');
     await once(docket, 'listening');
     t.after(() => docket.close());
+    const observed = observeLink(t);
     const adapter = createSshAdapter({
+      log: observed.log,
       home: host.root,
       sshConfigPath: stream ? undefined : host.config,
       bridgePath: await installClient(host.root),
@@ -2442,7 +2487,16 @@ for (const stream of [false, true]) {
       },
     };
     const bridge = await adapter.openBridge({ machine, dispatch: { id: 'dp_link' } });
+    let key;
     try {
+      const spec = await exec('docker', [
+        'exec',
+        host.name,
+        'cat',
+        '/workspace/workers/.docket-runner/dp_link/proxy.json',
+      ]);
+      key = JSON.parse(spec.stdout).key;
+      await exec(process.execPath, ['-e', 'process.exitCode = 0']);
       assert.equal(Boolean(bridge.remoteForwardPort), !stream);
       async function worker() {
         const { readFile } = await import('node:fs/promises');
@@ -2489,5 +2543,6 @@ for (const stream of [false, true]) {
     } finally {
       await bridge.close();
     }
+    await observed.check(host, key);
   });
 }
