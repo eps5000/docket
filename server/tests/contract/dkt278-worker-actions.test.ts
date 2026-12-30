@@ -786,22 +786,22 @@ describe('DKT-769 Daytona project settings', () => {
     auto_delete_min: 60,
     setup: 'pnpm install',
   };
-  const create = (box_settings: unknown) =>
-    owner('/api/worker-machines', {
-      name: 'Daytona',
-      kind: 'box',
-      config: {
-        provider: 'daytona',
-        create: ['create'],
-        reach: ['reach'],
-        list: ['list'],
-        delete: ['delete'],
-        box_settings,
-      },
-      slots: 4,
-      sort: 0,
-      weekly_cap_usd: 100,
-    });
+  const machineBody = (box_settings: unknown) => ({
+    name: 'Daytona',
+    kind: 'box',
+    config: {
+      provider: 'daytona',
+      create: ['create'],
+      reach: ['reach'],
+      list: ['list'],
+      delete: ['delete'],
+      box_settings,
+    },
+    slots: 4,
+    sort: 0,
+    weekly_cap_usd: 100,
+  });
+  const create = (settings: unknown) => owner('/api/worker-machines', machineBody(settings));
   async function save(id: string, key: string, settings: unknown, expected_version = 0) {
     const response = await s.request(`/api/projects/${key}/worker-machines/${id}/sandbox`, {
       method: 'PUT',
@@ -933,6 +933,35 @@ describe('DKT-769 Daytona project settings', () => {
         .pluck()
         .get(),
     ).toBeCloseTo(0.725);
-    expect(claim()).toMatchObject({ machine: { config: { box_settings: sandbox } } });
+    const updated = { ...account, region: 'eu', rates: { ...account.rates, vcpu_hour: 0.1 } };
+    const machines = await s.request('/api/worker-machines?project=RCP');
+    const listing = (await machines.json()) as { machines: { id: string; version: number }[] };
+    const current = listing.machines.find((m) => m.id === id)!;
+    expect(current).toMatchObject({ config: { box_settings: account } });
+    const changed = await s.request('/api/worker-machines/' + id, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', ...(await csrf()) },
+      body: JSON.stringify({
+        ...machineBody(updated),
+        expected_version: current.version,
+        idempotency_key: 'change-rates',
+      }),
+    });
+    expect(changed.status).toBe(200);
+    expect(
+      sql().prepare('SELECT hourly_price_usd FROM worker_machines WHERE id=?').pluck().get(id),
+    ).toBeCloseTo(1.125);
+    expect(claim()).toMatchObject({
+      machine: {
+        hourly_price_usd: expect.closeTo(0.365),
+        config: { box_settings: { ...account, ...sandbox } },
+      },
+    });
+    expect(
+      sql()
+        .prepare("SELECT hourly_price_usd FROM worker_boxes WHERE dispatch_id='dp_alt'")
+        .pluck()
+        .get(),
+    ).toBeCloseTo(0.725);
   });
 });

@@ -14,7 +14,7 @@ export const boxAccountSchema = z.strictObject({
     vcpu_hour: rate,
     ram_gib_hour: rate,
     disk_gib_hour: rate,
-    free_disk_gib: z.number().int().nonnegative(),
+    free_disk_gib: whole,
     as_of: z.iso.date(),
     set_by_owner: z.boolean(),
   }),
