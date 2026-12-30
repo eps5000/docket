@@ -517,7 +517,16 @@ async function run(configPath) {
     if (child.pid) {
       signalGroup('SIGTERM');
       // Without /proc only the agent's own process group can be stopped.
-      await stopLaunch(launchId, { tryId }).catch(() => pause(2000));
+      // Silence ends the launch, including its relay. Ordinary Codex retries share the relay.
+      const expired = spec.stream_link && silent();
+      if (expired) {
+        try {
+          closeLaunch(path.dirname(configPath), launchId);
+        } catch {
+          // Even a full disk must not prevent the process scan and kill.
+        }
+      }
+      await stopLaunch(launchId, expired ? {} : { tryId }).catch(() => pause(2000));
       signalGroup('SIGKILL');
     }
     process.exit(child.exitCode ?? 1);

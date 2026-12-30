@@ -75,9 +75,23 @@ const server = createServer((incoming, outgoing) => {
 });
 async function start() {
   const stdio = spec.upstream === 'stdio';
+  // Match remote-agent.cjs launchFile. A late reconnect must not undo finish or watchdog expiry.
+  const launch = process.env.DOCKET_LAUNCH_ID;
+  if (stdio && launch) {
+    const { dirname, join } = require('node:path');
+    const id = require('node:crypto')
+      .createHash('sha256')
+      .update(launch)
+      .digest('hex')
+      .slice(0, 32);
+    if (fs.existsSync(join(dirname(process.argv[2]), 'launches', id + '.closed.json')))
+      process.exit(3);
+  }
   const http2 = stdio && (await import('node:http2'));
   const streams = stdio && (await import('node:stream'));
-  server.listen(spec.listenPort || 0, '127.0.0.1', () => {
+  // The SSH bootstrap consumes argv[2] for the config file. Reconnects supply the original port.
+  const port = stdio && process.argv[3] ? Number(process.argv[3]) : spec.listenPort;
+  server.listen(port || 0, '127.0.0.1', () => {
     // The readiness line precedes the binary HTTP/2 preface, even on a reused port.
     process.stdout.write(JSON.stringify({ port: server.address().port }) + '\n');
     if (stdio) {
