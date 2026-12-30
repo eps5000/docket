@@ -124,6 +124,11 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
    */
   const skipped = new Map();
   /** DKT-527: boxes the core no longer owns. Only tests switch it off, to count provider calls. */
+  async function readProviderKey(provider) {
+    const key = await host.credentials?.readProviderKey?.(provider);
+    learn();
+    return key;
+  }
   const sweep =
     options.sweep === false
       ? null
@@ -134,6 +139,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
           clock,
           log,
           mask: (text) => maskText(text, secrets),
+          readProviderKey,
           records: () =>
             [...entries.values()]
               .filter((entry) => entry.record && !entry.record.closed)
@@ -962,6 +968,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     };
     entry.commands = () =>
       (entry.made ||= createBoxCommands(entry.machine.config, {
+        readProviderKey,
         log,
         mask: (text) => maskText(text, secrets),
       }));
