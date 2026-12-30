@@ -662,6 +662,7 @@ describe('one line, or the full read and why', () => {
     ['foreign', 'ws1.24.RCP-999.1'],
     ['old_definition', 'ws1.1.RCP-17.1'],
     ['old_definition', 'ws1.22.RCP-17.1'],
+    ['old_definition', 'ws1.23.RCP-17.1'],
     ['future', 'ws1.24.RCP-17.999999999'],
   ])('a %s token returns the full read and says why', async (reason, known) => {
     await start();

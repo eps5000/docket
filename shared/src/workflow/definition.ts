@@ -488,7 +488,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       blocking: { present: ['readiness_failed'], missing: ['readiness_current'] },
       next_action: {
         if: 'readiness_failed',
-        then: 'Verifier: recheck {id} after the failed readiness check’s gaps are fixed',
+        then: "Verifier: recheck {id} after the failed readiness check's gaps are fixed",
         else: {
           if: 'readiness_recorded',
           then: 'Recheck readiness for {id} after its planning changed',
