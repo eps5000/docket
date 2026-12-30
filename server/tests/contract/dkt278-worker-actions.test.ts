@@ -2,6 +2,7 @@
  * DKT-738: the owner's Start, through the owner's route, the runner's calls and the dispatcher's
  * pass. Each row of docs/decisions/DKT-738.md. Docket's timer runs no pass here (DKT-725).
  */
+import { keepRunsBoxes } from '../../src/domain/provider-health.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readContext } from '../../src/domain/contracts.js';
 import { dispatchesService } from '../../src/domain/dispatches.js';
@@ -762,5 +763,141 @@ describe("DKT-453 the owner's Start of a worker starting again is the owner's", 
     expect(started.status).toBe(200);
     expect(row(started.body.dispatch_id)).toMatchObject({ restarts: 1, run_id: worker.run_id });
     expect(startedBy(started.body.dispatch_id)).toBe('owner');
+  });
+});
+
+describe('DKT-769 Daytona project settings', () => {
+  const account = {
+    account_limits: { vcpu: 96, ram_gib: 192, disk_gib: 120 },
+    rates: {
+      vcpu_hour: 0.05,
+      ram_gib_hour: 0.02,
+      disk_gib_hour: 0.001,
+      free_disk_gib: 5,
+      as_of: '2026-12-01',
+      set_by_owner: true,
+    },
+    region: 'us',
+    time_limits: { create_min: 8, setup_min: 15, snapshot_min: 30 },
+    provider_lifecycle: { auto_stop_min: 45, auto_archive_min: 1440 },
+  };
+  const sandbox = {
+    size: { vcpu: 4, ram_gib: 8, disk_gib: 10 },
+    auto_delete_min: 60,
+    setup: 'pnpm install',
+  };
+  const create = (box_settings: unknown) =>
+    owner('/api/worker-machines', {
+      name: 'Daytona',
+      kind: 'box',
+      config: {
+        provider: 'daytona',
+        create: ['create'],
+        reach: ['reach'],
+        list: ['list'],
+        delete: ['delete'],
+        box_settings,
+      },
+      slots: 4,
+      sort: 0,
+      weekly_cap_usd: 100,
+    });
+  async function save(id: string, key: string, settings: unknown, expected_version = 0) {
+    const response = await s.request(`/api/projects/${key}/worker-machines/${id}/sandbox`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', ...(await csrf()) },
+      body: JSON.stringify({ settings, expected_version, idempotency_key: 'save-' + ++n }),
+    });
+    return { status: response.status, body: await response.json() };
+  }
+  it('names the invalid account field and never supplies a time limit', async () => {
+    for (const group of ['time_limits', 'provider_lifecycle'] as const)
+      for (const field of Object.keys(account[group]))
+        for (const bad of [undefined, 'x', 0, -1, 1.5]) {
+          const result = await create({ ...account, [group]: { ...account[group], [field]: bad } });
+          expect(result.status).toBe(400);
+          expect(JSON.stringify(result.body)).toContain(field);
+        }
+    expect(
+      JSON.stringify((await create({ ...account, region: 'sk-' + 'x'.repeat(24) })).body),
+    ).toContain('region');
+  });
+  it('waits without a row and reserves only the claiming project price, even after edits', async () => {
+    sql().prepare("UPDATE worker_machines SET state='not_working'").run();
+    system((w) => keepRunsBoxes(w, true));
+    const result = await create(account);
+    expect(result.body).toMatchObject({ machine: { config: { box_settings: account } } });
+    const { id } = result.body.machine as { id: string };
+    insertProject(s.runtime.db, 'ALT');
+    expect(
+      (
+        await save(id, 'ALT', {
+          size: { vcpu: 8, ram_gib: 16, disk_gib: 10 },
+          auto_delete_min: 'never',
+          dockerfile: 'tools/Dockerfile',
+        })
+      ).status,
+    ).toBe(200);
+    pass();
+    expect(waiting()).toMatchObject([
+      {
+        reason:
+          "Set this project's Daytona sandbox size, auto-delete and tools in Settings > Workers.",
+      },
+    ]);
+    for (const field of ['size', 'setup', 'auto_delete_min']) {
+      const invalid = await save(id, 'RCP', { ...sandbox, [field]: undefined });
+      expect(invalid.status).toBe(400);
+      expect(JSON.stringify(invalid.body)).toContain(field);
+    }
+    expect((await save(id, 'RCP', sandbox)).status).toBe(200);
+    pass();
+    const dispatch = queued()[0]!.id as string;
+    const claim = () =>
+      system((w) =>
+        dispatchesService.claim(w, dispatch, 'runner', 'claim-daytona', KEY, 'aaaaaaaa', {
+          bindsRuns: true,
+          runsBoxes: true,
+        }),
+      );
+    expect(claim()).toMatchObject({
+      machine: {
+        config: {
+          box_settings: {
+            ...account,
+            ...sandbox,
+            create_flags: [
+              '--region',
+              'us',
+              '--auto-stop',
+              '45',
+              '--auto-archive',
+              '1440',
+              '--cpu',
+              '4',
+              '--memory',
+              '8',
+              '--disk',
+              '10',
+              '--auto-delete',
+              '60',
+            ],
+          },
+        },
+      },
+    });
+    expect(
+      sql().prepare('SELECT hourly_price_usd FROM worker_machines WHERE id=?').pluck().get(id),
+    ).toBeCloseTo(0.725);
+    expect(
+      (await save(id, 'RCP', { ...sandbox, size: { ...sandbox.size, vcpu: 7 } }, 1)).status,
+    ).toBe(200);
+    expect(
+      sql()
+        .prepare('SELECT hourly_price_usd FROM worker_boxes WHERE dispatch_id=?')
+        .pluck()
+        .get(dispatch),
+    ).toBeCloseTo(0.365);
+    expect(claim()).toMatchObject({ machine: { config: { box_settings: sandbox } } });
   });
 });
