@@ -329,6 +329,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     if (typeof config.target === 'string')
       config.target = config.target.replaceAll('{name}', entry.name);
     entry.machine = { ...machine, config };
+    entry.made = undefined;
   }
   const blameTicket = (entry) => {
     entry.box.countsFor = 'ticket';
@@ -666,7 +667,19 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   async function report(entry, operation, body) {
     dropWorking(entry);
     await entry.saying;
-    await request(operation, body, entry.lease);
+    const answer = await request(operation, body, entry.lease);
+    // A replacement wakes under the same lease. Save its pinned config
+    // before acknowledging starting, so restart and create use the same one.
+    if (body.state === 'starting' && answer?.machine) {
+      await ownMachine(entry, answer.machine);
+      persist(entry);
+    } else if (
+      body.state === 'starting' &&
+      entry.record.step?.takesSlot &&
+      entry.machine.config.box_settings
+    ) {
+      throw new Error('Docket did not return the replacement sandbox settings');
+    }
     return { result: 'done' };
   }
   const ACTIONS = {

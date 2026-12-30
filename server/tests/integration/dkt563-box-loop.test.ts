@@ -83,6 +83,7 @@ async function world(
   options: {
     repository?: null;
     config?: object;
+    sandbox?: object;
     pc?: boolean;
     /** Another runner holds the folder with the records. */
     locked?: boolean;
@@ -166,6 +167,11 @@ async function world(
       state,
     );
   machine('box', 'box', 0);
+  if (options.sandbox)
+    run(
+      "INSERT INTO box_project_settings(id,machine_id,project_key,settings_json,version) VALUES ('wm_box_RCP','wm_box','RCP',?,1)",
+      JSON.stringify(options.sandbox),
+    );
   // DKT-527: the provider that a dispatch may have tried first, with a cloud of its own.
   const olderCloud = join(tmp.dir, 'older');
   if (options.older) {
@@ -1536,6 +1542,89 @@ describe('a worker on a box that parks', () => {
 });
 
 describe('a parked worker on a box that is woken', () => {
+  it('DKT-769 pins new settings and commands on replacement even when the starting answer is lost', async () => {
+    const account = {
+      account_limits: { vcpu: 16, ram_gib: 32, disk_gib: 100 },
+      region: 'us',
+      time_limits: { create_min: 8, setup_min: 15, snapshot_min: 30 },
+      provider_lifecycle: { auto_stop_min: 45, auto_archive_min: 1440 },
+      rates: {
+        vcpu_hour: 0.05,
+        ram_gib_hour: 0.02,
+        disk_gib_hour: 0.001,
+        free_disk_gib: 5,
+        as_of: '2026-12-01',
+        set_by_owner: true,
+      },
+    };
+    const first = {
+      size: { vcpu: 4, ram_gib: 8, disk_gib: 10 },
+      setup: 'first',
+      auto_delete_min: 60,
+    };
+    const w = await begun({
+      config: { provider: 'daytona', box_settings: account },
+      sandbox: first,
+    });
+    expect(w.row().state).toBe('working');
+    await parked(w);
+    expect(w.row()).toMatchObject({ state: 'parked', box_state: 'deleted' });
+    const next = {
+      size: { vcpu: 8, ram_gib: 16, disk_gib: 10 },
+      setup: 'replacement',
+      auto_delete_min: 120,
+    };
+    const update = (settings: object) =>
+      w.run(
+        "UPDATE box_project_settings SET settings_json=?,version=version+1 WHERE machine_id='wm_box'",
+        JSON.stringify(settings),
+      );
+    update(next);
+    w.run(
+      `UPDATE worker_machines SET config_json=json_set(config_json,'$.box_settings.region','eu','$.box_settings.rates.vcpu_hour',0.1,'$.setup[3]','replacement-setup') WHERE id='wm_box'`,
+    );
+    w.fault('state:starting', 'lost');
+    w.message('Continue');
+    await w.pass(1);
+    const prices = () =>
+      w.db.sqlite
+        .prepare(
+          'SELECT hourly_price_usd FROM worker_boxes WHERE dispatch_id=? ORDER BY generation',
+        )
+        .pluck()
+        .all(w.dispatch);
+    expect(prices()).toEqual([expect.closeTo(0.365), expect.closeTo(1.125)]);
+    update(first);
+    await w.pass(12);
+    expect(w.of('state:starting').length).toBeGreaterThanOrEqual(2);
+    expect(w.row().state).toBe('working');
+    expect(w.count('create')).toBe(2);
+    expect(w.steps.filter((s) => s.step === 'prepare').at(-1)!.args.machine.config).toMatchObject({
+      box_settings: {
+        ...next,
+        region: 'eu',
+        create_flags: [
+          '--region',
+          'eu',
+          '--auto-stop',
+          '45',
+          '--auto-archive',
+          '1440',
+          '--cpu',
+          '8',
+          '--memory',
+          '16',
+          '--disk',
+          '10',
+          '--auto-delete',
+          '120',
+        ],
+      },
+    });
+    expect(w.count('replacement-setup')).toBe(1);
+    expect(prices()).toEqual([expect.closeTo(0.365), expect.closeTo(1.125)]);
+  });
+
   it('starts on a new box, on the same run, with the messages that woke it first and once (G10, G12, G44)', async () => {
     const w = await begun();
     const run = w.row().run_id;

@@ -980,9 +980,18 @@ export const dispatchesService = {
     _observedAt?: string,
   ) {
     const before = active(w, id, token);
+    // A deleted box wakes without a second claim. A repeated starting
+    // report must return the reserved generation, even after another edit.
+    const answer = (row: Dispatch) => {
+      const machine =
+        next === 'starting' && row.state === 'starting' && row.box_state === 'reserved'
+          ? this.machineConfig(read(w), row.machine_id, id)
+          : null;
+      return { dispatch: view(row), ...(machine?.config.box_settings ? { machine } : {}) };
+    };
     // DKT-687: after the owner's stop only the stop's own end is reported; the reason stays.
     if (before.stopped_by_owner_at) {
-      if (next !== 'parked' && next !== 'ending') return { dispatch: view(before) };
+      if (next !== 'parked' && next !== 'ending') return answer(before);
       reason = OWNER_STOPPED;
     }
     const allowed: Record<string, string[]> = {
@@ -998,9 +1007,9 @@ export const dispatchesService = {
         w.update('dispatches', id, { reason: w.maskAgentText(reason) });
         const after = dispatch(read(w), id);
         changed(w, before, after, 'Runner updated worker reason');
-        return { dispatch: view(after) };
+        return answer(after);
       }
-      return { dispatch: view(before) };
+      return answer(before);
     }
     if (!allowed[before.state]?.includes(next))
       throw new ToolError('conflict', 'That worker state transition is not allowed.');
@@ -1042,7 +1051,7 @@ export const dispatchesService = {
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner reported worker state');
-    return { dispatch: view(after) };
+    return answer(after);
   },
   output(
     w: WriteContext,
