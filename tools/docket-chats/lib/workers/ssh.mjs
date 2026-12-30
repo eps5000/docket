@@ -1076,6 +1076,7 @@ export function createSshAdapter(settings) {
           env,
           cwd,
           watchdog_ms: config.watchdogMs,
+          ...(machine.config.docket_link === 'stream' ? { stream_link: true } : {}),
           // DKT-451: the machine's own CODEX_CONFIG stays under ours (remote-agent.cjs agentEnv).
           ...(env.CODEX_CONFIG
             ? { merge_env: { CODEX_CONFIG: agentConfig.config_env_json_replace || [] } }

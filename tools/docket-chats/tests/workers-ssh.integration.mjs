@@ -2520,11 +2520,21 @@ test(
     const on = control(t, host.name);
     const launchId = 'dp_relay:1:launch:7';
     const commands = [];
+    const ports = [];
     const spawnChild = ChildProcess.prototype.spawn;
     t.mock.method(ChildProcess.prototype, 'spawn', function (options) {
       const result = spawnChild.call(this, options);
-      if (options.file === 'ssh' && options.args.at(-1).includes('DOCKET_LAUNCH_ID=' + launchId))
+      if (options.file === 'ssh' && options.args.at(-1).includes('DOCKET_LAUNCH_ID=' + launchId)) {
         commands.push(this);
+        let line = '';
+        const capture = (chunk) => {
+          line += chunk.toString();
+          if (!line.includes('\n')) return;
+          this.stdout.off('data', capture);
+          ports.push(JSON.parse(line.split('\n')[0]).port);
+        };
+        this.stdout.on('data', capture);
+      }
       return result;
     });
     const started = Promise.withResolvers();
@@ -2591,10 +2601,9 @@ test(
       await wait;
       const recovered = async (count) => {
         await until(() => commands.length >= count, 'replacement SSH command');
-        await until(
-          async () => (await call('/mcp').catch(() => null))?.stdout.includes('Recovered'),
-          'same-port MCP',
-        );
+        await until(() => ports.length >= count, 'replacement proxy readiness');
+        assert.equal(ports[count - 1], bridge.remoteProxyPort);
+        assert.equal(JSON.parse((await call('/mcp')).stdout).result.title, 'Recovered');
         assert.deepEqual(
           reached,
           Array.from({ length: count - 1 }, (_, i) => i + 1),
@@ -2617,7 +2626,7 @@ test(
   },
 );
 
-async function launchRelay(host, x) {
+async function launchRelay(host, x, closed = false) {
   const command = `env DOCKET_LAUNCH_ID=${x.launchId} node /repo/tools/docket-chats/lib/workers/remote-proxy.cjs ${x.folder}/proxy.json`;
   await x.on(
     ({ fs }, folder) =>
@@ -2625,6 +2634,7 @@ async function launchRelay(host, x) {
     x.folder,
   );
   const relay = spawn('ssh', ['-F', host.config, '-T', x.machine.config.target, command]);
+  if (closed) return assert.deepEqual(await once(relay, 'exit'), [3, null]);
   await once(relay.stdout, 'data');
   return relay;
 }
@@ -2637,6 +2647,7 @@ test('DKT-768 finish stops a live stream relay by launch ID', async (t) => {
   assert.equal(await x.pids(), 1);
   assert.equal((await x.finish()).stopped, true);
   await gone(x);
+  await launchRelay(host, x, true);
 });
 
 test('DKT-768 without the runner the agent stops after 90 seconds by the wall clock', async (t) => {
@@ -2654,7 +2665,7 @@ test('DKT-768 without the runner the agent stops after 90 seconds by the wall cl
     },
     {
       ...x,
-      spec: { command: 'sleep', args: ['600'], cwd: x.cwd },
+      spec: { stream_link: true, command: 'sleep', args: ['600'], cwd: x.cwd },
       file: '/repo/tools/docket-chats/lib/workers/remote-agent.cjs',
     },
   );
@@ -2670,5 +2681,6 @@ test('DKT-768 without the runner the agent stops after 90 seconds by the wall cl
   assert.equal(await x.pids(), 3);
   await pass(91);
   await gone(x);
+  await launchRelay(host, x, true);
   link.kill();
 });

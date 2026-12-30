@@ -75,6 +75,18 @@ const server = createServer((incoming, outgoing) => {
 });
 async function start() {
   const stdio = spec.upstream === 'stdio';
+  // Match remote-agent.cjs launchFile. A late reconnect must not undo finish or watchdog expiry.
+  const launch = process.env.DOCKET_LAUNCH_ID;
+  if (stdio && launch) {
+    const { dirname, join } = require('node:path');
+    const id = require('node:crypto')
+      .createHash('sha256')
+      .update(launch)
+      .digest('hex')
+      .slice(0, 32);
+    if (fs.existsSync(join(dirname(process.argv[2]), 'launches', id + '.closed.json')))
+      process.exit(3);
+  }
   const http2 = stdio && (await import('node:http2'));
   const streams = stdio && (await import('node:stream'));
   // The SSH bootstrap consumes argv[2] for the config file. Reconnects supply the original port.

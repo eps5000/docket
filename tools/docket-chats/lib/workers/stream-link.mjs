@@ -69,6 +69,10 @@ export function readProxy(tunnel, gatewayPort) {
           // SSH can batch the JSON line and the start of the HTTP/2 preface.
           tunnel.stdout.unshift(chunk.subarray(end + 1));
           const socket = Duplex.from({ readable: tunnel.stdout, writable: tunnel.stdin });
+          // SSH EOF ends both directions. Tear down the duplex before HTTP/2 sees a
+          // half-close and tries to write a final frame during pipe shutdown.
+          tunnel.stdout.once('end', () => socket.destroy());
+          tunnel.once('exit', () => socket.destroy());
           const session = performServerHandshake(socket, { maxHeaderListPairs: 128 });
           session.on('error', () => tunnel.kill());
           session.on('stream', (stream, headers) => relay(stream, headers, gatewayPort));
@@ -92,6 +96,7 @@ export function watchStream({ tunnel, signal, reach, connect, lost }) {
     attempt?.abort();
     signal?.removeEventListener('abort', stop);
     tunnel.off('exit', dropped);
+    if (signal?.aborted) tunnel.kill('SIGKILL');
   }
   function dropped() {
     retry(0);
