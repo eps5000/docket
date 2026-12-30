@@ -36,6 +36,7 @@
  * free key (onboarding.ts), which sets `created_by`. Only the owner changes
  * a project's settings or deletes one (FR-140).
  */
+import { forgetProjectSandboxes } from './worker-machines.js';
 import { existsSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -326,6 +327,7 @@ export function createProjectsService(deps: ServiceDeps): ProjectsService {
       sql.prepare('DELETE FROM decision_records WHERE project_key = ?').run(row.key);
       // Decision 49: a revived key must not inherit this project's repository.
       sql.prepare('DELETE FROM project_git WHERE project_key = ?').run(row.key);
+      forgetProjectSandboxes(w, row.key);
       forgetHostFacts(w.db, row.key);
       forgetHostGitFacts(w.db, row.key);
       w.update('projects', row.id, { deleted_at: w.now });

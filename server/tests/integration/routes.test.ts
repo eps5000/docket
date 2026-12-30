@@ -67,6 +67,8 @@ const B2_ROUTES: readonly RouteId[] = [
   'workers.machines',
   'workers.createMachine',
   'workers.updateMachine',
+  'workers.sandbox',
+  'workers.saveSandbox',
   'workers.settings',
   'workers.saveSettings',
   'workers.holdProject',
@@ -374,6 +376,19 @@ const VALID: Record<RouteId, Req> = {
       sort: 0,
       expected_version: 1,
       idempotency_key: 'route-matrix-worker-update',
+    },
+  },
+  'workers.sandbox': { params: { key: 'RCP', id: 'wm_test' } },
+  'workers.saveSandbox': {
+    params: { key: 'RCP', id: 'wm_test' },
+    body: {
+      settings: {
+        size: { vcpu: 1, ram_gib: 2, disk_gib: 10 },
+        setup: 'true',
+        auto_delete_min: 'never',
+      },
+      expected_version: 0,
+      idempotency_key: 'sandbox-save',
     },
   },
   'workers.settings': { params: { key: 'RCP' } },

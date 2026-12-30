@@ -1,4 +1,5 @@
 /** DKT-441 owner worker storage routes. No route starts a worker. */
+import { boxProjectSchema, boxAccountSchema } from '../box-settings.js';
 import { z } from 'zod';
 import { itemId, projectKey } from '../mcp/common.js';
 import { chatId } from './chats.js';
@@ -13,6 +14,9 @@ const config = z.union([
   input({ target: z.string().min(1).max(200), work_dir: z.string().min(1).max(1000) }),
   input({
     provider: z.string().min(1).max(100),
+    box_settings: boxAccountSchema.optional(),
+    snapshot_ensure: command.optional(),
+    snapshot_prune: command.optional(),
     create: command,
     reach: command,
     list: command,
@@ -30,7 +34,20 @@ const machineBody = input({
   project_key: projectKey.nullable().optional(),
   name: z.string().trim().min(1).max(120),
   kind: z.enum(['local', 'ssh', 'box']),
-  config,
+  // Report nested account failures before the union tries local and SSH configs.
+  config: z.preprocess((raw, ctx) => {
+    if (raw && typeof raw === 'object' && 'box_settings' in raw) {
+      const result = boxAccountSchema.safeParse(raw.box_settings);
+      if (!result.success)
+        for (const issue of result.error.issues)
+          ctx.addIssue({
+            code: 'custom',
+            message: issue.message,
+            path: ['box_settings', ...issue.path],
+          });
+    }
+    return raw;
+  }, config),
   slots: z.number().int().min(1).max(100).nullable(),
   sort: z.number().int().min(0),
   hourly_price_usd: price,
@@ -374,6 +391,30 @@ export const workersRoutes = {
     query: noInput,
     body: machineBody.extend({ expected_version: expectedVersion }),
     response: json(ownerMutationOutput({ machine: workerMachineSchema })),
+  }),
+  'workers.sandbox': route({
+    method: 'GET',
+    path: '/api/projects/:key/worker-machines/:id/sandbox',
+    group: 'workers',
+    params: input({ key: projectKey, id: machineId }),
+    query: noInput,
+    body: null,
+    response: json(
+      jsonResponse({ settings: boxProjectSchema.nullable(), version: expectedVersion }),
+    ),
+  }),
+  'workers.saveSandbox': route({
+    method: 'PUT',
+    path: '/api/projects/:key/worker-machines/:id/sandbox',
+    group: 'workers',
+    params: input({ key: projectKey, id: machineId }),
+    query: noInput,
+    body: input({
+      settings: boxProjectSchema,
+      expected_version: expectedVersion,
+      idempotency_key: idempotencyKey,
+    }),
+    response: json(ownerMutationOutput({ settings: boxProjectSchema, version: expectedVersion })),
   }),
   'workers.settings': route({
     method: 'GET',

@@ -720,6 +720,34 @@ describe('database client', () => {
     }
   });
 
+  it('DKT-769 preserves existing worker prices without inventing sandbox settings', () => {
+    const tmp = tempDir('docket-sandbox-upgrade-');
+    try {
+      const db = openDb(join(tmp.dir, 'docket.db'));
+      try {
+        migrate(drizzle(db.sqlite), {
+          migrationsFolder: priorMigrations(tmp.dir, '0099_dkt769_box_settings'),
+        });
+        insertProject(db, 'RCP');
+        insertItem(db, { id: 'RCP-1', status: 'progress' });
+        db.sqlite
+          .exec(`INSERT INTO worker_machines(id,name,kind,slots,sort,hourly_price_usd) VALUES('wm_test','Box','box',2,0,1);
+ INSERT INTO dispatches(id,project_key,item_id,role,state,reason,requested_by,created_at) VALUES('dp_test','RCP','RCP-1','implementer','queued','Ready','docket','${ts}');
+ INSERT INTO worker_boxes(id,dispatch_id,generation,provider,machine_id,hourly_price_usd,reserved_at,created_at,updated_at) VALUES('wb_test','dp_test',1,'custom','wm_test',0.25,'${ts}','${ts}','${ts}')`);
+        migrateDb(db);
+        expect(
+          db.sqlite
+            .prepare('SELECT hourly_price_usd,resolved_settings_json FROM worker_boxes')
+            .get(),
+        ).toEqual({ hourly_price_usd: 0.25, resolved_settings_json: null });
+        expect(db.sqlite.prepare('SELECT * FROM box_project_settings').all()).toEqual([]);
+      } finally {
+        db.sqlite.close();
+      }
+    } finally {
+      tmp.cleanup();
+    }
+  });
   it('upgrades a populated 0068 database to versioned chat wakes', () => {
     const tmp = tempDir('docket-chat-wake-upgrade-');
     try {
