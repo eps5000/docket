@@ -330,6 +330,13 @@ export function createMachineReport({
       };
     }
     const answer = await commands.list(undefined, { signal });
+    if (answer.result === 'refused' && ['key', 'no_key'].includes(answer.why)) {
+      return {
+        state: 'unavailable',
+        reason:
+          provider + ': ' + (answer.why === 'key' ? 'key not accepted' : 'no key saved') + '.',
+      };
+    }
     return answer.result === 'done'
       ? { state: 'ready', reason: null }
       : {

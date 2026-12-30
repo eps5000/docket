@@ -239,7 +239,7 @@ const providerStatus = z.record(
     .string()
     .regex(/^[a-z][a-z0-9-]{0,39}$/)
     .refine((name) => !/^(con|prn|aux|nul|com[0-9]|lpt[0-9]|constructor)$/.test(name)),
-  z.strictObject({ saved_at: z.iso.datetime({ precision: 3 }) }),
+  z.strictObject({ saved_at: z.iso.datetime({ precision: 3 }), accepted: z.boolean().optional() }),
 );
 function providerKeys(value: string | undefined): RunnerCan['providerKeys'] {
   if (!value || value.length > 4096 || !/^[A-Za-z0-9_-]+$/.test(value)) return undefined;

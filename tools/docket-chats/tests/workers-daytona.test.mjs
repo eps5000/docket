@@ -1,3 +1,7 @@
+import { channel } from 'node:diagnostics_channel';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
@@ -35,15 +39,7 @@ async function fixture(t) {
   const command = (...extra) =>
     createBoxCommands(
       {
-        ...(preset?.config ?? {
-          provider: 'daytona',
-          ...Object.fromEntries(
-            ['create', 'reach', 'list', 'stop', 'delete'].map((verb) => [
-              verb,
-              ['docket-box', 'daytona', verb, ...(verb === 'list' ? [] : ['{name}'])],
-            ]),
-          ),
-        }),
+        ...preset.config,
         box_settings: { create_flags: [...flags, ...extra] },
       },
       {
@@ -144,6 +140,11 @@ test('only whole Daytona refusals count and incomplete pages never establish abs
 });
 test('Daytona rejects only the saved key used for the call and rotates without restart', async (t) => {
   const { box, home, fake, credentials, log } = await fixture(t);
+  const children = [];
+  const capture = ({ process: child }) => children.push(child);
+  const spawned = channel('child_process');
+  spawned.subscribe(capture);
+  t.after(() => spawned.unsubscribe(capture));
   const old = fake.key;
   for (const status of [401, 403]) {
     fake.reply = (_, res) => {
@@ -160,8 +161,11 @@ test('Daytona rejects only the saved key used for the call and rotates without r
   fake.reply = () => ({ state: 'started' });
   assert.equal((await box.create(name)).result, 'done');
   assert.ok(fake.calls.every((c) => c.authorized));
+  assert.equal((await credentials.providerKeyStatus()).daytona.accepted, true);
+  const argv = children.map((child) => child.spawnargs);
+  assert.ok(argv.some((args) => args.includes('create')));
   assert.doesNotMatch(
-    JSON.stringify([log, fake.calls, await credentials.providerKeyStatus()]),
+    JSON.stringify([argv, log, fake.calls, await credentials.providerKeyStatus()]),
     /fake-daytona-/,
   );
 });
@@ -183,4 +187,33 @@ test('a late refusal cannot mark the replacement key and missing keys never cont
   await rm(join(home, 'provider-keys', 'daytona'));
   assert.equal(await box.check(), 'no key saved');
   assert.equal(fake.calls.length, 0);
+});
+
+test('docket-box check daytona prints a plain result and no provider diagnostics', async (t) => {
+  const fake = await fakeDaytona(t);
+  fake.key = 'fake-daytona-check-value';
+  const run = () =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        fileURLToPath(new URL('../lib/workers/providers/daytona.mjs', import.meta.url)),
+        'check',
+        'daytona',
+      ],
+      {
+        env: {
+          ...process.env,
+          DOCKET_BOX_KEY: fake.key,
+          DOCKET_DAYTONA_TEST_URL: fake.url,
+          DAYTONA_OTEL_ENABLED: 'true',
+        },
+      },
+    );
+  assert.deepEqual(await run(), { stdout: 'works\n', stderr: '' });
+  fake.reply = (_, res) => {
+    res.statusCode = 403;
+    return { message: fake.key };
+  };
+  await assert.rejects(run(), { stdout: '', stderr: 'key not accepted\n', code: 1 });
+  assert.equal(fake.calls.length, 3);
 });

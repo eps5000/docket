@@ -28,5 +28,24 @@
       "target": "{name}.devbox.namespace",
       "work_dir": "/workspaces/workers"
     }
+  },
+  "daytona": {
+    "config": {
+      "provider": "daytona",
+      "create": ["docket-box", "daytona", "create", "{name}"],
+      "reach": ["docket-box", "daytona", "reach", "{name}"],
+      "list": ["docket-box", "daytona", "list"],
+      "stop": ["docket-box", "daytona", "stop", "{name}"],
+      "delete": ["docket-box", "daytona", "delete", "{name}"],
+      "stop_keeps_files": true,
+      "docket_link": "stream",
+      "reach_each_connect": true,
+      "target": "{name}.daytona.docket",
+      "work_dir": "/home/daytona/workers",
+      "box_settings": {
+        "provider_lifecycle": { "auto_stop_min": 45, "auto_archive_min": 1440 },
+        "time_limits": { "create_min": 8, "setup_min": 15, "snapshot_min": 30 }
+      }
+    }
   }
 }

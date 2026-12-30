@@ -527,11 +527,23 @@ test('every shipped preset follows the config rules', async () => {
   ];
   for (const [key, preset] of Object.entries(presets)) {
     assert.equal(preset.config.provider, key);
-    assert.ok(Number.isInteger(preset.slots) && preset.slots > 0);
-    assert.ok(preset.hourly_price_usd > 0 && preset.weekly_cap_usd > 0);
+    if (key === 'daytona') {
+      // FR-022/023: price and slots require project size and account limits.
+      // The owner sets the weekly budget.
+      assert.deepEqual(Object.keys(preset), ['config']);
+      assert.deepEqual(Object.keys(preset.config.box_settings).sort(), [
+        'provider_lifecycle',
+        'time_limits',
+      ]);
+    } else {
+      assert.ok(Number.isInteger(preset.slots) && preset.slots > 0);
+      assert.ok(preset.hourly_price_usd > 0 && preset.weekly_cap_usd > 0);
+    }
     createBoxCommands(preset.config);
     for (const [field, value] of Object.entries(preset.config)) {
-      assert.ok(known.includes(field), `${key}: ${field}`);
+      const local =
+        key === 'daytona' && ['box_settings', 'reach_each_connect', 'docket_link'].includes(field);
+      assert.ok(local || known.includes(field), `${key}: ${field}`);
       // The host API's own bounds for a command.
       if (Array.isArray(value))
         assert.ok(value.length <= 30 && value.every((part) => part.length <= 500));
