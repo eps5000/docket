@@ -1,4 +1,4 @@
-import { readProxy } from './stream-link.mjs';
+import { readProxy, watchStream } from './stream-link.mjs';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -782,7 +782,7 @@ export function createSshAdapter(settings) {
       const result = await onBox(config, machine, dispatch, 'markBox', payload).catch(() => null);
       return { result: ['done', 'refused'].includes(result) ? result : 'unclear' };
     },
-    async openBridge({ dispatch, machine, launchId, signal }) {
+    async openBridge({ dispatch, machine, launchId, signal, reach, onLink }) {
       const config = { ...settings, signal };
       const { path: remotePath } = placement(machine);
       const launch = launchOf(machine, dispatch, launchId);
@@ -813,7 +813,7 @@ export function createSshAdapter(settings) {
         { file: remotePath.join(folder, 'session.json') },
       );
       const gate = await gateway.open({ dispatchId: dispatch.id });
-      let tunnel;
+      let tunnel, stopWatching;
       try {
         const stream = machine.config.docket_link === 'stream';
         const forwardPort = stream
@@ -845,20 +845,22 @@ export function createSshAdapter(settings) {
             listenPort: previous?.proxyPort || 0,
           }),
         });
-        tunnel = spawn(
-          'ssh',
-          sshArgs(
-            config,
-            machine,
-            remoteNodeCommand(
-              remotePath.join(folder, 'remote-proxy.cjs'),
-              remotePath.join(folder, 'proxy.json'),
-              stream ? launch : undefined,
+        const startTunnel = (port) =>
+          spawn(
+            'ssh',
+            sshArgs(
+              config,
+              machine,
+              remoteNodeCommand(
+                remotePath.join(folder, 'remote-proxy.cjs'),
+                remotePath.join(folder, 'proxy.json'),
+                stream ? launch : undefined,
+              ) + (port ? ` --port ${port}` : ''),
+              stream ? undefined : `127.0.0.1:${forwardPort}:127.0.0.1:${gate.address.port}`,
             ),
-            stream ? undefined : `127.0.0.1:${forwardPort}:127.0.0.1:${gate.address.port}`,
-          ),
-          { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
-        );
+            { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+          );
+        tunnel = startTunnel();
         const stopTunnel = () => tunnel.kill('SIGKILL');
         signal?.addEventListener('abort', stopTunnel);
         tunnel.once('exit', () => signal?.removeEventListener('abort', stopTunnel));
@@ -897,6 +899,31 @@ export function createSshAdapter(settings) {
         await installFiles(config, machine, dispatch, {
           'bridge.json': JSON.stringify({ proxyPort: ready.port, proxyKey }),
         });
+        if (stream) {
+          stopWatching = watchStream({
+            tunnel,
+            signal,
+            reach: machine.config.reach_each_connect ? (slot) => reach(slot) : undefined,
+            lost: () => onLink?.({ launch_id: launch, state: 'link_lost' }),
+            async connect(slot) {
+              const child = startTunnel(ready.port);
+              const cancel = () => child.kill('SIGKILL');
+              slot.addEventListener('abort', cancel);
+              try {
+                const reply = await readProxy(child, gate.address.port);
+                if (slot.aborted || reply.port !== ready.port)
+                  throw new Error('Stream reconnect failed');
+                tunnel = child;
+                return child;
+              } catch (error) {
+                cancel();
+                throw error;
+              } finally {
+                slot.removeEventListener('abort', cancel);
+              }
+            },
+          });
+        }
         let sessionId = null;
         let closed = false;
         let closing = null;
@@ -978,6 +1005,7 @@ export function createSshAdapter(settings) {
             if (closed) return;
             if (closing) return closing;
             closing = (async () => {
+              stopWatching?.();
               await gate.close();
               tunnel.stdin.end();
               if (tunnel.exitCode === null && tunnel.signalCode === null)
@@ -996,6 +1024,7 @@ export function createSshAdapter(settings) {
         };
         return bridge;
       } catch (error) {
+        stopWatching?.();
         tunnel?.kill();
         await gate.close();
         bridgeStates.delete(dispatch.id);

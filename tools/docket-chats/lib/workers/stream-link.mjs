@@ -81,3 +81,56 @@ export function readProxy(tunnel, gatewayPort) {
     tunnel.stdout.on('data', read);
   });
 }
+
+// One window per outage. A slow reach or handshake gets only its own 20-second slot.
+export function watchStream({ tunnel, signal, reach, connect, lost }) {
+  let timer, attempt;
+  let closed = false;
+  function stop() {
+    closed = true;
+    clearTimeout(timer);
+    attempt?.abort();
+    signal?.removeEventListener('abort', stop);
+    tunnel.off('exit', dropped);
+  }
+  function dropped() {
+    retry(0);
+  }
+  function watch() {
+    if (tunnel.exitCode !== null || tunnel.signalCode !== null) dropped();
+    else tunnel.once('exit', dropped);
+  }
+  function retry(index) {
+    attempt?.abort();
+    if (index === 3) {
+      stop();
+      lost();
+      return;
+    }
+    attempt = new AbortController();
+    timer = setTimeout(() => retry(index + 1), 20_000);
+    void restart(attempt.signal);
+  }
+  async function restart(slot) {
+    let child;
+    try {
+      if (reach && (await reach(slot)).result !== 'done') return;
+      if (slot.aborted) return;
+      child = await connect(slot);
+    } catch {
+      // The next slot is already scheduled. Never relay provider errors or SSH output.
+      return;
+    }
+    if (closed || slot.aborted) return void child.kill();
+    clearTimeout(timer);
+    attempt = undefined;
+    tunnel = child;
+    watch();
+  }
+  if (signal?.aborted) stop();
+  else {
+    signal?.addEventListener('abort', stop, { once: true });
+    watch();
+  }
+  return stop;
+}

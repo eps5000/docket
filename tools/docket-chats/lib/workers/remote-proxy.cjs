@@ -77,7 +77,9 @@ async function start() {
   const stdio = spec.upstream === 'stdio';
   const http2 = stdio && (await import('node:http2'));
   const streams = stdio && (await import('node:stream'));
-  server.listen(spec.listenPort || 0, '127.0.0.1', () => {
+  // The SSH bootstrap consumes argv[2] for the config file. Reconnects supply the original port.
+  const port = stdio && process.argv[3] ? Number(process.argv[3]) : spec.listenPort;
+  server.listen(port || 0, '127.0.0.1', () => {
     // The readiness line precedes the binary HTTP/2 preface, even on a reused port.
     process.stdout.write(JSON.stringify({ port: server.address().port }) + '\n');
     if (stdio) {
