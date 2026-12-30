@@ -54,6 +54,7 @@ export type RunnerCan = {
   skips?: string[];
   /** DKT-451: projects with a GitHub token on the runner's PC; undefined when it didn't say. */
   githubTokens?: string[];
+  providerKeys?: Record<string, { saved_at: string }>;
   /** DKT-787: the runner's box presets (allow-listed, parsed); undefined when it didn't say. */
   boxPresets?: BoxPreset[];
 };
@@ -1238,6 +1239,7 @@ export const dispatchesService = {
           ...(known === undefined ? {} : { github_token_projects: known }),
           // DKT-787: and of its box presets.
           ...(before.box_presets === undefined ? {} : { box_presets: before.box_presets }),
+          provider_keys: before.provider_keys,
           ...observation.facts,
           version:
             observation.facts.version === undefined
@@ -1256,16 +1258,24 @@ export const dispatchesService = {
       return { id: observation.id, accepted: true };
     });
     // DKT-451: the runner's own PC holds the tokens; a runner that says nothing changes nothing.
-    if (can?.githubTokens) {
+    if (can?.githubTokens || can?.providerKeys) {
+      const reported = {
+        ...(can.githubTokens && { github_token_projects: can.githubTokens }),
+        ...(can.providerKeys && { provider_keys: can.providerKeys }),
+      };
       const locals = w.db.sqlite
         .prepare("SELECT * FROM worker_machines WHERE kind = 'local'")
         .all() as (Machine & { project_key: string | null })[];
       for (const local of locals) {
         const facts = (parsed(local.facts_json, {}) ?? {}) as Record<string, unknown>;
-        if (JSON.stringify(facts.github_token_projects) === JSON.stringify(can.githubTokens))
+        if (
+          Object.entries(reported).every(
+            ([field, value]) => JSON.stringify(facts[field]) === JSON.stringify(value),
+          )
+        )
           continue;
         w.update('worker_machines', local.id, {
-          facts_json: JSON.stringify({ ...facts, github_token_projects: can.githubTokens }),
+          facts_json: JSON.stringify({ ...facts, ...reported }),
         });
         machineChanged(w, local, local.project_key);
       }
