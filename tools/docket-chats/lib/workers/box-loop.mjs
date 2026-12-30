@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { BOX_INSTANCE, boxName, createBoxCommands } from './boxes.mjs';
@@ -73,6 +74,26 @@ export function boxStop(dispatch, reason) {
     by: terminal ? 'docket' : 'owner',
     reason: reason || 'Stopped by the owner',
   };
+}
+
+// Transport stays local to the runner. Settings only receives the public preset fields.
+export async function docketLink(machine, path = new URL('../../providers.json', import.meta.url)) {
+  let link = machine.config?.docket_link;
+  if (link === undefined) {
+    const provider = machine.config?.provider ?? machine.provider;
+    let presets;
+    try {
+      presets = JSON.parse(await readFile(path, 'utf8'));
+    } catch {
+      return 'forward';
+    }
+    const preset = Object.values(presets ?? {}).find(
+      (row) => provider && row?.config?.provider === provider,
+    );
+    link = preset?.config?.docket_link ?? 'forward';
+  }
+  if (!['forward', 'stream'].includes(link)) throw new Error('Unknown box Docket link');
+  return link;
 }
 
 export function createBoxLoop({ options, adapter, clock, state, host }) {
@@ -296,8 +317,9 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       return [`${machine.name} has a wrong setting: ${error.message}`];
     }
   }
-  function ownMachine(entry, machine) {
+  async function ownMachine(entry, machine) {
     const config = { ...machine.config };
+    config.docket_link = await docketLink(machine, options.providersPath);
     if (typeof config.target === 'string')
       config.target = config.target.replaceAll('{name}', entry.name);
     entry.machine = { ...machine, config };
@@ -319,7 +341,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     entry.dispatch = answer.dispatch || entry.dispatch;
     entry.workspace = answer.workspace;
     entry.runId = entry.dispatch.run_id || null;
-    ownMachine(entry, answer.machine);
+    await ownMachine(entry, answer.machine);
     persist(entry);
     // DKT-750 review: Docket's instance changed under this runner. A box under the name it knows
     // would belong to no Docket, so none is made, and the runner asks for the instance again.

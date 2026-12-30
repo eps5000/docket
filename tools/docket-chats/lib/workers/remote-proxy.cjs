@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const { createServer, request: httpRequest } = require('node:http');
 
+let session;
 const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const hopHeaders = new Set([
   'connection',
@@ -25,19 +26,45 @@ const server = createServer((incoming, outgoing) => {
   const headers = Object.fromEntries(
     Object.entries(incoming.headers).filter(([name]) => name !== 'host' && !hopHeaders.has(name)),
   );
-  headers.host = `127.0.0.1:${spec.forwardPort}`;
+  if (!session) headers.host = `127.0.0.1:${spec.forwardPort}`;
   headers['x-docket-gateway-key'] = spec.key;
-  const forwarded = httpRequest(
-    { host: '127.0.0.1', port: spec.forwardPort, path, method: incoming.method, headers },
-    (response) => {
-      outgoing.writeHead(response.statusCode, response.headers);
+  let forwarded;
+  try {
+    forwarded = session
+      ? session.request(
+          {
+            ...headers,
+            ':method': incoming.method,
+            ':path': path,
+          },
+          { endStream: false },
+        )
+      : httpRequest(
+          { host: '127.0.0.1', port: spec.forwardPort, path, method: incoming.method, headers },
+          (response) => {
+            outgoing.writeHead(response.statusCode, response.headers);
+            outgoing.flushHeaders();
+            response.on('close', () => {
+              if (!response.complete) outgoing.destroy();
+            });
+            response.pipe(outgoing);
+          },
+        );
+  } catch {
+    outgoing.writeHead(502);
+    outgoing.end();
+    return;
+  }
+  if (session) {
+    forwarded.on('response', ({ ':status': status, ...responseHeaders }) => {
+      outgoing.writeHead(status, responseHeaders);
       outgoing.flushHeaders();
-      response.on('close', () => {
-        if (!response.complete) outgoing.destroy();
-      });
-      response.pipe(outgoing);
-    },
-  );
+      forwarded.pipe(outgoing);
+    });
+    forwarded.on('close', () => {
+      if (!forwarded.readableEnded) outgoing.destroy();
+    });
+  }
   forwarded.on('error', () => {
     if (!outgoing.headersSent) outgoing.writeHead(502);
     outgoing.destroy();
@@ -46,11 +73,28 @@ const server = createServer((incoming, outgoing) => {
   outgoing.on('close', () => forwarded.destroy());
   incoming.pipe(forwarded);
 });
-server.listen(spec.listenPort || 0, '127.0.0.1', () => {
-  process.stdout.write(JSON.stringify({ port: server.address().port }) + '\n');
-});
-process.stdin.on('end', () => {
+async function start() {
+  const stdio = spec.upstream === 'stdio';
+  const http2 = stdio && (await import('node:http2'));
+  const streams = stdio && (await import('node:stream'));
+  server.listen(spec.listenPort || 0, '127.0.0.1', () => {
+    // The readiness line precedes the binary HTTP/2 preface, even on a reused port.
+    process.stdout.write(JSON.stringify({ port: server.address().port }) + '\n');
+    if (stdio) {
+      session = http2.connect('http://127.0.0.1', {
+        createConnection: () =>
+          streams.Duplex.from({ readable: process.stdin, writable: process.stdout }),
+      });
+      session.on('error', shutdown);
+      session.on('close', shutdown);
+    }
+  });
+}
+start();
+function shutdown() {
+  session?.destroy();
   server.closeAllConnections();
   server.close();
-});
-process.stdin.resume();
+}
+process.stdin.on('end', shutdown);
+if (spec.upstream !== 'stdio') process.stdin.resume();

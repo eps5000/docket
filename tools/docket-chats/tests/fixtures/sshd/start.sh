@@ -6,4 +6,4 @@ for home in /root /home/worker; do
 done
 chown worker:worker /home/worker/.ssh/authorized_keys
 git config --global --add safe.directory /workspace/origin.git
-exec /usr/sbin/sshd -D -e -o PermitRootLogin=prohibit-password -o PasswordAuthentication=no -o AllowTcpForwarding=remote -o MaxStartups=100 -o GatewayPorts="${GATEWAY_PORTS:-no}"
+exec /usr/sbin/sshd -D -e -o PermitRootLogin=prohibit-password -o PasswordAuthentication=no -o AllowTcpForwarding="${ALLOW_FORWARDING:-remote}" -o MaxStartups=100 -o GatewayPorts="${GATEWAY_PORTS:-no}"
