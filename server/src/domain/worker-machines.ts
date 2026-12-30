@@ -1,5 +1,13 @@
 /** DKT-441: owner and agent-managed, nonsecret worker capacity records. */
-import { ToolError, type RouteBody } from '@docket/shared';
+import {
+  boxAccountSchema,
+  resolveBoxSettings,
+  type BoxAccount,
+  type BoxProject,
+  validationError,
+  ToolError,
+  type RouteBody,
+} from '@docket/shared';
 import type { ReadContext } from './contracts.js';
 import type { WriteContext } from './write.js';
 import { assertCallerRun } from './model.js';
@@ -134,12 +142,32 @@ function checkConfig(input: MachineInput): void {
       'validation',
       'A box needs a provider and create, reach, list and delete commands.',
     );
+  if (c.provider === 'daytona' || c.box_settings !== undefined) {
+    if (c.provider !== 'daytona')
+      throw new ToolError('validation', 'box_settings requires a Daytona machine.');
+    const parsed = boxAccountSchema.safeParse(c.box_settings);
+    if (!parsed.success) throw validationError('box_settings', boxAccountSchema, parsed.error);
+    if (!input.weekly_cap_usd)
+      throw new ToolError('validation', 'weekly_cap_usd must be above zero.');
+    return;
+  }
   if (input.kind === 'box' && (input.hourly_price_usd == null || input.weekly_cap_usd == null))
     throw new ToolError('validation', 'Set the box hourly price and weekly cap before saving it.');
   if (input.kind !== 'box' && (input.hourly_price_usd != null || input.weekly_cap_usd != null))
     throw new ToolError('validation', 'Only a box has an hourly price or weekly cap.');
 }
-function values(input: MachineInput) {
+function values(input: MachineInput, r: ReadContext, id: string) {
+  const account = (input.config as { box_settings?: BoxAccount }).box_settings;
+  if (
+    sandboxRows(r, id).some(
+      (row) => !account || (input.project_key && row.project_key !== input.project_key),
+    )
+  )
+    throw new ToolError(
+      'validation',
+      'The machine must remain available to projects with sandbox settings.',
+    );
+
   return {
     project_key: input.project_key ?? null,
     name: input.name,
@@ -147,7 +175,7 @@ function values(input: MachineInput) {
     config_json: JSON.stringify(input.config),
     slots: input.slots,
     sort: input.sort,
-    hourly_price_usd: input.hourly_price_usd ?? null,
+    hourly_price_usd: account ? highest(r, id, account) : (input.hourly_price_usd ?? null),
     weekly_cap_usd: input.weekly_cap_usd ?? null,
   };
 }
@@ -171,7 +199,109 @@ function changed(
   });
 }
 
+export const SANDBOX_WAIT =
+  "Set this project's Daytona sandbox size, auto-delete and tools in Settings > Workers.";
+export function sandboxProjects(r: Pick<ReadContext, 'db'>) {
+  const projects = new Map<string, Set<string>>();
+  const rows = r.db.sqlite
+    .prepare(
+      `SELECT m.id,s.project_key FROM worker_machines m LEFT JOIN box_project_settings s ON s.machine_id=m.id AND json_type(m.config_json,'$.box_settings')='object'
+ WHERE m.kind='box' AND json_extract(m.config_json,'$.provider')='daytona'`,
+    )
+    .all() as { id: string; project_key: string | null }[];
+  for (const row of rows) {
+    const keys = projects.get(row.id) ?? new Set<string>();
+    if (row.project_key) keys.add(row.project_key);
+    projects.set(row.id, keys);
+  }
+  return projects;
+}
+type SandboxRow = { id: string; project_key: string; settings_json: string; version: number };
+function sandboxRows(r: ReadContext, id: string) {
+  return r.db.sqlite
+    .prepare('SELECT * FROM box_project_settings WHERE machine_id=?')
+    .all(id) as SandboxRow[];
+}
+function accountOf(row: MachineRow) {
+  return objectJson(row.config_json).box_settings as BoxAccount | undefined;
+}
+function checkSize(account: BoxAccount, settings: BoxProject) {
+  for (const field of ['vcpu', 'ram_gib', 'disk_gib'] as const)
+    if (settings.size[field] > account.account_limits[field])
+      throw new ToolError('validation', `size.${field} exceeds account_limits.${field}.`);
+  const price = resolveBoxSettings(account, settings).hourly_price_usd;
+  if (!Number.isFinite(price))
+    throw new ToolError('validation', 'The rates and size exceed the hourly price range.');
+  return price;
+}
+function highest(r: ReadContext, id: string, account: BoxAccount) {
+  let price: number | null = null;
+  for (const row of sandboxRows(r, id))
+    price = Math.max(price ?? 0, checkSize(account, JSON.parse(row.settings_json) as BoxProject));
+  return price;
+}
+export function forgetProjectSandboxes(w: WriteContext, key: string) {
+  const machines = w.db.sqlite
+    .prepare(
+      'SELECT m.* FROM worker_machines m JOIN box_project_settings s ON s.machine_id=m.id WHERE s.project_key=? AND m.project_key IS NULL',
+    )
+    .all(key) as MachineRow[];
+  w.db.sqlite.prepare('DELETE FROM box_project_settings WHERE project_key=?').run(key);
+  for (const m of machines)
+    w.update('worker_machines', m.id, { hourly_price_usd: highest(read(w), m.id, accountOf(m)!) });
+}
+function sandboxMachine(r: ReadContext, id: string, key: string) {
+  project(r, key);
+  const m = machine(r, id);
+  if (!accountOf(m) || (m.project_key && m.project_key !== key))
+    throw new ToolError('validation', 'Choose a Daytona machine available to this project.');
+  return m;
+}
+
 export const workerMachinesService = {
+  sandbox(r: ReadContext, id: string, key: string) {
+    sandboxMachine(r, id, key);
+    const row = sandboxRows(r, id).find((s) => s.project_key === key);
+    return {
+      settings: row ? (JSON.parse(row.settings_json) as BoxProject) : null,
+      version: row?.version ?? 0,
+    };
+  },
+  saveSandbox(w: WriteContext, id: string, key: string, input: RouteBody<'workers.saveSandbox'>) {
+    owner(w);
+    const r = read(w);
+    const m = sandboxMachine(r, id, key);
+    const before = this.sandbox(r, id, key);
+    if (before.version !== input.expected_version)
+      throw new ToolError('conflict', 'Sandbox settings changed. Reload and retry.', {
+        current: before,
+      });
+    const rowId = id + '_' + key;
+    const values = { settings_json: JSON.stringify(input.settings) };
+    const inverse = before.version
+      ? w.update('box_project_settings', rowId, values)
+      : w.insert('box_project_settings', {
+          id: rowId,
+          machine_id: id,
+          project_key: key,
+          ...values,
+          version: 1,
+        });
+    const price = highest(r, id, accountOf(m)!);
+    const reprice = w.update('worker_machines', id, { hourly_price_usd: price });
+    const after = this.sandbox(r, id, key);
+    changed(
+      w,
+      'Owner saved Daytona sandbox settings',
+      key,
+      [{ kind: 'worker_machine', id }],
+      { version: before.version },
+      { version: after.version },
+      [inverse, reprice],
+    );
+    return { settings: input.settings, version: after.version };
+  },
+
   machines(r: ReadContext, key?: string) {
     if (key) project(r, key);
     const rows = (
@@ -194,7 +324,7 @@ export const workerMachinesService = {
     const id = newId('wm');
     const inverse = w.insert('worker_machines', {
       id,
-      ...values(input),
+      ...values(input, read(w), id),
       state: 'unknown',
       facts_json: '{}',
       last_seen: null,
@@ -221,7 +351,7 @@ export const workerMachinesService = {
       throw new ToolError('conflict', 'Machine changed since you read it. Reload and retry.', {
         current: machineView(before),
       });
-    const inverse = w.update('worker_machines', id, values(input));
+    const inverse = w.update('worker_machines', id, values(input, read(w), id));
     for (const config of [objectJson(before.config_json), input.config as Record<string, unknown>])
       clearProviderHealth(w, config.provider);
     const after = machineView(machine(read(w), id));

@@ -3194,6 +3194,25 @@ export const worker_machines = sqliteTable(
   ],
 );
 
+export const box_project_settings = sqliteTable(
+  'box_project_settings',
+  {
+    id: id(),
+    machine_id: text('machine_id')
+      .notNull()
+      .references(() => worker_machines.id, { onDelete: 'cascade' }),
+    project_key: text('project_key')
+      .notNull()
+      .references(() => projects.key, { onDelete: 'cascade' }),
+    settings_json: text('settings_json').notNull(),
+    version: integer('version').notNull(),
+  },
+  (t) => [
+    uniqueIndex('box_project_machine_key').on(t.machine_id, t.project_key),
+    check('box_project_json', sql`json_valid(settings_json)`),
+  ],
+);
+
 export const worker_settings = sqliteTable(
   'worker_settings',
   {
@@ -3364,6 +3383,7 @@ export const worker_boxes = sqliteTable(
       .notNull()
       .references(() => dispatches.id, { onDelete: 'cascade' }),
     generation: integer('generation').notNull(),
+    resolved_settings_json: text('resolved_settings_json'),
     provider: text('provider').notNull(),
     machine_id: text('machine_id').references(() => worker_machines.id, { onDelete: 'set null' }),
     hourly_price_usd: real('hourly_price_usd'),

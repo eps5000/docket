@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-769 adds project sandbox GET and PUT routes and optional account and snapshot fields for the new Daytona provider. Existing adapters retain their settings and prices. Only Daytona claims carry the resolved project settings. Older forms cannot configure Daytona and must use a matching server to save the new fields.",
+  "sources": ["api/workers.ts", "box-settings.ts"]
+}
