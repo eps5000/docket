@@ -60,9 +60,13 @@ try {
   const sdk = join(temporary, 'node_modules', '@daytona', 'sdk', 'dist', 'esm', 'v0');
   await writeFile(
     join(here, 'DAYTONA-LICENSE'),
-    Buffer.concat(
-      await Promise.all(['NOTICE', 'LICENSE'].map((name) => readFile(join(sdk, name)))),
-    ),
+    (
+      await Promise.all(
+        ['NOTICE', 'LICENSE'].map(async (name) =>
+          (await readFile(join(sdk, name), 'utf8')).trimEnd(),
+        ),
+      )
+    ).join('\n\n') + '\n',
   );
 } finally {
   for (let attempt = 0; attempt < 10; attempt++) {
