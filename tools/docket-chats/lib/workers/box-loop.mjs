@@ -150,6 +150,11 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
    * this runner. After SKIP_FOR one is offered again, so that one that ended elsewhere drops out.
    */
   const skipped = new Map();
+  async function readProviderKey(provider) {
+    const key = await host.credentials?.readProviderKey?.(provider);
+    learn();
+    return key;
+  }
   /** DKT-527: boxes the core no longer owns. Only tests switch it off, to count provider calls. */
   const sweep =
     options.sweep === false
@@ -161,6 +166,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
           clock,
           log,
           mask: (text) => maskText(text, secrets),
+          readProviderKey,
           records: () =>
             [...entries.values()]
               .filter((entry) => entry.record && !entry.record.closed)
@@ -995,6 +1001,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     };
     entry.commands = () =>
       (entry.made ||= createBoxCommands(entry.machine.config, {
+        readProviderKey,
         log,
         mask: (text) => maskText(text, secrets),
       }));

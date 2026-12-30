@@ -201,13 +201,17 @@ async function endTree(child, since) {
 }
 
 /** Runs one command without a shell. `ended` is exit only if it and all who hold its output are done. */
-function run(argv, { limitMs, signal, drainMs }) {
+function run(argv, { limitMs, signal, drainMs, key }) {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve({ ended: 'stopped' });
     const since = Date.now() - 1000;
     let child;
     try {
+      const env = { ...process.env };
+      delete env.DOCKET_BOX_KEY;
+      if (key) env.DOCKET_BOX_KEY = key;
       child = spawn(argv[0], argv.slice(1), {
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         detached: !WINDOWS,
@@ -326,7 +330,7 @@ function answerOf(kind, name, known, call) {
  */
 export function createBoxCommands(
   config,
-  { log = () => {}, mask = maskText, drainMs = 2000 } = {},
+  { log = () => {}, mask = maskText, readProviderKey, drainMs = 2000 } = {},
 ) {
   const commands = validateCommands(config);
   const report = async (kind, { result, why }, { stderr, stdout }) => {
@@ -352,9 +356,14 @@ export function createBoxCommands(
       return { result: 'refused', why: 'not_marked' };
     if (!commands[kind]) return { result: 'done' };
     const argv = commands[kind].map((part) => part.replaceAll('{name}', name));
-    const ran = await run(argv, { limitMs, signal, drainMs });
+    // Setup runs project code. Only provider lifecycle commands can use the key.
+    const key = kind === 'setup' ? null : await readProviderKey?.(commands.provider);
+    const ran = await run(argv, { limitMs, signal, drainMs, key });
     const answer = answerOf(kind, name, KNOWN.get(commands.provider), ran);
-    if (answer.result !== 'done') void report(kind, answer, ran);
+    // Never log keyed output, even a truncated fragment. Only list returns provider text.
+    if (key && answer.names?.some((value) => value.includes(key)))
+      return { result: 'unclear', why: 'not_a_list' };
+    if (answer.result !== 'done') void report(kind, answer, key ? {} : ran);
     return answer;
   };
   return Object.fromEntries(

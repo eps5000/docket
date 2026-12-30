@@ -1969,6 +1969,10 @@ Boxes and remote worktrees are registered resources (`box`, `remote_worktree`) t
 | `GET /agent/dispatches/:id/messages` | Returns queued message IDs, author, body and order for that claimed dispatch. `?ack=<comma-separated message IDs>` acknowledges at most 50 IDs and returns the remaining queue; duplicate acknowledgements are no-ops. The runner repeats a failed acknowledgment in the background while its worker stays parked, and never prompts a message twice (DKT-686). |
 | `POST /agent/boxes/events` | Reports box create, reach, setup, delete or failure with dispatch ID, Docket-owned box name, provider and observed time; returns registered resource and cleanup state. Unknown boxes are never made owned by this report alone. |
 
+#### Provider keys for box commands (DKT-765)
+
+The runner saves and replaces a provider key on this PC through `manage.ps1 save-provider-key <provider>`. Only a command of that provider receives `DOCKET_BOX_KEY`. The heartbeat reports saved providers and UTC save times in `x-docket-runner-provider-keys`. GET /api/workers exposes only that metadata as the local machine's `provider_keys` fact. See the [box provider command contract](box-provider-contract.md) for commands, answers, key isolation, link modes and optional snapshots.
+
 #### Docket link over an SSH command (DKT-767)
 
 A box provider preset may select `config.docket_link` on the runner. The default `forward` uses the existing SSH reverse loopback bind. With `stream`, the runner uses its private `provider-hosts` SSH configuration when present and runs the box proxy with forwarding disabled. After the proxy's port line, the SSH command carries HTTP/2 on stdin and stdout. Each stream goes to the same dispatch gateway with the same key and route checks. Only MCP at `/mcp` and change waits at `/agent/changes/wait` are allowed. See [framing and measured SSH journeys](decisions/DKT-767.md).
