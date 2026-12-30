@@ -65,7 +65,12 @@ export function createDispatchLoop(options) {
   const limitedAgents = new Map();
   const tokenHeader = () => {
     const saved = credentials.savedProjectsNow();
-    return saved && { 'x-docket-runner-github-tokens': saved.join(',') };
+    const status = credentials.providerKeyStatusNow?.();
+    const encoded = status && Buffer.from(JSON.stringify(status)).toString('base64url');
+    return {
+      ...(saved && { 'x-docket-runner-github-tokens': saved.join(',') }),
+      ...(encoded && encoded.length <= 4096 && { 'x-docket-runner-provider-keys': encoded }),
+    };
   };
   tokenHeader(); // The first read starts now, so that the first heartbeats can carry it.
   /** DKT-787: providers.json's box presets, masked, for Settings; an older Docket ignores them. */
@@ -1546,6 +1551,7 @@ export function createDispatchLoop(options) {
     ssh: machines.ssh,
     agents,
     boxCommands: options.boxCommands,
+    readProviderKey: credentials.readProviderKey,
     freemem: options.freemem,
     clock,
     log,

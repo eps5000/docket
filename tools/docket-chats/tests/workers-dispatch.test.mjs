@@ -3002,3 +3002,19 @@ test('DKT-791: a claim Docket refuses ends the worker with the refusal, not "cou
     [['failed', `Docket refused the claim: ${message}`]],
   );
 });
+
+test('DKT-765 only a heartbeat carries provider metadata', async (t) => {
+  const h = await harness(t);
+  const header = 'x-docket-runner-provider-keys';
+  const status = { daytona: { saved_at: '2026-12-30T00:00:00.000Z' } };
+  const { createCredentials } = await import('../lib/workers/credentials.mjs');
+  h.config.credentials = {
+    ...createCredentials({ home: h.root }),
+    providerKeyStatusNow: () => status,
+  };
+  await h.restart();
+  await h.loop.heartbeat();
+  const beat = h.calls.findLast((c) => c.path === '/agent/workers/heartbeat');
+  assert.equal(beat.headers[header], Buffer.from(JSON.stringify(status)).toString('base64url'));
+  assert.ok(h.calls.every((c) => c.path === beat.path || !(header in c.headers)));
+});

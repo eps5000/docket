@@ -32,6 +32,7 @@ export function createBoxSweep({
   clock,
   log,
   mask,
+  readProviderKey,
   records,
   readRecord,
   token = async () => null,
@@ -72,7 +73,7 @@ export function createBoxSweep({
     for (const [provider, machine] of providers) {
       let commands;
       try {
-        commands = createBoxCommands(machine.config, { log, mask });
+        commands = createBoxCommands(machine.config, { log, mask, readProviderKey });
       } catch {
         continue;
       }
