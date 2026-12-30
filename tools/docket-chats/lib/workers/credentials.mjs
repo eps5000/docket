@@ -7,7 +7,8 @@ import { mkdir, readdir, readFile, rm, writeFile, chmod, rename, stat } from 'no
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { homedir as userHome } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import path, { join } from 'node:path';
+import { validateConfig } from '../config.mjs';
 import { maskText } from './box-record.mjs';
 
 /** Only these preset agents have a sign-in file that the runner knows how to copy. */
@@ -82,17 +83,25 @@ export async function saveProviderKey(home, provider, key) {
   }
 }
 
+// The task and the save command can have different working directories and drives.
+// On Windows a single root separator is absolute but still depends on the current drive.
+export async function providerHome(config, paths = path, read = readFile) {
+  const qualified = (value) =>
+    typeof value === 'string' &&
+    paths.isAbsolute(value) &&
+    (paths !== path.win32 || paths.parse(value).root.length > 1);
+  if (!qualified(config)) throw new Error('Invalid runner config path');
+  const { home } = validateConfig(JSON.parse(await read(config, 'utf8')));
+  if (!qualified(home)) throw new Error('Invalid runner home');
+  return home;
+}
+
 // manage.ps1 pipes one hidden entry. No input or filesystem errors reach the terminal.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [, , config, provider] = process.argv;
-    if (!config || !isAbsolute(config) || process.stdin.isTTY || process.argv.length !== 4)
-      throw new Error();
-    const { home } = JSON.parse(await readFile(config, 'utf8'));
-    // A relative path would resolve against the caller instead of the scheduled task's app folder.
-    if (typeof home !== 'string' || !isAbsolute(home)) throw new Error();
-    // Windows also calls a path rooted on the current drive absolute.
-    if (process.platform === 'win32' && /^[\\/](?![\\/])/.test(home)) throw new Error();
+    if (process.stdin.isTTY || process.argv.length !== 4) throw new Error();
+    const home = await providerHome(config);
     let input = '';
     for await (const chunk of process.stdin) input += chunk;
     await saveProviderKey(home, provider, input.replace(/\r?\n$/, ''));

@@ -7,12 +7,17 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { readdir, readFile, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, win32 } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { createBoxCommands } from '../lib/workers/boxes.mjs';
 
 import { boxRecordPath, openBoxStore } from '../lib/workers/box-record.mjs';
-import { createCredentials, saveProviderKey, signInMethod } from '../lib/workers/credentials.mjs';
+import {
+  createCredentials,
+  providerHome,
+  saveProviderKey,
+  signInMethod,
+} from '../lib/workers/credentials.mjs';
 
 const script = resolve('tools/docket-chats/save-github-token.mjs');
 const TOKEN = `github_pat_${'Made0Up'.repeat(8)}`;
@@ -258,6 +263,50 @@ test('DKT-765 only the provider child gets a key, even across concurrent calls',
   assert.ok(logs.length > 0 && !JSON.stringify(logs).includes(key));
 });
 
+function runnerConfig(home) {
+  return JSON.stringify({
+    home,
+    agents: [],
+    repository: home,
+    chatsFolder: home,
+    bridgePath: join(home, 'bridge.cjs'),
+  });
+}
+
+test('DKT-765 Windows config and home must be independent of the caller drive', async () => {
+  const config = String.raw`C:\runner\config.json`;
+  const home = String.raw`D:\runner\home`;
+  const read = async () => runnerConfig(home);
+  assert.equal(await providerHome(config, win32, read), home);
+  assert.equal(await providerHome(String.raw`\\server\share\config.json`, win32, read), home);
+  for (const rooted of [String.raw`\runner\config.json`, '/runner/config.json', 'C:config.json']) {
+    let opened = false;
+    await assert.rejects(
+      providerHome(rooted, win32, async () => {
+        opened = true;
+        return runnerConfig(home);
+      }),
+    );
+    assert.equal(opened, false);
+    await assert.rejects(providerHome(config, win32, async () => runnerConfig(rooted)));
+  }
+});
+
+test('DKT-765 a home-only config cannot replace a saved key', async (t) => {
+  const root = await folder(t);
+  const home = join(root, 'custom home');
+  const original = randomUUID();
+  await saveProviderKey(home, 'daytona', original);
+  await writeFile(join(root, 'custom config.json'), JSON.stringify({ home }));
+  const result = await promptForKey(t, root, randomUUID());
+  if (!result) return;
+  assert.ok(
+    (await createCredentials({ home }).readProviderKey('daytona')) === original,
+    'invalid runner config overwrote the saved key',
+  );
+  assert.equal(result.code, 1);
+});
+
 async function promptForKey(t, root, key) {
   const shell = ['pwsh', 'powershell'].find(
     (name) => spawnSync(name, ['-NoProfile', '-Command', 'exit']).status === 0,
@@ -304,7 +353,7 @@ test('DKT-765 manage prompts securely and never echoes the entry', async (t) => 
   const root = await folder(t);
   const key = randomUUID();
   const home = join(root, 'docket-chats', 'home');
-  await writeFile(join(root, 'custom config.json'), JSON.stringify({ home }));
+  await writeFile(join(root, 'custom config.json'), runnerConfig(home));
   const result = await promptForKey(t, root, key);
   if (!result) return;
   assert.equal(result.code, 0);
@@ -318,8 +367,8 @@ test('DKT-765 rotation follows the installed task and leaves the default home un
   const fallback = join(root, 'docket-chats', 'home');
   const config = join(root, 'custom config.json');
   await mkdir(join(root, 'docket-chats'));
-  await writeFile(join(root, 'docket-chats', 'config.json'), JSON.stringify({ home: fallback }));
-  await writeFile(config, JSON.stringify({ home }));
+  await writeFile(join(root, 'docket-chats', 'config.json'), runnerConfig(fallback));
+  await writeFile(config, runnerConfig(home));
   const other = randomUUID();
   await saveProviderKey(fallback, 'daytona', other);
   await saveProviderKey(home, 'daytona', randomUUID());
