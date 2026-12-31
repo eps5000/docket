@@ -6389,58 +6389,55 @@
                       "type": "string",
                       "maxLength": 100
                     },
-                    "create": {
-                      "minItems": 1,
-                      "maxItems": 30,
+                    "box_settings": {
+                      "type": "object"
+                    },
+                    "snapshot_ensure": {
                       "type": "array",
                       "items": {
-                        "type": "string",
-                        "maxLength": 500
+                        "type": "string"
+                      }
+                    },
+                    "snapshot_prune": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "create": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
                       }
                     },
                     "reach": {
-                      "minItems": 1,
-                      "maxItems": 30,
                       "type": "array",
                       "items": {
-                        "type": "string",
-                        "maxLength": 500
+                        "type": "string"
                       }
                     },
                     "list": {
-                      "minItems": 1,
-                      "maxItems": 30,
                       "type": "array",
                       "items": {
-                        "type": "string",
-                        "maxLength": 500
+                        "type": "string"
                       }
                     },
                     "delete": {
-                      "minItems": 1,
-                      "maxItems": 30,
                       "type": "array",
                       "items": {
-                        "type": "string",
-                        "maxLength": 500
+                        "type": "string"
                       }
                     },
                     "setup": {
-                      "minItems": 1,
-                      "maxItems": 30,
                       "type": "array",
                       "items": {
-                        "type": "string",
-                        "maxLength": 500
+                        "type": "string"
                       }
                     },
                     "stop": {
-                      "minItems": 1,
-                      "maxItems": 30,
                       "type": "array",
                       "items": {
-                        "type": "string",
-                        "maxLength": 500
+                        "type": "string"
                       }
                     },
                     "stop_keeps_files": {
