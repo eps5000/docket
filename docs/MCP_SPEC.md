@@ -1530,6 +1530,7 @@ Tie-break, in order: an owner decision adding it → `new_scope`; an earlier rec
 #### `save_worker_machine`
 **Description:** "Create machine or update by id and expected_version."
 - **Input:** `run_id` (live), `machine` (HTTP machine body without idempotency_key), `id?`, `expected_version?`, `idempotency_key?`. Supply both update fields or neither.
+- **Adapter config (DKT-769):** The compact catalog shows `machine.config.box_settings` as an object and omits repeated command bounds (1–30 strings of 1–500 characters). The server validates the full HTTP schema. Local takes an empty object, SSH takes `target` and `work_dir`, and box takes `provider` and the `create`, `reach`, `list` and `delete` command arrays. Daytona also needs `box_settings` with the account fields in BUILD_SPEC §5.75. The owner saves each project's sandbox separately.
 - **Output:** { machine } as on the HTTP route. A stale version returns conflict. The worker.updated event identifies the agent.
 
 #### `list_worker_machines`

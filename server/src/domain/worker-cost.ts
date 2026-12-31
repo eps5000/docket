@@ -163,6 +163,7 @@ export function reserveBox(
   machineId: string,
   provider: string,
   price: number | null,
+  resolvedSettings: string | null = null,
 ): void {
   const next = db.sqlite
     .prepare('SELECT coalesce(max(generation),0)+1 AS n FROM worker_boxes WHERE dispatch_id=?')
@@ -170,8 +171,8 @@ export function reserveBox(
   db.sqlite
     .prepare(
       `INSERT INTO worker_boxes
-       (id,dispatch_id,generation,provider,machine_id,hourly_price_usd,reserved_at,created_at,updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?)`,
+       (id,dispatch_id,generation,provider,machine_id,hourly_price_usd,resolved_settings_json,reserved_at,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       `wb_${dispatchId}_${next.n}`,
@@ -180,6 +181,7 @@ export function reserveBox(
       provider,
       machineId,
       price,
+      resolvedSettings,
       now,
       now,
       now,

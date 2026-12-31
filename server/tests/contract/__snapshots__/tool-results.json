@@ -23412,6 +23412,144 @@
                     "minLength": 1,
                     "maxLength": 100
                   },
+                  "box_settings": {
+                    "type": "object",
+                    "properties": {
+                      "rates": {
+                        "type": "object",
+                        "properties": {
+                          "vcpu_hour": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "ram_gib_hour": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "disk_gib_hour": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "free_disk_gib": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0
+                          },
+                          "as_of": {
+                            "type": "string",
+                            "format": "date",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                          },
+                          "set_by_owner": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "vcpu_hour",
+                          "ram_gib_hour",
+                          "disk_gib_hour",
+                          "free_disk_gib",
+                          "as_of",
+                          "set_by_owner"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "account_limits": {
+                        "type": "object",
+                        "properties": {
+                          "vcpu": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0
+                          },
+                          "ram_gib": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0
+                          },
+                          "disk_gib": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "vcpu",
+                          "ram_gib",
+                          "disk_gib"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "region": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "time_limits": {
+                        "type": "object",
+                        "properties": {
+                          "create_min": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0
+                          },
+                          "setup_min": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0
+                          },
+                          "snapshot_min": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "create_min",
+                          "setup_min",
+                          "snapshot_min"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "provider_lifecycle": {
+                        "type": "object",
+                        "properties": {
+                          "auto_stop_min": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0
+                          },
+                          "auto_archive_min": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": [
+                          "auto_stop_min",
+                          "auto_archive_min"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "rates",
+                      "account_limits",
+                      "time_limits",
+                      "provider_lifecycle"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "snapshot_ensure": {
+                    "minItems": 1,
+                    "maxItems": 30,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    }
+                  },
+                  "snapshot_prune": {
+                    "minItems": 1,
+                    "maxItems": 30,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    }
+                  },
                   "create": {
                     "minItems": 1,
                     "maxItems": 30,
@@ -23688,6 +23826,144 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 100
+                    },
+                    "box_settings": {
+                      "type": "object",
+                      "properties": {
+                        "rates": {
+                          "type": "object",
+                          "properties": {
+                            "vcpu_hour": {
+                              "type": "number",
+                              "exclusiveMinimum": 0
+                            },
+                            "ram_gib_hour": {
+                              "type": "number",
+                              "exclusiveMinimum": 0
+                            },
+                            "disk_gib_hour": {
+                              "type": "number",
+                              "exclusiveMinimum": 0
+                            },
+                            "free_disk_gib": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            },
+                            "as_of": {
+                              "type": "string",
+                              "format": "date",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                            },
+                            "set_by_owner": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "vcpu_hour",
+                            "ram_gib_hour",
+                            "disk_gib_hour",
+                            "free_disk_gib",
+                            "as_of",
+                            "set_by_owner"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "account_limits": {
+                          "type": "object",
+                          "properties": {
+                            "vcpu": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            },
+                            "ram_gib": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            },
+                            "disk_gib": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            }
+                          },
+                          "required": [
+                            "vcpu",
+                            "ram_gib",
+                            "disk_gib"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "region": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "time_limits": {
+                          "type": "object",
+                          "properties": {
+                            "create_min": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            },
+                            "setup_min": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            },
+                            "snapshot_min": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            }
+                          },
+                          "required": [
+                            "create_min",
+                            "setup_min",
+                            "snapshot_min"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "provider_lifecycle": {
+                          "type": "object",
+                          "properties": {
+                            "auto_stop_min": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            },
+                            "auto_archive_min": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            }
+                          },
+                          "required": [
+                            "auto_stop_min",
+                            "auto_archive_min"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "rates",
+                        "account_limits",
+                        "time_limits",
+                        "provider_lifecycle"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "snapshot_ensure": {
+                      "minItems": 1,
+                      "maxItems": 30,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "snapshot_prune": {
+                      "minItems": 1,
+                      "maxItems": 30,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
                     },
                     "create": {
                       "minItems": 1,
