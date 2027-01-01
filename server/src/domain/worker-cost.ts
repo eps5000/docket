@@ -625,6 +625,12 @@ export function reportStrays(db: Db, machine: string, provider: string, count: n
 
 const WEEK = 168 * HOUR;
 type Week = { cost: number; boxes: number };
+/** Admission projects future hours. Insights count only created boxes and positive closes. */
+function observedHours(row: BoxRow, monday: number, until: number) {
+  if (!row.started_at && !row.ended_at) return 0;
+  return weeklyHours(row, monday, until, 0);
+}
+
 function pastWeeks(db: Db, provider: string, monday: number) {
   const weeks = new Map<number, Week>();
   // Latest endings first. A long-running box can contribute to multiple active weeks.
@@ -640,7 +646,7 @@ function pastWeeks(db: Db, provider: string, monday: number) {
     let week = monday - Math.max(1, Math.floor((monday - end) / WEEK) + 1) * WEEK;
     if (weeks.size >= 8 && week < Math.min(...weeks.keys())) break;
     for (let n = 0; n < 8 && week + WEEK > start; n++, week -= WEEK) {
-      const hours = weeklyHours(row, week, week + WEEK);
+      const hours = observedHours(row, week, week + WEEK);
       if (!hours) continue;
       const sum = weeks.get(week) ?? { cost: 0, boxes: 0 };
       sum.cost += hours * (row.hourly_price_usd ?? 0);
@@ -664,11 +670,18 @@ export function spendInsights(db: Db, now: string, money: CloudMoney) {
       .pluck()
       .all() as string[],
   );
-  for (const { provider, cap, spent } of money.providers) {
-    const boxes = current.filter(
-      (row) =>
-        row.provider === provider && weeklyHours(row, Date.parse(start), Date.parse(now)) > 0,
-    );
+  const monday = Date.parse(start);
+  const until = Date.parse(now);
+  for (const { provider, cap } of money.providers) {
+    let spent = 0;
+    const boxes: BoxRow[] = [];
+    for (const row of current) {
+      if (row.provider !== provider) continue;
+      const hours = observedHours(row, monday, until);
+      if (!hours) continue;
+      boxes.push(row);
+      spent += hours * (row.hourly_price_usd ?? 0);
+    }
     if (cap !== null && spent > cap + 1e-9) {
       insights.push({
         kind: 'over_budget' as const,
@@ -690,7 +703,7 @@ export function spendInsights(db: Db, now: string, money: CloudMoney) {
         hourly_cost_usd: machine.price === null ? null : machine.price * report.count,
       });
     if (spent < 1 - 1e-9) continue;
-    const history = pastWeeks(db, provider, Date.parse(start));
+    const history = pastWeeks(db, provider, monday);
     if (history.length < 2) continue;
     const usual = median(history.map((w) => w.cost));
     if (usual <= 0 || spent + 1e-9 < 2 * usual || spent - usual + 1e-9 < 1) continue;

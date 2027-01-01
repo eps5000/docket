@@ -1944,7 +1944,7 @@ Weeks begin Monday at 00:00 UTC. A box spanning the boundary contributes only it
 
 Across machines and projects, each provider reserves the median of its last 20 closed generations with positive hours, ordered by deletion, with a floor and fallback of one hour. Use the mean of the middle two for an even sample. Multiply by the new project's hourly price (the machine price for fixed-price providers). An admitted queue entry, claim or new-box wake reserves that amount. In its starting week an open generation counts at least the expected hours. The cap holds only new starts. Running workers continue.
 
-`GET /api/workers` adds optional `insights[]` entries by provider. These lines never change admission or raise a Problem.
+`GET /api/workers` adds optional `insights[]` entries by provider. Spend insights use elapsed time for created open boxes and week-split estimates for closed boxes. They exclude queued starts, uncreated reservations and projected future hours. These lines never change admission or raise a Problem.
 
 - `over_budget` gives `amount` in cents above the provider cap and `workers`, the running dispatch IDs contributing priced open boxes.
 - `unusual_week` compares the current estimate with the median of the last eight completed weeks with box hours, skipping empty weeks and requiring at least two. Both thresholds apply before rounding, at least twice the median and at least USD 1 above it. It gives `this_week` and `usual_week` in cents, `ratio` to one decimal, `boxes_this_week` and the median `usual_boxes` over those same weeks.
