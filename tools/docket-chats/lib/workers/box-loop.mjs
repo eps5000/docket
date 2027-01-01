@@ -155,7 +155,6 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     learn();
     return key;
   }
-  /** DKT-527: boxes the core no longer owns. Only tests switch it off, to count provider calls. */
   const accessOptions = {
     home: options.home,
     addKnownSecret(value) {
@@ -165,6 +164,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     daytonaTestUrl: options.daytonaTestUrl,
     daytonaTestSsh: options.daytonaTestSsh,
   };
+  /** DKT-527: boxes the core no longer owns. Only tests switch it off, to count provider calls. */
   const sweep =
     options.sweep === false
       ? null

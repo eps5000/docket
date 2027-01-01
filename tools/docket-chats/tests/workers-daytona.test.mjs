@@ -267,3 +267,17 @@ test('Daytona reach pins the gateway privately, masks each token and revokes all
   assert.equal(live.size, 0);
   assert.equal(fake.calls.at(-2).path, '/sandbox/' + name + '/ssh-access');
 });
+
+test('Daytona rejects malformed SSH entries and stops deletion on failed revoke', async (t) => {
+  const { fake, box, home, log } = await fixture(t);
+  fake.reply = () => ({ token: 'fake-invalid-token\nHost *' });
+  assert.equal((await box.reach(name)).result, 'unclear');
+  await assert.rejects(stat(join(home, 'provider-hosts')), { code: 'ENOENT' });
+  fake.reply = (_, res) => {
+    res.statusCode = 503;
+    return { message: 'fake-invalid-token' };
+  };
+  assert.equal((await box.delete(name)).result, 'unclear');
+  assert.equal(fake.calls.at(-1).path, '/sandbox/' + name + '/ssh-access');
+  assert.ok(!log.join(' ').includes('fake-invalid-token'));
+});
