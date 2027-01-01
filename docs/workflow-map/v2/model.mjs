@@ -179,12 +179,16 @@ export const machines = {
               by: 'owner',
               clears: ['brief written', 'next phase sliced', 'slices sized'],
             }),
-            go('@phase landed', 'Active', { by: 'docket', bound: 'once per phase' }),
+            go('@phase landed', 'Active', { bound: 'once per phase' }),
             go('@phase does not work', 'Being assessed', {
               clears: ['brief written', 'next phase sliced', 'slices sized'],
               bound: 'once per stopped phase',
             }),
-            go('owner retires it', 'Retired', { by: 'owner', gives: ['reason saved'] }),
+            go('owner retires it', 'Retired', {
+              by: 'owner',
+              gives: ['reason saved'],
+              sends: ['prototype:feature retired'],
+            }),
           ],
         },
       ),
@@ -207,20 +211,58 @@ export const machines = {
       Later: state('owner', 'In the roadmap order, kept light', {
         ask: 'own',
         out: [
-          go('@brief approved', 'Splitting', { gives: ['brief approved'] }),
+          go('@brief approved', 'Drawing the vision', { gives: ['brief approved'] }),
           go('owner removes it', 'Stopped', { by: 'owner', gives: ['reason saved'] }),
         ],
       }),
-      Splitting: state(
+      'Drawing the vision': state(
         'feature owner',
-        'Checks code and other epics, then proposes epics, order and borders',
+        'The main screens, how you move between them and the parts they share, built from the real product',
         {
           holds: ['brief approved'],
           limit: ['1 day', 'tell the coordinator'],
           out: [
+            go('every main journey can be clicked through', 'Vision review', {
+              by: 'verifier',
+              gives: ['vision drawn'],
+            }),
+            go('nothing on screen, or one epic is enough', 'Splitting', {
+              by: 'feature owner',
+              gives: ['vision agreed'],
+            }),
+          ],
+        },
+      ),
+      'Vision review': state('owner', 'The owner plays with the whole journey before it is split', {
+        ask: 'packet',
+        holds: ['brief approved', 'vision drawn'],
+        out: [
+          go('owner approves', 'Splitting', {
+            by: 'owner',
+            gives: ['vision agreed'],
+            sends: ['prototype:vision approved'],
+          }),
+          go('owner wants changes', 'Drawing the vision', {
+            by: 'owner',
+            clears: ['vision drawn'],
+          }),
+          go('owner wants the feature to do something else', 'Later', {
+            by: 'owner',
+            clears: ['brief approved', 'vision drawn'],
+            sends: ['feature:phase does not work'],
+          }),
+        ],
+      }),
+      Splitting: state(
+        'feature owner',
+        'Checks code and other epics, then proposes epics, order, borders and which epic owns each screen',
+        {
+          holds: ['brief approved', 'vision agreed'],
+          limit: ['1 day', 'tell the coordinator'],
+          out: [
             go('split covers every requirement', 'Split review', {
               by: 'feature owner',
-              gives: ['phase plan written', 'requirements covered'],
+              gives: ['phase plan written', 'requirements covered', 'each screen has one owner'],
             }),
             go('the phase cannot work', 'Stopped', {
               by: 'feature owner',
@@ -232,7 +274,13 @@ export const machines = {
       ),
       'Split review': state('owner', 'The owner approves the epics and their order', {
         ask: 'packet',
-        holds: ['brief approved', 'phase plan written', 'requirements covered'],
+        holds: [
+          'brief approved',
+          'phase plan written',
+          'requirements covered',
+          'vision agreed',
+          'each screen has one owner',
+        ],
         out: [
           go('owner approves', 'Running', {
             by: 'owner',
@@ -241,12 +289,12 @@ export const machines = {
           }),
           go('owner wants changes', 'Splitting', {
             by: 'owner',
-            clears: ['phase plan written', 'requirements covered'],
+            clears: ['phase plan written', 'requirements covered', 'each screen has one owner'],
           }),
         ],
       }),
       Running: state('coordinator', 'Its epics are planned, built and released', {
-        holds: ['brief approved', 'split approved'],
+        holds: ['brief approved', 'split approved', 'vision agreed'],
         limit: ['none: each epic has its own limits', 'the roadmap shows what holds it up'],
         out: [
           go('@epic finished', 'Checking result', { gives: ['all epics ended'] }),
@@ -280,6 +328,102 @@ export const machines = {
       'brief approved':
         'Once a phase is running, a new brief updates epics that have not started and asks the owner about ones being built',
       'epic finished': 'Counted; it only matters in Running, when it is the last one',
+    },
+  },
+
+  prototype: {
+    title: 'Feature prototype (one per feature)',
+    start: ['Waiting for a vision'],
+    always: [go('@feature retired', 'Retired', { gives: ['reason saved'] })],
+    states: {
+      'Waiting for a vision': state('docket', 'Nothing agreed yet', {
+        limit: ['none: waits for the phase or its only epic', 'the phase limit applies'],
+        out: [
+          go('@vision approved', 'Agreed', { gives: ['all journeys pass'] }),
+          go('@slice proposed', 'Trying a slice'),
+        ],
+      }),
+      Agreed: state('docket', 'The one approved picture of the feature; nobody edits it directly', {
+        holds: ['all journeys pass'],
+        limit: ['none: lasting state', 'changes wait in a queue and go in one at a time'],
+        out: [
+          go('@vision approved', 'Agreed', { bound: 'once per phase' }),
+          go('@slice proposed', 'Trying a slice', { bound: 'the epic has max 3 tries' }),
+          go('@slice approved', 'Locking a slice', { bound: 'each needs owner approval' }),
+          go('@shared change agreed', 'Changing a shared part', {
+            clears: ['all journeys pass'],
+            bound: 'each is agreed by the feature owner or the owner',
+          }),
+          go('@epic live', 'Matching the product', {
+            clears: ['all journeys pass'],
+            bound: 'once per epic',
+          }),
+          go('@epic removed', 'Matching the product', {
+            clears: ['all journeys pass'],
+            bound: 'once per epic',
+          }),
+        ],
+      }),
+      'Trying a slice': state(
+        'docket',
+        'On a copy, every approved journey runs again with the new slice',
+        {
+          limit: ['30 minutes', 'tell the feature owner'],
+          out: [
+            go('every journey passes', 'Agreed', {
+              gives: ['all journeys pass'],
+              sends: ['epic:slice fits'],
+            }),
+            go('a journey breaks', 'Agreed', {
+              gives: ['all journeys pass'],
+              sends: ['epic:slice does not fit'],
+            }),
+          ],
+        },
+      ),
+      'Locking a slice': state(
+        'docket',
+        'Runs once more, in case another epic went in first, then the slice becomes part of the picture',
+        {
+          holds: ['all journeys pass'],
+          limit: ['30 minutes', 'tell the feature owner'],
+          out: [
+            go('every journey passes', 'Agreed', { sends: ['epic:slice locked'] }),
+            go('a journey breaks', 'Agreed', { sends: ['epic:slice does not fit'] }),
+          ],
+        },
+      ),
+      'Changing a shared part': state(
+        'feature owner',
+        'Navigation or another shared part is changed once, for everyone',
+        {
+          limit: ['4 hours', 'tell the coordinator'],
+          out: [
+            go('changed and every journey passes', 'Agreed', {
+              gives: ['all journeys pass'],
+              sends: ['epic:shared part changed'],
+            }),
+          ],
+        },
+      ),
+      'Matching the product': state('feature owner', 'Brought in line with what is really live', {
+        limit: ['1 day', 'tell the coordinator'],
+        out: [
+          go('matches and every journey passes', 'Agreed', {
+            by: 'verifier',
+            gives: ['all journeys pass'],
+          }),
+        ],
+      }),
+      Retired: end('Kept with the feature', ['reason saved']),
+    },
+    late: {
+      'vision approved': 'Waits in the queue; one change at a time',
+      'slice proposed': 'Waits in the queue; one change at a time',
+      'slice approved': 'Waits in the queue; one change at a time',
+      'shared change agreed': 'Waits in the queue; one change at a time',
+      'epic live': 'Waits in the queue; one change at a time',
+      'epic removed': 'Waits in the queue; one change at a time',
     },
   },
 
@@ -335,14 +479,23 @@ export const machines = {
       }),
       Prototyping: state(
         'producer',
-        'A prototype close to the real thing, checked against every requirement',
+        "Adds this epic's slice, in full detail, to the feature prototype",
         {
           holds: ['spec approved'],
           limit: ['1 day', 'tell the coordinator'],
           out: [
-            go('covers every requirement', 'Prototype review', {
+            go('covers every requirement', 'Checking the fit', {
               by: 'verifier',
               gives: ['prototype covers spec', 'fakes listed'],
+              sends: ['prototype:slice proposed'],
+            }),
+            go('the approved vision already covers it', 'Planning', {
+              by: 'verifier',
+              gives: ['look agreed'],
+            }),
+            go('a shared part would have to change', 'Fit decision', {
+              by: 'producer',
+              gives: ['proposal written'],
             }),
             go('the spec is wrong', 'Spec review', {
               by: 'producer',
@@ -353,25 +506,100 @@ export const machines = {
           ],
         },
       ),
+      'Checking the fit': state('docket', 'Does the slice work with everything already approved?', {
+        holds: ['spec approved', 'prototype covers spec', 'fakes listed'],
+        limit: ['1 hour', 'tell the producer'],
+        out: [
+          go('@slice fits', 'Prototype review', { gives: ['fits the whole prototype'] }),
+          go('@slice does not fit', 'Prototyping', {
+            clears: ['prototype covers spec', 'fakes listed'],
+            bound: 'max 3, then the feature owner decides',
+          }),
+          go('does not fit a 4th time', 'Fit decision', { gives: ['proposal written'] }),
+        ],
+      }),
+      'Fit decision': state('feature owner', 'Which gives way: this epic or the shared part?', {
+        holds: ['spec approved', 'proposal written'],
+        limit: ['4 hours', 'tell the coordinator'],
+        out: [
+          go('this epic adapts', 'Prototyping', {
+            by: 'feature owner',
+            clears: ['proposal written'],
+            bound: 'max 2, then the owner decides',
+          }),
+          go('the shared part may change', 'Prototyping', {
+            by: 'feature owner',
+            clears: ['proposal written'],
+            sends: ['prototype:shared change agreed'],
+            bound: 'max 2, then the owner decides',
+          }),
+          go('it changes something approved, or a 3rd time', 'Vision decision', {
+            by: 'feature owner',
+          }),
+        ],
+      }),
+      'Vision decision': state('owner', 'It would change the vision the owner approved', {
+        ask: 'packet',
+        holds: ['spec approved', 'proposal written'],
+        out: [
+          go('change the vision', 'Prototyping', {
+            by: 'owner',
+            clears: ['proposal written'],
+            sends: ['prototype:shared change agreed'],
+          }),
+          go('keep the vision', 'Prototyping', { by: 'owner', clears: ['proposal written'] }),
+          go('change what this epic does', 'Writing the spec', {
+            by: 'owner',
+            clears: ['proposal written', 'spec approved'],
+          }),
+        ],
+      }),
       'Prototype review': state(
         'owner',
-        'The owner plays with it; approval locks it as the agreed result',
+        'The owner plays with what is new or changed, inside the whole feature',
         {
           ask: 'packet',
-          holds: ['spec approved', 'prototype covers spec', 'fakes listed'],
+          holds: [
+            'spec approved',
+            'prototype covers spec',
+            'fakes listed',
+            'fits the whole prototype',
+          ],
           out: [
-            go('owner approves', 'Planning', { by: 'owner', gives: ['look agreed'] }),
+            go('owner approves', 'Locking the look', {
+              by: 'owner',
+              gives: ['slice approved'],
+              sends: ['prototype:slice approved'],
+            }),
             go('owner wants changes to the look', 'Prototyping', {
               by: 'owner',
-              clears: ['prototype covers spec', 'fakes listed'],
+              clears: ['prototype covers spec', 'fakes listed', 'fits the whole prototype'],
             }),
             go('owner wants it to do something else', 'Writing the spec', {
               by: 'owner',
-              clears: ['spec written', 'spec approved', 'prototype covers spec', 'fakes listed'],
+              clears: [
+                'spec written',
+                'spec approved',
+                'prototype covers spec',
+                'fakes listed',
+                'fits the whole prototype',
+              ],
             }),
           ],
         },
       ),
+      'Locking the look': state('docket', 'The approved slice becomes part of the one prototype', {
+        holds: ['spec approved', 'slice approved', 'prototype covers spec', 'fakes listed'],
+        limit: ['1 hour', 'tell the producer'],
+        out: [
+          go('@slice locked', 'Planning', { gives: ['look agreed'] }),
+          go('@slice does not fit', 'Prototyping', {
+            clears: ['slice approved', 'prototype covers spec', 'fakes listed'],
+            bound: 'max 3, then the feature owner decides',
+          }),
+          go('does not fit a 4th time', 'Fit decision', { gives: ['proposal written'] }),
+        ],
+      }),
       Planning: state(
         'producer',
         'Technical plan and QA plan by different agents; browser tests run on the prototype',
@@ -503,17 +731,44 @@ export const machines = {
         },
       ),
       Ready: state('coordinator', 'Waits for its turn in roadmap order', {
-        holds: ['spec approved', 'look agreed', 'plans approved', 'tickets cover plan'],
+        holds: [
+          'spec approved',
+          'look agreed',
+          'plans approved',
+          'tickets cover plan',
+          'technical plan written',
+          'QA plan written',
+          'documents agree',
+          'tickets written',
+        ],
         limit: ['none: roadmap order decides', 'the roadmap shows what is ahead of it'],
         out: [
           go('its turn, and an agent is free', 'Building', { sends: ['ticket:epic started'] }),
           go('owner holds it', 'Held', { by: 'owner' }),
+          go('@shared part changed', 'Checking tickets', {
+            clears: ['tickets cover plan'],
+            bound: 'once per change',
+          }),
         ],
       }),
       Held: state('owner', 'The owner paused it before building', {
         ask: 'own',
-        holds: ['spec approved', 'look agreed', 'plans approved', 'tickets cover plan'],
-        out: [go('owner releases it', 'Ready', { by: 'owner' })],
+        holds: [
+          'spec approved',
+          'look agreed',
+          'plans approved',
+          'tickets cover plan',
+          'technical plan written',
+          'QA plan written',
+          'documents agree',
+          'tickets written',
+        ],
+        out: [
+          go('owner releases it', 'Checking tickets', {
+            by: 'owner',
+            clears: ['tickets cover plan'],
+          }),
+        ],
       }),
       Building: state('producer', 'Tickets are built and merged, switched off for users', {
         holds: ['spec approved', 'look agreed', 'plans approved', 'tickets cover plan'],
@@ -527,6 +782,9 @@ export const machines = {
           go('grown by half', 'Building', {
             by: 'feature owner',
             bound: 'asked once per 50% growth; new ideas leave the epic',
+          }),
+          go('@shared part changed', 'Building', {
+            bound: 'once per change; affected tickets are checked before they continue',
           }),
         ],
       }),
@@ -617,11 +875,11 @@ export const machines = {
         out: [
           go('nothing serious for 1 day', 'Closing', {
             gives: ['watch passed'],
-            sends: ['ticket:remove the switch'],
+            sends: ['ticket:remove the switch', 'prototype:epic live'],
           }),
           go('@live problem', 'Build decision', {
-            clears: ['live', 'release agreed'],
             gives: ['options written', 'switched off'],
+            clears: ['live', 'release agreed'],
           }),
         ],
       }),
@@ -688,7 +946,7 @@ export const machines = {
         out: [
           go('nothing left behind', 'Canceled', {
             gives: ['cleaned up'],
-            sends: ['phase:epic finished'],
+            sends: ['phase:epic finished', 'prototype:epic removed'],
           }),
         ],
       }),
@@ -702,6 +960,11 @@ export const machines = {
         'Added to the open packet; while Held or Proving no ticket is being built',
       'version live': 'Only matters while Going live',
       'live problem': 'After Watching, it becomes an urgent bug on the feature',
+      'slice fits': 'Only matters while Checking the fit',
+      'slice does not fit': 'Only matters while checking or locking',
+      'slice locked': 'Only matters while Locking the look',
+      'shared part changed':
+        'While planning, the next fit or Analyze check covers it. Held epics are always rechecked on release. After Building, Proving compares with the changed prototype',
     },
   },
 
@@ -991,6 +1254,18 @@ export const machines = {
             clears: ['seen failing'],
             bound: 'max 2, then the ticket goes to Producer decides',
           }),
+          go('wrong a 3rd time', 'Case unclear', { by: 'verifier' }),
+        ],
+      }),
+      'Case unclear': state('QA agent', 'The case does not say enough to test', {
+        holds: ['case approved'],
+        limit: ['2 hours', 'tell the producer'],
+        out: [
+          go('case made clear', 'Writing', {
+            by: 'QA agent',
+            clears: ['seen failing'],
+            bound: 'once; after that its ticket asks the owner',
+          }),
         ],
       }),
       Locked: state('docket', 'Expected to fail until its ticket is done; nobody can edit it', {
@@ -1117,6 +1392,7 @@ export const machines = {
           limit: ['the failure limits apply', 'see Failure'],
           out: [
             go('@rerun needed', 'Testing', { bound: 'max 2, then it counts as a real failure' }),
+            go('fails a 3rd time', 'Never released'),
             go('a newer version exists', 'Replaced'),
           ],
         },
@@ -1140,6 +1416,7 @@ export const machines = {
           }),
         ],
       }),
+      'Never released': end('The fix arrives as a newer version'),
       Replaced: end('A newer version took its place'),
       'Rolled back': end('The last good version is live again'),
     },

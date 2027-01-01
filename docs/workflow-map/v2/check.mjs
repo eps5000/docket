@@ -33,6 +33,14 @@ export function check(machines) {
         for (const f of m.states[g.to].holds)
           if (!arrives.has(f)) say(n, `"${g.on}" enters ${g.to} without "${f}"`);
         if (g.on.startsWith('@')) add(heard, `${id}:${g.on.slice(1)}`, n);
+        // "max 3" means nothing unless a move says what happens the 4th time.
+        const max = Number(/^max (\d+)/.exec(g.bound ?? '')?.[1]);
+        if (
+          max &&
+          ['docket', 'verifier'].includes(g.by) &&
+          !s.out.some((x) => x.to !== g.to && x.on.includes(`${max + 1}`))
+        )
+          say(n, `"${g.on}" stops after ${max} but nothing says what happens next`);
         for (const x of g.sends) add(sent, x, `${id} / ${n}`);
       }
     }

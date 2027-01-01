@@ -19,7 +19,7 @@ Nobody sets a state. People and agents record facts, and Docket's code makes the
 - Every state has one actor, a way out and, unless the owner acts, a time limit.
 - Every state that asks the owner has a packet.
 - One event never leads two ways.
-- Every loop has a limit or needs the owner's choice.
+- Every loop has a limit or needs the owner's choice, and a limit says what happens when it is reached.
 - Every state can be reached and can finish.
 - Every message between two things has a sender and a listener, and says what happens if it arrives at another time.
 

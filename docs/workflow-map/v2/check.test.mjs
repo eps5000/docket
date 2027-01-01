@@ -29,6 +29,13 @@ const cases = {
     (m) => delete move(m.ticket, 'Checking work', 'something differs').bound,
     /loop with no limit/,
   ],
+  'limit with no next step': [
+    (m) =>
+      (m.ticket.states.Merging.out = m.ticket.states.Merging.out.filter(
+        (g) => !g.on.includes('4th'),
+      )),
+    /Merging: "clashes with main" stops after 3/,
+  ],
   'nothing listens': [
     (m) => (m.ticket.states['On dev'].out = m.ticket.states['On dev'].out.slice(1)),
     /nothing listens|nothing sends/,
