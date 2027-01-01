@@ -114,7 +114,10 @@ export function viewOf(data: Workers) {
           role: row.role,
           title: row.title,
           epic: group.epic_id,
-          reason,
+          reason:
+            data.runner.state === 'off'
+              ? `${project}’s Daytona snapshot status is unknown while the runner is off.`
+              : reason,
         });
     }
   return {
