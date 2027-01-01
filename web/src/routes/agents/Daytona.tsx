@@ -64,7 +64,10 @@ function insightText(i: Insight) {
 
 export function CloudInsights({ data }: { data: Workers }) {
   const insights = data.insights ?? [];
-  const capped = data.machines.find((m) => isDaytona(m) && m.cap_wait?.startsWith('Weekly'));
+  const capped = data.machines.find(
+    (m) => isDaytona(m) && (m.budget_wait_projects?.length || m.cap_wait?.startsWith('Weekly')),
+  );
+  const projects = capped?.budget_wait_projects?.join(', ');
   const running = capped ? Math.max(0, (capped.used_slots ?? 0) - (capped.left_slots ?? 0)) : 0;
   const failures = new Map<string, string>();
   for (const row of [
@@ -81,8 +84,13 @@ export function CloudInsights({ data }: { data: Workers }) {
     <>
       {capped && !insights.some((i) => i.provider === 'daytona' && i.kind === 'over_budget') && (
         <Callout tone="warn">
-          <strong>Daytona's weekly budget is reached.</strong> New Daytona starts wait until Monday
-          or until you raise the budget.{' '}
+          <strong>
+            {projects
+              ? 'Daytona’s weekly budget won’t cover the next start.'
+              : "Daytona's weekly budget is reached."}
+          </strong>{' '}
+          New Daytona starts{projects && ` for ${projects}`} wait until Monday or until you raise
+          the budget.{' '}
           {running > 0 && `${running} running worker${running === 1 ? ' goes' : 's go'} on.`}{' '}
           {settings}
         </Callout>

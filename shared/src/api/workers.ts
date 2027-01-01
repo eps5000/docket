@@ -210,6 +210,7 @@ export const workersRoutes = {
         machines: z.array(
           workerMachineSchema.extend({
             project_prices_usd: z.record(projectKey, z.number()).optional(),
+            budget_wait_projects: z.array(projectKey).optional(),
           }),
         ),
         groups: z.array(

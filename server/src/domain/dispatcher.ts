@@ -1337,13 +1337,24 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     .machines({ db, actor: SYSTEM_ACTOR, now }, project)
     .machines.map((m) => {
       const box = providers.get(m.id);
-      const prices = state.cloud?.machines.find((machine) => machine.id === m.id)?.projects;
+      const cloud = state.cloud;
+      const machine = cloud?.machines.find((row) => row.id === m.id);
+      const prices = machine?.projects;
+      const spent = cloud?.providers.find((row) => row.provider === machine?.provider)?.spent;
+      const reason = (key?: string) => (cloud ? nextBoxReason(cloud, m.id, spent, key) : null);
+      const keys = prices ? [...prices.keys()].filter((key) => !project || key === project) : [];
+      const blocked = keys.filter((key) => reason(key)?.startsWith('Weekly')).sort();
       return {
         ...(prices ? { project_prices_usd: Object.fromEntries(prices) } : {}),
         ...m,
         used_slots: occupied.get(m.id) ?? 0,
         left_slots: left.get(m.id) ?? 0,
-        cap_wait: state.cloud ? nextBoxReason(state.cloud, m.id, undefined, project) : null,
+        ...(prices ? { budget_wait_projects: blocked } : {}),
+        cap_wait: keys.length
+          ? blocked.length === keys.length
+            ? reason(keys[0])
+            : null
+          : reason(project),
         ...(box ? { health: { state: box.state, message: box.message, until: box.until } } : {}),
       };
     });
