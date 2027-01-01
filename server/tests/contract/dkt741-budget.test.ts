@@ -223,6 +223,26 @@ describe('DKT-741 provider budget', () => {
       ]),
     });
   });
+  it('preserves the snapshot marker and long Dockerfile path in the Workers response', async () => {
+    const progress = 'Building Daytona snapshot from ' + 'a'.repeat(175) + '/Dockerfile';
+    sql()
+      .prepare(
+        "UPDATE worker_machines SET config_json=json_set(config_json,'$.provider','daytona')",
+      )
+      .run();
+    sql()
+      .prepare(
+        "UPDATE dispatches SET state='starting',last_output=?,created_at=? WHERE id='dp_budget'",
+      )
+      .run(progress, at(1));
+    expect(await workers()).toMatchObject({
+      groups: expect.arrayContaining([
+        expect.objectContaining({
+          rows: expect.arrayContaining([expect.objectContaining({ last_output: progress })]),
+        }),
+      ]),
+    });
+  });
   it('keeps only the latest stray count outside the cap', async () => {
     for (const count of [3, 0]) {
       const res = await s.request('/agent/boxes/strays', {

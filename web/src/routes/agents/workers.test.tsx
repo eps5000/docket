@@ -1045,3 +1045,27 @@ it('reports every blocked Daytona project and the provider minimum on both meter
     [19.9, 20],
   ]);
 });
+
+it.each(['working', 'off'] as const)(
+  'shows long snapshot progress with runner %s',
+  async (state) => {
+    const path = 'a'.repeat(175) + '/Dockerfile';
+    const start = row({
+      state: 'starting',
+      machine_id: daytonaBox.id,
+      last_output: 'Building Daytona snapshot from ' + path,
+    });
+    const section = await show(
+      data({
+        machines: [daytonaBox],
+        runner: { state, last_seen_at: ago(state === 'off' ? 91 : 5) },
+        groups: [group([start])],
+      }),
+    );
+    expect(section.textContent).toContain(
+      state === 'off'
+        ? 'RCP’s Daytona snapshot status is unknown'
+        : "Building RCP's Daytona snapshot from " + path,
+    );
+  },
+);
