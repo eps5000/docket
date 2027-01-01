@@ -1350,7 +1350,8 @@ export async function collect({ settings, state, log, signal, docket }, options 
   const root = options.root ?? process.env.DOCKET_SYNC_WORKTREE_ROOT;
   const legacy = Array.isArray(settings.targets) ? settings.targets : [];
   const registered = Array.isArray(settings.register_targets) ? settings.register_targets : [];
-  if (settings.more || settings.register_more || legacy.length > 500 || registered.length > 500)
+  // Legacy more signals another page. Register custody still needs a complete inventory.
+  if (settings.register_more || legacy.length > 500 || registered.length > 500)
     throw Object.assign(new Error('Cleanup inventory overflow'), { code: 'cleanup_overflow' });
   const targets = [
     ...registered.map((target) => ({ registered: true, target })),
