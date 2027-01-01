@@ -2804,14 +2804,8 @@ test('DKT-766 SC-001 Daytona claim, setup, work, park, wake and delete without f
   const config = {
     ...preset,
     work_dir: '/home/worker/workers',
-    setup: [
-      'ssh',
-      '-F',
-      join(home, 'provider-hosts'),
-      '{name}.daytona.docket',
-      'touch /home/worker/setup-ok',
-    ],
     box_settings: {
+      setup: 'test -z "$DOCKET_BOX_KEY" && touch /home/worker/setup-ok',
       ...preset.box_settings,
       create_flags:
         '--cpu 3 --memory 7 --disk 12 --region us --auto-stop 45 --auto-archive 1440 --auto-delete never'.split(
