@@ -86,7 +86,7 @@ function Form(props: Props & { rows: (RouteResult<'workers.sandbox'> & { key: st
     const error = errors[key];
     const rate = key in model.account.rates;
     const rejectedSize = model.tooBig && ['vcpu', 'ram_gib', 'disk_gib'].includes(key);
-    const descriptions = [error || hint ? target + '-help' : undefined, descriptionId]
+    const descriptions = [error && target + '-error', hint && target + '-hint', descriptionId]
       .filter(Boolean)
       .join(' ');
     return (
@@ -102,11 +102,12 @@ function Form(props: Props & { rows: (RouteResult<'workers.sandbox'> & { key: st
           aria-describedby={descriptions || undefined}
           onChange={(e) => set({ [key]: e.target.value, ...(rate ? { set_by_owner: true } : {}) })}
         />
-        {(error || hint) && (
-          <small className={error ? 'dt-error' : ''} id={target + '-help'}>
-            {error || hint}
+        {error && (
+          <small className="dt-error" id={target + '-error'}>
+            {error}
           </small>
         )}
+        {hint && <small id={target + '-hint'}>{hint}</small>}
       </div>
     );
   };
