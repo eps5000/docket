@@ -294,3 +294,97 @@ test('Daytona renewals preserve existing stream aliases and their options', asyn
   assert.ok(stdout.includes('user other-user\n'));
   assert.equal((await readFile(hosts, 'utf8')).match(/Include /g)?.length, 1);
 });
+
+async function snapshotFixture(t) {
+  const { startFromDockerfile } = await import('../lib/workers/box-loop.mjs');
+  const { home, fake, box } = await fixture(t);
+  const dockerfile = join(home, 'Dockerfile');
+  await writeFile(dockerfile, 'FROM alpine\n');
+  const snapshots = new Map(),
+    sandboxes = [];
+  let failure;
+  fake.reply = ({ method, path, body }, res) => {
+    if (path.startsWith('/snapshots') && failure === 'rights') {
+      res.statusCode = 403;
+      return { message: 'Access denied' };
+    }
+    if (path === '/snapshots' && method === 'POST') {
+      const item = {
+        name: body.name,
+        id: body.name,
+        state: failure === 'build' ? 'build_failed' : 'active',
+        createdAt: new Date(1000 * fake.calls.length).toISOString(),
+      };
+      snapshots.set(item.name, item);
+      return { ...item, state: 'building' };
+    }
+    if (path === '/snapshots') return { items: [...snapshots.values()], page: 1, totalPages: 1 };
+    if (path.startsWith('/snapshots/')) {
+      const id = path.split('/').pop();
+      if (method === 'DELETE') return snapshots.delete(id);
+      if (!snapshots.has(id)) res.statusCode = 404;
+      return snapshots.get(id) ?? {};
+    }
+    if (method === 'POST') {
+      assert.equal(snapshots.get(body.snapshot)?.state, 'active');
+      sandboxes.push(body);
+      return { state: 'started' };
+    }
+    return { items: sandboxes, nextCursor: null };
+  };
+  const start = (vcpu = 8) =>
+    startFromDockerfile({
+      project: 'DKT',
+      dockerfile,
+      size: { vcpu, ram_gib: 16, disk_gib: 10 },
+      commands: box,
+      name: 'docket-aaaaaaaa-' + (fake.calls.length + 100),
+      limitMs: 10000,
+    });
+  return {
+    start,
+    snapshots,
+    sandboxes,
+    dockerfile,
+    fake,
+    fail: (why) => {
+      failure = why;
+    },
+  };
+}
+
+test('Dockerfile starts share a build, reuse it, and prune only unused project snapshots', async (t) => {
+  const { start, snapshots, sandboxes, dockerfile, fake } = await snapshotFixture(t);
+  for (const result of await Promise.all([start(), start()])) assert.equal(result.result, 'done');
+  await start();
+  const builds = () => fake.calls.filter((c) => c.path === '/snapshots' && c.method === 'POST');
+  assert.equal(builds().length, 1);
+  const first = builds()[0].body;
+  assert.match(first.name, /^docket-DKT-[a-f0-9]{12}$/);
+  assert.equal(first.buildInfo.dockerfileContent, 'FROM alpine\n');
+  assert.deepEqual(
+    sandboxes.map((s) => s.snapshot),
+    Array(3).fill(first.name),
+  );
+  await writeFile(dockerfile, 'FROM debian\n');
+  await start();
+  assert.equal(builds().length, 2);
+  assert.ok(snapshots.has(first.name));
+  sandboxes.length = 0;
+  const foreign = 'docket-DKT-extra-0123456789ab';
+  snapshots.set(foreign, { name: foreign, id: foreign, createdAt: first.createdAt });
+  await start(4);
+  assert.equal(builds().length, 3);
+  assert.equal(builds()[2].body.cpu, 4);
+  assert.deepEqual([...snapshots.keys()], [foreign, builds()[2].body.name]);
+});
+test('snapshot rights, failed builds and missing files fail before sandbox creation', async (t) => {
+  const { start, fail, sandboxes, dockerfile } = await snapshotFixture(t);
+  fail('rights');
+  assert.deepEqual(await start(), { result: 'refused', why: 'snapshot_rights' });
+  fail('build');
+  assert.equal((await start()).why, 'snapshot_build');
+  await rm(dockerfile);
+  assert.equal((await start()).why, 'dockerfile');
+  assert.equal(sandboxes.length, 0);
+});
