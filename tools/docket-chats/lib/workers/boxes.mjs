@@ -1,3 +1,6 @@
+import { mkdir, readFile, writeFile, rename, rm, link } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import { promisify, stripVTControlCharacters } from 'node:util';
@@ -202,7 +205,7 @@ async function endTree(child, since) {
 }
 
 /** Runs one command without a shell. `ended` is exit only if it and all who hold its output are done. */
-function run(argv, { limitMs, signal, drainMs, key, daytonaTestUrl }) {
+function run(argv, { limitMs, signal, drainMs, key, daytonaTestUrl, input }) {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve({ ended: 'stopped' });
     const since = Date.now() - 1000;
@@ -215,12 +218,16 @@ function run(argv, { limitMs, signal, drainMs, key, daytonaTestUrl }) {
       if (key) env.DOCKET_BOX_KEY = key;
       child = spawn(argv[0], argv.slice(1), {
         env,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         windowsHide: true,
         detached: !WINDOWS,
       });
     } catch {
       return resolve({ ended: 'not_started' });
+    }
+    if (input) {
+      child.stdin?.on('error', () => {});
+      child.stdin?.end(input);
     }
     const kept = { stdout: [], stderr: [] };
     const timers = [];
@@ -327,6 +334,55 @@ function answerOf(kind, name, known, call, builtin) {
   return { result: 'refused', why, ...(kind === 'create' && { capacity: why === 'capacity' }) };
 }
 
+// Each launch gets an immutable file, even if two connections renew together.
+async function daytonaHost(home, name, token, test) {
+  const dir = join(home, 'daytona-hosts', name);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const known = join(home, 'daytona-known-hosts');
+  const quote = (path) => {
+    if (/["\r\n]/.test(path)) throw Error();
+    return '"' + path.replaceAll('\\', '/').replaceAll('%', '%%') + '"';
+  };
+  await writeFile(known, '', { flag: 'a', mode: 0o600 });
+  const file = join(dir, randomUUID());
+  const entry = [
+    'Host ' + name + '.daytona.docket',
+    'User ' + token,
+    'HostName ' + (test ? '127.0.0.1' : 'ssh.app.daytona.io'),
+    ...(test ? ['Port ' + test.port, 'IdentityFile ' + quote(test.identity)] : []),
+    'StrictHostKeyChecking accept-new',
+    'GlobalKnownHostsFile none',
+    'UserKnownHostsFile ' + quote(known),
+    'UpdateHostKeys no',
+    '',
+  ].join('\n');
+  await writeFile(file, entry, { flag: 'wx', mode: 0o600 });
+  await link(file, file + '.tmp');
+  await rename(file + '.tmp', join(dir, 'current'));
+  const hosts = join(home, 'provider-hosts');
+  // Include at global scope. Appending after another Host would scope it to that alias.
+  const include = 'Include ' + quote(join(home, 'daytona-hosts', '*', 'current')) + '\n';
+  const existing = await readFile(hosts, 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+  if (!existing.startsWith(include)) {
+    const temp = hosts + '.' + randomUUID();
+    await writeFile(temp, include + existing, { flag: 'wx', mode: 0o600 });
+    await rename(temp, hosts);
+  }
+  return file;
+}
+
+function builtinDaytona(commands, argv) {
+  return commands.provider === 'daytona' && argv?.[0] === 'docket-box' && argv[1] === 'daytona';
+}
+
+// Custom providers can share the Daytona settings schema without issuing SSH files.
+export function usesDaytonaSetup(config) {
+  return Boolean(config.box_settings?.setup && builtinDaytona(config, config.reach));
+}
+
 /**
  * create, reach, setup, list, stop and delete for one machine's config. Each takes the box name and
  * { limitMs, signal }, and answers { result: done | refused | unclear, why?, ...facts of the core }.
@@ -338,7 +394,16 @@ function answerOf(kind, name, known, call, builtin) {
  */
 export function createBoxCommands(
   config,
-  { log = () => {}, mask = maskText, readProviderKey, daytonaTestUrl, drainMs = 2000 } = {},
+  {
+    log = () => {},
+    mask = maskText,
+    readProviderKey,
+    home,
+    addKnownSecret,
+    daytonaTestUrl,
+    daytonaTestSsh,
+    drainMs = 2000,
+  } = {},
 ) {
   const commands = validateCommands(config);
   const report = async (kind, { result, why }, { stderr, stdout }) => {
@@ -362,15 +427,35 @@ export function createBoxCommands(
       return { result: 'refused', why: 'name_or_argument' };
     if (kind === 'stop' && !(commands.stop && commands.stop_keeps_files === true))
       return { result: 'refused', why: 'not_marked' };
+    // The project script belongs to the claimed sandbox, never the runner's shell.
+    const projectSetup = commands.box_settings?.setup;
+    if (kind === 'setup' && usesDaytonaSetup(commands)) {
+      const access = await call('reach', name, { signal });
+      if (access.result !== 'done' || !access.sshFile) return { result: 'unclear', why: 'failed' };
+      const argv = [
+        'ssh',
+        '-T',
+        '-F',
+        access.sshFile,
+        '-o',
+        'BatchMode=yes',
+        '-o',
+        'ClearAllForwardings=yes',
+        '--',
+        name + '.daytona.docket',
+        'sh -s',
+      ];
+      const ran = await run(argv, { limitMs, signal, drainMs, input: projectSetup + '\n' });
+      // Suppress project output, including any shell diagnostics or partial secrets.
+      return ran.ended === 'exit' && ran.code === 0
+        ? { result: 'done' }
+        : { result: 'unclear', why: 'failed' };
+    }
     if (!commands[kind]) return { result: 'done' };
     const argv = commands[kind].map((part) => part.replaceAll('{name}', name));
     // Setup runs project code. Only provider lifecycle commands can use the key.
 
-    const builtin =
-      kind !== 'setup' &&
-      commands.provider === 'daytona' &&
-      argv[0] === 'docket-box' &&
-      argv[1] === 'daytona';
+    const builtin = kind !== 'setup' && builtinDaytona(commands, argv);
     const observation = builtin ? {} : undefined;
     const key = kind === 'setup' ? null : await readProviderKey?.(commands.provider, observation);
     if (builtin) {
@@ -391,6 +476,22 @@ export function createBoxCommands(
       key,
       daytonaTestUrl: builtin ? daytonaTestUrl : undefined,
     });
+    if (builtin && ran.code === 0 && ran.ended === 'exit') {
+      try {
+        if (kind === 'reach') {
+          const token = String(ran.stdout);
+          if (ran.cut || !token || !home) throw Error();
+          addKnownSecret(token);
+          const sshFile = await daytonaHost(home, name, token, daytonaTestUrl && daytonaTestSsh);
+          await observation?.record?.(true);
+          return { result: 'done', sshFile };
+        }
+        if (kind === 'delete' && home)
+          await rm(join(home, 'daytona-hosts', name), { recursive: true, force: true });
+      } catch {
+        return { result: 'unclear', why: 'failed' };
+      }
+    }
     const answer = answerOf(kind, name, KNOWN.get(commands.provider), ran, builtin);
     if (answer.result === 'done' || answer.why === 'key')
       await observation?.record?.(answer.result === 'done');
