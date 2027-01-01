@@ -296,7 +296,7 @@ test('Daytona renewals preserve existing stream aliases and their options', asyn
 });
 
 async function snapshotFixture(t) {
-  const { startFromDockerfile } = await import('../lib/workers/box-loop.mjs');
+  const { projectSnapshot } = await import('../lib/workers/box-loop.mjs');
   const { home, fake, box } = await fixture(t);
   const dockerfile = join(home, 'Dockerfile');
   await writeFile(dockerfile, 'FROM alpine\n');
@@ -332,17 +332,42 @@ async function snapshotFixture(t) {
     }
     return { items: sandboxes, nextCursor: null };
   };
+  const git = (...args) =>
+    promisify(execFile)(
+      'git',
+      [
+        '-c',
+        'user.name=eps5000',
+        '-c',
+        'user.email=6395599+eps5000@users.noreply.github.com',
+        ...args,
+      ],
+      { cwd: home },
+    );
+  await git('init', '-b', 'main');
+  const commit = async () => {
+    await git('add', '--', 'Dockerfile');
+    await git('commit', '-m', 'Dockerfile change');
+  };
+  await commit();
+  let serial = 100;
   const start = (vcpu = 8) =>
-    startFromDockerfile({
-      project: 'DKT',
-      dockerfile,
-      size: { vcpu, ram_gib: 16, disk_gib: 10 },
-      commands: box,
-      name: 'docket-aaaaaaaa-' + (fake.calls.length + 100),
-      limitMs: 10000,
-    });
+    projectSnapshot(
+      {
+        dispatch: { project_key: 'DKT' },
+        workspace: { repository: home, base_ref: 'origin/main' },
+        commands: () => box,
+        name: 'docket-aaaaaaaa-' + serial++,
+      },
+      {
+        dockerfile: 'Dockerfile',
+        size: { vcpu, ram_gib: 16, disk_gib: 10 },
+        time_limits: { snapshot_min: 1 },
+      },
+    );
   return {
     start,
+    commit,
     snapshots,
     sandboxes,
     dockerfile,
@@ -354,8 +379,9 @@ async function snapshotFixture(t) {
 }
 
 test('Dockerfile starts share a build, reuse it, and prune only unused project snapshots', async (t) => {
-  const { start, snapshots, sandboxes, dockerfile, fake } = await snapshotFixture(t);
+  const { start, snapshots, sandboxes, dockerfile, fake, commit } = await snapshotFixture(t);
   for (const result of await Promise.all([start(), start()])) assert.equal(result.result, 'done');
+  await writeFile(dockerfile, 'FROM uncommitted\n');
   await start();
   const builds = () => fake.calls.filter((c) => c.path === '/snapshots' && c.method === 'POST');
   assert.equal(builds().length, 1);
@@ -367,6 +393,7 @@ test('Dockerfile starts share a build, reuse it, and prune only unused project s
     Array(3).fill(first.name),
   );
   await writeFile(dockerfile, 'FROM debian\n');
+  await commit();
   await start();
   assert.equal(builds().length, 2);
   assert.ok(snapshots.has(first.name));
@@ -379,12 +406,13 @@ test('Dockerfile starts share a build, reuse it, and prune only unused project s
   assert.deepEqual([...snapshots.keys()], [foreign, builds()[2].body.name]);
 });
 test('snapshot rights, failed builds and missing files fail before sandbox creation', async (t) => {
-  const { start, fail, sandboxes, dockerfile } = await snapshotFixture(t);
+  const { start, fail, sandboxes, dockerfile, commit } = await snapshotFixture(t);
   fail('rights');
   assert.deepEqual(await start(), { result: 'refused', why: 'snapshot_rights' });
   fail('build');
   assert.equal((await start()).why, 'snapshot_build');
   await rm(dockerfile);
+  await commit();
   assert.equal((await start()).why, 'dockerfile');
   assert.equal(sandboxes.length, 0);
 });

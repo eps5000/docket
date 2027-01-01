@@ -1,10 +1,14 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { tmpdir } from 'node:os';
+import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { join, sep, isAbsolute } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { BOX_INSTANCE, boxName, createBoxCommands, usesDaytonaSetup } from './boxes.mjs';
 import { maskText, openBoxStore } from './box-record.mjs';
 import { createBoxSweep } from './box-sweep.mjs';
-import { placement, requestedWorker, limitStop } from './ssh.mjs';
+import { sshCloneUrl, placement, requestedWorker, limitStop } from './ssh.mjs';
 
 // Carries out what the decision core (box-state.mjs) asks for, and decides nothing itself. Every
 // event is saved before its action is called; tries and pauses are the core's. What happens at each
@@ -100,6 +104,108 @@ async function transport(machine, path = new URL('../../providers.json', import.
 
 export async function docketLink(machine, path) {
   return (await transport(machine, path)).docket_link;
+}
+
+const git = promisify(execFile);
+const snapshotStarts = new Map();
+
+// Keep the checkout metadata outside the build context. Never follow a repository
+// symlink into the host, even for COPY . and Dockerfile-specific ignore files.
+export async function projectSnapshot(entry, settings, signal) {
+  const { repository, base_ref: base } = entry.workspace;
+  const file = settings.dockerfile.replaceAll('\\', '/');
+  const refused = { result: 'refused', why: 'dockerfile' };
+  if (
+    !/^origin\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(base) ||
+    base.includes('..') ||
+    (!isAbsolute(repository) && !/^[\w.-]+\/[\w.-]+$/.test(repository)) ||
+    repository.split(/[\\/]/).some((part) => part === '..' || part === '.') ||
+    file.split('/').some((part) => !part || part === '.' || part === '..' || part.includes(':'))
+  )
+    return refused;
+  const root = await mkdtemp(join(tmpdir(), 'docket-snapshot-'));
+  try {
+    const cwd = join(root, 'repo');
+    const tree = join(root, 'tree');
+    const options = { signal, timeout: 600000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } };
+    await git(
+      'git',
+      [
+        'clone',
+        '--no-checkout',
+        '--depth=1',
+        '--single-branch',
+        '--branch',
+        base.slice(7),
+        '--',
+        sshCloneUrl(repository),
+        cwd,
+      ],
+      options,
+    );
+    const run = (...args) =>
+      git('git', ['-c', 'core.autocrlf=false', '-c', 'core.symlinks=false', ...args], {
+        ...options,
+        cwd,
+      });
+    await run('read-tree', base);
+    const { stdout } = await run('--literal-pathspecs', 'ls-files', '--stage', '--', file);
+    if (!/^100(644|755) /.test(stdout)) return refused;
+    await run('checkout-index', '--all', '--prefix=' + tree + sep);
+    return await startFromDockerfile({
+      project: entry.dispatch.project_key,
+      dockerfile: join(tree, file),
+      size: settings.size,
+      commands: entry.commands(),
+      name: entry.name,
+      signal,
+      limitMs: settings.time_limits.snapshot_min * MINUTE,
+    });
+  } catch {
+    return refused;
+  } finally {
+    await rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// Serialize through creation so a concurrent new revision cannot prune the
+// snapshot between its activation and the first sandbox referencing it.
+async function startFromDockerfile({ project, dockerfile, size, commands, name, signal, limitMs }) {
+  let bytes;
+  try {
+    bytes = await readFile(dockerfile);
+  } catch {
+    return { result: 'refused', why: 'dockerfile' };
+  }
+  const hash = createHash('sha256')
+    .update(bytes)
+    .update(JSON.stringify([size.vcpu, size.ram_gib, size.disk_gib]))
+    .digest('hex')
+    .slice(0, 12);
+  const snapshot = 'docket-' + project + '-' + hash;
+  const previous = snapshotStarts.get(project);
+  const current = (async () => {
+    await previous?.catch(() => {});
+    const options = { snapshot, signal, limitMs };
+    const ensured = await commands.snapshotEnsure(name, { ...options, dockerfile, size });
+    if (ensured.result !== 'done') return snapshotFailure(ensured);
+    const pruned = await commands.snapshotPrune(name, { ...options, project });
+    if (pruned.result !== 'done') return snapshotFailure(pruned);
+    return commands.create(name, { signal, snapshot });
+  })();
+  snapshotStarts.set(project, current);
+  try {
+    return await current;
+  } finally {
+    if (snapshotStarts.get(project) === current) snapshotStarts.delete(project);
+  }
+}
+
+function snapshotFailure(answer) {
+  return {
+    result: 'refused',
+    why: answer.why === 'snapshot_rights' ? 'snapshot_rights' : 'snapshot_build',
+  };
 }
 
 export function createBoxLoop({ options, adapter, clock, state, host }) {
@@ -404,7 +510,21 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     observed_at: new Date(clock.now()).toISOString(),
   });
   async function create(entry, { key }) {
-    const answer = await box('create')(entry);
+    const settings = entry.machine.config.box_settings;
+    const answer =
+      settings?.dockerfile && entry.machine.config.provider === 'daytona'
+        ? await projectSnapshot(entry, settings, closing.signal)
+        : await box('create')(entry);
+    if (['snapshot_rights', 'snapshot_build', 'dockerfile'].includes(answer.why)) {
+      const project = entry.dispatch.project_key;
+      const reasons = {
+        snapshot_rights: `Daytona refused to build ${project}'s snapshot: the saved key can't create snapshots. Save a key that may create snapshots, or clear the Dockerfile to use the setup command.`,
+        snapshot_build: `Daytona could not build or prepare ${project}'s snapshot. Check the Dockerfile and snapshot build logs.`,
+        dockerfile: `Could not read ${project}'s Dockerfile. Check the file path on the project's main branch and repository access.`,
+      };
+      blameTicket(entry);
+      wantEnd(entry, reasons[answer.why]);
+    }
     if (answer.result === 'done')
       void track(
         request('/agent/boxes/events', {
