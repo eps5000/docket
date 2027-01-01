@@ -194,3 +194,20 @@
     gap: 0;
   }
 }
+.tl .wk-budget {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tl .wk-budget meter {
+  flex: 1;
+  min-width: 60px;
+  max-width: 160px;
+}
+.tl .wk-budget meter::-webkit-meter-optimum-value {
+  background: var(--ok);
+}
+.tl .wk-budget meter.full::-webkit-meter-optimum-value {
+  background: var(--warn);
+}

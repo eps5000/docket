@@ -29,6 +29,7 @@ import {
   duration,
   groupSummary,
   isOpen,
+  isDaytona,
   limitsOf,
   machineOf,
   money,
@@ -55,6 +56,7 @@ import {
   type LeftBox,
   type OtherBox,
 } from './leftBoxes';
+import { CloudInsights, DaytonaBudget } from './Daytona';
 import './workers.css';
 
 const LIMIT = 20;
@@ -134,7 +136,7 @@ export function WorkersSection() {
         view &&
         (notSetUp
           ? `0 workers · ${plural(waiting, 'ticket')} ready to start`
-          : `${plural(view.open, 'worker')} · ${waiting} waiting to start · this week ${money(data.week_cost_usd)}`)
+          : `${plural(view.open, 'worker')} · ${waiting} waiting to start · this week ${money(data.week_cost_usd)} (estimate)`)
       }
       extraHead={
         project &&
@@ -230,6 +232,7 @@ function NotSetUp({
     .map((agent) => agentName(agent.name));
   return (
     <div className="stack wk" data-workers="not-set-up">
+      <CloudInsights data={data} />
       {/* A box left behind may still cost money, also once no project starts workers here. */}
       <LeftBoxes boxes={data.left_boxes ?? []} onClear={onClear} />
       <OtherBoxes boxes={data.other_boxes ?? []} />
@@ -294,8 +297,6 @@ function Running({ data, now, onMessage, onStop, onStart, onClear }: RunningProp
           </Callout>
         )
       )}
-      <LeftBoxes boxes={data.left_boxes ?? []} onClear={onClear} />
-      <OtherBoxes boxes={data.other_boxes ?? []} />
       {data.machines.length ? (
         <div className="wk-machines">
           {data.machines.map((machine) => (
@@ -305,6 +306,9 @@ function Running({ data, now, onMessage, onStop, onStart, onClear }: RunningProp
       ) : (
         <EmptyState text="No machine is known yet." />
       )}
+      <CloudInsights data={data} />
+      <LeftBoxes boxes={data.left_boxes ?? []} onClear={onClear} />
+      <OtherBoxes boxes={data.other_boxes ?? []} />
       {view.groups.length ? (
         <div className="tablewrap">
           <table className="wk-table">
@@ -316,7 +320,7 @@ function Running({ data, now, onMessage, onStop, onStart, onClear }: RunningProp
                 <th scope="col">Machine and agent</th>
                 <th scope="col">State</th>
                 <th scope="col">Last sign of life</th>
-                <th scope="col">Cost</th>
+                <th scope="col">Estimated cost</th>
                 <th scope="col">
                   <span className="sr">Actions</span>
                 </th>
@@ -364,6 +368,7 @@ function MachineCard({ machine, data, now }: { machine: Machine; data: Workers; 
           ))}
         </div>
       )}
+      {isDaytona(machine) && <DaytonaBudget machine={machine} data={data} />}
       <div className="src">{facts}</div>
       <Details text={detail} of={machine.name} />
     </div>
@@ -760,6 +765,8 @@ function LeftBoxes({ boxes, onClear }: { boxes: LeftBox[]; onClear: (box: LeftBo
           onClick={() => setOpen(!open)}
         />{' '}
         <strong>{summary.count}</strong> {summary.cost}
+        {boxes.some((b) => b.provider === 'daytona' && b.hourly_price_usd !== null) &&
+          ' (estimate)'}
         {summary.work && ` ${summary.work}`}
       </p>
       <ul id={id} className="wk-left" aria-label="Cloud boxes left behind" hidden={!open}>
@@ -770,7 +777,7 @@ function LeftBoxes({ boxes, onClear }: { boxes: LeftBox[]; onClear: (box: LeftBo
               <span>
                 <Link to={paths.item(box.item_id)}>{box.item_id}</Link>{' '}
                 <span className="ltitle">{box.title}</span>
-                {` · ${line.work} · ${line.why} ${line.cost} ${line.todo}`}
+                {` · ${line.work} · ${line.why} ${line.cost}${box.provider === 'daytona' && box.hourly_price_usd !== null ? ' (estimate)' : ''} ${line.todo}`}
               </span>
               {line.canClear && (
                 <Button
@@ -808,7 +815,10 @@ function OtherBoxes({ boxes }: { boxes: OtherBox[] }) {
           aria-label={`${open ? 'Hide' : 'Show'} the cloud boxes of another Docket`}
           onClick={() => setOpen(!open)}
         />{' '}
-        <strong>{summary.count}</strong> {summary.cost} {summary.cant}
+        <strong>{summary.count}</strong> {summary.cost}
+        {boxes.some((b) => b.provider === 'daytona' && b.hourly_price_usd !== null) &&
+          ' (estimate)'}{' '}
+        {summary.cant}
       </p>
       <div id={id} hidden={!open}>
         <p className="wk-other-explain">{OTHER_BOXES_EXPLAIN}</p>
@@ -820,7 +830,7 @@ function OtherBoxes({ boxes }: { boxes: OtherBox[] }) {
                 <span>
                   <Link to={paths.item(box.item_id)}>{box.item_id}</Link>{' '}
                   <span className="ltitle">{box.title}</span>
-                  {` · ${line.box} · ${line.why} ${line.cost}`}
+                  {` · ${line.box} · ${line.why} ${line.cost}${box.provider === 'daytona' && box.hourly_price_usd !== null ? ' (estimate)' : ''}`}
                 </span>
               </li>
             );

@@ -126,14 +126,14 @@ const MACHINES: [string, Partial<Data>, string][] = [
   ['this PC before its first worker', { machines: [machine({ state: 'unknown', used_slots: 0 })] }, 'This PC this computerWorking · 0 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
   ['nothing known', { machines: [machine({ name: 'Home', kind: 'ssh', config: { target: 'homebox', work_dir: '/w' }, state: 'unknown', slots: null, used_slots: 0, facts: {}, last_seen: null })] }, 'Home SSH · homeboxNot checked yet · 0 busyMemory unknown · load unknown'],
   ['unavailable', { machines: [machine({ state: 'unavailable' })] }, 'This PC this computerNot working · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
-  ['a provider', { machines: [box()] }, 'Namespace cloud boxes · $0.25 an hourWorking · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
-  ['a provider without a price', { machines: [box({ cap_wait: 'Set an hourly price for Namespace' })] }, 'Namespace cloud boxes · $0.25 an hourWorking · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
-  ['a provider at its cap', { machines: [box({ cap_wait: 'Weekly cloud cap reached ($20.00)' })] }, 'Namespace cloud boxes · $0.25 an hourWeekly cap reached · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
-  ['a paused provider', { machines: [box({ health: { state: 'paused', message: 'Quota refused', until: ago(-600) } })] }, `Namespace cloud boxes · $0.25 an hourPaused until ${clock(ago(-600))} · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s agoDetails of NamespaceQuota refused`],
-  ['a broken provider whose box still works', { machines: [box({ health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNew boxes fail · 1 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
-  ['a broken provider whose slots only hold boxes left behind (DKT-701)', { machines: [box({ left_slots: 1, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNot working · 1 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
-  ['a broken provider with a running box and one left behind (DKT-701)', { machines: [box({ slots: 2, used_slots: 2, left_slots: 1, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNew boxes fail · 2 of 2 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
-  ['a broken provider without a box', { machines: [box({ used_slots: 0, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNot working · 0 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
+  ['a provider', { machines: [box()] }, 'Namespace cloud boxes · $0.25 an hourWorking · 1 of 1 slots busyThis week ~$3.40 of $20.00 · estimates, not a bill · reported 20 s ago'],
+  ['a provider without a price', { machines: [box({ cap_wait: 'Set an hourly price for Namespace' })] }, 'Namespace cloud boxes · $0.25 an hourWorking · 1 of 1 slots busyThis week ~$3.40 of $20.00 · estimates, not a bill · reported 20 s ago'],
+  ['a provider at its cap', { machines: [box({ cap_wait: 'Weekly cloud cap reached ($20.00)' })] }, 'Namespace cloud boxes · $0.25 an hourWeekly cap reached · 1 of 1 slots busyThis week ~$3.40 of $20.00 · estimates, not a bill · reported 20 s ago'],
+  ['a paused provider', { machines: [box({ health: { state: 'paused', message: 'Quota refused', until: ago(-600) } })] }, `Namespace cloud boxes · $0.25 an hourPaused until ${clock(ago(-600))} · 1 of 1 slots busyThis week ~$3.40 of $20.00 · estimates, not a bill · reported 20 s agoDetails of NamespaceQuota refused`],
+  ['a broken provider whose box still works', { machines: [box({ health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNew boxes fail · 1 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · estimates, not a bill · reported 20 s ago'],
+  ['a broken provider whose slots only hold boxes left behind (DKT-701)', { machines: [box({ left_slots: 1, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNot working · 1 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · estimates, not a bill · reported 20 s ago'],
+  ['a broken provider with a running box and one left behind (DKT-701)', { machines: [box({ slots: 2, used_slots: 2, left_slots: 1, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNew boxes fail · 2 of 2 slots busyAgent could not start · this week ~$3.40 of $20.00 · estimates, not a bill · reported 20 s ago'],
+  ['a broken provider without a box', { machines: [box({ used_slots: 0, health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNot working · 0 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · estimates, not a bill · reported 20 s ago'],
   ['the runner off', { machines: [machine()], runner: { state: 'off', last_seen_at: null } }, 'This PC this computerRunner not running · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
 ];
 it.each(MACHINES)('machine: %s', async (_name, over, text) => {
@@ -892,3 +892,215 @@ it('shows nothing of another Docket when it has no box here', async () => {
   const without = await show(data({}));
   expect(without.querySelector('[data-other-boxes]')).toBeNull();
 });
+
+it('puts unusual spending beside the overage without holding a start', async () => {
+  const section = await show(
+    data({
+      insights: [
+        { kind: 'over_budget', provider: 'daytona', amount: 310, workers: ['a', 'b'] },
+        {
+          kind: 'unusual_week',
+          provider: 'daytona',
+          this_week: 840,
+          usual_week: 350,
+          ratio: 2.4,
+          boxes_this_week: 14,
+          usual_boxes: 6,
+        },
+      ],
+    }),
+  );
+  expect(section.textContent).toContain(
+    "Daytona is USD 3.10 over this week's budget because 2 running workers continued.",
+  );
+  expect(section.textContent).toContain(
+    "Daytona's estimate this week is USD 8.40, about 2.4 times a usual week (USD 3.50): 14 sandboxes so far against 6 in a usual week. Nothing is stopped.",
+  );
+  expect(section.textContent).not.toContain('Needs you');
+});
+
+it('shows never-delete only when Daytona supplies an explicit null date', async () => {
+  const sandbox = left({
+    state: 'parked',
+    provider: 'daytona',
+    provider_name: 'Daytona',
+    hourly_price_usd: null,
+  });
+  for (const date of [undefined, null]) {
+    const section = await show(
+      data({ left_boxes: [{ ...sandbox, provider_delete_at: date }] } as Partial<Data>),
+    );
+    expect(section.textContent?.includes('Daytona won’t automatically delete this sandbox.')).toBe(
+      date === null,
+    );
+    expect(section.textContent).not.toContain('USD 0.00 an hour');
+    cleanup();
+  }
+});
+
+it('explains a failed snapshot even when the epic is collapsed and the ticket has left the queue', async () => {
+  const failure =
+    "Daytona could not build or prepare RCP's snapshot. Check the Dockerfile and snapshot build logs.";
+  const section = await show(
+    data({
+      groups: [group([row({ state: 'ended', reason: failure, failure, end_outcome: 'failed' })])],
+    }),
+  );
+  expect(section.textContent).toContain(failure);
+});
+
+const daytonaBox = box({
+  name: 'Daytona',
+  config: { provider: 'daytona', create: ['a'], reach: ['a'], list: ['a'], delete: ['a'] },
+});
+
+it.each([true, false])(
+  'uses only server budget answers with provider_budgets present=%s',
+  async (present) => {
+    const machine = {
+      ...daytonaBox,
+      weekly_cap_usd: 30,
+      cap_wait: 'Weekly cloud cap reached',
+      budget_wait_projects: ['ALT'],
+    };
+    const section = await show(
+      data({
+        machines: [machine],
+        weekly_provider_costs: [{ provider: 'daytona', machine_id: machine.id, cost_usd: 19.9 }],
+        ...(present
+          ? {
+              provider_budgets: [
+                { provider: 'daytona', weekly_cap_usd: 20, budget_wait_projects: [] },
+              ],
+            }
+          : {}),
+      }),
+    );
+    expect.soft(section.querySelector('meter')?.max).toBe(present ? 20 : undefined);
+    expect.soft(section.textContent).not.toContain('of USD 30.00');
+    expect.soft(section.textContent).not.toContain('wait until Monday');
+    expect(section.textContent).not.toContain('Weekly cap reached');
+  },
+);
+
+it('names only the project whose next Daytona reservation exceeds the budget', async () => {
+  const machine = {
+    ...daytonaBox,
+    project_prices_usd: { DKT: 0.66, GF: 0.33 },
+    budget_wait_projects: ['DKT'],
+  };
+  const section = await show(
+    data({
+      machines: [machine],
+      provider_budgets: [
+        { provider: 'daytona', weekly_cap_usd: 20, budget_wait_projects: ['DKT'] },
+      ],
+      weekly_provider_costs: [{ provider: 'daytona', machine_id: machine.id, cost_usd: 19.6 }],
+    }),
+  );
+  expect(section.textContent).toContain('New Daytona starts for DKT wait until Monday');
+  expect(section.textContent).not.toContain('Weekly cap reached');
+  expect(section.textContent).not.toContain('New Daytona starts wait');
+});
+
+it.each([
+  ['cant_delete', 'delete_failed', 'Deleting it has failed for an hour.'],
+  ['cant_list', null, "The runner can't list Daytona"],
+  ['record_unknown', null, "The runner can't read its record"],
+  [null, null, "The box isn't reported deleted."],
+] as const)(
+  'keeps the Daytona date and reason without push advice for %s',
+  async (notice, finding, reason) => {
+    const sandbox = left({
+      state: 'parked',
+      provider: 'daytona',
+      provider_name: 'Daytona',
+      provider_delete_at: '2026-12-16T12:00:00Z',
+      notice,
+      finding,
+    });
+    const section = await show(data({ left_boxes: [sandbox] } as Partial<Data>));
+    expect(section.textContent).toContain(reason);
+    expect(section.textContent).toContain('Daytona deletes this sandbox on 16 Dec');
+    expect(section.textContent).not.toContain('Push its work');
+    expect(section.textContent).not.toContain('work may not be on GitHub');
+  },
+);
+
+it.each(['Building Daytona snapshot from Dockerfile', 'Waiting for Daytona snapshot'])(
+  'qualifies stale snapshot progress after 91 seconds without the runner (%s)',
+  async (last_output) => {
+    const start = row({
+      state: 'starting',
+      machine_id: daytonaBox.id,
+      last_output,
+      last_output_at: ago(95),
+    });
+    const section = await show(
+      data({
+        machines: [daytonaBox],
+        runner: { state: 'off', last_seen_at: ago(91) },
+        groups: [group([start])],
+      }),
+    );
+    expect(section.textContent).toContain('RCP’s Daytona snapshot status is unknown');
+    expect(section.textContent).not.toContain("Building RCP's Daytona snapshot");
+    expect(section.textContent).not.toContain('another start is building');
+  },
+);
+
+it('reports every blocked Daytona project and the provider minimum on both meters', async () => {
+  const section = await show(
+    data({
+      machines: [
+        {
+          ...daytonaBox,
+          weekly_cap_usd: 30,
+          project_prices_usd: { GF: 0.66, ALT: 0.05 },
+          budget_wait_projects: ['GF'],
+        },
+        {
+          ...daytonaBox,
+          id: 'wm_second',
+          weekly_cap_usd: 20,
+          project_prices_usd: { DKT: 0.66 },
+          budget_wait_projects: ['DKT'],
+        },
+      ],
+      provider_budgets: [
+        { provider: 'daytona', weekly_cap_usd: 20, budget_wait_projects: ['DKT', 'GF'] },
+      ],
+      weekly_provider_costs: [{ provider: 'daytona', machine_id: daytonaBox.id, cost_usd: 19.9 }],
+    }),
+  );
+  expect.soft(section.textContent).toContain('New Daytona starts for DKT, GF wait until Monday');
+  expect.soft(section.textContent).not.toMatch(/New Daytona starts for [^.]*ALT/);
+  expect([...section.querySelectorAll('meter')].map((m) => [m.value, m.max])).toEqual([
+    [19.9, 20],
+    [19.9, 20],
+  ]);
+});
+
+it.each(['working', 'off'] as const)(
+  'shows long snapshot progress with runner %s',
+  async (state) => {
+    const path = 'a'.repeat(175) + '/Dockerfile';
+    const start = row({
+      state: 'starting',
+      machine_id: daytonaBox.id,
+      last_output: 'Building Daytona snapshot from ' + path,
+    });
+    const section = await show(
+      data({
+        machines: [daytonaBox],
+        runner: { state, last_seen_at: ago(state === 'off' ? 91 : 5) },
+        groups: [group([start])],
+      }),
+    );
+    expect(section.textContent).toContain(
+      state === 'off'
+        ? 'RCP’s Daytona snapshot status is unknown'
+        : "Building RCP's Daytona snapshot from " + path,
+    );
+  },
+);
