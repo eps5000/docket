@@ -7,7 +7,14 @@ import type { Statement } from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
-import { workerCosts } from '../../src/domain/worker-cost.js';
+import {
+  cloudMoney,
+  cloudCapReason,
+  reserveBox,
+  boxCreated,
+  boxDeleted,
+  workerCosts,
+} from '../../src/domain/worker-cost.js';
 
 let s: TestServer;
 const now = () => s.clock.now().toISOString();
@@ -315,4 +322,97 @@ describe('DKT-712 worker cost reads', () => {
       );
     }
   }, 120_000);
+});
+
+describe('DKT-741 provider budget', () => {
+  const at = (hours: number) =>
+    new Date(Date.parse('2026-12-07T00:00Z') + hours * 3600000).toISOString();
+  const workers = async () => {
+    const res = await s.request('/api/workers');
+    expect(res.status).toBe(200);
+    return (await res.json()) as { insights: unknown[]; left_boxes: unknown[] };
+  };
+  beforeEach(() => {
+    s.clock.current = new Date(at(2));
+    ticket('RCP-13');
+    sql()
+      .prepare(
+        `INSERT INTO worker_machines(id,name,kind,config_json,slots,sort,state,hourly_price_usd,weekly_cap_usd) VALUES ('wm_box','Boxes','box',?,2,1,'ready',1,100)`,
+      )
+      .run('{"provider":"fake","create":["f"],"reach":["f"],"list":["f"],"delete":["f"]}');
+    sql()
+      .prepare(
+        `INSERT INTO dispatches(id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_budget','RCP','RCP-13','implementer','wm_box','codex','working','Ready','docket',?)`,
+      )
+      .run(at(-2000));
+  });
+
+  function box(start: number, hours?: number, price = 1, provider = 'fake') {
+    const db = s.runtime.db;
+    reserveBox(db, at(start), 'dp_budget', 'wm_box', provider, price);
+    boxCreated(db, 'dp_budget', at(start));
+    if (hours !== undefined) boxDeleted(db, 'dp_budget', at(start + hours), hours);
+  }
+  function cap(limit: number) {
+    sql().prepare('UPDATE worker_machines SET weekly_cap_usd=?').run(limit);
+    return cloudCapReason(s.runtime.db, at(2), 'wm_box');
+  }
+  it('splits open and closed rows at Monday without stopping the running worker', async () => {
+    box(-4, 5);
+    box(-3);
+    expect(cloudMoney(s.runtime.db, at(2)).providers[0]?.spent).toBe(3);
+    expect(workerCosts(s.runtime.db, at(2)).get('dp_budget')).toMatchObject({
+      week_cost_usd: 3,
+      box_hours: 10,
+    });
+    expect(cap(2)).toContain('cap reached');
+    expect((await workers()).insights).toContainEqual({
+      kind: 'over_budget',
+      provider: 'fake',
+      amount: 100,
+      workers: ['dp_budget'],
+    });
+    expect(sql().prepare("SELECT state FROM dispatches WHERE id='dp_budget'").get()).toEqual({
+      state: 'working',
+    });
+  });
+  it('reserves one hour without history and averages the middle two of the newest twenty positive closes', () => {
+    expect(cap(1)).toBeNull();
+    expect(cap(0.99)).toBeTruthy();
+    box(-150, 0.25);
+    expect(cap(0.99)).toBeTruthy();
+    box(-140, 10);
+    for (let i = 0; i < 20; i++) box(-110 + 5 * i, i < 10 ? 2 : 4);
+    box(-8, 0);
+    box(-7, 5, 1, 'another');
+    expect(cap(3)).toBeNull();
+    expect(cap(2.99)).toBeTruthy();
+  });
+  it.each([
+    [1, 1, 2, false],
+    [2, 2, 3, false],
+    [2, 0.5, 1, false],
+    [2, 1, 2, true],
+    [8, 1, 2, true],
+  ])('uses %i active weeks at $%f against $%f', async (n, usual, current, fires) => {
+    if (n === 8) box(-1800, 1, 50);
+    for (let i = 1; i <= Number(n); i++) box(-168 * i + 5, 1, Number(usual));
+    box(0, 2, Number(current) / 2);
+    expect((await workers()).insights).toEqual(
+      fires
+        ? [
+            {
+              kind: 'unusual_week',
+              provider: 'fake',
+              this_week: 200,
+              usual_week: 100,
+              ratio: 2,
+              boxes_this_week: 1,
+              usual_boxes: 1,
+            },
+          ]
+        : [],
+    );
+    expect(cap(100)).toBeNull();
+  });
 });
