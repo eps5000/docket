@@ -1,5 +1,11 @@
 /** DKT-450: cloud money is box time only. Agent usage is display data. */
-import { estimateCost, normalizeWorkspace } from '@docket/shared';
+import {
+  estimateCost,
+  normalizeWorkspace,
+  resolveBoxSettings,
+  type BoxAccount,
+  type BoxProject,
+} from '@docket/shared';
 import type { Db } from '../db/client.js';
 
 export function weekStartUtc(now: string): string {
@@ -48,9 +54,50 @@ function boxHoursForDisplay(row: BoxRow, now: string): number {
   return boxHours(row, now, row.ended_at === null);
 }
 
+const HOUR = 3_600_000;
+
+function median(values: number[]) {
+  values.sort((a, b) => a - b);
+  const mid = Math.floor(values.length / 2);
+  return values.length % 2 ? values[mid]! : (values[mid - 1]! + values[mid]!) / 2;
+}
+
+/** Keep a generation's minimum in its starting week. A carry-over only adds elapsed time. */
+function weeklyHours(row: BoxRow, monday: number, until: number, expected = 1) {
+  const start = Date.parse(row.started_at ?? row.reserved_at);
+  const end = row.ended_at ? Date.parse(row.ended_at) : until;
+  if (start > until || (row.ended_at && (!row.hours || end <= monday))) return 0;
+  if (start < monday) return Math.max(0, Math.min(end, until) - monday) / HOUR;
+  if (row.ended_at && end <= until) return Math.max(1, row.hours ?? 0);
+  return Math.max(expected, (until - start) / HOUR);
+}
+
+function expectedHours(db: Db, provider: string) {
+  const rows = db.sqlite
+    .prepare(
+      `${OWN_BOXES} AND b.provider=? AND b.ended_at IS NOT NULL AND b.hours>0
+    ORDER BY b.ended_at DESC,b.id DESC LIMIT 20`,
+    )
+    .all(provider) as BoxRow[];
+  return rows.length ? Math.max(1, median(rows.map((row) => row.hours!))) : 1;
+}
+
+type MachinePrice = {
+  id: string;
+  provider: string;
+  price: number | null;
+  expected?: number;
+  projects?: Map<string, number>;
+};
+export function reservation(machine: MachinePrice, project?: string) {
+  const price = project && machine.projects ? machine.projects.get(project) : machine.price;
+  return price == null ? null : price * (machine.expected ?? 1);
+}
+
 export type CloudMoney = {
   providers: { provider: string; cap: number | null; spent: number; machine_id: string }[];
-  machines: { id: string; provider: string; price: number | null }[];
+  machines: MachinePrice[];
+  reservations?: Map<string, number>;
   queued: string[];
   denied: string[];
   missingPrice: string[];
@@ -83,36 +130,83 @@ export function cloudMoney(db: Db, now: string): CloudMoney {
         machine_id: machine.id,
       });
   }
+  const expected = new Map([...providers.keys()].map((key) => [key, expectedHours(db, key)]));
+  const prices = new Map<string, MachinePrice>();
+  for (const m of machines)
+    prices.set(m.id, {
+      id: m.id,
+      provider: m.provider,
+      price: m.price,
+      expected: expected.get(m.provider) ?? 1,
+    });
+  const settings = db.sqlite
+    .prepare(
+      `SELECT s.machine_id,s.project_key,s.settings_json,json_extract(m.config_json,'$.box_settings') AS account
+    FROM box_project_settings s JOIN worker_machines m ON m.id=s.machine_id
+    WHERE json_extract(m.config_json,'$.provider')='daytona'`,
+    )
+    .all() as {
+    machine_id: string;
+    project_key: string;
+    settings_json: string;
+    account: string | null;
+  }[];
+  for (const row of settings) {
+    const machine = prices.get(row.machine_id);
+    if (!machine || !row.account) continue;
+    machine.projects ??= new Map();
+    machine.projects.set(
+      row.project_key,
+      resolveBoxSettings(
+        JSON.parse(row.account) as BoxAccount,
+        JSON.parse(row.settings_json) as BoxProject,
+      ).hourly_price_usd,
+    );
+  }
   for (const row of boxRows(db, start)) {
     const prior = providers.get(row.provider);
     if (!prior) continue;
-    prior.spent += boxHours(row, now, true) * (row.hourly_price_usd ?? 0);
+    prior.spent +=
+      weeklyHours(row, Date.parse(start), Date.parse(now), expected.get(row.provider)) *
+      (row.hourly_price_usd ?? 0);
   }
   const queued = db.sqlite
     .prepare(
       `SELECT d.id,d.created_at,json_extract(m.config_json,'$.provider') AS provider,
-        m.hourly_price_usd AS price FROM dispatches d
+        d.machine_id,d.project_key FROM dispatches d
        JOIN worker_machines m ON m.id=d.machine_id
        JOIN worker_settings s ON s.project_key=d.project_key
        WHERE d.state='queued' AND m.kind='box' AND s.started_by='docket'`,
     )
-    .all() as { id: string; created_at: string; provider: string; price: number | null }[];
+    .all() as {
+    id: string;
+    created_at: string;
+    provider: string;
+    machine_id: string;
+    project_key: string;
+  }[];
   queued.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
   const denied: string[] = [];
   const missingPrice: string[] = [];
+  const reservations = new Map<string, number>();
   for (const row of queued) {
+    const price = reservation(prices.get(row.machine_id)!, row.project_key);
     const provider = providers.get(row.provider);
     if (!provider) continue;
-    if (provider.cap !== null && row.price === null) {
+    if (provider.cap !== null && price === null) {
       denied.push(row.id);
       missingPrice.push(row.id);
-    } else if (provider.cap !== null && provider.spent + (row.price ?? 0) > provider.cap + 1e-9)
+    } else if (provider.cap !== null && provider.spent + (price ?? 0) > provider.cap + 1e-9)
       denied.push(row.id);
-    else provider.spent += row.price ?? 0;
+    else {
+      provider.spent += price ?? 0;
+      reservations.set(row.id, price ?? 0);
+    }
   }
   return {
     providers: [...providers.values()],
-    machines: machines.map(({ id, provider, price }) => ({ id, provider, price })),
+    machines: [...prices.values()],
+    reservations,
     queued: queued.map((row) => row.id),
     denied,
     missingPrice,
@@ -123,13 +217,19 @@ export function cloudMoney(db: Db, now: string): CloudMoney {
 export const providerName = ({ provider }: { provider: string }) =>
   provider.charAt(0).toUpperCase() + provider.slice(1);
 
-export function nextBoxReason(money: CloudMoney, machineId: string, spent?: number): string | null {
+export function nextBoxReason(
+  money: CloudMoney,
+  machineId: string,
+  spent?: number,
+  project?: string,
+): string | null {
   const machine = money.machines.find((row) => row.id === machineId);
   if (!machine) return null;
   const provider = money.providers.find((row) => row.provider === machine.provider);
   if (!provider || provider.cap === null) return null;
-  if (machine.price === null) return `Set an hourly price for ${providerName(provider)}`;
-  if ((spent ?? provider.spent) + machine.price > provider.cap + 1e-9)
+  const price = reservation(machine, project);
+  if (price === null) return `Set an hourly price for ${providerName(provider)}`;
+  if ((spent ?? provider.spent) + price > provider.cap + 1e-9)
     return `Weekly cloud cap reached ($${provider.cap.toFixed(2)})`;
   return null;
 }
@@ -152,7 +252,11 @@ export function cloudCapReason(
       ? `Set an hourly price for ${providerName(provider)}`
       : `Weekly cloud cap reached ($${provider.cap.toFixed(2)})`;
   }
-  return nextBoxReason(money, machineId);
+  const project = claiming
+    ? (db.sqlite.prepare('SELECT project_key FROM dispatches WHERE id=?').pluck().get(claiming) as
+        string | undefined)
+    : undefined;
+  return nextBoxReason(money, machineId, undefined, project);
 }
 
 /** Called inside the claim or wake transaction, after cap and slot admission. */
@@ -370,7 +474,8 @@ export function workerCosts(
     const workspace = row.workspace ? normalizeWorkspace(row.workspace) : null;
     const allBoxes = boxesByDispatch.get(row.id) ?? [];
     const ownBoxes = allBoxes.filter((box) => box.own);
-    const queuedPrice = allowedQueued.has(row.id) ? (row.price ?? 0) : 0;
+    const queuedPrice = cloud.reservations?.get(row.id) ?? 0;
+    const expected = cloud.machines.find((m) => m.id === row.machine_id)?.expected ?? 1;
     const lifetimeHours = ownBoxes.reduce((sum, box) => sum + boxHoursForDisplay(box, now), 0);
     const savedBoxCost = ownBoxes.reduce(
       (sum, box) => sum + boxHoursForDisplay(box, now) * (box.hourly_price_usd ?? 0),
@@ -380,12 +485,13 @@ export function workerCosts(
       (sum, box) =>
         sum +
         (box.ended_at === null || box.ended_at >= start
-          ? boxHours(box, now, true) * (box.hourly_price_usd ?? 0)
+          ? weeklyHours(box, Date.parse(start), Date.parse(now), expected) *
+            (box.hourly_price_usd ?? 0)
           : 0),
       queuedPrice,
     );
     const hasBoxCost = ownBoxes.length > 0 || allowedQueued.has(row.id);
-    const hours = hasBoxCost ? lifetimeHours + (allowedQueued.has(row.id) ? 1 : 0) : null;
+    const hours = hasBoxCost ? lifetimeHours + (allowedQueued.has(row.id) ? expected : 0) : null;
     const boxCost = hasBoxCost ? savedBoxCost + queuedPrice : null;
     let tokens = 0;
     let agentCost = 0;
