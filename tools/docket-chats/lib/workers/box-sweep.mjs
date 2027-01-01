@@ -61,9 +61,13 @@ export function createBoxSweep({
   }
 
   async function pass() {
-    let machines;
+    let machines, reportStrays;
     try {
-      ({ machines, instance: here } = await request('/agent/boxes/machines'));
+      ({
+        machines,
+        instance: here,
+        report_strays: reportStrays,
+      } = await request('/agent/boxes/machines'));
     } catch {
       return; // Unclear: nothing this pass.
     }
@@ -87,6 +91,9 @@ export function createBoxSweep({
       const listed = await commands.list(undefined, {});
       // A failed or partial listing is unclear, never "no box".
       if (listed.result !== 'done') continue;
+      // Inventory is separate from the sweep candidates. Never look up personal names.
+      const strays = new Set(listed.names.filter((name) => !readBoxName(name)));
+      let complete = true;
       const names = listed.names.filter((name) => ours(provider, name));
       const boxes = saved();
       // Deleted here, or kept and deleted by the owner: a whole listing without it proves it gone.
@@ -95,16 +102,35 @@ export function createBoxSweep({
           await gone(one);
       const placed = { ...machine, kind: 'box', name: machine.id };
       for (let at = 0; at < names.length; at += 100) {
+        const batch = names.slice(at, at + 100);
         let answers;
         try {
           ({ boxes: answers } = await request('/agent/boxes/lookup', {
             runner_id: state.runnerId,
-            names: names.slice(at, at + 100),
+            names: batch,
           }));
         } catch {
+          complete = false;
           continue;
         }
-        for (const answer of answers || []) await consider(provider, placed, commands, answer);
+        const pending = new Set(batch);
+        for (const answer of answers || []) {
+          if (!pending.delete(answer.name) || typeof answer.known !== 'boolean') complete = false;
+          else if (!answer.known) strays.add(answer.name);
+          await consider(provider, placed, commands, answer);
+        }
+        if (pending.size) complete = false;
+      }
+      if (reportStrays && complete) {
+        try {
+          await request('/agent/boxes/strays', {
+            machine_id: machine.id,
+            provider,
+            count: strays.size,
+          });
+        } catch {
+          // Preserve the last observation and continue sweeping the remaining providers.
+        }
       }
     }
   }

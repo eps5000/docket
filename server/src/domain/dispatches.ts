@@ -1969,6 +1969,6 @@ export const dispatchesService = {
         return [];
       }
     });
-    return { instance, machines };
+    return { instance, machines, report_strays: true };
   },
 };

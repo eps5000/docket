@@ -14,6 +14,7 @@ import {
 } from '@docket/shared';
 import type { Runtime } from '../runtime.js';
 import { dispatchesService, type RunnerCan } from '../domain/dispatches.js';
+import { reportStrays } from '../domain/worker-cost.js';
 import { recordAgentLimit } from '../domain/agent-limits.js';
 import { readContext } from '../domain/contracts.js';
 import { SYSTEM_ACTOR, type WriteContext } from '../domain/write.js';
@@ -134,6 +135,12 @@ const box = z.strictObject({
 });
 /** DKT-527: what the sweep sends. Only Docket-named boxes; the runner never sends another name. */
 const boxNameOnly = z.string().regex(BOX_NAME);
+const strayReport = z.strictObject({
+  idempotency_key: replayKey.optional(),
+  machine_id: z.string().min(1).max(100),
+  provider: z.string().min(1).max(100),
+  count: z.number().int().nonnegative(),
+});
 const boxLookup = z.strictObject({
   idempotency_key: replayKey.optional(),
   runner_id: z.string().min(1).max(100),
@@ -537,6 +544,19 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
   // DKT-527: the sweep's routes. None needs a lease: they read, or act only on ended dispatches.
   app.get('/agent/boxes/machines', (c) =>
     handle(runtime, c, () => dispatchesService.boxMachines(r(), runtime.secrets.instanceId())),
+  );
+  app.post('/agent/boxes/strays', (c) =>
+    handle(runtime, c, async () => {
+      const input = await body(c, strayReport);
+      const machine = runtime.db.sqlite
+        .prepare(
+          "SELECT 1 FROM worker_machines WHERE id=? AND kind='box' AND json_extract(config_json,'$.provider')=?",
+        )
+        .get(input.machine_id, input.provider);
+      if (!machine) throw new ToolError('validation', 'Report the listed machine and provider.');
+      reportStrays(runtime.db, input.machine_id, input.provider, input.count);
+      return { ok: true };
+    }),
   );
   app.post('/agent/boxes/lookup', (c) =>
     handle(runtime, c, async () => {
