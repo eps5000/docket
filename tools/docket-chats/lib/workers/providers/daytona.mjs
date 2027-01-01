@@ -1,8 +1,13 @@
 // The docket-box subprocess. Never write SDK errors, request config or response bodies.
+import { setTimeout as pause } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { readBoxName } from '../boxes.mjs';
 import {
   SandboxApi,
+  SnapshotsApi,
+  SnapshotService,
+  Image,
+  ObjectStorageApi,
   errorClassFromStatusCode,
   DaytonaAuthenticationError,
   DaytonaForbiddenError,
@@ -43,7 +48,7 @@ function createRequest(name, args) {
   };
 }
 
-async function list(api) {
+async function list(api, used) {
   const names = [],
     seen = new Set();
   let cursor;
@@ -52,6 +57,10 @@ async function list(api) {
     if (!Array.isArray(data?.items)) throw Error();
     for (const item of data.items) {
       if (typeof item?.name !== 'string' || !item.name || item.name.includes(key)) throw Error();
+      if (used && item.snapshot != null) {
+        if (typeof item.snapshot !== 'string') throw Error();
+        used.add(item.snapshot);
+      }
       names.push(item.name);
     }
     cursor = data.nextCursor;
@@ -59,6 +68,68 @@ async function list(api) {
     if (typeof cursor !== 'string' || !cursor || seen.has(cursor)) throw Error();
     seen.add(cursor);
   } while (cursor);
+}
+
+async function ensure(api, storage, name, args) {
+  const options = Object.fromEntries(
+    ['dockerfile', 'cpu', 'memory', 'disk'].map((k) => [k, { type: 'string' }]),
+  );
+  const { values } = parseArgs({ args, options });
+  let item;
+  try {
+    item = (await api.getSnapshot(name)).data;
+  } catch (error) {
+    if (error.response?.status !== 404 || denied(error)) throw error;
+    const image = Image.fromDockerfile(values.dockerfile, { strictContext: true });
+    const contextHashes = await SnapshotService.processImageContext(storage, image);
+    item = (
+      await api.createSnapshot({
+        name,
+        cpu: Number(values.cpu),
+        memory: Number(values.memory),
+        disk: Number(values.disk),
+        buildInfo: { dockerfileContent: image.dockerfile, contextHashes },
+      })
+    ).data;
+  }
+  if (item.state === 'inactive') item = (await api.activateSnapshot(item.id)).data;
+  while (['pending', 'building', 'pulling', 'snapshotting'].includes(item.state)) {
+    await pause(1000);
+    item = (await api.getSnapshot(name)).data;
+  }
+  if (item.state !== 'active' || item.name !== name) throw Error();
+}
+
+async function prune(api, sandboxes, project, args) {
+  const {
+    values: { keep },
+  } = parseArgs({ args, options: { keep: { type: 'string' } } });
+  const prefix = 'docket-' + project + '-';
+  const items = [];
+  for (let page = 1; ; page++) {
+    const { data } = await api.getAllSnapshots(undefined, page, 100);
+    if (data.page !== page || !Number.isInteger(data.totalPages) || !Array.isArray(data.items))
+      throw Error();
+    items.push(...data.items);
+    if (page >= data.totalPages) break;
+  }
+  const current = items.find((item) => item.name === keep);
+  if (!current || current.state !== 'active' || !keep.startsWith(prefix)) throw Error();
+  const used = new Set();
+  await list(sandboxes, used);
+  for (const item of items) {
+    if (!item.name.startsWith(prefix) || !/^[a-f0-9]{12}$/.test(item.name.slice(prefix.length)))
+      continue;
+    if (item.general || !item.id || item.name === keep || used.has(item.name) || used.has(item.id))
+      continue;
+    if (Date.parse(item.createdAt) < Date.parse(current.createdAt))
+      await api.removeSnapshot(item.id);
+  }
+}
+
+function denied(error) {
+  const data = error?.response?.data;
+  return /^Access denied\b/i.test(typeof data === 'string' ? data : data?.message);
 }
 
 function refusal(error) {
@@ -83,12 +154,17 @@ async function command([provider, verb, name, ...args]) {
   // Only a loopback test server can replace the production endpoint.
   const test = process.env.DOCKET_DAYTONA_TEST_URL;
   if (test && !/^http:\/\/127\.0\.0\.1:\d+$/.test(test)) throw Error();
-  const api = new SandboxApi({
+  const config = {
     basePath: test || 'https://app.daytona.io/api',
     accessToken: key,
     baseOptions: { maxRedirects: 0, proxy: false },
-  });
+  };
+  const api = new SandboxApi(config);
   switch (verb) {
+    case 'snapshot-ensure':
+      return ensure(new SnapshotsApi(config), new ObjectStorageApi(config), name, args);
+    case 'snapshot-prune':
+      return prune(new SnapshotsApi(config), api, name, args);
     case 'create':
       await api.createSandbox(createRequest(name, args));
       break;
@@ -124,7 +200,8 @@ if (args[0] === 'check' && args[1] === 'daytona') args.reverse();
 try {
   await command(args);
 } catch (error) {
-  const why = refusal(error);
+  const why =
+    args[1]?.startsWith('snapshot-') && denied(error) ? 'snapshot_rights' : refusal(error);
   if (args[1] === 'check')
     console.error(
       !key ? 'no key saved' : why === 'key' ? 'key not accepted' : 'could not list sandboxes',

@@ -30,9 +30,42 @@ try {
   const entry = join(temporary, 'entry.mjs');
   await writeFile(
     entry,
-    "export { SandboxApi } from '@daytona/api-client/src/api/sandbox-api.js'; export { errorClassFromStatusCode, DaytonaAuthenticationError, DaytonaForbiddenError, DaytonaConflictError, DaytonaBadRequestError } from './node_modules/@daytona/sdk/dist/esm/v0/errors/DaytonaError.js';\n",
+    "export { SnapshotsApi } from '@daytona/api-client/src/api/snapshots-api.js'; export { ObjectStorageApi } from '@daytona/api-client/src/api/object-storage-api.js'; export { Image } from './node_modules/@daytona/sdk/dist/esm/v0/Image.js'; export { SnapshotService } from './node_modules/@daytona/sdk/dist/esm/v0/Snapshot.js'; export { SandboxApi } from '@daytona/api-client/src/api/sandbox-api.js'; export { errorClassFromStatusCode, DaytonaAuthenticationError, DaytonaForbiddenError, DaytonaConflictError, DaytonaBadRequestError } from './node_modules/@daytona/sdk/dist/esm/v0/errors/DaytonaError.js';\n",
   );
   const { metafile } = await build({
+    // Make the SDK's optional Node loaders static so installed runners need no node_modules.
+    plugins: [
+      {
+        name: 'snapshot-runtime',
+        setup(builder) {
+          builder.onResolve({ filter: /otel[.]decorator[.]js$/ }, () => ({
+            path: 'instrumentation',
+            namespace: 'noop',
+          }));
+          builder.onLoad({ filter: /.*/, namespace: 'noop' }, () => ({
+            contents: 'export const WithInstrumentation = () => () => undefined;',
+          }));
+          builder.onLoad({ filter: /[\\/]utils[\\/]Import\.js$/ }, ({ path }) => ({
+            resolveDir: dirname(path),
+            contents: `
+            export function dynamicRequire(id) {
+              switch(id) {
+                case 'fs': return require('fs');
+                case 'expand-tilde': return require('expand-tilde');
+                case 'tinyglobby': return require('tinyglobby');
+                case 'stream': return require('stream');
+                case 'tar': return require('tar');
+                default: throw Error('Unsupported SDK module');
+              }
+            }
+            export async function dynamicImport(id) {
+              return id === 'ObjectStorage' ? import('../ObjectStorage.js') : dynamicRequire(id);
+            }
+          `,
+          }));
+        },
+      },
+    ],
     metafile: true,
     banner: {
       js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",

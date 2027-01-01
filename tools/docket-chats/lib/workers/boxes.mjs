@@ -315,7 +315,9 @@ function answerOf(kind, name, known, call, builtin) {
   if (call.code === null) return unclear('killed');
   if (call.cut && (kind === 'list' || call.code !== 0)) return unclear('output_cut');
   if (builtin && call.code !== 0 && !call.stdout.length) {
-    const why = /^refused: (exists|capacity|key)\r?\n?$/.exec(String(call.stderr))?.[1];
+    const why = /^refused: (exists|capacity|key|snapshot_rights)\r?\n?$/.exec(
+      String(call.stderr),
+    )?.[1];
     if (why)
       return { result: 'refused', why, ...(kind === 'create' && { capacity: why === 'capacity' }) };
   }
@@ -419,7 +421,7 @@ export function createBoxCommands(
       // A log that fails never changes the answer.
     }
   };
-  const call = async (kind, name, { limitMs = BOX_LIMITS[kind], signal } = {}) => {
+  const call = async (kind, name, { limitMs = BOX_LIMITS[kind], signal, snapshot, extra } = {}) => {
     if (!Number.isFinite(limitMs) || limitMs <= 0 || limitMs >= 2 ** 31)
       throw new TypeError('Invalid box time limit');
     const everyBox = kind === 'list' && name === undefined;
@@ -451,8 +453,13 @@ export function createBoxCommands(
         ? { result: 'done' }
         : { result: 'unclear', why: 'failed' };
     }
-    if (!commands[kind]) return { result: 'done' };
-    const argv = commands[kind].map((part) => part.replaceAll('{name}', name));
+    const snapshotCall = kind === 'snapshot-ensure' || kind === 'snapshot-prune';
+    if ((snapshotCall || snapshot) && !builtinDaytona(commands, commands.create))
+      return { result: 'refused', why: 'snapshot_provider' };
+    if (!snapshotCall && !commands[kind]) return { result: 'done' };
+    const argv = snapshotCall
+      ? ['docket-box', 'daytona', kind, ...extra]
+      : commands[kind].map((part) => part.replaceAll('{name}', name));
     // Setup runs project code. Only provider lifecycle commands can use the key.
 
     const builtin = kind !== 'setup' && builtinDaytona(commands, argv);
@@ -469,6 +476,7 @@ export function createBoxCommands(
       );
       if (kind === 'create') argv.push(...(commands.box_settings?.create_flags ?? []));
     }
+    if (kind === 'create' && snapshot) argv.push('--snapshot', snapshot);
     const ran = await run(argv, {
       limitMs,
       signal,
@@ -504,6 +512,23 @@ export function createBoxCommands(
   const actions = Object.fromEntries(
     Object.keys(BOX_LIMITS).map((kind) => [kind, (name, options) => call(kind, name, options)]),
   );
+  actions.snapshotEnsure = (name, { snapshot, dockerfile, size, ...options }) =>
+    call('snapshot-ensure', name, {
+      ...options,
+      extra: [
+        snapshot,
+        '--dockerfile',
+        dockerfile,
+        '--cpu',
+        String(size.vcpu),
+        '--memory',
+        String(size.ram_gib),
+        '--disk',
+        String(size.disk_gib),
+      ],
+    });
+  actions.snapshotPrune = (name, { project, snapshot, ...options }) =>
+    call('snapshot-prune', name, { ...options, extra: [project, '--keep', snapshot] });
   actions.check = async (options) => {
     const answer = await actions.list(undefined, options);
     if (answer.result === 'done') return 'works';
