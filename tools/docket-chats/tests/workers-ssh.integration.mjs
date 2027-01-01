@@ -18,7 +18,7 @@ import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
 import { docketLink } from '../lib/workers/box-loop.mjs';
 import { fakeDaytona } from './fake-daytona.mjs';
 import { saveProviderKey } from '../lib/workers/credentials.mjs';
-import { boxName } from '../lib/workers/boxes.mjs';
+import { boxName, createBoxCommands } from '../lib/workers/boxes.mjs';
 
 const exec = promisify(execFile);
 const fixture = resolve('tools/docket-chats/tests/fixtures/sshd');
@@ -2822,9 +2822,15 @@ test('DKT-766 SC-001 Daytona claim, setup, work, park, wake and delete without f
         this.first = children.length;
       },
       checkRestart() {
-        const ssh = children.slice(this.first).find((c) => c.spawnargs[0] === 'ssh');
+        const after = children.slice(this.first).map((c) => c.spawnargs);
+        const firstSSH = after.findIndex((args) => args[0] === 'ssh');
         assert.ok(
-          ssh && ssh.spawnargs.some((arg) => arg.includes('daytona-hosts/')),
+          firstSSH > 0 && after.slice(0, firstSSH).some((args) => args.includes('reach')),
+          'provider reach must precede the first SSH launch after restart',
+        );
+        const ssh = after[firstSSH];
+        assert.ok(
+          ssh.some((arg) => arg.includes('daytona-hosts/')),
           'first SSH after restart must use a fresh token file',
         );
       },
@@ -2837,6 +2843,16 @@ test('DKT-766 SC-001 Daytona claim, setup, work, park, wake and delete without f
       async work(id) {
         assert.deepEqual([sandbox.cpu, sandbox.memory, sandbox.disk], [3, 7, 12]);
         await on(({ sh }) => sh('test -f /home/worker/setup-ok'));
+        const failed = createBoxCommands(
+          { ...config, box_settings: { ...config.box_settings, setup: 'exit 23' } },
+          {
+            ...this.options,
+            home,
+            readProviderKey: async () => api.key,
+            addKnownSecret: (value) => assert.ok(live.has(value)),
+          },
+        );
+        assert.equal((await failed.setup(sandbox.name)).result, 'unclear');
         async function worker(id) {
           const { readFile } = await import('node:fs/promises');
           const { proxyPort, proxyKey } = JSON.parse(
@@ -2881,12 +2897,12 @@ test('DKT-766 SC-001 Daytona claim, setup, work, park, wake and delete without f
   assert.equal(live.size, 0);
   assert.equal(api.calls.at(-1).method, 'GET');
   const argv = children.map((child) => child.spawnargs);
-  const launches = argv.filter(
-    (args) =>
-      args.includes(config.target.replace('{name}', boxName('dp_loop', 'aaaaaaaa'))) &&
-      !args.includes(join(home, 'provider-hosts')),
+  const launches = argv.filter((args) =>
+    args.includes(config.target.replace('{name}', boxName('dp_loop', 'aaaaaaaa'))),
   );
   assert.ok(launches.length > 2);
+  assert.ok(!JSON.stringify(argv).includes(config.box_settings.setup));
+  assert.ok(!JSON.stringify(argv).includes(api.key));
   const files = launches.map((args) => args[args.indexOf('-F') + 1]);
   assert.equal(new Set(files).size, files.length);
   const dir = join(home, 'workers', 'boxes');

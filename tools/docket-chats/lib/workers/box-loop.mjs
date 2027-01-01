@@ -340,14 +340,18 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       return [`${machine.name} has a wrong setting: ${error.message}`];
     }
   }
+  // Only the transport flag survives custody JSON. Rebind before any restored action.
+  function bindAccess(entry) {
+    if (entry.machine?.config?.reach_each_connect)
+      entry.machine.refreshAccess = (signal) => entry.commands().reach(entry.name, { signal });
+  }
   async function ownMachine(entry, machine) {
     const config = { ...machine.config };
     Object.assign(config, await transport(machine, options.providersPath));
     if (typeof config.target === 'string')
       config.target = config.target.replaceAll('{name}', entry.name);
     entry.machine = { ...machine, config };
-    if (config.reach_each_connect)
-      entry.machine.refreshAccess = (signal) => entry.commands().reach(entry.name, { signal });
+    bindAccess(entry);
     entry.made = undefined;
   }
   const blameTicket = (entry) => {
@@ -437,6 +441,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       }
       if (
         machine.config.setup &&
+        !(machine.config.provider === 'daytona' && machine.config.box_settings?.setup) &&
         machine.refreshAccess &&
         (await machine.refreshAccess(signal)).result !== 'done'
       )
@@ -1038,6 +1043,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         log,
         mask: (text) => maskText(text, secrets),
       }));
+    bindAccess(entry);
     entries.set(entry.id, entry);
     return entry;
   }

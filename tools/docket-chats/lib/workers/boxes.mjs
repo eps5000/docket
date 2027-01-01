@@ -1,4 +1,4 @@
-import { mkdir, writeFile, rename, rm, link } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, rm, link } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -205,7 +205,7 @@ async function endTree(child, since) {
 }
 
 /** Runs one command without a shell. `ended` is exit only if it and all who hold its output are done. */
-function run(argv, { limitMs, signal, drainMs, key, daytonaTestUrl }) {
+function run(argv, { limitMs, signal, drainMs, key, daytonaTestUrl, input }) {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve({ ended: 'stopped' });
     const since = Date.now() - 1000;
@@ -218,12 +218,16 @@ function run(argv, { limitMs, signal, drainMs, key, daytonaTestUrl }) {
       if (key) env.DOCKET_BOX_KEY = key;
       child = spawn(argv[0], argv.slice(1), {
         env,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         windowsHide: true,
         detached: !WINDOWS,
       });
     } catch {
       return resolve({ ended: 'not_started' });
+    }
+    if (input) {
+      child.stdin?.on('error', () => {});
+      child.stdin?.end(input);
     }
     const kept = { stdout: [], stderr: [] };
     const timers = [];
@@ -356,12 +360,17 @@ async function daytonaHost(home, name, token, test) {
   await link(file, file + '.tmp');
   await rename(file + '.tmp', join(dir, 'current'));
   const hosts = join(home, 'provider-hosts');
-  const temp = hosts + '.' + randomUUID();
-  await writeFile(temp, 'Include ' + quote(join(home, 'daytona-hosts', '*', 'current')) + '\n', {
-    flag: 'wx',
-    mode: 0o600,
+  // Include at global scope. Appending after another Host would scope it to that alias.
+  const include = 'Include ' + quote(join(home, 'daytona-hosts', '*', 'current')) + '\n';
+  const existing = await readFile(hosts, 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
   });
-  await rename(temp, hosts);
+  if (!existing.startsWith(include)) {
+    const temp = hosts + '.' + randomUUID();
+    await writeFile(temp, include + existing, { flag: 'wx', mode: 0o600 });
+    await rename(temp, hosts);
+  }
   return file;
 }
 
@@ -409,6 +418,30 @@ export function createBoxCommands(
       return { result: 'refused', why: 'name_or_argument' };
     if (kind === 'stop' && !(commands.stop && commands.stop_keeps_files === true))
       return { result: 'refused', why: 'not_marked' };
+    // The project script belongs to the claimed sandbox, never the runner's shell.
+    const projectSetup = commands.box_settings?.setup;
+    if (kind === 'setup' && commands.provider === 'daytona' && projectSetup) {
+      const access = await call('reach', name, { signal });
+      if (access.result !== 'done' || !access.sshFile) return { result: 'unclear', why: 'failed' };
+      const argv = [
+        'ssh',
+        '-T',
+        '-F',
+        access.sshFile,
+        '-o',
+        'BatchMode=yes',
+        '-o',
+        'ClearAllForwardings=yes',
+        '--',
+        name + '.daytona.docket',
+        'sh -s',
+      ];
+      const ran = await run(argv, { limitMs, signal, drainMs, input: projectSetup + '\n' });
+      // Suppress project output, including any shell diagnostics or partial secrets.
+      return ran.ended === 'exit' && ran.code === 0
+        ? { result: 'done' }
+        : { result: 'unclear', why: 'failed' };
+    }
     if (!commands[kind]) return { result: 'done' };
     const argv = commands[kind].map((part) => part.replaceAll('{name}', name));
     // Setup runs project code. Only provider lifecycle commands can use the key.
