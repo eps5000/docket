@@ -1,3 +1,4 @@
+import remote from '../lib/workers/remote-agent.cjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -50,8 +51,37 @@ test(
   { skip: process.platform !== 'linux' },
   () => {
     const visible = probe();
-    assert.ok(visible > 2);
+    assert.ok(visible >= 2);
     assert.equal(probe(visible), visible);
     assert.equal(probe(2), 2);
+    if (visible === 2) assert.equal(probe(1), 1);
   },
 );
+
+test('unlimited and nonbinding quotas preserve the original launch, even in a sparse cpuset', () => {
+  const spec = { command: 'agent', args: ['one argument'] };
+  for (const limit of ['', 'max 100000', '300000 100000', '400000 100000']) {
+    const read = (file) =>
+      file === '/proc/self/status'
+        ? 'Cpus_allowed_list: 2,5-6'
+        : file.endsWith('cpu.max')
+          ? limit
+          : '';
+    assert.equal(remote.agentCommand(spec, read), spec);
+  }
+});
+
+test('v1 fractional CPU quota rounds up within the inherited affinity', () => {
+  const files = {
+    '/sys/fs/cgroup/cpu/cpu.cfs_quota_us': '150000',
+    '/sys/fs/cgroup/cpu/cpu.cfs_period_us': '100000',
+    '/proc/self/status': 'Cpus_allowed_list: 2,5-6',
+  };
+  assert.deepEqual(
+    remote.agentCommand({ command: 'agent', args: ['one argument'] }, (file) => files[file] ?? ''),
+    {
+      command: 'taskset',
+      args: ['-c', '2,5', 'agent', 'one argument'],
+    },
+  );
+});
