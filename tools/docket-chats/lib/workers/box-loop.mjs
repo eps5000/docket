@@ -111,7 +111,7 @@ const snapshotStarts = new Map();
 
 // Keep the checkout metadata outside the build context. Never follow a repository
 // symlink into the host, even for COPY . and Dockerfile-specific ignore files.
-export async function projectSnapshot(entry, settings, signal, tokenOf) {
+export async function projectSnapshot(entry, settings, signal, tokenOf, progress = () => {}) {
   const { repository, base_ref: base } = entry.workspace;
   const file = settings.dockerfile.replaceAll('\\', '/');
   const refused = { result: 'refused', why: 'dockerfile' };
@@ -166,6 +166,7 @@ export async function projectSnapshot(entry, settings, signal, tokenOf) {
     await run('checkout-index', '--all', '--prefix=' + tree + sep);
     return await startFromDockerfile({
       project: entry.dispatch.project_key,
+      progress,
       dockerfile: join(tree, file),
       size: settings.size,
       commands: entry.commands(),
@@ -182,7 +183,16 @@ export async function projectSnapshot(entry, settings, signal, tokenOf) {
 
 // Serialize through creation so a concurrent new revision cannot prune the
 // snapshot between its activation and the first sandbox referencing it.
-async function startFromDockerfile({ project, dockerfile, size, commands, name, signal, limitMs }) {
+async function startFromDockerfile({
+  progress,
+  project,
+  dockerfile,
+  size,
+  commands,
+  name,
+  signal,
+  limitMs,
+}) {
   let bytes;
   try {
     bytes = await readFile(dockerfile);
@@ -197,12 +207,17 @@ async function startFromDockerfile({ project, dockerfile, size, commands, name, 
   const snapshot = 'docket-' + project + '-' + hash;
   const previous = snapshotStarts.get(project);
   const current = (async () => {
-    await previous?.catch(() => {});
+    if (previous) {
+      progress('Waiting for Daytona snapshot');
+      await previous.catch(() => {});
+    }
+    progress('Building Daytona snapshot');
     const options = { snapshot, signal, limitMs };
     const ensured = await commands.snapshotEnsure(name, { ...options, dockerfile, size });
     if (ensured.result !== 'done') return snapshotFailure(ensured);
     const pruned = await commands.snapshotPrune(name, { ...options, project });
     if (pruned.result !== 'done') return snapshotFailure(pruned);
+    progress('Starting Daytona sandbox');
     return commands.create(name, { signal, snapshot });
   })();
   snapshotStarts.set(project, current);
@@ -525,7 +540,14 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     const settings = entry.machine.config.box_settings;
     const answer =
       settings?.dockerfile && entry.machine.config.provider === 'daytona'
-        ? await projectSnapshot(entry, settings, closing.signal, tokenOf)
+        ? await projectSnapshot(entry, settings, closing.signal, tokenOf, (message) => {
+            // Report only the project-relative Dockerfile, never the runner checkout.
+            entry.lastOutput =
+              message === 'Building Daytona snapshot'
+                ? message + ' from ' + settings.dockerfile
+                : message;
+            entry.lastOutputAt = new Date(clock.now()).toISOString();
+          })
         : await box('create')(entry);
     if (['snapshot_rights', 'snapshot_build', 'dockerfile'].includes(answer.why)) {
       const project = entry.dispatch.project_key;

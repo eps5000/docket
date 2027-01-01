@@ -1337,7 +1337,9 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     .machines({ db, actor: SYSTEM_ACTOR, now }, project)
     .machines.map((m) => {
       const box = providers.get(m.id);
+      const prices = state.cloud?.machines.find((machine) => machine.id === m.id)?.projects;
       return {
+        ...(prices ? { project_prices_usd: Object.fromEntries(prices) } : {}),
         ...m,
         used_slots: occupied.get(m.id) ?? 0,
         left_slots: left.get(m.id) ?? 0,

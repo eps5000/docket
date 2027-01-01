@@ -205,7 +205,12 @@ describe('DKT-741 provider budget', () => {
     expect(both.denied).toEqual([]);
     expect(await workers()).toMatchObject({
       machines: expect.arrayContaining([
-        expect.objectContaining({ id: 'wm_box', project_prices_usd: { RCP: 0.5, ALT: 1 } }),
+        expect.objectContaining({
+          id: 'wm_box',
+          cap_wait:
+            'Weekly cloud cap reached (USD 3.00) for Daytona. Starts again on Monday, or when you raise the budget.',
+          project_prices_usd: { RCP: 0.5, ALT: 1 },
+        }),
       ]),
     });
     expect(both.providers[0]?.spent).toBe(3);

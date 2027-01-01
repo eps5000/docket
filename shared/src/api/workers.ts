@@ -207,7 +207,11 @@ export const workersRoutes = {
     body: null,
     response: json(
       jsonResponse({
-        machines: z.array(workerMachineSchema),
+        machines: z.array(
+          workerMachineSchema.extend({
+            project_prices_usd: z.record(projectKey, z.number()).optional(),
+          }),
+        ),
         groups: z.array(
           z.object({
             epic_id: itemId.nullable(),

@@ -354,6 +354,7 @@ async function snapshotFixture(t) {
   };
   await commit();
   let serial = 100;
+  const progress = [];
   const start = (vcpu = 8, repository = home, token) =>
     projectSnapshot(
       {
@@ -369,8 +370,10 @@ async function snapshotFixture(t) {
       },
       undefined,
       async () => token,
+      (message) => progress.push(message),
     );
   return {
+    progress,
     start,
     home,
     commit,
@@ -385,8 +388,11 @@ async function snapshotFixture(t) {
 }
 
 test('Dockerfile starts share a build, reuse it, and prune only unused project snapshots', async (t) => {
-  const { start, snapshots, sandboxes, dockerfile, fake, commit } = await snapshotFixture(t);
+  const { progress, start, snapshots, sandboxes, dockerfile, fake, commit } =
+    await snapshotFixture(t);
   for (const result of await Promise.all([start(), start()])) assert.equal(result.result, 'done');
+  assert.equal(progress.filter((step) => step === 'Building Daytona snapshot').length, 2);
+  assert.equal(progress.at(-1), 'Starting Daytona sandbox');
   await writeFile(dockerfile, 'FROM uncommitted\n');
   await start();
   const builds = () => fake.calls.filter((c) => c.path === '/snapshots' && c.method === 'POST');

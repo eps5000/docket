@@ -918,3 +918,33 @@ it('puts unusual spending beside the overage without holding a start', async () 
   );
   expect(section.textContent).not.toContain('Needs you');
 });
+
+it('shows never-delete only when Daytona supplies an explicit null date', async () => {
+  const sandbox = left({
+    state: 'parked',
+    provider: 'daytona',
+    provider_name: 'Daytona',
+    hourly_price_usd: null,
+  });
+  for (const date of [undefined, null]) {
+    const section = await show(
+      data({ left_boxes: [{ ...sandbox, provider_delete_at: date }] } as Partial<Data>),
+    );
+    expect(section.textContent?.includes('Daytona won’t automatically delete this sandbox.')).toBe(
+      date === null,
+    );
+    expect(section.textContent).not.toContain('USD 0.00 an hour');
+    cleanup();
+  }
+});
+
+it('explains a failed snapshot even when the epic is collapsed and the ticket has left the queue', async () => {
+  const failure =
+    "Daytona could not build or prepare RCP's snapshot. Check the Dockerfile and snapshot build logs.";
+  const section = await show(
+    data({
+      groups: [group([row({ state: 'ended', reason: failure, failure, end_outcome: 'failed' })])],
+    }),
+  );
+  expect(section.textContent).toContain(failure);
+});

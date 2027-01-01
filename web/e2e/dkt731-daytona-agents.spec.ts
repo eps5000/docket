@@ -26,7 +26,9 @@ function fixture(state: State): RouteResult<'workers.list'> {
   const provider = 'daytona';
   const capped = state === 'capped' || state === 'over';
   const quota = state === 'quota';
-  const cap_wait = capped ? 'Weekly cloud cap reached ($20.00)' : null;
+  const cap_wait = capped
+    ? 'Weekly cloud cap reached (USD 20.00) for Daytona. Starts again on Monday, or when you raise the budget.'
+    : null;
   const failure =
     "Daytona refused to build WEB's snapshot: the saved key can't create snapshots. Save a key that may create snapshots, or clear the Dockerfile to use the setup command.";
   return data({
@@ -100,7 +102,10 @@ function fixture(state: State): RouteResult<'workers.list'> {
       group([
         row(),
         ...(state === 'waits'
-          ? ['Building Daytona snapshot', 'Waiting for Daytona snapshot'].map((last_output, i) =>
+          ? [
+              'Building Daytona snapshot from .docket/box.Dockerfile',
+              'Waiting for Daytona snapshot',
+            ].map((last_output, i) =>
               row({
                 item_id: 'EX-' + (i + 1),
                 title: 'Example ' + i,
@@ -134,7 +139,7 @@ function fixture(state: State): RouteResult<'workers.list'> {
           ],
   });
 }
-for (const state of Object.keys(cases) as State)
+for (const state of Object.keys(cases) as State[])
   for (const theme of THEMES) {
     test(`DKT-772 ${state} ${theme}`, async ({ page }) => {
       await page.route(/\/api\/workers(?:\?|$)/, (route) =>
@@ -154,21 +159,29 @@ for (const state of Object.keys(cases) as State)
       );
       if (state === 'waits')
         for (const text of [
-          "Building EX's Daytona snapshot",
+          "Building EX's Daytona snapshot from .docket/box.Dockerfile",
           "Waits for EX's snapshot",
           "Daytona refused to build WEB's snapshot because the saved key can't create snapshots",
         ])
           await expect(section).toContainText(text);
+      if (state === 'waits') {
+        const queue = section.getByRole('list', { name: 'Waiting to start' });
+        await expect(queue).toContainText("Building EX's Daytona snapshot");
+        await expect(queue.getByRole('button', { name: /Start a worker on EX-/ })).toHaveCount(0);
+      }
+      if (state === 'unusual_week')
+        await expect(section).not.toContainText('Some new starts wait.');
       await section.scrollIntoViewIfNeeded();
       expect(
         await section.evaluate(
           (el) =>
             el.scrollWidth <= el.clientWidth &&
-            el.scrollHeight <= 900 &&
+            el.getBoundingClientRect().top >= 0 &&
+            el.getBoundingClientRect().bottom <= 900 &&
             document.documentElement.scrollWidth <= 1440,
         ),
       ).toBe(true);
-      await expectAxeClean(page, 'DKT-772 ' + state + ' ' + theme);
+      await expectAxeClean(page, 'DKT-772 ' + state + ' ' + theme, { themes: [theme] });
       if (process.env.DOCKET_E2E_SCREENSHOTS)
         await page.screenshot({
           path: process.env.DOCKET_E2E_SCREENSHOTS + '/dkt772-' + state + '-' + theme + '.png',

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-772 adds optional project_prices_usd to machines in GET /api/workers. Older pages ignore the map and newer pages tolerate its absence.",
+  "sources": ["api/workers.ts"]
+}
