@@ -1,6 +1,6 @@
 # The ideal workflow: walkthrough notes
 
-Agreed with the owner, step by step, 2026-12-31 to 2027-01-01. These notes are the source for version 2 of the workflow map. Nothing here is built or ticketed by this file. "(proposed)" marks a detail the agent added and the owner accepted as part of a stage.
+Agreed with the owner, step by step, 2026-12-31 to 2027-01-01. These notes are the source for version 2 of the workflow map. The tickets are listed in [v2/proposed-epics.md](v2/proposed-epics.md). "(proposed)" marks a detail the agent added and the owner accepted as part of a stage.
 
 ## Rules that apply everywhere
 
@@ -93,6 +93,4 @@ Epic switched on in dev, all test cases run together, packet if users get someth
 
 Feedback: small bug = accept, goes to Upkeep; must fix = fixed and only that part rechecked; changed mind = later slice unless the owner says now; discuss = epic chat; no answer = waits, others continue.
 
-## To ticket once the owner has seen the whole picture
-
-Guided project setup and playbook; features, assessment and the feature owner; roadmap of phases; knowledge base (update DKT-222); packet rule; planning with separate approvals (check DKT-439); QA plan, matrix and QA role (extend DKT-911, DKT-912); tests first and locked tests; continuous delivery and switches; failure loop; loose ticket matching and upkeep batches; go-live setting and watching after release.
+An epic is Done when it is live (owner, 2027-01-01). Other work still waits only for it being accepted and merged.

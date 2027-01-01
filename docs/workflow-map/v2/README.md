@@ -9,7 +9,7 @@ How the owner wants work to move through Docket, agreed in the [walkthrough](../
 | [contracts.md](contracts.md)             | Look up what must be true in a state, its time limit and its ways out |
 | [comparison.md](comparison.md)           | See what Docket has today and what is missing, state by state         |
 | [today.mjs](today.mjs)                   | Update that comparison                                                |
-| [proposed-epics.md](proposed-epics.md) | See the epics that would close the gaps, in order |
+| [proposed-epics.md](proposed-epics.md) | See the epics that close the gaps, in order |
 | [model.mjs](model.mjs)                   | Change the workflow. Everything else is generated from it             |
 
 ## The rule
