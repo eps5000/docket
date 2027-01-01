@@ -294,3 +294,205 @@ test('Daytona renewals preserve existing stream aliases and their options', asyn
   assert.ok(stdout.includes('user other-user\n'));
   assert.equal((await readFile(hosts, 'utf8')).match(/Include /g)?.length, 1);
 });
+
+async function snapshotFixture(t) {
+  const { projectSnapshot } = await import('../lib/workers/box-loop.mjs');
+  const { home, fake, box } = await fixture(t);
+  const dockerfile = join(home, 'Dockerfile');
+  await writeFile(dockerfile, 'FROM alpine\n');
+  const snapshots = new Map(),
+    sandboxes = [];
+  let failure;
+  fake.reply = ({ method, path, body }, res) => {
+    if (path.startsWith('/snapshots') && failure === 'rights') {
+      res.statusCode = 403;
+      return { message: 'Access denied' };
+    }
+    if (path === '/snapshots' && method === 'POST') {
+      const item = {
+        name: body.name,
+        id: 'snapshot-' + fake.calls.length,
+        state: failure === 'build' ? 'build_failed' : 'active',
+        createdAt: new Date(1000 * fake.calls.length).toISOString(),
+      };
+      snapshots.set(item.name, item);
+      return { ...item, state: 'building' };
+    }
+    if (path === '/snapshots') return { items: [...snapshots.values()], page: 1, totalPages: 1 };
+    if (path.startsWith('/snapshots/')) {
+      const id = path.split('/').pop();
+      if (method === 'DELETE') {
+        const match = [...snapshots.values()].find((item) => item.id === id);
+        return match && snapshots.delete(match.name);
+      }
+      if (!snapshots.has(id)) res.statusCode = 404;
+      return snapshots.get(id) ?? {};
+    }
+    if (method === 'POST') {
+      assert.equal(snapshots.get(body.snapshot)?.state, 'active');
+      sandboxes.push(body);
+      return { state: 'started' };
+    }
+    return { items: sandboxes, nextCursor: null };
+  };
+  const git = (...args) =>
+    promisify(execFile)(
+      'git',
+      [
+        '-c',
+        'user.name=eps5000',
+        '-c',
+        'user.email=6395599+eps5000@users.noreply.github.com',
+        ...args,
+      ],
+      { cwd: home },
+    );
+  await git('init', '-b', 'main');
+  const commit = async () => {
+    await git('add', '--', 'Dockerfile');
+    await git('commit', '-m', 'Dockerfile change');
+  };
+  await commit();
+  let serial = 100;
+  const start = (vcpu = 8, repository = home, token) =>
+    projectSnapshot(
+      {
+        dispatch: { project_key: 'DKT' },
+        workspace: { repository, base_ref: 'origin/main' },
+        commands: () => box,
+        name: 'docket-aaaaaaaa-' + serial++,
+      },
+      {
+        dockerfile: 'Dockerfile',
+        size: { vcpu, ram_gib: 16, disk_gib: 10 },
+        time_limits: { snapshot_min: 1 },
+      },
+      undefined,
+      async () => token,
+    );
+  return {
+    start,
+    home,
+    commit,
+    snapshots,
+    sandboxes,
+    dockerfile,
+    fake,
+    fail: (why) => {
+      failure = why;
+    },
+  };
+}
+
+test('Dockerfile starts share a build, reuse it, and prune only unused project snapshots', async (t) => {
+  const { start, snapshots, sandboxes, dockerfile, fake, commit } = await snapshotFixture(t);
+  for (const result of await Promise.all([start(), start()])) assert.equal(result.result, 'done');
+  await writeFile(dockerfile, 'FROM uncommitted\n');
+  await start();
+  const builds = () => fake.calls.filter((c) => c.path === '/snapshots' && c.method === 'POST');
+  assert.equal(builds().length, 1);
+  const first = builds()[0].body;
+  assert.match(first.name, /^docket-DKT-[a-f0-9]{12}$/);
+  assert.equal(first.buildInfo.dockerfileContent, 'FROM alpine\n');
+  assert.deepEqual(
+    sandboxes.map((s) => s.snapshot),
+    Array(3).fill(first.name),
+  );
+  await writeFile(dockerfile, 'FROM debian\n');
+  await commit();
+  await start();
+  assert.equal(builds().length, 2);
+  assert.ok(snapshots.has(first.name));
+  sandboxes.length = 0;
+  const foreign = 'docket-DKT-extra-0123456789ab';
+  snapshots.set(foreign, { name: foreign, id: foreign, createdAt: first.createdAt });
+  await start(4);
+  assert.equal(builds().length, 3);
+  assert.equal(builds()[2].body.cpu, 4);
+  assert.deepEqual([...snapshots.keys()], [foreign, builds()[2].body.name]);
+});
+test('snapshot rights, failed builds and missing files fail before sandbox creation', async (t) => {
+  const { start, fail, sandboxes, dockerfile, commit } = await snapshotFixture(t);
+  fail('rights');
+  assert.deepEqual(await start(), { result: 'refused', why: 'snapshot_rights' });
+  fail('build');
+  assert.equal((await start()).why, 'snapshot_build');
+  await rm(dockerfile);
+  await commit();
+  assert.equal((await start()).why, 'dockerfile');
+  assert.equal(sandboxes.length, 0);
+});
+
+test('a COPY source uses the Dockerfile context and denied upload access stops the build', async (t) => {
+  const { home, box, fake } = await fixture(t);
+  const dockerfile = join(home, 'Dockerfile');
+  await writeFile(dockerfile, 'FROM alpine\nCOPY input.txt /input.txt\n');
+  await writeFile(join(home, 'input.txt'), 'fixture');
+  fake.reply = ({ path }, res) => {
+    res.statusCode = path === '/object-storage/push-access' ? 403 : 404;
+    return { message: res.statusCode === 403 ? 'Access denied' : 'Not found' };
+  };
+  const result = await box.snapshotEnsure(name, {
+    snapshot: 'docket-DKT-123456789abc',
+    dockerfile,
+    size: { vcpu: 2, ram_gib: 4, disk_gib: 10 },
+    limitMs: 10000,
+  });
+  assert.deepEqual(
+    fake.calls.map((c) => c.path),
+    ['/snapshots/docket-DKT-123456789abc', '/object-storage/push-access'],
+  );
+  assert.deepEqual(result, { result: 'refused', why: 'snapshot_rights' });
+});
+
+test('pruning preserves private lookalikes with no Docket creation record', async (t) => {
+  const { start, snapshots, fake } = await snapshotFixture(t);
+  const manual = 'docket-DKT-0123456789ab';
+  snapshots.set(manual, {
+    name: manual,
+    id: 'manual-id',
+    general: false,
+    createdAt: new Date(0).toISOString(),
+  });
+  assert.equal((await start()).result, 'done');
+  assert.deepEqual(
+    fake.calls.filter((c) => c.method === 'DELETE').map((c) => c.path),
+    [],
+  );
+  assert.ok(snapshots.has(manual));
+});
+
+test(
+  'private GitHub snapshot clone uses the saved project token only for clone',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { start, home } = await snapshotFixture(t);
+    const original = process.env.PATH;
+    const git = (await promisify(execFile)('which', ['git'])).stdout.trim();
+    const secret = 'fixture-private-github-value';
+    const shim = join(home, 'git');
+    await writeFile(
+      shim,
+      `#!/bin/sh
+case "$*" in
+  *fixture-private-github-value*) exit 10 ;;
+  *https://github.com/example/private.git*)
+    test "$GIT_CONFIG_PARAMETERS" = "'credential.helper='" || exit 11
+    test "$("$GIT_ASKPASS" "Password for 'https://x-access-token@github.com': ")" = fixture-private-github-value || exit 12
+    if "$GIT_ASKPASS" "Password for 'https://x-access-token@example.com': "; then exit 13; fi
+    for last do :; done
+    exec "${git}" clone --no-checkout --branch main -- "${home}" "$last" ;;
+  *) test -z "$DOCKET_GIT_PASSWORD" || exit 14
+    exec "${git}" "$@" ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    process.env.PATH = home + ':' + original;
+    try {
+      assert.equal((await start(8, 'example/private', secret)).result, 'done');
+    } finally {
+      process.env.PATH = original;
+    }
+  },
+);
