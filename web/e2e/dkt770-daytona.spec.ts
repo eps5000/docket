@@ -214,4 +214,18 @@ test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) 
   await project.selectOption('RCP');
   await page.getByRole('button', { name: 'Edit Cloud' }).click();
   await expect(field('vCPU')).toHaveValue('8');
+
+  // Both decimal durations must still be valid after reloading and changing only size.
+  await field('Unit').selectOption('hours');
+  await field('Delete after stopped').fill('4.1');
+  await field('Archive after (days)').fill('0.35');
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await page.getByRole('button', { name: 'Edit Cloud' }).click();
+  await expect(field('Delete after stopped')).toHaveValue('4.1');
+  await expect(field('Archive after (days)')).toHaveValue('0.35');
+  await field('vCPU').fill('7');
+  await save.click();
+  await expect(dialog).toBeHidden();
 });

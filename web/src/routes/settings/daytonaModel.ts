@@ -28,6 +28,8 @@ export function daytonaDraft(machine: Machine | null, project?: BoxProject) {
     setup_min: String(time?.setup_min ?? 15),
     snapshot_min: String(time?.snapshot_min ?? 30),
     auto_stop_min: String(life?.auto_stop_min ?? 45),
+    storedArchiveMinutes: life?.auto_archive_min,
+    storedDeleteMinutes: minutes,
     auto_archive_min: String((life?.auto_archive_min ?? 1440) / 1440),
     totalCpu: String(limits?.vcpu ?? ''),
     totalRam: String(limits?.ram_gib ?? ''),
@@ -49,6 +51,24 @@ export function daytonaDraft(machine: Machine | null, project?: BoxProject) {
   };
 }
 export type Draft = ReturnType<typeof daytonaDraft>;
+// A stored minute count can have a repeating decimal display. Keep it verbatim
+// while the field still shows that value. For edits, multiply the fractional
+// digits before division so 4.1 hours yields 246, without rounding partial minutes.
+function minutesFrom(text: string, scale: 60 | 1440, stored?: number | 'never') {
+  if (typeof stored === 'number' && text === String(stored / scale)) return stored;
+  const value = text.trim();
+  if (!/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(value)) return NaN;
+  const [whole, decimal = ''] = value.split('.');
+  const digits = decimal.replace(/0+$/, '');
+  // 60 and 1440 contain at most five factors of 2 or 5. A longer reduced
+  // decimal fraction cannot yield whole minutes in either unit.
+  if (digits.length > 5) return NaN;
+  const numerator = Number(digits) * scale;
+  const denominator = 10 ** digits.length;
+  if (numerator % denominator !== 0) return NaN;
+  return Number(whole) * scale + numerator / denominator;
+}
+
 export function accountOf(d: Draft): BoxAccount {
   return {
     rates: {
@@ -68,7 +88,7 @@ export function accountOf(d: Draft): BoxAccount {
     },
     provider_lifecycle: {
       auto_stop_min: +d.auto_stop_min,
-      auto_archive_min: +d.auto_archive_min * 1440,
+      auto_archive_min: minutesFrom(d.auto_archive_min, 1440, d.storedArchiveMinutes),
     },
   };
 }
@@ -77,7 +97,9 @@ export function preview(d: Draft, others: BoxProject[]) {
   const settings: BoxProject = {
     size: { vcpu: +d.vcpu, ram_gib: +d.ram_gib, disk_gib: +d.disk_gib },
     auto_delete_min:
-      d.unit === 'never' ? 'never' : +d.auto_delete_min * (d.unit === 'days' ? 1440 : 60),
+      d.unit === 'never'
+        ? 'never'
+        : minutesFrom(d.auto_delete_min, d.unit === 'days' ? 1440 : 60, d.storedDeleteMinutes),
     ...(d.setup.trim() ? { setup: d.setup.trim() } : {}),
     ...(d.dockerfile.trim() ? { dockerfile: d.dockerfile.trim() } : {}),
   };

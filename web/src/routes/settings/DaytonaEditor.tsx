@@ -137,6 +137,15 @@ function Form(props: Props & { rows: (RouteResult<'workers.sandbox'> & { key: st
   async function save() {
     if (saving || problem) return;
     setFailure('');
+    const durationErrors: Record<string, string> = {};
+    const wholeMinutes = 'Enter a duration equal to a whole number of minutes.';
+    if (Number.isNaN(model.settings.auto_delete_min)) durationErrors.auto_delete_min = wholeMinutes;
+    if (Number.isNaN(model.account.provider_lifecycle.auto_archive_min))
+      durationErrors.auto_archive_min = wholeMinutes;
+    if (Object.keys(durationErrors).length) {
+      showErrors(durationErrors);
+      return;
+    }
     const parsed = boxProjectSchema.safeParse(model.settings);
     if (!parsed.success) {
       showErrors(Object.fromEntries(parsed.error.issues.map((i) => [i.path.join('.'), i.message])));
