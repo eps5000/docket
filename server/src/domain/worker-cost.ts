@@ -614,3 +614,95 @@ export function workerCosts(
   }
   return result;
 }
+
+/** A complete provider list replaces the previous observation. No names survive the sweep. */
+const observations = new WeakMap<Db, Map<string, { machine: string; count: number }>>();
+export function reportStrays(db: Db, machine: string, provider: string, count: number) {
+  const latest = observations.get(db) ?? new Map();
+  latest.set(provider, { machine, count });
+  observations.set(db, latest);
+}
+
+const WEEK = 168 * HOUR;
+type Week = { cost: number; boxes: number };
+function pastWeeks(db: Db, provider: string, monday: number) {
+  const weeks = new Map<number, Week>();
+  // Latest endings first. A long-running box can contribute to multiple active weeks.
+  const rows = db.sqlite
+    .prepare(
+      `${OWN_BOXES} AND b.provider=? AND (b.ended_at IS NULL OR b.hours>0)
+  AND coalesce(b.started_at,b.reserved_at) < ? ORDER BY b.ended_at IS NULL DESC,b.ended_at DESC`,
+    )
+    .iterate(provider, new Date(monday).toISOString()) as Iterable<BoxRow>;
+  for (const row of rows) {
+    const end = row.ended_at ? Math.min(monday, Date.parse(row.ended_at)) : monday;
+    const start = Date.parse(row.started_at ?? row.reserved_at);
+    let week = monday - Math.max(1, Math.floor((monday - end) / WEEK) + 1) * WEEK;
+    if (weeks.size >= 8 && week < Math.min(...weeks.keys())) break;
+    for (let n = 0; n < 8 && week + WEEK > start; n++, week -= WEEK) {
+      const hours = weeklyHours(row, week, week + WEEK);
+      if (!hours) continue;
+      const sum = weeks.get(week) ?? { cost: 0, boxes: 0 };
+      sum.cost += hours * (row.hourly_price_usd ?? 0);
+      sum.boxes++;
+      weeks.set(week, sum);
+    }
+  }
+  return [...weeks]
+    .sort(([a], [b]) => b - a)
+    .slice(0, 8)
+    .map(([, sum]) => sum);
+}
+
+export function spendInsights(db: Db, now: string, money: CloudMoney) {
+  const insights = [];
+  const start = weekStartUtc(now);
+  const current = boxRows(db, start);
+  const running = new Set(
+    db.sqlite
+      .prepare("SELECT id FROM dispatches WHERE state NOT IN ('ended','lost','parked','queued')")
+      .pluck()
+      .all() as string[],
+  );
+  for (const { provider, cap, spent } of money.providers) {
+    const boxes = current.filter(
+      (row) =>
+        row.provider === provider && weeklyHours(row, Date.parse(start), Date.parse(now)) > 0,
+    );
+    if (cap !== null && spent > cap + 1e-9) {
+      insights.push({
+        kind: 'over_budget' as const,
+        provider,
+        amount: Math.round((spent - cap) * 100),
+        workers: boxes
+          .filter((row) => !row.ended_at && running.has(row.dispatch_id) && row.hourly_price_usd)
+          .map((row) => row.dispatch_id),
+      });
+    }
+    const report = observations.get(db)?.get(provider);
+    const machine = money.machines.find((m) => m.id === report?.machine && m.provider === provider);
+    if (report?.count && machine)
+      insights.push({
+        kind: 'strays' as const,
+        provider,
+        machine_id: machine.id,
+        count: report.count,
+        hourly_cost_usd: machine.price === null ? null : machine.price * report.count,
+      });
+    if (spent < 1 - 1e-9) continue;
+    const history = pastWeeks(db, provider, Date.parse(start));
+    if (history.length < 2) continue;
+    const usual = median(history.map((w) => w.cost));
+    if (usual <= 0 || spent + 1e-9 < 2 * usual || spent - usual + 1e-9 < 1) continue;
+    insights.push({
+      kind: 'unusual_week' as const,
+      provider,
+      this_week: Math.round(spent * 100),
+      usual_week: Math.round(usual * 100),
+      ratio: Math.round((10 * spent) / usual) / 10,
+      boxes_this_week: boxes.length,
+      usual_boxes: median(history.map((w) => w.boxes)),
+    });
+  }
+  return insights;
+}

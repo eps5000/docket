@@ -1,3 +1,4 @@
+import { boxName } from '@docket/shared';
 /**
  * DKT-712: GET /api/workers read every usage turn since its oldest worker at
  * each answer. It reads only the turns of the week's workers' tickets now, and
@@ -415,4 +416,69 @@ describe('DKT-741 provider budget', () => {
     );
     expect(cap(100)).toBeNull();
   });
+
+  it('uses the project rate for a queued Daytona generation and a new-box wake', () => {
+    const size = { vcpu: 1, ram_gib: 1, disk_gib: 1 };
+    const account = {
+      rates: { vcpu_hour: 0.25, ram_gib_hour: 0.25, disk_gib_hour: 1, free_disk_gib: 1 },
+      provider_lifecycle: { auto_stop_min: 5, auto_archive_min: 10 },
+      account_limits: size,
+    };
+    sql()
+      .prepare(
+        "UPDATE worker_machines SET config_json=?,hourly_price_usd=5,weekly_cap_usd=1 WHERE id='wm_box'",
+      )
+      .run(JSON.stringify({ provider: 'daytona', box_settings: account }));
+    sql()
+      .prepare("INSERT INTO box_project_settings VALUES ('p','wm_box','RCP',?,1)")
+      .run(JSON.stringify({ size, setup: 'true', auto_delete_min: 60 }));
+    box(-10, 2, 4, 'daytona');
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    for (const state of ['parked', 'queued']) {
+      sql().prepare("UPDATE dispatches SET state=? WHERE id='dp_budget'").run(state);
+      expect(cloudCapReason(s.runtime.db, at(2), 'wm_box', 'dp_budget')).toBeNull();
+    }
+    expect(cloudMoney(s.runtime.db, at(2)).providers[0]?.spent).toBe(1);
+    expect(workerCosts(s.runtime.db, at(2)).get('dp_budget')?.week_cost_usd).toBe(1);
+  });
+  it('keeps only the latest stray count outside the cap', async () => {
+    s.runtime.config.hostReceiptKey = 'host_test_capability_1234567890123456';
+    for (const count of [3, 0]) {
+      const res = await s.request('/agent/boxes/strays', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-docket-host-capability': s.runtime.config.hostReceiptKey,
+        },
+        body: JSON.stringify({ machine_id: 'wm_box', provider: 'fake', count }),
+      });
+      expect(res.status).toBe(200);
+      expect((await workers()).insights).toEqual(
+        count
+          ? [{ kind: 'strays', machine_id: 'wm_box', provider: 'fake', count, hourly_cost_usd: 3 }]
+          : [],
+      );
+      expect(cap(1)).toBeNull();
+    }
+  });
+  it.each([60, 'never'])(
+    'uses the kept generation auto-delete setting %s',
+    async (auto_delete_min) => {
+      box(0);
+      sql()
+        .prepare(
+          "UPDATE dispatches SET state='ended',ended_at=?,box_name=?,box_state='created' WHERE id='dp_budget'",
+        )
+        .run(at(1), boxName('dp_budget', s.runtime.secrets.instanceId()));
+      sql()
+        .prepare("UPDATE worker_boxes SET resolved_settings_json=? WHERE dispatch_id='dp_budget'")
+        .run(JSON.stringify({ auto_delete_min }));
+      expect((await workers()).left_boxes).toContainEqual(
+        expect.objectContaining({
+          dispatch_id: 'dp_budget',
+          provider_delete_at: auto_delete_min === 'never' ? null : at(2),
+        }),
+      );
+    },
+  );
 });

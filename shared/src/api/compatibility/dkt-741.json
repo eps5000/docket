@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-741 adds optional insights and left_boxes[].provider_delete_at on GET /api/workers. Existing clients ignore these fields. Weekly estimates now split at Monday UTC and reserve expected hours at the project price. Requests and currency units are unchanged.",
+  "sources": ["api/workers.ts"]
+}
