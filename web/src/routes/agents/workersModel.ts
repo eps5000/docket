@@ -268,10 +268,7 @@ export function machineOf(machine: Machine, data: Workers, now: number) {
   const target = 'target' in machine.config ? machine.config.target : null;
   const daytona = isDaytona(machine);
   const price = daytona ? null : machine.hourly_price_usd;
-  const detail =
-    kind === 'ssh'
-      ? target
-      : price !== null && `${formatUsd(price)} an hour · estimates, not a bill`;
+  const detail = kind === 'ssh' ? target : price !== null && `${formatUsd(price)} an hour`;
   const until = health?.until ? formatClock(health.until) : null;
   let state = { text: 'Working', tone: 'ok' };
   if (data.runner.state === 'off') state = { text: 'Runner not running', tone: 'bad' };
