@@ -2755,19 +2755,7 @@ test('DKT-768 without the runner the agent stops after 90 seconds by the wall cl
   link.kill();
 });
 
-test('DKT-766 SC-001 Daytona claim, setup, work, park, wake and delete without forwarding', async (t) => {
-  const children = [];
-  const spawned = channel('child_process');
-  const capture = ({ process }) => children.push(process);
-  spawned.subscribe(capture);
-  t.after(() => spawned.unsubscribe(capture));
-  const context = await boxes(t, {}, { noForward: true });
-  const { host, on } = context;
-  const api = await fakeDaytona(t);
-  api.key = 'daytona-integration-fake-key';
-  const live = new Set();
-  let sandbox;
-  let count = 0;
+async function tokenAliases(on) {
   // Token aliases have the fixture worker's uid, home and public key.
   await on(({ fs }) => {
     const line = fs
@@ -2782,6 +2770,22 @@ test('DKT-766 SC-001 Daytona claim, setup, work, park, wake and delete without f
       fs.appendFileSync('/etc/shadow', 'sc766tokenfixture' + i + ':*:20000:0:99999:7:::\n');
     }
   });
+}
+
+test('DKT-766 SC-001 Daytona claim, setup, work, park, wake and delete without forwarding', async (t) => {
+  const children = [];
+  const spawned = channel('child_process');
+  const capture = ({ process }) => children.push(process);
+  spawned.subscribe(capture);
+  t.after(() => spawned.unsubscribe(capture));
+  const context = await boxes(t, {}, { noForward: true });
+  const { host, on } = context;
+  const api = await fakeDaytona(t);
+  api.key = 'daytona-integration-fake-key';
+  const live = new Set();
+  let sandbox;
+  let count = 0;
+  await tokenAliases(on);
   api.reply = ({ path, method, body }) => {
     if (path.endsWith('/ssh-access')) {
       if (method === 'DELETE') {
@@ -2911,4 +2915,199 @@ test('DKT-766 SC-001 Daytona claim, setup, work, park, wake and delete without f
   );
   assert.ok(!JSON.stringify([argv, records, api.calls]).includes('sc766tokenfixture'));
   assert.deepEqual(await readdir(join(home, 'daytona-hosts')), []);
+});
+
+async function dockerfileRepo(t, host) {
+  const origin = join(host.root, 'gf');
+  await mkdir(origin);
+  const git = (...args) =>
+    exec('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
+      cwd: origin,
+    });
+  await git('init', '-b', 'main');
+  const commit = async (content) => {
+    await writeFile(join(origin, 'Dockerfile'), content);
+    await git('add', 'Dockerfile');
+    await git('commit', '-m', 'fixture');
+  };
+  await commit('FROM alpine\n');
+  // Keep even a misconfigured clone local and ignore host URL rewrites.
+  const env = {
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'url.' + origin + '.insteadOf',
+    GIT_CONFIG_VALUE_0: 'https://github.com/eps5000/docket.git',
+    GIT_ALLOW_PROTOCOL: 'file',
+  };
+  for (const [key, value] of Object.entries(env)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  return commit;
+}
+
+test('DKT-731 J7 shared Daytona machine uses project settings and repository snapshots', async (t) => {
+  const { docket } = await import('./j7-docket.mjs');
+  const { sharedDaytona } = await import('./j7-daytona.mjs');
+  const { api, snapshots, sandboxes, privateName, live, creates, builds } = await sharedDaytona(t);
+  const preset = JSON.parse(await readFile(resolve('tools/docket-chats/providers.json'))).daytona
+    .config;
+  const d = await docket(t, {
+    ...preset,
+    work_dir: '/home/worker/workers',
+    box_settings: {
+      ...preset.box_settings,
+      region: 'us',
+      account_limits: { vcpu: 16, ram_gib: 32, disk_gib: 100 },
+      rates: {
+        vcpu_hour: 0.05,
+        ram_gib_hour: 0.02,
+        disk_gib_hour: 0.001,
+        free_disk_gib: 5,
+        as_of: '2026-12-01',
+        set_by_owner: true,
+      },
+    },
+  });
+  const { host, on } = await boxes(t, {}, { noForward: true });
+  await tokenAliases(on);
+  const home = join(host.root, 'runner');
+  await saveProviderKey(home, 'daytona', api.key);
+  const port = Number(/Port (\d+)/.exec(await readFile(host.config, 'utf8'))[1]);
+  const commit = await dockerfileRepo(t, host);
+  const logs = [];
+  const options = {
+    ...d.options,
+    mcp: { call: () => ({ structuredContent: { item: { runs: [] } } }), close() {} },
+    home,
+    boxes: true,
+    sweep: false,
+    machineChecks: false,
+    daytonaTestUrl: api.url,
+    daytonaTestSsh: { port, identity: join(host.root, 'key') },
+    agents: [{ name: 'fake', command: 'node' }],
+    workerBranchOwner: 'eps5000',
+    log: (line) => logs.push(line),
+  };
+  const ssh = createSshAdapter(options);
+  // Stop at checkout after real SSH readiness and setup. SC-001 covers work through finish.
+  const stop = 'J7 reached checkout';
+  const box = {
+    ...ssh,
+    async prepare() {
+      throw Object.assign(Error(stop), { refusedByGit: true, startReason: stop });
+    },
+  };
+  const loop = createDispatchLoop({ ...options, machines: { ssh, box } });
+  t.after(async () => {
+    await loop.close();
+    await ssh.close();
+  });
+  await loop.waitForBoxes();
+  await loop.heartbeat();
+  const size = { vcpu: 4, ram_gib: 8, disk_gib: 20 };
+  const gf = { size, dockerfile: 'Dockerfile', auto_delete_min: 90 };
+  d.settings('DKT', {
+    size: { vcpu: 2, ram_gib: 4, disk_gib: 10 },
+    auto_delete_min: 60,
+    setup: 'echo DKT >> /home/worker/setup-log',
+  });
+  d.settings('GF', gf);
+  const start = async (id, reason = stop) => {
+    assert.deepEqual(d.place(id), []);
+    const row = d.row(id);
+    assert.equal(row?.machine_id, 'wm_box', JSON.stringify({ row, logs }));
+    await loop.dispatchOnce();
+    await loop.waitForBoxes();
+    // Drive the runner's repeated absence checks with virtual minutes.
+    for (let i = 0; i < 12 && d.row(id).state !== 'ended'; i++) {
+      d.advance();
+      await loop.heartbeat();
+      await loop.waitForBoxes();
+    }
+    assert.equal(
+      d.row(id).end_reason,
+      reason,
+      JSON.stringify({ row: d.row(id), logs, calls: api.calls.map((c) => c.path) }),
+    );
+    assert.equal(d.row(id).state, 'ended');
+    // Retire this ready fixture so the dispatcher cannot select it again.
+    d.cancel(id);
+    assert.deepEqual([...sandboxes.keys()], ['other']);
+    assert.equal(live.size, 0);
+  };
+  await start('DKT-2');
+  await start('GF-2');
+  assert.equal(builds.length, 1);
+  await start('GF-3');
+  assert.equal(builds.length, 1);
+  await commit('FROM debian\n');
+  await start('GF-4');
+  d.settings('GF', { ...gf, size: { ...size, vcpu: 6 } });
+  await start('GF-5');
+  api.key = 'j7-sandbox-only-key';
+  await saveProviderKey(home, 'daytona', api.key);
+  await commit('FROM busybox\n');
+  await start(
+    'GF-6',
+    "Daytona refused to build GF's snapshot: the saved key can't create snapshots. Save a key that may create snapshots, or clear the Dockerfile to use the setup command.",
+  );
+  assert.deepEqual(
+    api.calls
+      .filter((c) => c.method === 'DELETE' && c.path.startsWith('/snapshots/'))
+      .map((c) => c.path),
+    ['/snapshots/build-1', '/snapshots/build-2'],
+  );
+  const waits = d.place('ALT-2');
+  assert.equal(
+    waits.find((w) => w.item_id === 'ALT-2')?.reason,
+    "Set this project's Daytona sandbox size, auto-delete and tools in Settings > Workers.",
+  );
+  assert.equal(d.row('ALT-2'), undefined);
+  // Known SHA-256 prefixes for the committed bytes and [cpu, memory, disk].
+  const first = 'docket-GF-1f6c48af03ef';
+  const changed = 'docket-GF-86dcbcd8a52a';
+  const resized = 'docket-GF-6d30691089f5';
+  const denied = 'docket-GF-e7be3020d7ba';
+  assert.deepEqual(
+    builds.map(({ name, buildInfo, cpu, memory, disk }) => [
+      name,
+      buildInfo.dockerfileContent,
+      cpu,
+      memory,
+      disk,
+    ]),
+    [
+      [first, 'FROM alpine\n', 4, 8, 20],
+      [changed, 'FROM debian\n', 4, 8, 20],
+      [resized, 'FROM debian\n', 6, 8, 20],
+      [denied, 'FROM busybox\n', 6, 8, 20],
+    ],
+  );
+  assert.deepEqual(
+    creates.map(({ labels, cpu, memory, disk, autoDeleteInterval, snapshot }) => [
+      labels.dispatch,
+      cpu,
+      memory,
+      disk,
+      autoDeleteInterval,
+      snapshot,
+    ]),
+    [
+      [d.row('DKT-2').id, 2, 4, 10, 60, undefined],
+      [d.row('GF-2').id, 4, 8, 20, 90, first],
+      [d.row('GF-3').id, 4, 8, 20, 90, first],
+      [d.row('GF-4').id, 4, 8, 20, 90, changed],
+      [d.row('GF-5').id, 6, 8, 20, 90, resized],
+    ],
+  );
+  assert.deepEqual([...snapshots.keys()], [privateName, resized]);
+  assert.deepEqual([...sandboxes.values()], [{ name: 'other' }]);
+  assert.deepEqual(await readdir(join(home, 'daytona-hosts')), []);
+  assert.ok(api.calls.every((c) => c.authorized));
+  assert.equal(await on(({ fs }) => fs.readFileSync('/home/worker/setup-log', 'utf8')), 'DKT\n');
 });
