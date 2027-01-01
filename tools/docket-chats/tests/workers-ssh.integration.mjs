@@ -1622,7 +1622,7 @@ async function wholeRun(t, { host, on }, { limited = false, daytona } = {}) {
   }
   const parked = () => tools.some((call) => call.name === 'park_run');
   const logs = [];
-  const loop = createDispatchLoop({
+  const options = {
     log: (text) => logs.push(text),
     baseUrl,
     sshConfigPath,
@@ -1650,7 +1650,7 @@ async function wholeRun(t, { host, on }, { limited = false, daytona } = {}) {
       if (last === 'end') ends.push(body);
       return new Response(
         JSON.stringify(
-          daytona && body?.state === 'starting'
+          daytona && !worked && body?.state === 'starting'
             ? {
                 machine: {
                   ...machine,
@@ -1661,7 +1661,8 @@ async function wholeRun(t, { host, on }, { limited = false, daytona } = {}) {
         ),
       );
     },
-  });
+  };
+  let loop = createDispatchLoop(options);
   t.after(() => loop.close());
   await loop.waitForBoxes();
   await loop.dispatchOnce();
@@ -1703,6 +1704,16 @@ async function wholeRun(t, { host, on }, { limited = false, daytona } = {}) {
     assert.ok(tools.some((x) => x.name === 'claim_lead'));
     assert.ok(tools.some((x) => x.name === 'get_item'));
     assert.ok(tools.some((x) => x.name === 'add_note'));
+    await loop.close();
+    const beforeRestart = daytona.count();
+    daytona.restart();
+    passed += 61 * 60_000;
+    worked = true;
+    loop = createDispatchLoop(options);
+    await loop.waitForBoxes();
+    await tick();
+    daytona.checkRestart();
+    assert.ok(daytona.count() > beforeRestart, 'finish after JSON restart must refresh access');
   }
   if (limited) {
     await until(parked, 'the park until the reset');
@@ -2813,6 +2824,16 @@ test('DKT-766 SC-001 Daytona claim, setup, work, park, wake and delete without f
       config,
       key: api.key,
       count: () => count,
+      restart() {
+        this.first = children.length;
+      },
+      checkRestart() {
+        const ssh = children.slice(this.first).find((c) => c.spawnargs[0] === 'ssh');
+        assert.ok(
+          ssh && ssh.spawnargs.some((arg) => arg.includes('daytona-hosts/')),
+          'first SSH after restart must use a fresh token file',
+        );
+      },
       options: {
         boxTimes: { prepare: 45000 },
         sweep: false,

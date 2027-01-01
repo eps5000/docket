@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, stat, mkdtemp, rm } from 'node:fs/promises';
+import { writeFile, readFile, stat, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createBoxCommands } from '../lib/workers/boxes.mjs';
@@ -280,4 +280,17 @@ test('Daytona rejects malformed SSH entries and stops deletion on failed revoke'
   assert.equal((await box.delete(name)).result, 'unclear');
   assert.equal(fake.calls.at(-1).path, '/sandbox/' + name + '/ssh-access');
   assert.ok(!log.join(' ').includes('fake-invalid-token'));
+});
+
+test('Daytona renewals preserve existing stream aliases and their options', async (t) => {
+  const { fake, box, home } = await fixture(t);
+  const hosts = join(home, 'provider-hosts');
+  const other = 'Host other-stream\n  HostName other.example.org\n  User other-user\n';
+  await writeFile(hosts, other, { mode: 0o600 });
+  fake.reply = () => ({ token: 'fake-daytona-token-value' });
+  for (let i = 0; i < 2; i++) assert.equal((await box.reach(name)).result, 'done');
+  const { stdout } = await promisify(execFile)('ssh', ['-G', '-F', hosts, 'other-stream']);
+  assert.ok(stdout.includes('hostname other.example.org\n'));
+  assert.ok(stdout.includes('user other-user\n'));
+  assert.equal((await readFile(hosts, 'utf8')).match(/Include /g)?.length, 1);
 });
