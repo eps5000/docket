@@ -1,3 +1,4 @@
+import { channel } from 'node:diagnostics_channel';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -15,7 +16,9 @@ import { readPresets } from '../lib/agent-checks.mjs';
 import { bridgeServerForAgent } from '../lib/bridge.mjs';
 import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
 import { docketLink } from '../lib/workers/box-loop.mjs';
-import { boxName } from '../lib/workers/boxes.mjs';
+import { fakeDaytona } from './fake-daytona.mjs';
+import { saveProviderKey } from '../lib/workers/credentials.mjs';
+import { boxName, createBoxCommands } from '../lib/workers/boxes.mjs';
 
 const exec = promisify(execFile);
 const fixture = resolve('tools/docket-chats/tests/fixtures/sshd');
@@ -1101,8 +1104,8 @@ const MACHINE = {
   stopLimitMs: 3000,
 };
 
-async function boxes(t, settings = {}) {
-  const host = await sshd(t);
+async function boxes(t, settings = {}, sshOptions) {
+  const host = await sshd(t, sshOptions);
   const on = control(t, host.name);
   await on(({ sh }) =>
     sh(`
@@ -1564,7 +1567,7 @@ async function journey(t, { host, on }) {
  * DKT-563: the loop of the runner takes one worker through a box that a made-up provider makes.
  * DKT-447 `limited`: its agent hits its usage limit, the run parks until the reset and the box goes.
  */
-async function wholeRun(t, { host, on }, { limited = false } = {}) {
+async function wholeRun(t, { host, on }, { limited = false, daytona } = {}) {
   const { baseUrl, calls: tools } = await madeUpDocket(t);
   const id = limited ? 'dp_limit' : 'dp_loop';
   // DKT-750: the made-up Docket's instance is in the name.
@@ -1574,13 +1577,20 @@ async function wholeRun(t, { host, on }, { limited = false } = {}) {
   await writeFile(sshConfigPath, known.replace('Host docket-worker', `Host ${name}`));
   const cloud = join(host.root, limited ? 'cloud-limit' : 'cloud');
   const fake = [process.execPath, resolve('tools/docket-chats/tests/fake-cloud.mjs'), cloud];
-  const config = { provider: 'made-up', target: '{name}', work_dir: '/home/worker/workers' };
+  let config = { provider: 'made-up', target: '{name}', work_dir: '/home/worker/workers' };
   for (const kind of ['create', 'reach', 'setup', 'delete'])
     config[kind] = [...fake, kind, '{name}'];
   config.list = [...fake, 'list'];
+  const home = join(host.root, limited ? 'loop-home-limit' : 'loop-home');
+  if (daytona) {
+    config = daytona.config;
+    await saveProviderKey(home, 'daytona', daytona.key);
+  }
+  let action;
+  let resting = false;
   await on(({ sh }, text) => sh(text, 'worker'), `git config --global ${GITHUB}`);
   const dispatch = { id, item_id: 'DKT-563', project_key: 'DKT', agent: 'fake' };
-  const machine = { id: 'wm_box', kind: 'box', name: 'Box', provider: 'made-up', config };
+  const machine = { id: 'wm_box', kind: 'box', name: 'Box', provider: config.provider, config };
   const heard = [];
   const ends = [];
   let offered = true;
@@ -1598,7 +1608,7 @@ async function wholeRun(t, { host, on }, { limited = false } = {}) {
     messages: () => ({ messages: [] }),
     heartbeat: () => ({
       workers: [{ dispatch_id: dispatch.id, accepted: true }],
-      instructions: [],
+      instructions: action ? [{ dispatch_id: id, action }] : [],
     }),
   };
   let passed = 0;
@@ -1612,11 +1622,12 @@ async function wholeRun(t, { host, on }, { limited = false } = {}) {
   }
   const parked = () => tools.some((call) => call.name === 'park_run');
   const logs = [];
-  const loop = createDispatchLoop({
+  const options = {
     log: (text) => logs.push(text),
     baseUrl,
     sshConfigPath,
-    home: join(host.root, limited ? 'loop-home-limit' : 'loop-home'),
+    home,
+    ...daytona?.options,
     hostCapability: 'made-up',
     workerBranchOwner: 'eps5000',
     bridgePath: await installClient(host.root),
@@ -1625,7 +1636,7 @@ async function wholeRun(t, { host, on }, { limited = false } = {}) {
     clock: { now: () => Date.now() + passed },
     mcp: {
       call() {
-        const state = limited && parked() ? 'parked' : worked ? 'finished' : 'open';
+        const state = resting || (limited && parked()) ? 'parked' : worked ? 'finished' : 'open';
         const runs = [{ run_id: RUN, state }];
         return { structuredContent: { item: { status: 'progress', runs } } };
       },
@@ -1637,13 +1648,26 @@ async function wholeRun(t, { host, on }, { limited = false } = {}) {
       if (!answers[last] || last === 'claim')
         heard.push(body.event ?? body.state ?? body.outcome ?? last);
       if (last === 'end') ends.push(body);
-      return new Response(JSON.stringify(answers[last]?.() ?? {}));
+      return new Response(
+        JSON.stringify(
+          daytona && !worked && body?.state === 'starting'
+            ? {
+                machine: {
+                  ...machine,
+                  config: { ...config, work_dir: '/home/worker/replacement' },
+                },
+              }
+            : (answers[last]?.() ?? {}),
+        ),
+      );
     },
-  });
+  };
+  let loop = createDispatchLoop(options);
   t.after(() => loop.close());
   await loop.waitForBoxes();
   await loop.dispatchOnce();
   await loop.waitForBoxes();
+  if (daytona) assert.ok(heard.includes('working'), JSON.stringify({ heard, ends, logs }));
   // A limited agent's fact may follow at once; it comes after these five.
   assert.deepEqual((limited ? heard.slice(0, 5) : heard).toSorted(), [
     'claim',
@@ -1654,6 +1678,43 @@ async function wholeRun(t, { host, on }, { limited = false } = {}) {
   ]);
   const prompted = ({ fs }, file) => fs.readFileSync(file, 'utf8').includes('"prompt"');
   await until(() => on(prompted, agentEvents), 'the first prompt');
+  if (daytona) {
+    await daytona.work(id);
+    const tick = async (next) => {
+      action = next;
+      passed += 60_000;
+      await loop.heartbeat();
+      await loop.waitForBoxes();
+      action = undefined;
+    };
+    await tick('stop');
+    resting = true;
+    for (let i = 0; i < 8 && !heard.includes('parked'); i++) await tick();
+    assert.ok(heard.includes('parked'), JSON.stringify({ heard, ends, logs }));
+    const before = daytona.count();
+    resting = false;
+    await tick('wake');
+    for (let i = 0; i < 12 && heard.filter((x) => x === 'working').length < 2; i++) await tick();
+    assert.equal(
+      heard.filter((x) => x === 'working').length,
+      2,
+      JSON.stringify({ heard, ends, logs }),
+    );
+    assert.ok(daytona.count() > before);
+    assert.ok(tools.some((x) => x.name === 'claim_lead'));
+    assert.ok(tools.some((x) => x.name === 'get_item'));
+    assert.ok(tools.some((x) => x.name === 'add_note'));
+    await loop.close();
+    const beforeRestart = daytona.count();
+    daytona.restart();
+    passed += 61 * 60_000;
+    worked = true;
+    loop = createDispatchLoop(options);
+    await loop.waitForBoxes();
+    await tick();
+    daytona.checkRestart();
+    assert.ok(daytona.count() > beforeRestart, 'finish after JSON restart must refresh access');
+  }
   if (limited) {
     await until(parked, 'the park until the reset');
     const park = tools.find((call) => call.name === 'park_run');
@@ -1664,6 +1725,15 @@ async function wholeRun(t, { host, on }, { limited = false } = {}) {
     passed += 60_000;
     await loop.heartbeat();
     await loop.waitForBoxes();
+  }
+  if (daytona) {
+    assert.ok(
+      heard.includes('ended') && heard.at(-1) === 'deleted',
+      JSON.stringify({ heard, ends, logs }),
+    );
+    assert.ok(!JSON.stringify({ logs, ends }).includes('sc766tokenfixture'));
+    assert.ok((await readFile(join(home, 'daytona-known-hosts'), 'utf8')).trim());
+    return;
   }
   if (limited) {
     // The fact first, then the box loop's own park: parked, the box deleted, the dispatch kept.
@@ -2683,4 +2753,162 @@ test('DKT-768 without the runner the agent stops after 90 seconds by the wall cl
   await gone(x);
   await launchRelay(host, x, true);
   link.kill();
+});
+
+test('DKT-766 SC-001 Daytona claim, setup, work, park, wake and delete without forwarding', async (t) => {
+  const children = [];
+  const spawned = channel('child_process');
+  const capture = ({ process }) => children.push(process);
+  spawned.subscribe(capture);
+  t.after(() => spawned.unsubscribe(capture));
+  const context = await boxes(t, {}, { noForward: true });
+  const { host, on } = context;
+  const api = await fakeDaytona(t);
+  api.key = 'daytona-integration-fake-key';
+  const live = new Set();
+  let sandbox;
+  let count = 0;
+  // Token aliases have the fixture worker's uid, home and public key.
+  await on(({ fs }) => {
+    const line = fs
+      .readFileSync('/etc/passwd', 'utf8')
+      .split('\n')
+      .find((l) => l.startsWith('worker:'));
+    for (let i = 1; i <= 100; i++) {
+      fs.appendFileSync(
+        '/etc/passwd',
+        line.replace(/^worker:/, 'sc766tokenfixture' + i + ':') + '\n',
+      );
+      fs.appendFileSync('/etc/shadow', 'sc766tokenfixture' + i + ':*:20000:0:99999:7:::\n');
+    }
+  });
+  api.reply = ({ path, method, body }) => {
+    if (path.endsWith('/ssh-access')) {
+      if (method === 'DELETE') {
+        live.clear();
+        return {};
+      }
+      const token = 'sc766tokenfixture' + ++count;
+      live.add(token);
+      return { token };
+    }
+    if (method === 'GET') return { items: sandbox ? [sandbox] : [], nextCursor: null };
+    if (path === '/sandbox') sandbox = body;
+    if (method === 'DELETE') sandbox = null;
+    return { state: 'started' };
+  };
+  const preset = JSON.parse(await readFile(resolve('tools/docket-chats/providers.json'))).daytona
+    .config;
+  const port = Number(/Port (\d+)/.exec(await readFile(host.config, 'utf8'))[1]);
+  const home = join(host.root, 'loop-home');
+  const config = {
+    ...preset,
+    work_dir: '/home/worker/workers',
+    box_settings: {
+      setup: 'test -z "$DOCKET_BOX_KEY" && touch /home/worker/setup-ok',
+      ...preset.box_settings,
+      create_flags:
+        '--cpu 3 --memory 7 --disk 12 --region us --auto-stop 45 --auto-archive 1440 --auto-delete never'.split(
+          ' ',
+        ),
+    },
+  };
+  await wholeRun(t, context, {
+    daytona: {
+      config,
+      key: api.key,
+      count: () => count,
+      restart() {
+        this.first = children.length;
+      },
+      checkRestart() {
+        const after = children.slice(this.first).map((c) => c.spawnargs);
+        const firstSSH = after.findIndex((args) => args[0] === 'ssh');
+        assert.ok(
+          firstSSH > 0 && after.slice(0, firstSSH).some((args) => args.includes('reach')),
+          'provider reach must precede the first SSH launch after restart',
+        );
+        const ssh = after[firstSSH];
+        assert.ok(
+          ssh.some((arg) => arg.includes('daytona-hosts/')),
+          'first SSH after restart must use a fresh token file',
+        );
+      },
+      options: {
+        boxTimes: { prepare: 45000 },
+        sweep: false,
+        daytonaTestUrl: api.url,
+        daytonaTestSsh: { port, identity: join(host.root, 'key') },
+      },
+      async work(id) {
+        assert.deepEqual([sandbox.cpu, sandbox.memory, sandbox.disk], [3, 7, 12]);
+        await on(({ sh }) => sh('test -f /home/worker/setup-ok'));
+        const failed = createBoxCommands(
+          { ...config, box_settings: { ...config.box_settings, setup: 'exit 23' } },
+          {
+            ...this.options,
+            home,
+            readProviderKey: async () => api.key,
+            addKnownSecret: (value) => assert.ok(live.has(value)),
+          },
+        );
+        assert.equal((await failed.setup(sandbox.name)).result, 'unclear');
+        async function worker(id) {
+          const { readFile } = await import('node:fs/promises');
+          const { proxyPort, proxyKey } = JSON.parse(
+            await readFile('/home/worker/workers/.docket-runner/' + id + '/bridge.json'),
+          );
+          for (const name of ['get_item', 'add_note']) {
+            const response = await fetch(
+              'http://127.0.0.1:' + proxyPort + '/' + proxyKey + '/mcp',
+              {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: 1,
+                  method: 'tools/call',
+                  params: {
+                    name,
+                    arguments: {
+                      id: 'DKT-563',
+                      ...(name === 'add_note' ? { text: 'working' } : {}),
+                    },
+                  },
+                }),
+              },
+            );
+            if (!(await response.json()).result.structuredContent.ok) throw Error();
+          }
+        }
+        await exec('docker', [
+          'exec',
+          '-u',
+          'worker',
+          host.name,
+          'node',
+          '-e',
+          '(' + worker.toString() + ')(' + JSON.stringify(id) + ')',
+        ]);
+      },
+    },
+  });
+  assert.equal(sandbox, null);
+  assert.equal(live.size, 0);
+  assert.equal(api.calls.at(-1).method, 'GET');
+  const argv = children.map((child) => child.spawnargs);
+  const launches = argv.filter((args) =>
+    args.includes(config.target.replace('{name}', boxName('dp_loop', 'aaaaaaaa'))),
+  );
+  assert.ok(launches.length > 2);
+  assert.ok(!JSON.stringify(argv).includes(config.box_settings.setup));
+  assert.ok(!JSON.stringify(argv).includes(api.key));
+  const files = launches.map((args) => args[args.indexOf('-F') + 1]);
+  assert.equal(new Set(files).size, files.length);
+  const dir = join(home, 'workers', 'boxes');
+  const records = await Promise.all(
+    (await readdir(dir)).map((file) => readFile(join(dir, file), 'utf8')),
+  );
+  assert.ok(!JSON.stringify([argv, records, api.calls]).includes('sc766tokenfixture'));
+  assert.deepEqual(await readdir(join(home, 'daytona-hosts')), []);
 });

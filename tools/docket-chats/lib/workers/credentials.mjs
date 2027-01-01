@@ -196,6 +196,7 @@ export function createCredentials({ home, env = process.env, homedir = userHome(
       }
       return providers;
     },
+    addKnownSecret: learn,
     known: () => [...known],
     mask: (text) => maskText(String(text), [...known]),
     /** The projects with a saved token: their keys, never a value. */

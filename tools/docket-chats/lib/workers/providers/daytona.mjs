@@ -95,7 +95,16 @@ async function command([provider, verb, name, ...args]) {
     case 'stop':
       await api.stopSandbox(name);
       break;
+    case 'reach': {
+      const { data } = await api.createSshAccess(name, undefined, 60);
+      if (typeof data?.token !== 'string' || !/^[a-zA-Z0-9._~-]{16,1024}$/.test(data.token))
+        throw Error();
+      // Private pipe to the parent. Never pass the token to ssh on its command line.
+      process.stdout.write(data.token);
+      break;
+    }
     case 'delete':
+      await api.revokeSshAccess(name);
       await api.deleteSandbox(name);
       break;
     case 'list':
