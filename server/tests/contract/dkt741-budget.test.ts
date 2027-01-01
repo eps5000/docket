@@ -52,6 +52,50 @@ describe('DKT-741 provider budget', () => {
     sql().prepare('UPDATE worker_machines SET weekly_cap_usd=?').run(limit);
     return cloudCapReason(s.runtime.db, at(2), 'wm_box');
   }
+  function queue(project: string, id: string, item: string) {
+    if (project !== 'RCP') insertProject(s.runtime.db, project);
+    insertItem(s.runtime.db, { id: item, status: 'ready' });
+    sql()
+      .prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key=?")
+      .run(project);
+    sql()
+      .prepare(
+        `INSERT INTO dispatches(id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at)
+    VALUES (?,?,?,'implementer','wm_box','codex','queued','Ready','docket',?)`,
+      )
+      .run(id, project, item, at(1));
+  }
+  it('reserves two queued starts without reporting activity for an empty week', async () => {
+    box(-336, 1);
+    box(-168, 1);
+    queue('RCP', 'dp_a', 'RCP-14');
+    queue('RCP', 'dp_b', 'RCP-15');
+    expect(cap(2)).toContain('cap reached');
+    const money = cloudMoney(s.runtime.db, at(2));
+    expect(money.providers[0]?.spent).toBe(2);
+    expect(money.denied).toEqual([]);
+    expect((await workers()).insights).toEqual([]);
+  });
+  it('compares only observed hours with the same provider history', async () => {
+    box(-336, 4, 0.25);
+    box(-168, 4, 0.25);
+    box(-160, 1, 9, 'another');
+    box(-330, 1, 9, 'another');
+    box(1);
+    expect((await workers()).insights).toEqual([]);
+    s.clock.current = new Date(at(3));
+    expect((await workers()).insights).toEqual([
+      {
+        kind: 'unusual_week',
+        provider: 'fake',
+        this_week: 200,
+        usual_week: 100,
+        ratio: 2,
+        boxes_this_week: 1,
+        usual_boxes: 1,
+      },
+    ]);
+  });
   it('splits open and closed rows at Monday without stopping the running worker', async () => {
     box(-4, 5);
     box(-3);
@@ -117,7 +161,7 @@ describe('DKT-741 provider budget', () => {
     const account = {
       rates: { vcpu_hour: 0.25, ram_gib_hour: 0.25, disk_gib_hour: 1, free_disk_gib: 1 },
       provider_lifecycle: { auto_stop_min: 5, auto_archive_min: 10 },
-      account_limits: size,
+      account_limits: { ...size, vcpu: 4 },
     };
     sql()
       .prepare(
@@ -135,6 +179,15 @@ describe('DKT-741 provider budget', () => {
     }
     expect(cloudMoney(s.runtime.db, at(2)).providers[0]?.spent).toBe(1);
     expect(workerCosts(s.runtime.db, at(2)).get('dp_budget')?.week_cost_usd).toBe(1);
+    queue('ALT', 'dp_alt', 'ALT-1');
+    sql()
+      .prepare("INSERT INTO box_project_settings VALUES ('other','wm_box','ALT',?,1)")
+      .run(JSON.stringify({ size: { ...size, vcpu: 3 }, setup: 'true', auto_delete_min: 60 }));
+    expect(cap(3)).toContain('cap reached');
+    const both = cloudMoney(s.runtime.db, at(2));
+    expect(both.denied).toEqual([]);
+    expect(both.providers[0]?.spent).toBe(3);
+    expect(workerCosts(s.runtime.db, at(2)).get('dp_alt')?.week_cost_usd).toBe(2);
   });
   it('keeps only the latest stray count outside the cap', async () => {
     for (const count of [3, 0]) {

@@ -10,7 +10,7 @@ test('only complete listings report counts, without sending personal names or to
   const reports = [],
     lookups = [],
     logs = [];
-  let listing = [unknown, foreign, 'docket-dp--old', 'personal', 'personal'];
+  let listing = null;
   let partial = false;
   let saved = {};
   const sweep = createBoxSweep({
@@ -57,6 +57,9 @@ test('only complete listings report counts, without sending personal names or to
     mask: (text) => text,
     log: (line) => logs.push(line),
   });
+  await sweep.run();
+  assert.deepEqual(reports, []);
+  listing = [unknown, foreign, 'docket-dp--old', 'personal', 'personal'];
   await sweep.run();
   assert.deepEqual(lookups, [[unknown]]);
   assert.deepEqual(reports, [{ machine_id: 'wm_box', provider: 'namespace', count: 2 }]);
