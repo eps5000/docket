@@ -9,7 +9,8 @@ const usd = (n: number) => 'USD ' + n.toFixed(2);
 
 export function DaytonaBudget({ machine, data }: { machine: Machine; data: Workers }) {
   const spent = data.weekly_provider_costs.find((c) => c.provider === 'daytona')?.cost_usd ?? 0;
-  const cap = machine.weekly_cap_usd;
+  const caps = data.machines.filter(isDaytona).flatMap((m) => m.weekly_cap_usd ?? []);
+  const cap = caps.length ? Math.min(...caps) : null;
   const prices = Object.entries(machine.project_prices_usd ?? {}).sort(([a], [b]) =>
     a.localeCompare(b),
   );
@@ -65,11 +66,15 @@ function insightText(i: Insight) {
 
 export function CloudInsights({ data }: { data: Workers }) {
   const insights = data.insights ?? [];
-  const capped = data.machines.find(
-    (m) => isDaytona(m) && (m.budget_wait_projects?.length || m.cap_wait?.startsWith('Weekly')),
+  const machines = data.machines.filter(isDaytona);
+  const projects = [...new Set(machines.flatMap((m) => m.budget_wait_projects ?? []))]
+    .sort()
+    .join(', ');
+  const capped = projects || machines.some((m) => m.cap_wait?.startsWith('Weekly'));
+  const running = machines.reduce(
+    (total, m) => total + Math.max(0, (m.used_slots ?? 0) - (m.left_slots ?? 0)),
+    0,
   );
-  const projects = capped?.budget_wait_projects?.join(', ');
-  const running = capped ? Math.max(0, (capped.used_slots ?? 0) - (capped.left_slots ?? 0)) : 0;
   const failures = new Map<string, string>();
   for (const row of [
     ...data.groups

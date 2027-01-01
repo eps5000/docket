@@ -1443,7 +1443,10 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         CASE WHEN r.workspace IS NULL THEN 0 WHEN NOT json_valid(r.workspace) THEN 1
           WHEN json_type(r.workspace) <> 'object' THEN 1
           ELSE coalesce(json_type(r.workspace, '$.path'), 'null') NOT IN ('text', 'null') END AS workspace_unreadable,
-        d.created_at, d.ended_at, substr(d.last_output, -200) AS last_output, d.last_output_at, r.last_signal_at, d.last_write_at, d.restarts, d.box_failures
+        d.created_at, d.ended_at,
+        CASE WHEN d.state = 'starting' AND d.last_output GLOB 'Building Daytona snapshot from *'
+          THEN d.last_output ELSE substr(d.last_output, -200) END AS last_output,
+        d.last_output_at, r.last_signal_at, d.last_write_at, d.restarts, d.box_failures
     FROM json_each(?) x CROSS JOIN dispatches d ON d.id = x.value ->> '$.id' JOIN items i ON i.id = d.item_id
     LEFT JOIN runs r ON r.id = d.run_id
     LEFT JOIN worker_messages o ON o.id = (SELECT m3.id FROM json_each(x.value, '$.recent') w

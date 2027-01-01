@@ -176,6 +176,7 @@ for (const state of Object.keys(cases) as State[])
         await section.evaluate(
           (el) =>
             el.scrollWidth <= el.clientWidth &&
+            el.scrollHeight <= 900 &&
             el.getBoundingClientRect().top >= 0 &&
             el.getBoundingClientRect().bottom <= 900 &&
             document.documentElement.scrollWidth <= 1440,
