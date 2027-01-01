@@ -1,3 +1,4 @@
+import { leftBoxLine } from './leftBoxes';
 import { Link } from 'react-router';
 import { Callout } from '../../components/kit';
 import { paths } from '../../lib/paths';
@@ -108,29 +109,31 @@ export function CloudInsights({ data }: { data: Workers }) {
             {insightText(i)} {i.kind === 'over_budget' && settings}
           </Callout>
         ))}
-      {data.left_boxes?.map(
-        (b) =>
-          b.provider === 'daytona' &&
-          (b.notice === 'kept' || b.finding === 'work_not_on_origin' || b.state === 'parked') && (
-            <Callout key={b.dispatch_id} tone="warn">
-              <strong>
-                <Link to={paths.item(b.item_id)}>{b.title}</Link> · {b.work ?? 'no known branch'} ·
-                sandbox kept
-              </strong>{' '}
-              because its work may not be on GitHub.{' '}
-              {b.hourly_price_usd !== null &&
-                `It may cost about ${usd(b.hourly_price_usd)} an hour while running, cents a day while stopped (estimate). `}
-              <strong>
-                {b.provider_delete_at
-                  ? `Daytona deletes this sandbox on ${new Date(b.provider_delete_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} unless you open it.`
-                  : b.provider_delete_at === null
-                    ? 'Daytona won’t automatically delete this sandbox.'
-                    : ''}
-              </strong>{' '}
-              Push its work or ask its producer.
-            </Callout>
-          ),
-      )}
+      {data.left_boxes?.map((b) => {
+        if (b.provider !== 'daytona') return null;
+        const unpushed =
+          b.finding === 'work_not_on_origin' || (b.finding == null && b.notice === 'kept');
+        if (!unpushed && b.state !== 'parked') return null;
+        return (
+          <Callout key={b.dispatch_id} tone="warn">
+            <strong>
+              <Link to={paths.item(b.item_id)}>{b.title}</Link> · {b.work ?? 'no known branch'} ·
+              {unpushed ? 'sandbox kept' : 'Daytona sandbox'}
+            </strong>{' '}
+            {unpushed ? 'because its work may not be on GitHub.' : leftBoxLine(b).why}{' '}
+            {b.hourly_price_usd !== null &&
+              `It may cost about ${usd(b.hourly_price_usd)} an hour while running, cents a day while stopped (estimate). `}
+            <strong>
+              {b.provider_delete_at
+                ? `Daytona deletes this sandbox on ${new Date(b.provider_delete_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} unless you open it.`
+                : b.provider_delete_at === null
+                  ? 'Daytona won’t automatically delete this sandbox.'
+                  : ''}
+            </strong>{' '}
+            {unpushed && 'Push its work or ask its producer.'}
+          </Callout>
+        );
+      })}
       {[...failures].map(([item, message]) => (
         <Callout key={item} tone="warn">
           <strong>
