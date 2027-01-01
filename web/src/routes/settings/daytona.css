@@ -1,0 +1,161 @@
+.tl .dlg.daytona {
+  width: min(1180px, 100%);
+  max-height: calc(100dvh - 44px);
+  font-size: 14px;
+}
+.tl .daytona .body {
+  padding: 12px 16px;
+}
+.dt-columns,
+.dt-grid,
+.dt-title {
+  display: grid;
+  gap: 8px 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.dt-columns,
+.dt-title {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.dt-title {
+  align-items: center;
+  margin-bottom: 10px;
+}
+.dt-columns {
+  gap: 32px;
+}
+.dt-columns section + section {
+  border-left: 1px solid var(--line);
+  padding-left: 20px;
+  margin-left: -12px;
+}
+.tl .daytona h3 {
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--ink);
+  line-height: 1.2;
+  font-size: 15px;
+  margin: 10px 0 6px;
+}
+.tl .daytona h3:first-child {
+  margin-top: 0;
+}
+.tl .daytona p,
+.daytona small {
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.35;
+  margin: 4px 0 8px;
+  font-weight: 400;
+}
+.daytona .ws-field {
+  min-width: 0;
+  font-size: 13px;
+}
+.tl .daytona :is(input.input, textarea, select) {
+  font-size: 14px;
+  min-width: 0;
+  width: 100%;
+  padding: 5px 8px;
+  height: 32px;
+}
+.tl .daytona textarea.input {
+  height: 64px;
+  resize: vertical;
+}
+.daytona code {
+  display: block;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.dt-note {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 8px 0;
+  line-height: 1.4;
+}
+.daytona .dt-warning {
+  border-color: var(--warn);
+}
+.tl .daytona .dt-error {
+  color: var(--bad);
+}
+.dt-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+.dt-row > * {
+  flex: 1;
+}
+.dt-row button {
+  flex: none;
+}
+.dt-grid.rates {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: end;
+}
+.daytona .ws-field small {
+  margin: 0;
+}
+@media (max-width: 850px) {
+  .dt-columns,
+  .dt-title {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .dt-columns section + section {
+    border: 0;
+    padding: 0;
+    margin: 0;
+  }
+}
+@media (max-width: 540px) {
+  .dt-grid,
+  .dt-grid.rates {
+    grid-template-columns: 1fr;
+  }
+  .dt-row {
+    flex-wrap: wrap;
+  }
+}
+.tl .ov:has(.daytona) {
+  padding-top: 20px;
+  align-items: center;
+}
+.daytona footer {
+  align-items: center;
+}
+.daytona footer .dt-note {
+  margin: 0 auto 0 0;
+  font-size: 13px;
+}
+.daytona .dt-grid {
+  row-gap: 5px;
+}
+.daytona .dt-title {
+  grid-template-columns: 1fr 1fr;
+}
+.daytona .dt-title .ws-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.daytona .dt-title label {
+  white-space: nowrap;
+}
+.daytona .dt-title .input {
+  flex: 1;
+}
+@media (max-width: 650px) {
+  .daytona .dt-title {
+    grid-template-columns: 1fr;
+  }
+  .daytona footer {
+    flex-wrap: wrap;
+  }
+}

@@ -1,5 +1,6 @@
 /** DKT-454: add or edit one worker machine. Nothing here is a secret: commands carry none. */
 import { useEffect, useId, useRef, useState } from 'react';
+import { DaytonaEditor } from './DaytonaEditor';
 import type { BoxPreset } from '@docket/shared';
 import { Button, Dialog } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
@@ -29,6 +30,8 @@ export function MachineEditor({
   machine,
   sort,
   presets = [],
+  projects,
+  providerKeys,
   onClose,
   onSaved,
 }: {
@@ -39,6 +42,8 @@ export function MachineEditor({
   sort: number;
   /** DKT-787: the runner's box presets; none from an older runner. */
   presets?: BoxPreset[];
+  projects: string[];
+  providerKeys: unknown;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -103,6 +108,22 @@ export function MachineEditor({
       setSaving(false);
     }
   };
+  const choosing = form.kind === 'box' && !form.provider?.trim();
+  if (form.kind === 'box' && form.provider?.trim().toLowerCase() === 'daytona') {
+    return (
+      <DaytonaEditor
+        project={project}
+        projects={projects}
+        machine={machine}
+        sort={sort}
+        name={form.name}
+        preset={presets.find((p) => p.provider === 'daytona')}
+        providerKeys={providerKeys}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+  }
   return (
     <Dialog
       title={title}
@@ -110,7 +131,12 @@ export function MachineEditor({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" aria-disabled={saving || undefined} onClick={() => void save()}>
+          <Button
+            variant="primary"
+            disabled={choosing}
+            aria-disabled={saving || undefined}
+            onClick={() => void save()}
+          >
             {machine ? 'Save machine' : 'Add machine'}
           </Button>
         </>
@@ -139,14 +165,33 @@ export function MachineEditor({
           </div>
         )}
         {field('name', 'Name')}
-        {field(
-          'slots',
-          'Slots',
-          form.kind === 'local'
-            ? 'Workers at once on this PC; empty follows Workers at once.'
-            : 'Workers at once on it.',
-          'number',
+        {form.kind === 'box' && (
+          <div className="ws-field">
+            <label htmlFor={id + '-provider'}>Provider</label>
+            <input
+              className="input"
+              id={id + '-provider'}
+              list={id + '-choices'}
+              placeholder="Choose a provider"
+              value={form.provider ?? ''}
+              onChange={(e) => set({ provider: e.target.value })}
+            />
+            <datalist id={id + '-choices'}>
+              <option value="daytona">Daytona</option>
+              <option value="namespace">Namespace</option>
+            </datalist>
+            <span className="src">Choose a provider or type a name for your own commands.</span>
+          </div>
         )}
+        {!choosing &&
+          field(
+            'slots',
+            'Slots',
+            form.kind === 'local'
+              ? 'Workers at once on this PC; empty follows Workers at once.'
+              : 'Workers at once on it.',
+            'number',
+          )}{' '}
         {form.kind === 'ssh' && (
           <>
             {field('target', 'SSH target', 'A host alias from your SSH config.')}
@@ -167,24 +212,27 @@ export function MachineEditor({
                 {carriedWords(form, machine)}
               </p>
             )}
-            {field('provider', 'Provider', 'One name for every machine of this provider.')}
-            {field(
-              'target',
-              'SSH target',
-              "The host alias the reach command sets up for each box. Write {name} where the box's name goes: Docket puts in each box's own name, so for a box named docket-7, {name}.devbox.namespace becomes docket-7.devbox.namespace.",
-            )}
-            {field(
-              'work_dir',
-              'Working folder',
-              'Where workers clone and work on each box: a full path such as /workspaces/workers.',
-            )}
-            {gap && <p className="src">{gap}</p>}
-            {COMMANDS.map(([key, label, hint]) => field(key, label, hint))}
-            <p className="src">
-              A program and its arguments, as you would type them; no shell and no credential.
-            </p>
-            {field('price', 'Hourly price in dollars', 'For the estimate.', 'number')}
-            {field('cap', 'Weekly cap in dollars', 'No new box past it.', 'number')}
+            <div hidden={choosing}>
+              <div className="ws-editor">
+                {field(
+                  'target',
+                  'SSH target',
+                  "The host alias the reach command sets up for each box. Write {name} where the box's name goes: Docket puts in each box's own name, so for a box named docket-7, {name}.devbox.namespace becomes docket-7.devbox.namespace.",
+                )}
+                {field(
+                  'work_dir',
+                  'Working folder',
+                  'Where workers clone and work on each box: a full path such as /workspaces/workers.',
+                )}
+                {gap && <p className="src">{gap}</p>}
+                {COMMANDS.map(([key, label, hint]) => field(key, label, hint))}
+                <p className="src">
+                  A program and its arguments, as you would type them; no shell and no credential.
+                </p>
+                {field('price', 'Hourly price in dollars', 'For the estimate.', 'number')}
+                {field('cap', 'Weekly cap in dollars', 'No new box past it.', 'number')}
+              </div>
+            </div>
           </>
         )}
         {error && (
