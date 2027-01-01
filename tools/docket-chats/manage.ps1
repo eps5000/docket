@@ -15,14 +15,14 @@ param(
 
 $script:TopFiles = @('docket-chats.mjs', 'agents.json', 'providers.json', 'check-ssh.mjs', 'save-github-token.mjs', 'launch.ps1', 'launch.sh', 'manage.ps1', 'README.md')
 $script:LibFiles = @('acp-client.mjs', 'agent-checks.mjs', 'bridge.mjs', 'config.mjs', 'docket.mjs', 'fallback.mjs', 'mcp-stdio.cjs', 'mention-files.mjs', 'node-requirement.mjs', 'permissions.mjs', 'runner.mjs', 'worktree.mjs')
-$script:WorkerFiles = @('dispatch-loop.mjs', 'machines.mjs', 'state.mjs', 'ssh.mjs', 'stream-link.mjs', 'gateway.mjs', 'remote-agent.cjs', 'remote-proxy.cjs', 'remote-bridge.cjs', 'box-record.mjs', 'box-state.mjs', 'boxes.mjs', 'box-loop.mjs', 'box-sweep.mjs', 'credentials.mjs', 'held-rename.mjs')
-$script:VendorFiles = @('acp-sdk.mjs', 'LICENSE', 'README.md')
+$script:WorkerFiles = @('dispatch-loop.mjs', 'machines.mjs', 'state.mjs', 'ssh.mjs', 'stream-link.mjs', 'gateway.mjs', 'remote-agent.cjs', 'remote-proxy.cjs', 'remote-bridge.cjs', 'box-record.mjs', 'box-state.mjs', 'boxes.mjs', 'box-loop.mjs', 'box-sweep.mjs', 'credentials.mjs', 'held-rename.mjs', 'providers/daytona.mjs')
+$script:VendorFiles = @('acp-sdk.mjs', 'LICENSE', 'README.md', 'daytona-sdk.mjs', 'DAYTONA-LICENSE')
 
 function Get-Paths {
   if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA is not set.' }
   $root = Join-Path $env:LOCALAPPDATA 'docket-chats'
   $app = Join-Path $root 'app'
-  return @{ Root=$root; App=$app; Lib=(Join-Path $app 'lib'); Workers=(Join-Path $app 'lib/workers'); Vendor=(Join-Path $app 'vendor'); Launcher=(Join-Path $app 'launch.ps1') }
+  return @{ Root=$root; App=$app; Lib=(Join-Path $app 'lib'); Workers=(Join-Path $app 'lib/workers'); Providers=(Join-Path $app 'lib/workers/providers'); Vendor=(Join-Path $app 'vendor'); Launcher=(Join-Path $app 'launch.ps1') }
 }
 function Get-Task([string]$Name) {
   return @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $Name -and $_.TaskPath -eq '\' })
@@ -58,17 +58,17 @@ function Assert-Plain([string]$Path, [bool]$Directory) {
   }
 }
 function Copy-Known($paths) {
-  foreach ($dir in @($paths.Root, $paths.App, $paths.Lib, $paths.Workers, $paths.Vendor)) { Assert-Plain $dir $true }
+  foreach ($dir in @($paths.Root, $paths.App, $paths.Lib, $paths.Workers, $paths.Providers, $paths.Vendor)) { Assert-Plain $dir $true }
   foreach ($group in @(@($PSScriptRoot, $paths.App, $script:TopFiles),
                      @((Join-Path $PSScriptRoot 'lib'), $paths.Lib, $script:LibFiles),
                      @((Join-Path $PSScriptRoot 'lib/workers'), $paths.Workers, $script:WorkerFiles),
                      @((Join-Path $PSScriptRoot 'vendor'), $paths.Vendor, $script:VendorFiles))) {
     foreach ($file in $group[2]) { Assert-Plain (Join-Path $group[1] $file) $false }
   }
-  foreach ($dir in @($paths.Lib, $paths.Workers, $paths.Vendor)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+  foreach ($dir in @($paths.Lib, $paths.Workers, $paths.Providers, $paths.Vendor)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
   foreach ($file in $script:TopFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $paths.App -Force -ErrorAction Stop }
   foreach ($file in $script:LibFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib/$file") -Destination $paths.Lib -Force -ErrorAction Stop }
-  foreach ($file in $script:WorkerFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib/workers/$file") -Destination $paths.Workers -Force -ErrorAction Stop }
+  foreach ($file in $script:WorkerFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib/workers/$file") -Destination (Join-Path $paths.Workers $file) -Force -ErrorAction Stop }
   foreach ($file in $script:VendorFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "vendor/$file") -Destination $paths.Vendor -Force -ErrorAction Stop }
 }
 function Use-DefaultConfig($paths) {
@@ -246,7 +246,7 @@ function Invoke-Manage {
       return 0
     }
     if ($Action -eq 'Remove') {
-      foreach ($dir in @($paths.Root, $paths.App, $paths.Lib, $paths.Workers, $paths.Vendor)) { Assert-Plain $dir $true }
+      foreach ($dir in @($paths.Root, $paths.App, $paths.Lib, $paths.Workers, $paths.Providers, $paths.Vendor)) { Assert-Plain $dir $true }
       $task = @(Get-Task $TaskName)
       if ($task.Count -gt 0) {
         if ($task.Count -ne 1 -or -not (Test-OwnedTask $task[0] $paths)) { throw 'Scheduled task is not this runner; nothing was removed.' }
@@ -265,7 +265,7 @@ function Invoke-Manage {
           if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force -ErrorAction Stop }
         }
       }
-      foreach ($dir in @($paths.Workers, $paths.Lib, $paths.Vendor, $paths.App, $paths.Root)) {
+      foreach ($dir in @($paths.Providers, $paths.Workers, $paths.Lib, $paths.Vendor, $paths.App, $paths.Root)) {
         if (Test-Path -LiteralPath $dir) {
           if ($dir -eq $paths.Root -and (Test-Path -LiteralPath (Join-Path $paths.Root 'config.json'))) { continue }
           [IO.Directory]::Delete($dir, $false)

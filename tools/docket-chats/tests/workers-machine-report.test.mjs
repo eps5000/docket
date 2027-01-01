@@ -499,3 +499,16 @@ test("a machine with a worker is left to its worker's report and its memory isn'
   assert.deepEqual(reportOf(report.reports(new Set()), 'wm_home').facts, { free_memory_mb: 800 });
   report.close();
 });
+
+test('idle provider checks distinguish missing and rejected keys', async (t) => {
+  for (const [why, reason] of [
+    ['key', 'key not accepted'],
+    ['no_key', 'no key saved'],
+  ]) {
+    const x = await runner(t, { list: { result: 'refused', why } });
+    await x.beat();
+    const report = reportOf(await x.beat(), 'wm_box');
+    assert.equal(report.state, 'unavailable');
+    assert.equal(report.reason, 'fakecloud: ' + reason + '.');
+  }
+});
