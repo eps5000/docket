@@ -49,8 +49,8 @@ export function daytonaDraft(machine: Machine | null, project?: BoxProject) {
   };
 }
 export type Draft = ReturnType<typeof daytonaDraft>;
-export function preview(d: Draft, others: BoxProject[]) {
-  const account: BoxAccount = {
+export function accountOf(d: Draft): BoxAccount {
+  return {
     rates: {
       vcpu_hour: +d.vcpu_hour,
       ram_gib_hour: +d.ram_gib_hour,
@@ -71,6 +71,9 @@ export function preview(d: Draft, others: BoxProject[]) {
       auto_archive_min: +d.auto_archive_min * 1440,
     },
   };
+}
+export function preview(d: Draft, others: BoxProject[]) {
+  const account = accountOf(d);
   const settings: BoxProject = {
     size: { vcpu: +d.vcpu, ram_gib: +d.ram_gib, disk_gib: +d.disk_gib },
     auto_delete_min:

@@ -2,7 +2,7 @@ import { useState, useId } from 'react';
 import { boxProjectSchema, type BoxPreset, type RouteResult } from '@docket/shared';
 import { Button, Dialog } from '../../components/kit';
 import type { Machine } from '../agents/workersModel';
-import { daytonaDraft, preview, type Draft } from './daytonaModel';
+import { accountOf, daytonaDraft, preview, type Draft } from './daytonaModel';
 import { DaytonaAccount, keyStatus, type Field } from './DaytonaAccount';
 import './daytona.css';
 import { useQuery } from '@tanstack/react-query';
@@ -25,7 +25,7 @@ interface Props {
 
 export function DaytonaEditor(props: Props) {
   const { machine, project, projects, onClose } = props;
-  const id = machine?.id;
+  const id = machine && 'box_settings' in machine.config ? machine.id : undefined;
   const keys = machine?.project_key === null ? projects : [project];
   const read = useQuery({
     queryKey: ['daytona-sandboxes', id, machine?.version, keys],
@@ -171,22 +171,37 @@ function Form(props: Props & { rows: (RouteResult<'workers.sandbox'> & { key: st
     setSaving(true);
     let partial = false;
     try {
-      const result = saved
-        ? await apiClient['workers.updateMachine']({
-            params: { id: saved.id },
-            body: { ...body, expected_version: saved.version },
-          })
-        : await apiClient['workers.createMachine']({ body });
-      setSaved(result.machine);
-      partial = true;
-      await apiClient['workers.saveSandbox']({
-        params: { id: result.machine.id, key: project },
-        body: {
-          settings: parsed.data,
-          expected_version: current?.version ?? 0,
-          idempotency_key: crypto.randomUUID(),
-        },
-      });
+      // Updating a machine clears provider health. A project-only edit must never do that.
+      let account = saved;
+      if (
+        !account ||
+        !('box_settings' in account.config) ||
+        account.name !== body.name ||
+        account.project_key !== body.project_key ||
+        account.slots !== body.slots ||
+        account.weekly_cap_usd !== body.weekly_cap_usd ||
+        JSON.stringify(accountOf(daytonaDraft(account))) !== JSON.stringify(model.account)
+      ) {
+        const result = account
+          ? await apiClient['workers.updateMachine']({
+              params: { id: account.id },
+              body: { ...body, expected_version: account.version },
+            })
+          : await apiClient['workers.createMachine']({ body });
+        account = result.machine;
+        setSaved(account);
+        partial = true;
+      }
+      if (JSON.stringify(current?.settings) !== JSON.stringify(parsed.data)) {
+        await apiClient['workers.saveSandbox']({
+          params: { id: account.id, key: project },
+          body: {
+            settings: parsed.data,
+            expected_version: current?.version ?? 0,
+            idempotency_key: crypto.randomUUID(),
+          },
+        });
+      }
       props.onSaved();
     } catch (error) {
       if (error instanceof ApiError)
