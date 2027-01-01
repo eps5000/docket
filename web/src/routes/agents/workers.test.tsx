@@ -1016,3 +1016,32 @@ it.each(['Building Daytona snapshot from Dockerfile', 'Waiting for Daytona snaps
     expect(section.textContent).not.toContain('another start is building');
   },
 );
+
+it('reports every blocked Daytona project and the provider minimum on both meters', async () => {
+  const section = await show(
+    data({
+      machines: [
+        {
+          ...daytonaBox,
+          weekly_cap_usd: 30,
+          project_prices_usd: { GF: 0.66, ALT: 0.05 },
+          budget_wait_projects: ['GF'],
+        },
+        {
+          ...daytonaBox,
+          id: 'wm_second',
+          weekly_cap_usd: 20,
+          project_prices_usd: { DKT: 0.66 },
+          budget_wait_projects: ['DKT'],
+        },
+      ],
+      weekly_provider_costs: [{ provider: 'daytona', machine_id: daytonaBox.id, cost_usd: 19.9 }],
+    }),
+  );
+  expect.soft(section.textContent).toContain('New Daytona starts for DKT, GF wait until Monday');
+  expect.soft(section.textContent).not.toMatch(/New Daytona starts for [^.]*ALT/);
+  expect([...section.querySelectorAll('meter')].map((m) => [m.value, m.max])).toEqual([
+    [19.9, 20],
+    [19.9, 20],
+  ]);
+});
