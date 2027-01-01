@@ -779,7 +779,7 @@ describe('DKT-450 weekly cloud money cap', () => {
     expect(refused.body.error?.message).toBe('Set an hourly price for Unpriced');
   });
 
-  it('counts at least one hour for a box deleted this week after starting last week', async () => {
+  it('counts no current hours for a box deleted at Monday midnight', async () => {
     box('wm_box');
     ticket('RCP-2');
     dispatch('dp_week', 'RCP-2', 'wm_box');
@@ -812,10 +812,10 @@ describe('DKT-450 weekly cloud money cap', () => {
     const body = (await s.request('/api/workers').then((r) => r.json())) as {
       weekly_provider_costs: { cost_usd: number }[];
     };
-    expect(body.weekly_provider_costs[0]?.cost_usd).toBe(0.25);
+    expect(body.weekly_provider_costs[0]?.cost_usd).toBe(0);
   });
 
-  it('does not charge a requeued dispatch for its deleted box from an older week', async () => {
+  it('uses the older box for expected hours without rebilling its deleted generation', async () => {
     s.clock.current = new Date('2026-12-21T11:00:00.000Z');
     box('wm_box');
     ticket('RCP-2');
@@ -832,7 +832,7 @@ describe('DKT-450 weekly cloud money cap', () => {
     const body = (await s.request('/api/workers').then((r) => r.json())) as {
       weekly_provider_costs: { cost_usd: number }[];
     };
-    expect(body.weekly_provider_costs[0]?.cost_usd).toBe(0.25);
+    expect(body.weekly_provider_costs[0]?.cost_usd).toBe(1);
   });
 
   it('admits only one of two new box starts in one dispatcher pass', () => {

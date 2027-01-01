@@ -23,6 +23,8 @@ import {
   cloudCapReason,
   cloudMoney,
   nextBoxReason,
+  reservation,
+  spendInsights,
   weekDispatches,
   workerCosts,
   weekStartUtc,
@@ -220,13 +222,15 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
     add(machineUse, machineId, by);
     add(providerQueue, box?.provider ?? null, by);
   };
-  const spend = (machineId: string | null, boxes: 1 | -1) => {
+  const spend = (machineId: string | null, boxes: 1 | -1, project: string) => {
     const box = cloud?.machines.find((row) => row.id === machineId);
-    if (box) add(providerSpend, box.provider, boxes * (box.price ?? 0));
+    if (box) add(providerSpend, box.provider, boxes * (reservation(box, project) ?? 0));
   };
-  const capWait = (machineId: string) => {
+  const capWait = (machineId: string, project: string) => {
     const box = cloud?.machines.find((row) => row.id === machineId);
-    return cloud && box ? nextBoxReason(cloud, machineId, providerSpend.get(box.provider)) : null;
+    return cloud && box
+      ? nextBoxReason(cloud, machineId, providerSpend.get(box.provider), project)
+      : null;
   };
   /** Only boxes could take it, and they are off. */
   const onlyOff = (project: string, allowed?: string[]) => {
@@ -250,7 +254,7 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
     }
     if (row.state === 'queued' && onlyOff(row.project)) {
       // It can't start, so nothing waits behind it: no limit, no hour under the cap, no files.
-      if (!row.cap_wait) spend(row.machine_id, -1);
+      if (!row.cap_wait) spend(row.machine_id, -1, row.project);
       continue;
     }
     if (row.role !== 'producer') {
@@ -260,9 +264,9 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
       if (row.state !== 'queued') {
         if (!row.other_box) add(machineUse, row.machine_id);
       } else {
-        // Placed anew below, so it gives back the hour that the snapshot reserved for it.
+        // Placed anew below, so it gives back the amount that the snapshot reserved for it.
         queued.push(row);
-        if (!row.cap_wait) spend(row.machine_id, -1);
+        if (!row.cap_wait) spend(row.machine_id, -1, row.project);
       }
     }
     for (const part of row.role === 'implementer' ? row.parts : []) {
@@ -323,7 +327,7 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
         memory ??= `Waits for free memory on ${m.name}`;
         continue;
       }
-      const cap = capWait(m.id);
+      const cap = capWait(m.id, p.key);
       if (cap) {
         capReason ??= cap;
         continue;
@@ -344,17 +348,22 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
             : 'Waiting for a free slot'),
     };
   };
-  const take = (m: DispatchState['machines'][number], by: 1 | -1 = 1) => {
+  const take = (m: DispatchState['machines'][number], project: string, by: 1 | -1 = 1) => {
     occupy(m.id, by);
-    spend(m.id, by);
+    spend(m.id, by, project);
   };
   const at = new Map(queued.map((row) => [row, machines.find((m) => m.id === row.machine_id)]));
   const holding = new Set<DispatchState['active'][number]>();
   const hold = (row: DispatchState['active'][number]) => {
     const m = at.get(row);
-    // Without an hour under the cap it can't start, so it holds nothing.
-    if (!m || (m.sandboxProjects && !m.sandboxProjects.has(row.project)) || capWait(m.id)) return;
-    take(m);
+    // Without room under the cap it can't start, so it holds nothing.
+    if (
+      !m ||
+      (m.sandboxProjects && !m.sandboxProjects.has(row.project)) ||
+      capWait(m.id, row.project)
+    )
+      return;
+    take(m, row.project);
     holding.add(row);
     // The trial goes to a queued dispatch first, unless something else holds it.
     if (m.provider && mayTry(row, m.provider) && !trials.has(m.provider.provider))
@@ -369,7 +378,7 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
       const p = projects.get(row.project);
       if (!p || !row.dispatch_id) continue;
       const own = at.get(row);
-      if (own && holding.delete(row)) take(own, -1);
+      if (own && holding.delete(row)) take(own, row.project, -1);
       if (own?.provider && trials.get(own.provider.provider) === row)
         trials.delete(own.provider.provider);
       const gone = row.lost_on?.unreachable ? row.lost_on.machine_id : null;
@@ -500,7 +509,7 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
     hostUse++;
     add(projectUse, t.project);
     add(epicUse, t.epic);
-    take(chosen!);
+    take(chosen!, t.project);
     if (chosen!.provider?.trial) trials.set(chosen!.provider.provider, t);
     if (t.role === 'implementer')
       for (const part of t.parts) occupied.set(`${t.project}\0${part}`, t.id);
@@ -1332,7 +1341,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         ...m,
         used_slots: occupied.get(m.id) ?? 0,
         left_slots: left.get(m.id) ?? 0,
-        cap_wait: state.cloud ? nextBoxReason(state.cloud, m.id) : null,
+        cap_wait: state.cloud ? nextBoxReason(state.cloud, m.id, undefined, project) : null,
         ...(box ? { health: { state: box.state, message: box.message, until: box.until } } : {}),
       };
     });
@@ -1749,6 +1758,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       .filter((p) => p.started_by === 'docket' && (!project || p.key === project))
       .map((p) => p.key),
     week_cost_usd: totalWeekCost,
+    insights: state.cloud ? spendInsights(db, now, state.cloud) : [],
     weekly_provider_costs: providerCosts.map((c) => ({
       machine_id: c.machine_id,
       provider: c.provider,

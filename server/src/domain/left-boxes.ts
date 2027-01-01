@@ -30,6 +30,7 @@ const LEFT_SQL = `
          CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic,
          d.state, d.ended_at, d.updated_at, d.reason, d.run_id, d.requested_by, d.box_name,
          d.box_finding, r.parked_at,
+         json_extract(b.resolved_settings_json,'$.auto_delete_min') AS auto_delete_min,
          coalesce(b.provider, json_extract(m.config_json, '$.provider')) AS provider,
          coalesce(b.hourly_price_usd, m.hourly_price_usd) AS price,
          CASE WHEN b.provider IS NULL OR b.provider = json_extract(m.config_json, '$.provider')
@@ -59,8 +60,15 @@ type LeftRow = {
   parked_at: string | null;
   provider: string | null;
   price: number | null;
+  auto_delete_min: number | 'never' | null;
   provider_name: string | null;
 };
+
+function deleteAt(since: string, minutes: LeftRow['auto_delete_min']) {
+  if (typeof minutes !== 'number') return null;
+  const date = new Date(Date.parse(since) + minutes * 60000);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
 
 const noticeOf = (reason: string | null): Notice | null =>
   (Object.keys(BOX_NOTICES) as Notice[]).find((key) => reason?.startsWith(BOX_NOTICES[key])) ??
@@ -95,6 +103,7 @@ export function leftBoxes(db: Db, now: string, project?: string) {
         provider: row.provider,
         provider_name: row.provider_name,
         hourly_price_usd: row.price,
+        provider_delete_at: deleteAt(since, row.auto_delete_min),
         finding: row.box_finding,
         notice,
       },
