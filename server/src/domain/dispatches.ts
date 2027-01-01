@@ -2,11 +2,15 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import {
   ToolError,
+  resolveBoxSettings,
+  type BoxAccount,
+  type BoxProject,
   type BoxPreset,
   type WorktreeKept,
   boxName as instanceBoxName,
   dispatchOfBox as instanceDispatchOfBox,
 } from '@docket/shared';
+import { sandboxProjects, SANDBOX_WAIT } from './worker-machines.js';
 import type { ReadContext } from './contracts.js';
 import type { Config } from '../config.js';
 import type { WriteContext } from './write.js';
@@ -163,6 +167,32 @@ type Machine = {
   hourly_price_usd: number | null;
   weekly_cap_usd: number | null;
 };
+
+/** Resolve a new generation once. Claim replay reads that generation's copy. */
+function resolveSandbox(r: ReadContext, machine: Machine, project: string) {
+  const config = JSON.parse(machine.config_json) as { provider: string; box_settings?: BoxAccount };
+  if (config.provider !== 'daytona') return null;
+  const row = r.db.sqlite
+    .prepare('SELECT settings_json FROM box_project_settings WHERE machine_id=? AND project_key=?')
+    .pluck()
+    .get(machine.id, project) as string | undefined;
+  if (!row || !config.box_settings) throw new ToolError('conflict', SANDBOX_WAIT);
+  const settings = JSON.parse(row) as BoxProject;
+  const { hourly_price_usd, create_flags } = resolveBoxSettings(config.box_settings, settings);
+  return { ...config.box_settings, ...settings, create_flags, hourly_price_usd };
+}
+function reserveGeneration(w: WriteContext, d: Dispatch, m: Machine) {
+  const settings = resolveSandbox(read(w), m, d.project_key);
+  reserveBox(
+    w.db,
+    w.now,
+    d.id,
+    m.id,
+    (JSON.parse(m.config_json) as { provider: string }).provider,
+    settings?.hourly_price_usd ?? m.hourly_price_usd,
+    settings ? JSON.stringify(settings) : null,
+  );
+}
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 /** DKT-750: the box of a dispatch carries this Docket instance (`docket-<instance>-<dispatch>`). */
@@ -717,6 +747,7 @@ export const dispatchesService = {
     );
     const money = cloudMoney(r.db, r.now);
     const providers = boxProviders(r.db, r.now);
+    const configured = sandboxProjects(r);
     const row = rows.find((candidate) => {
       if (can?.skips?.includes(candidate.id)) return false;
       // DKT-738: the owner's Start of a run the stop parked carries its run; its ticket is In progress.
@@ -727,6 +758,7 @@ export const dispatchesService = {
       )
         return false;
       if (!candidate.machine_id) return true;
+      if (configured.get(candidate.machine_id)?.has(candidate.project_key) === false) return false;
       const box = providers.get(candidate.machine_id);
       // DKT-530: a full or resting provider keeps its own queue waiting, nobody else's.
       if (box && !can?.runsBoxes) return false;
@@ -777,7 +809,7 @@ export const dispatchesService = {
           dispatch: view(current),
           lease_token: token,
           box_name: current.box_name,
-          machine: this.machineConfig(read(w), current.machine_id),
+          machine: this.machineConfig(read(w), current.machine_id, current.id),
           workspace: workspace(read(w), current),
         };
       }
@@ -838,7 +870,7 @@ export const dispatchesService = {
       )
       .get(before.item_id, before.project_key);
     if (held) throw new ToolError('conflict', 'Worker starts are held for this project or epic.');
-    const selected = this.machineConfig(read(w), before.machine_id);
+
     const box = machine(read(w), before.machine_id);
     if (box?.kind === 'box') {
       if (!can?.runsBoxes) throw new ToolError('conflict', BOXES_OFF);
@@ -849,14 +881,7 @@ export const dispatchesService = {
           'conflict',
           'Box provider is at its slot cap; dispatch remains queued.',
         );
-      reserveBox(
-        w.db,
-        w.now,
-        id,
-        box.id,
-        (JSON.parse(box.config_json) as { provider: string }).provider,
-        box.hourly_price_usd,
-      );
+      reserveGeneration(w, before, box);
     }
     w.update('dispatches', id, {
       state: 'starting',
@@ -874,20 +899,34 @@ export const dispatchesService = {
       lease_token: token,
       // DKT-750 review: the runner makes the box only under this name, so a changed instance shows.
       box_name: after.box_name,
-      machine: selected,
+      machine: this.machineConfig(read(w), before.machine_id, id),
       workspace: workspace(read(w), after),
     };
   },
-  machineConfig(r: ReadContext, id: string | null) {
+  machineConfig(r: ReadContext, id: string | null, dispatchId?: string) {
     const row = machine(r, id);
+    const saved =
+      dispatchId && row?.kind === 'box'
+        ? (r.db.sqlite
+            .prepare(
+              'SELECT resolved_settings_json FROM worker_boxes WHERE dispatch_id=? ORDER BY generation DESC LIMIT 1',
+            )
+            .pluck()
+            .get(dispatchId) as string | null)
+        : null;
+    const settings = saved ? (JSON.parse(saved) as { hourly_price_usd: number }) : null;
+
     return (
       row && {
         id: row.id,
         name: row.name,
         kind: row.kind,
-        config: JSON.parse(row.config_json) as Record<string, unknown>,
+        config: {
+          ...(JSON.parse(row.config_json) as Record<string, unknown>),
+          ...(settings && { box_settings: settings }),
+        } as Record<string, unknown>,
         slots: row.slots,
-        hourly_price_usd: row.hourly_price_usd,
+        hourly_price_usd: settings?.hourly_price_usd ?? row.hourly_price_usd,
         weekly_cap_usd: row.weekly_cap_usd,
       }
     );
@@ -941,9 +980,18 @@ export const dispatchesService = {
     _observedAt?: string,
   ) {
     const before = active(w, id, token);
+    // A deleted box wakes without a second claim. A repeated starting
+    // report must return the reserved generation, even after another edit.
+    const answer = (row: Dispatch) => {
+      const machine =
+        next === 'starting' && row.state === 'starting' && row.box_state === 'reserved'
+          ? this.machineConfig(read(w), row.machine_id, id)
+          : null;
+      return { dispatch: view(row), ...(machine?.config.box_settings ? { machine } : {}) };
+    };
     // DKT-687: after the owner's stop only the stop's own end is reported; the reason stays.
     if (before.stopped_by_owner_at) {
-      if (next !== 'parked' && next !== 'ending') return { dispatch: view(before) };
+      if (next !== 'parked' && next !== 'ending') return answer(before);
       reason = OWNER_STOPPED;
     }
     const allowed: Record<string, string[]> = {
@@ -959,9 +1007,9 @@ export const dispatchesService = {
         w.update('dispatches', id, { reason: w.maskAgentText(reason) });
         const after = dispatch(read(w), id);
         changed(w, before, after, 'Runner updated worker reason');
-        return { dispatch: view(after) };
+        return answer(after);
       }
-      return { dispatch: view(before) };
+      return answer(before);
     }
     if (!allowed[before.state]?.includes(next))
       throw new ToolError('conflict', 'That worker state transition is not allowed.');
@@ -983,14 +1031,7 @@ export const dispatchesService = {
       if (cap) throw new ToolError('conflict', cap);
       if (boxesFull(w, selected))
         throw new ToolError('conflict', 'Box provider is at its slot cap; wake remains parked.');
-      reserveBox(
-        w.db,
-        w.now,
-        id,
-        selected.id,
-        (JSON.parse(selected.config_json) as { provider: string }).provider,
-        selected.hourly_price_usd,
-      );
+      reserveGeneration(w, before, selected);
     }
     w.update('dispatches', id, {
       state: next,
@@ -1010,7 +1051,7 @@ export const dispatchesService = {
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner reported worker state');
-    return { dispatch: view(after) };
+    return answer(after);
   },
   output(
     w: WriteContext,

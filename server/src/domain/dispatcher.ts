@@ -18,7 +18,7 @@ import { workflowPageDb } from './workflow/engine.js';
 import { projectPauses } from './project-pause.js';
 import { resolveSwitches } from './workflow-switches.js';
 import { SYSTEM_ACTOR, type WritePath } from './write.js';
-import { workerMachinesService } from './worker-machines.js';
+import { workerMachinesService, SANDBOX_WAIT, sandboxProjects } from './worker-machines.js';
 import {
   cloudCapReason,
   cloudMoney,
@@ -108,6 +108,7 @@ export interface DispatchState {
     state: string;
     free_memory_mb: number | null;
     invalid_facts?: boolean;
+    sandboxProjects?: Set<string> | undefined;
     /** DKT-530: a box machine's provider; machines of one provider share the record. */
     provider?: BoxProvider;
   }[];
@@ -279,6 +280,7 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
     let memory: string | null = null;
     let capReason: string | null = null;
     let resting: string | null = null;
+    let missingSandbox = false;
     let invalid = false;
     for (const m of machines) {
       if (
@@ -288,6 +290,10 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
         m.state === 'not_working'
       )
         continue;
+      if (m.sandboxProjects && !m.sandboxProjects.has(p.key)) {
+        missingSandbox = true;
+        continue;
+      }
       if (m.invalid_facts) {
         invalid = true;
         continue;
@@ -327,6 +333,7 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
     return {
       machine: null,
       reason:
+        (missingSandbox ? SANDBOX_WAIT : null) ??
         capReason ??
         memory ??
         resting ??
@@ -346,7 +353,7 @@ export function planDispatch(state: DispatchState, owner?: { overCap: boolean })
   const hold = (row: DispatchState['active'][number]) => {
     const m = at.get(row);
     // Without an hour under the cap it can't start, so it holds nothing.
-    if (!m || capWait(m.id)) return;
+    if (!m || (m.sandboxProjects && !m.sandboxProjects.has(row.project)) || capWait(m.id)) return;
     take(m);
     holding.add(row);
     // The trial goes to a queued dispatch first, unless something else holds it.
@@ -858,6 +865,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
     parts.set(row.item_id, list);
   }
   const providers = boxProviders(db, now);
+  const configured = sandboxProjects({ db });
   const machines = (
     sql
       .prepare(
@@ -876,6 +884,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       state: r.state,
       free_memory_mb: typeof facts?.free_memory_mb === 'number' ? facts.free_memory_mb : null,
       invalid_facts: !facts,
+      sandboxProjects: configured.get(r.id),
       provider: providers.get(r.id),
     };
   });
@@ -1533,6 +1542,8 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   /** What a queued dispatch waits for now, in the order in which the runner's queue checks. */
   const queueWait = (d: Dispatch): Reason => {
     if (orcaProjects.has(d.project_key)) return { reason: 'Orca starts workers for this project' };
+    const configured = state.machines.find((m) => m.id === d.machine_id)?.sandboxProjects;
+    if (configured && !configured.has(d.project_key)) return { reason: SANDBOX_WAIT };
     const box = providers.get(d.machine_id ?? '');
     const cap = d.machine_id ? cloudCapReason(db, now, d.machine_id, d.id, state.cloud) : null;
     // In the order of the runner's queue: holds, then boxes that are off, then the cap.

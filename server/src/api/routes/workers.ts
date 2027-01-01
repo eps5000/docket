@@ -23,6 +23,16 @@ export function workersRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): voi
     );
     return { mutation_id, ...result };
   });
+  defineRoute(api, 'workers.sandbox', deps, ({ read, params, services }) =>
+    services.workerMachines.sandbox(read, params.id, params.key),
+  );
+  defineRoute(api, 'workers.saveSandbox', deps, ({ mutate, params, body, services }) => {
+    const { result, mutation_id } = mutate(
+      (w) => services.workerMachines.saveSandbox(w, params.id, params.key, body),
+      body.idempotency_key,
+    );
+    return { mutation_id, ...result };
+  });
   defineRoute(api, 'workers.settings', deps, ({ read, params, services }) =>
     services.workerMachines.settings(read, params.key),
   );

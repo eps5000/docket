@@ -155,6 +155,8 @@ describe('the service stubs', () => {
       'worktreeLookup',
     ],
     workerMachines: [
+      'sandbox',
+      'saveSandbox',
       'machines',
       'boxGone',
       'workers',
