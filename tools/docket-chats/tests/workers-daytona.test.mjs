@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, stat, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createBoxCommands } from '../lib/workers/boxes.mjs';
@@ -36,6 +36,7 @@ async function fixture(t) {
   fake.key = 'fake-daytona-first-value';
   await saveProviderKey(home, 'daytona', fake.key);
   const log = [];
+  const secrets = new Set();
   const command = (...extra) =>
     createBoxCommands(
       {
@@ -45,10 +46,12 @@ async function fixture(t) {
       {
         readProviderKey: credentials.readProviderKey,
         daytonaTestUrl: fake.url,
+        home,
+        addKnownSecret: (value) => secrets.add(value),
         log: (line) => log.push(line),
       },
     );
-  return { fake, home, credentials, log, command, box: command('1440') };
+  return { fake, home, credentials, log, secrets, command, box: command('1440') };
 }
 test('Daytona preset keeps files and renews access over stream', () => {
   assert.ok(preset);
@@ -95,6 +98,7 @@ test('Daytona creates the claimed shape and snapshot, lists all pages, checks, s
       'POST /sandbox',
       ...Array(4).fill('GET /sandbox'),
       'POST /sandbox/' + name + '/stop',
+      'DELETE /sandbox/' + name + '/ssh-access',
       'DELETE /sandbox/' + name,
     ],
   );
@@ -216,4 +220,46 @@ test('docket-box check daytona prints a plain result and no provider diagnostics
   };
   await assert.rejects(run(), { stdout: '', stderr: 'key not accepted\n', code: 1 });
   assert.equal(fake.calls.length, 3);
+});
+
+test('Daytona reach pins the gateway privately, masks each token and revokes all before delete', async (t) => {
+  const { box, fake, home, secrets, log } = await fixture(t);
+  const live = new Set();
+  let serial = 0;
+  fake.reply = ({ method, path }) => {
+    if (path.endsWith('/ssh-access')) {
+      if (method === 'DELETE') {
+        live.clear();
+        return {};
+      }
+      const token = 'fake-access-' + ++serial;
+      live.add(token);
+      return { token };
+    }
+    return { state: 'started' };
+  };
+  for (let i = 1; i <= 2; i++) {
+    const answer = await box.reach(name);
+    assert.equal(answer.result, 'done');
+    const file = join(home, 'provider-hosts');
+    const known = join(home, 'daytona-known-hosts');
+    for (const path of [file, known]) assert.equal((await stat(path)).mode & 0o077, 0);
+    const { stdout } = await promisify(execFile)('ssh', [
+      '-G',
+      '-F',
+      file,
+      name + '.daytona.docket',
+    ]);
+    const token = 'fake-access-' + i;
+    assert.ok(stdout.includes('user ' + token + '\n'));
+    assert.ok(stdout.includes('hostname ssh.app.daytona.io\n'));
+    assert.ok(stdout.includes('stricthostkeychecking accept-new'));
+    assert.ok(stdout.includes(known));
+    assert.ok(secrets.has(token));
+    assert.ok(!JSON.stringify([answer, log]).includes(token));
+  }
+  assert.equal(live.size, 2);
+  assert.equal((await box.delete(name)).result, 'done');
+  assert.equal(live.size, 0);
+  assert.equal(fake.calls.at(-2).path, '/sandbox/' + name + '/ssh-access');
 });
