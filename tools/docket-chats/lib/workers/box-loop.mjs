@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { BOX_INSTANCE, boxName, createBoxCommands } from './boxes.mjs';
+import { BOX_INSTANCE, boxName, createBoxCommands, usesDaytonaSetup } from './boxes.mjs';
 import { maskText, openBoxStore } from './box-record.mjs';
 import { createBoxSweep } from './box-sweep.mjs';
 import { placement, requestedWorker, limitStop } from './ssh.mjs';
@@ -441,7 +441,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       }
       if (
         machine.config.setup &&
-        !(machine.config.provider === 'daytona' && machine.config.box_settings?.setup) &&
+        !usesDaytonaSetup(machine.config) &&
         machine.refreshAccess &&
         (await machine.refreshAccess(signal)).result !== 'done'
       )

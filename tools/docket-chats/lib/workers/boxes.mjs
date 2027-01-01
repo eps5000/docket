@@ -374,6 +374,15 @@ async function daytonaHost(home, name, token, test) {
   return file;
 }
 
+function builtinDaytona(commands, argv) {
+  return commands.provider === 'daytona' && argv?.[0] === 'docket-box' && argv[1] === 'daytona';
+}
+
+// Custom providers can share the Daytona settings schema without issuing SSH files.
+export function usesDaytonaSetup(config) {
+  return Boolean(config.box_settings?.setup && builtinDaytona(config, config.reach));
+}
+
 /**
  * create, reach, setup, list, stop and delete for one machine's config. Each takes the box name and
  * { limitMs, signal }, and answers { result: done | refused | unclear, why?, ...facts of the core }.
@@ -420,7 +429,7 @@ export function createBoxCommands(
       return { result: 'refused', why: 'not_marked' };
     // The project script belongs to the claimed sandbox, never the runner's shell.
     const projectSetup = commands.box_settings?.setup;
-    if (kind === 'setup' && commands.provider === 'daytona' && projectSetup) {
+    if (kind === 'setup' && usesDaytonaSetup(commands)) {
       const access = await call('reach', name, { signal });
       if (access.result !== 'done' || !access.sshFile) return { result: 'unclear', why: 'failed' };
       const argv = [
@@ -446,11 +455,7 @@ export function createBoxCommands(
     const argv = commands[kind].map((part) => part.replaceAll('{name}', name));
     // Setup runs project code. Only provider lifecycle commands can use the key.
 
-    const builtin =
-      kind !== 'setup' &&
-      commands.provider === 'daytona' &&
-      argv[0] === 'docket-box' &&
-      argv[1] === 'daytona';
+    const builtin = kind !== 'setup' && builtinDaytona(commands, argv);
     const observation = builtin ? {} : undefined;
     const key = kind === 'setup' ? null : await readProviderKey?.(commands.provider, observation);
     if (builtin) {
