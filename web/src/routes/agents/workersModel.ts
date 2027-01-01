@@ -268,7 +268,10 @@ export function machineOf(machine: Machine, data: Workers, now: number) {
   const target = 'target' in machine.config ? machine.config.target : null;
   const daytona = isDaytona(machine);
   const price = daytona ? null : machine.hourly_price_usd;
-  const detail = kind === 'ssh' ? target : price !== null && `${formatUsd(price)} an hour`;
+  const detail =
+    kind === 'ssh'
+      ? target
+      : price !== null && `${formatUsd(price)} an hour · estimates, not a bill`;
   const until = health?.until ? formatClock(health.until) : null;
   let state = { text: 'Working', tone: 'ok' };
   if (data.runner.state === 'off') state = { text: 'Runner not running', tone: 'bad' };
@@ -291,7 +294,7 @@ export function machineOf(machine: Machine, data: Workers, now: number) {
     if (!daytona) {
       const spent = data.weekly_provider_costs.find((c) => c.machine_id === machine.id)?.cost_usd;
       const of = machine.weekly_cap_usd === null ? '' : ` of ${formatUsd(machine.weekly_cap_usd)}`;
-      parts.push(`this week ${money(spent ?? 0)}${of}`);
+      parts.push(`this week ${money(spent ?? 0)}${of} · estimates, not a bill`);
     } else if (health?.message === 'No box capacity') parts.push('no room at Daytona');
   } else {
     const { free_memory_mb: free, load } = facts;
