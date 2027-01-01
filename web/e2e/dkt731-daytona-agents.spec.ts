@@ -53,7 +53,10 @@ function fixture(state: State): RouteResult<'workers.list'> {
       box(),
     ],
     provider_budgets: [{ provider, weekly_cap_usd: 20, budget_wait_projects }],
-    weekly_provider_costs: [{ provider, machine_id: 'wm_daytona', cost_usd: cases[state][0] }],
+    weekly_provider_costs: [
+      { provider, machine_id: 'wm_daytona', cost_usd: cases[state][0] },
+      { provider: 'namespace', machine_id: 'wm_box', cost_usd: 3.4 },
+    ],
     insights:
       state === 'over'
         ? [{ kind: 'over_budget', provider, amount: 310, workers: ['a', 'b'] }]
@@ -153,6 +156,13 @@ for (const state of Object.keys(cases) as State[])
       await setTheme(page, theme);
       const section = page.getByRole('region', { name: 'Workers', exact: true });
       await expect(section).toContainText(cases[state][1]);
+      if (state === 'normal') {
+        const namespace = section.locator('[data-machine="wm_box"]');
+        await expect.soft(namespace).toContainText('$0.25 an hour · estimates, not a bill');
+        await expect
+          .soft(namespace)
+          .toContainText('This week ~$3.40 of $20.00 · estimates, not a bill');
+      }
       const card = section.locator('[data-machine="wm_daytona"]');
       await expect(card).toContainText('USD 0.66 an hour for DKT');
       await expect(card).toContainText('USD 0.33 an hour for GF');
