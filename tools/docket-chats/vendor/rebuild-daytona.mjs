@@ -76,6 +76,8 @@ try {
     platform: 'node',
     format: 'esm',
     target: 'node22',
+    // Keep embedded whitespace in generated strings escaped for git diff --check.
+    supported: { 'template-literal': false },
     minify: true,
     legalComments: 'eof',
   });

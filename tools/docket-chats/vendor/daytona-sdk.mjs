@@ -3884,8 +3884,7 @@ var qj = D((hZe, zj) => {
     for (var e in t) this[e] = t[e];
   }
   qve.inherits(dt, pR);
-  dt.LINE_BREAK = `\r
-`;
+  dt.LINE_BREAK = '\r\n';
   dt.DEFAULT_CONTENT_TYPE = 'application/octet-stream';
   dt.prototype.append = function (t, e, r) {
     ((r = r || {}), typeof r == 'string' && (r = { filename: r }));
@@ -4534,18 +4533,8 @@ var Xj = D((cn, cS) => {
     if (r) {
       let n = this.color,
         s = '\x1B[3' + (n < 8 ? n : '8;5;' + n),
-        o = `  ${s};1m${e} \x1B[0m`;
-      ((t[0] =
-        o +
-        t[0]
-          .split(
-            `
-`,
-          )
-          .join(
-            `
-` + o,
-          )),
+        o = '  '.concat(s, ';1m').concat(e, ' \x1B[0m');
+      ((t[0] = o + t[0].split('\n').join('\n' + o)),
         t.push(s + 'm+' + cS.exports.humanize(this.diff) + '\x1B[0m'));
     } else t[0] = hEe() + e + ' ' + t[0];
   }
@@ -4553,11 +4542,7 @@ var Xj = D((cn, cS) => {
     return cn.inspectOpts.hideDate ? '' : new Date().toISOString() + ' ';
   }
   function mEe(...t) {
-    return process.stderr.write(
-      aS.formatWithOptions(cn.inspectOpts, ...t) +
-        `
-`,
-    );
+    return process.stderr.write(aS.formatWithOptions(cn.inspectOpts, ...t) + '\n');
   }
   function gEe(t) {
     t ? (process.env.DEBUG = t) : delete process.env.DEBUG;
@@ -4577,10 +4562,7 @@ var Xj = D((cn, cS) => {
       (this.inspectOpts.colors = this.useColors),
       aS
         .inspect(t, this.inspectOpts)
-        .split(
-          `
-`,
-        )
+        .split('\n')
         .map((e) => e.trim())
         .join(' ')
     );
@@ -4627,10 +4609,7 @@ var e2 = D((yR, Zj) => {
     return typeof t != 'string'
       ? !1
       : t
-          .split(
-            `
-`,
-          )
+          .split('\n')
           .some((e) => e.indexOf('(https.js:') !== -1 || e.indexOf('node:https:') !== -1);
   }
   function lS(t, e) {
@@ -4699,7 +4678,9 @@ var e2 = D((yR, Zj) => {
           },
           u = () => {
             ((a = null), (i = !0));
-            let f = new Error(`A "socket" was not created for HTTP request before ${c}ms`);
+            let f = new Error(
+              'A "socket" was not created for HTTP request before '.concat(c, 'ms'),
+            );
             ((f.code = 'ETIMEOUT'), l(f));
           },
           d = (f) => {
@@ -4720,7 +4701,9 @@ var e2 = D((yR, Zj) => {
               return;
             }
             let g = new Error(
-              `no Duplex stream was returned to agent-base for \`${n.method} ${n.path}\``,
+              'no Duplex stream was returned to agent-base for `'
+                .concat(n.method, ' ')
+                .concat(n.path, '`'),
             );
             l(g);
           };
@@ -4736,7 +4719,11 @@ var e2 = D((yR, Zj) => {
           typeof c == 'number' && c > 0 && (a = setTimeout(u, c)),
           'port' in o && typeof o.port != 'number' && (o.port = Number(o.port)));
         try {
-          (Zf('Resolving socket for %o request: %o', o.protocol, `${n.method} ${n.path}`),
+          (Zf(
+            'Resolving socket for %o request: %o',
+            o.protocol,
+            ''.concat(n.method, ' ').concat(n.path),
+          ),
             Promise.resolve(this.promisifiedCallback(n, o)).then(p, d));
         } catch (f) {
           Promise.reject(f).catch(d);
@@ -4789,20 +4776,11 @@ var t2 = D((th) => {
       function u(d) {
         (s.push(d), (n += d.length));
         let p = Buffer.concat(s, n);
-        if (
-          p.indexOf(`\r
-\r
-`) === -1
-        ) {
+        if (p.indexOf('\r\n\r\n') === -1) {
           (eh('have not received end of HTTP headers yet...'), o());
           return;
         }
-        let g = p.toString(
-            'ascii',
-            0,
-            p.indexOf(`\r
-`),
-          ),
+        let g = p.toString('ascii', 0, p.indexOf('\r\n')),
           y = +g.split(' ')[1];
         (eh('got proxy server response: %o', g), e({ statusCode: y, buffered: p }));
       }
@@ -4881,17 +4859,15 @@ var s2 = D((Ml) => {
             ? (rh('Creating `tls.Socket`: %o', n), (o = n2.default.connect(n)))
             : (rh('Creating `net.Socket`: %o', n), (o = r2.default.connect(n)));
           let i = Object.assign({}, n.headers),
-            c = `CONNECT ${`${r.host}:${r.port}`} HTTP/1.1\r
-`;
-          n.auth && (i['Proxy-Authorization'] = `Basic ${Buffer.from(n.auth).toString('base64')}`);
+            a = ''.concat(r.host, ':').concat(r.port),
+            c = 'CONNECT '.concat(a, ' HTTP/1.1\r\n');
+          n.auth &&
+            (i['Proxy-Authorization'] = 'Basic '.concat(Buffer.from(n.auth).toString('base64')));
           let { host: l, port: u, secureEndpoint: d } = r;
-          (DEe(u, d) || (l += `:${u}`), (i.Host = l), (i.Connection = 'close'));
-          for (let S of Object.keys(i))
-            c += `${S}: ${i[S]}\r
-`;
+          (DEe(u, d) || (l += ':'.concat(u)), (i.Host = l), (i.Connection = 'close'));
+          for (let S of Object.keys(i)) c += ''.concat(S, ': ').concat(i[S], '\r\n');
           let p = kEe.default(o);
-          o.write(`${c}\r
-`);
+          o.write(''.concat(c, '\r\n'));
           let { statusCode: f, buffered: g } = yield p;
           if (f === 200) {
             if ((e.once('socket', NEe), r.secureEndpoint)) {
@@ -4907,7 +4883,7 @@ var s2 = D((Ml) => {
             return o;
           }
           if (r.secureEndpoint && !BEe(f))
-            throw (o.destroy(), new Error(`Unexpected proxy CONNECT response status: ${f}`));
+            throw (o.destroy(), new Error('Unexpected proxy CONNECT response status: '.concat(f)));
           o.destroy();
           let y = new r2.default.Socket({ writable: !1 });
           return (
@@ -5754,7 +5730,7 @@ var Cr = D((_Ze, oV) => {
               (s) => {
                 (n.push(s), Fl.postMessage(r, '*'));
               }
-            ))(`axios@${Math.random()}`, [])
+            ))('axios@'.concat(Math.random()), [])
           : (r) => setTimeout(r))(typeof setImmediate == 'function', is(Fl.postMessage)),
     K_e =
       typeof queueMicrotask < 'u'
@@ -5853,24 +5829,19 @@ var Cr = D((_Ze, oV) => {
         s;
       return (
         t &&
-          t
-            .split(
-              `
-`,
-            )
-            .forEach(function (i) {
-              ((s = i.indexOf(':')),
-                (r = i.substring(0, s).trim().toLowerCase()),
-                (n = i.substring(s + 1).trim()));
-              let a = T.hasOwnProp(e, r);
-              !r ||
-                (a && T.hasOwnProp(X_e, r)) ||
-                (r === 'set-cookie'
-                  ? a
-                    ? e[r].push(n)
-                    : (e[r] = [n])
-                  : (e[r] = a ? e[r] + ', ' + n : n));
-            }),
+          t.split('\n').forEach(function (i) {
+            ((s = i.indexOf(':')),
+              (r = i.substring(0, s).trim().toLowerCase()),
+              (n = i.substring(s + 1).trim()));
+            let a = T.hasOwnProp(e, r);
+            !r ||
+              (a && T.hasOwnProp(X_e, r)) ||
+              (r === 'set-cookie'
+                ? a
+                  ? e[r].push(n)
+                  : (e[r] = [n])
+                : (e[r] = a ? e[r] + ', ' + n : n));
+          }),
         e
       );
     };
@@ -6109,8 +6080,9 @@ var Cr = D((_Ze, oV) => {
       return Object.entries(this.toJSON())[Symbol.iterator]();
     }
     toString() {
-      return Object.entries(this.toJSON()).map(([e, r]) => e + ': ' + r).join(`
-`);
+      return Object.entries(this.toJSON())
+        .map(([e, r]) => e + ': ' + r)
+        .join('\n');
     }
     getSetCookie() {
       let e = this.get('set-cookie');
@@ -6217,7 +6189,8 @@ var Cr = D((_Ze, oV) => {
       let n = t.constructor;
       e = n && n.name;
     } catch {}
-    return `[${typeof e == 'string' && e.length > 0 && e.length <= dAe ? e : 'Agent'}]`;
+    let r = typeof e == 'string' && e.length > 0 && e.length <= dAe;
+    return '['.concat(r ? e : 'Agent', ']');
   }
   function hAe(t) {
     let e = new Set();
@@ -6415,8 +6388,7 @@ var Cr = D((_Ze, oV) => {
       'AggregateError'
     );
   }
-  var _Ae = `
-Caused by: `,
+  var _Ae = '\nCaused by: ',
     KR = Symbol('causeStack');
   function AAe(t, e) {
     let r = T.hasOwnProp(t, KR) && t[KR];
@@ -7026,20 +6998,22 @@ Caused by: `,
   }
   var qAe = /^https?:(?!\/\/)/i;
   function HAe(t) {
-    return t && t.replace(/(^|&)([^=&]*=)?[^&]+/g, (e, r, n = '') => `${r}${n}${Ia}`);
+    return (
+      t && t.replace(/(^|&)([^=&]*=)?[^&]+/g, (e, r, n = '') => ''.concat(r).concat(n).concat(Ia))
+    );
   }
   function GAe(t) {
-    let e = t.replace(/^(https?:\/{0,2})[^/?#]*@/i, `$1${Ia}@`),
+    let e = t.replace(/^(https?:\/{0,2})[^/?#]*@/i, '$1'.concat(Ia, '@')),
       r = e.indexOf('#'),
-      s = (r === -1 ? e : e.slice(0, r)).replace(/([?&][^=&#]*=)[^&#]*/g, `$1${Ia}`);
-    return r === -1 ? s : `${s}#${HAe(e.slice(r + 1))}`;
+      s = (r === -1 ? e : e.slice(0, r)).replace(/([?&][^=&#]*=)[^&#]*/g, '$1'.concat(Ia));
+    return r === -1 ? s : ''.concat(s, '#').concat(HAe(e.slice(r + 1)));
   }
   function C2(t, e) {
     if (typeof t == 'string') {
       let r = N$(t);
       if (qAe.test(r))
         throw new K(
-          `Invalid URL ${JSON.stringify(GAe(r))}: missing "//" after protocol`,
+          'Invalid URL '.concat(JSON.stringify(GAe(r)), ': missing "//" after protocol'),
           K.ERR_INVALID_URL,
           e,
         );
@@ -7251,19 +7225,21 @@ Caused by: `,
     },
     twe = Bt.ALPHABET.ALPHA_DIGIT + '-_',
     hh = typeof TextEncoder == 'function' ? new TextEncoder() : new iP.TextEncoder(),
-    jl = `\r
-`,
+    jl = '\r\n',
     rwe = hh.encode(jl),
     nwe = 2,
     QR = class {
       constructor(e, r) {
         let { escapeName: n } = this.constructor,
           s = T.isString(r),
-          o = `Content-Disposition: form-data; name="${n(e)}"${!s && r.name ? `; filename="${n(r.name)}"` : ''}${jl}`;
+          o = 'Content-Disposition: form-data; name="'
+            .concat(n(e), '"')
+            .concat(!s && r.name ? '; filename="'.concat(n(r.name), '"') : '')
+            .concat(jl);
         if (s) r = hh.encode(String(r).replace(/\r?\n|\r\n?/g, jl));
         else {
           let i = String(r.type || 'application/octet-stream').replace(/[\r\n]/g, '');
-          o += `Content-Type: ${i}${jl}`;
+          o += 'Content-Type: '.concat(i).concat(jl);
         }
         ((this.headers = hh.encode(o + jl)),
           (this.contentLength = s ? r.byteLength : r.size),
@@ -7296,7 +7272,7 @@ Caused by: `,
           return ((c += f.size), f);
         });
       ((c += i.byteLength * l.length), (c = T.toFiniteNumber(c)));
-      let u = { 'Content-Type': `multipart/form-data; boundary=${o}` };
+      let u = { 'Content-Type': 'multipart/form-data; boundary='.concat(o) };
       return (
         Number.isFinite(c) && (u['Content-Length'] = c),
         e && e(u),
@@ -7512,7 +7488,11 @@ Caused by: `,
       if (r) {
         let n = parseInt(r[1], 16),
           s = parseInt(r[2], 16);
-        return `${n >> 8}.${n & 255}.${s >> 8}.${s & 255}`;
+        return ''
+          .concat(n >> 8, '.')
+          .concat(n & 255, '.')
+          .concat(s >> 8, '.')
+          .concat(s & 255);
       }
       return t;
     },
@@ -7579,7 +7559,7 @@ Caused by: `,
       let o = e.indexOf(':') !== -1;
       if (o)
         try {
-          e = new URL(`http://[${e}]/`).hostname.slice(1, -1);
+          e = new URL('http://['.concat(e, ']/')).hostname.slice(1, -1);
         } catch {
           return null;
         }
@@ -8038,9 +8018,14 @@ Caused by: `,
           let y = u('hostname') || u('host'),
             S = u('port'),
             x = u('protocol'),
-            E = x ? (x.includes(':') ? x : `${x}:`) : 'http:',
-            w = y && y.includes(':') && !y.startsWith('[') ? `[${y}]` : y,
-            R = new URL(`${E}//${w}${S ? ':' + S : ''}`),
+            E = x ? (x.includes(':') ? x : ''.concat(x, ':')) : 'http:',
+            w = y && y.includes(':') && !y.startsWith('[') ? '['.concat(y, ']') : y,
+            R = new URL(
+              ''
+                .concat(E, '//')
+                .concat(w)
+                .concat(S ? ':' + S : ''),
+            ),
             O = {
               protocol: R.protocol,
               hostname: R.hostname.replace(/^\[|\]$/g, ''),
@@ -8066,7 +8051,7 @@ Caused by: `,
         let S = u('hostname') || u('host');
         ((t.hostname = S), (t.host = S), (t.port = u('port')), (t.path = r));
         let x = u('protocol');
-        x && (t.protocol = x.includes(':') ? x : `${x}:`);
+        x && (t.protocol = x.includes(':') ? x : ''.concat(x, ':'));
       }
     }
     return (
@@ -8186,12 +8171,12 @@ Caused by: `,
           }
           if (Number.isNaN(d))
             throw new K(
-              `Invalid protocol version: '${p}' is not a number`,
+              "Invalid protocol version: '".concat(p, "' is not a number"),
               K.ERR_BAD_OPTION_VALUE,
               e,
             );
           if (d !== 1 && d !== 2)
-            throw new K(`Unsupported protocol version '${d}'`, K.ERR_BAD_OPTION_VALUE, e);
+            throw new K("Unsupported protocol version '".concat(d, "'"), K.ERR_BAD_OPTION_VALUE, e);
           let A = d === 2;
           l && (l = Zwe(l));
           let _ = new e_e.EventEmitter();
@@ -8286,7 +8271,7 @@ Caused by: `,
               (he) => {
                 ye.set(he);
               },
-              { tag: `axios-${fh}-boundary`, boundary: (ce && ce[1]) || void 0 },
+              { tag: 'axios-'.concat(fh, '-boundary'), boundary: (ce && ce[1]) || void 0 },
             );
           } else if (
             T.isFormData(c) &&
@@ -8373,7 +8358,7 @@ Caused by: `,
               if (!He.some((vr) => typeof vr == 'string' && V2(vr) === mt))
                 return s(
                   new K(
-                    `socketPath "${w}" is not permitted by allowedSocketPaths`,
+                    'socketPath "'.concat(w, '" is not permitted by allowedSocketPaths'),
                     K.ERR_BAD_OPTION_VALUE,
                     e,
                   ),
@@ -8463,7 +8448,7 @@ Caused by: `,
           let At = i('timeout'),
             ht,
             ys;
-          if (At && ((ht = `${At}`), (ys = parseInt(ht, 10)), parseFloat(ht) < 0 || ys < 0))
+          if (At && ((ht = ''.concat(At)), (ys = parseInt(ht, 10)), parseFloat(ht) < 0 || ys < 0))
             return s($(ht));
           (c &&
             (ke || Lr) &&
@@ -8694,12 +8679,12 @@ Caused by: `,
       ? {
           write(t, e, r, n, s, o, i) {
             if (typeof document > 'u') return;
-            let a = [`${t}=${encodeURIComponent(e)}`];
-            (T.isNumber(r) && a.push(`expires=${new Date(r).toUTCString()}`),
-              T.isString(n) && a.push(`path=${n}`),
-              T.isString(s) && a.push(`domain=${s}`),
+            let a = [''.concat(t, '=').concat(encodeURIComponent(e))];
+            (T.isNumber(r) && a.push('expires='.concat(new Date(r).toUTCString())),
+              T.isString(n) && a.push('path='.concat(n)),
+              T.isString(s) && a.push('domain='.concat(s)),
               o === !0 && a.push('secure'),
-              T.isString(i) && a.push(`SameSite=${i}`),
+              T.isString(i) && a.push('SameSite='.concat(i)),
               (document.cookie = a.join('; ')));
           },
           read(t) {
@@ -9177,7 +9162,7 @@ Caused by: `,
         o =
           e &&
           setTimeout(() => {
-            ((o = null), s(new K(`timeout of ${e}ms exceeded`, K.ETIMEDOUT)));
+            ((o = null), s(new K('timeout of '.concat(e, 'ms exceeded'), K.ETIMEDOUT)));
           }, e),
         i = () => {
           t &&
@@ -9263,19 +9248,10 @@ Caused by: `,
         { highWaterMark: 2 },
       );
     },
-    _c = `\r
-`,
+    _c = '\r\n',
     e$ = (t) => String(t).replace(/\r\n|\r|\n/g, _c),
     t$ = (t) =>
-      String(t).replace(/[\r\n"]/g, (e) =>
-        e === '\r'
-          ? '%0D'
-          : e ===
-              `
-`
-            ? '%0A'
-            : '%22',
-      ),
+      String(t).replace(/[\r\n"]/g, (e) => (e === '\r' ? '%0D' : e === '\n' ? '%0A' : '%22')),
     dh = (t, e) => {
       let r = 0;
       for (let n = 0; n < t.length; n++) {
@@ -9472,7 +9448,7 @@ Caused by: `,
             (S[w] = (R, O) => {
               let k = R && R[w];
               if (k) return k.call(R);
-              throw new K(`Response type '${w}' is not supported`, K.ERR_NOT_SUPPORT, O);
+              throw new K("Response type '".concat(w, "' is not supported"), K.ERR_NOT_SUPPORT, O);
             });
         });
       let x = async (w) => {
@@ -9760,7 +9736,7 @@ Caused by: `,
       Object.defineProperty(t, 'adapterName', { __proto__: null, value: e });
     }
   });
-  var i$ = (t) => `- ${t}`,
+  var i$ = (t) => '- '.concat(t),
     ROe = (t) => T.isFunction(t) || t === null || t === !1;
   function POe(t, e) {
     t = T.isArray(t) ? t : [t];
@@ -9772,22 +9748,19 @@ Caused by: `,
       n = t[i];
       let a;
       if (((s = n), !ROe(n) && ((s = mh[(a = String(n)).toLowerCase()]), s === void 0)))
-        throw new K(`Unknown adapter '${a}'`);
+        throw new K("Unknown adapter '".concat(a, "'"));
       if (s && (T.isFunction(s) || (s = s.get(e)))) break;
       o[a || '#' + i] = s;
     }
     if (!s) {
       let i = Object.entries(o).map(
           ([c, l]) =>
-            `adapter ${c} ` +
+            'adapter '.concat(c, ' ') +
             (l === !1 ? 'is not supported by the environment' : 'is not available in the build'),
         ),
         a = r
           ? i.length > 1
-            ? `since :
-` +
-              i.map(i$).join(`
-`)
+            ? 'since :\n' + i.map(i$).join('\n')
             : ' ' + i$(i[0])
           : 'as no adapter specified';
       throw new K('There is no suitable adapter to dispatch the request ' + a, K.ERR_NOT_SUPPORT);
@@ -9805,7 +9778,10 @@ Caused by: `,
       s = gh.adapters.http;
     if (!(s && n === s && T.getSafeProp(t, 'socketPath')) && gh.isBuiltinAdapter(n))
       throw new K(
-        `Invalid URL: url cannot be ${r === null ? 'null' : 'undefined'} when baseURL is not set`,
+        'Invalid URL: url cannot be '.concat(
+          r === null ? 'null' : 'undefined',
+          ' when baseURL is not set',
+        ),
         K.ERR_INVALID_URL,
         t,
       );
@@ -9892,7 +9868,7 @@ Caused by: `,
     };
   };
   kS.spelling = function (e) {
-    return (r, n) => (console.warn(`${n} is likely a misspelling of ${e}`), !0);
+    return (r, n) => (console.warn(''.concat(n, ' is likely a misspelling of ').concat(e)), !0);
   };
   function IOe(t, e, r) {
     if (typeof t != 'object' || t === null)
@@ -9952,34 +9928,19 @@ Caused by: `,
               let o = s.stack,
                 i = '';
               if (typeof o == 'string') {
-                let a = o.indexOf(`
-`);
+                let a = o.indexOf('\n');
                 i = a === -1 ? '' : o.slice(a + 1);
               }
               if (!n.stack) n.stack = i;
               else if (i) {
-                let a = i.indexOf(`
-`),
-                  c =
-                    a === -1
-                      ? -1
-                      : i.indexOf(
-                          `
-`,
-                          a + 1,
-                        ),
+                let a = i.indexOf('\n'),
+                  c = a === -1 ? -1 : i.indexOf('\n', a + 1),
                   l = c === -1 ? i : i.slice(c + 1),
                   u = String(n.stack),
                   d = AAe(n, u),
                   p = d === -1 ? u : u.slice(0, d),
                   f = d === -1 ? '' : u.slice(d);
-                p.endsWith(l) ||
-                  (n.stack =
-                    p +
-                    `
-` +
-                    i +
-                    f);
+                p.endsWith(l) || (n.stack = p + '\n' + i + f);
               }
             } catch {}
           throw n;
@@ -10350,7 +10311,7 @@ var $r = D((Qt) => {
     if (r == null)
       throw new DOe.RequiredError(
         e,
-        `Required parameter ${e} was null or undefined when calling ${t}.`,
+        'Required parameter '.concat(e, ' was null or undefined when calling ').concat(t, '.'),
       );
   };
   Qt.assertParamExists = MOe;
@@ -10384,7 +10345,16 @@ var $r = D((Qt) => {
       (typeof e == 'object'
         ? Array.isArray(e) || e instanceof Set
           ? e.forEach((n) => SP(t, n, r))
-          : Object.keys(e).forEach((n) => SP(t, e[n], `${r}${r !== '' ? '.' : ''}${n}`))
+          : Object.keys(e).forEach((n) =>
+              SP(
+                t,
+                e[n],
+                ''
+                  .concat(r)
+                  .concat(r !== '' ? '.' : '')
+                  .concat(n),
+              ),
+            )
         : t.has(r)
           ? t.append(r, e)
           : t.set(r, e));
@@ -10831,7 +10801,7 @@ function wP(t, e) {
           }
           e && ((r += r.length > 0 ? '/..' : '..'), (n = 2));
         } else
-          (r.length > 0 ? (r += `/${t.slice(s + 1, a)}`) : (r = t.slice(s + 1, a)),
+          (r.length > 0 ? (r += '/'.concat(t.slice(s + 1, a))) : (r = t.slice(s + 1, a)),
             (n = a - s - 1));
       ((s = a), (o = 0));
     } else i === '.' && o !== -1 ? ++o : (o = -1);
@@ -10874,7 +10844,7 @@ var ZOe,
                 : '.'
             : (n && (t += '/'),
               aV.test(t) && (t += '/'),
-              e ? (r ? `//${t}` : `//./${t}`) : r && !Vs(t) ? `/${t}` : t)
+              e ? (r ? '//'.concat(t) : '//./'.concat(t)) : r && !Vs(t) ? '/'.concat(t) : t)
         );
       }),
       (ao = function (...t) {
@@ -10884,7 +10854,7 @@ var ZOe,
             if (e.length > 0) {
               let n = e[e.length - 1] === '/',
                 s = r[0] === '/';
-              n && s ? (e += r.slice(1)) : (e += n || s ? r : `/${r}`);
+              n && s ? (e += r.slice(1)) : (e += n || s ? r : '/'.concat(r));
             } else e += r;
         return Do(e);
       }));
@@ -10894,9 +10864,9 @@ var ZOe,
         r = !1;
       for (let n = t.length - 1; n >= -1 && !r; n--) {
         let s = n >= 0 ? t[n] : rRe();
-        !s || s.length === 0 || ((e = `${s}/${e}`), (r = Vs(s)));
+        !s || s.length === 0 || ((e = ''.concat(s, '/').concat(e)), (r = Vs(s)));
       }
-      return ((e = wP(e, !r)), r && !Vs(e) ? `/${e}` : e.length > 0 ? e : '.');
+      return ((e = wP(e, !r)), r && !Vs(e) ? '/'.concat(e) : e.length > 0 ? e : '.');
     };
     ((Vs = function (t) {
       return tRe.test(t);
@@ -10994,7 +10964,7 @@ var uV = D((DZe, lV) => {
           throw new TypeError('unrecognized object token shape');
         }
         return /'/.test(n) && /!/.test(n)
-          ? "'" + n.replace(/'/g, `'"'"'`) + "'"
+          ? "'" + n.replace(/'/g, "'\"'\"'") + "'"
           : /["\s\\]/.test(n) && !/'/.test(n)
             ? "'" + n + "'"
             : /["'\s]/.test(n)
@@ -11030,8 +11000,7 @@ var xV = D((MZe, bV) => {
     TP = "\\$'" + SV + "'",
     DS = new RegExp("\\$'" + SV + "(?:(')|\\\\?$)", 'g'),
     oRe = 'abeEfnrtv',
-    iRe = `\x07\b\x1B\x1B\f
-\r	\v`,
+    iRe = '\x07\b\x1B\x1B\f\n\r	\v',
     IP = "'",
     kP = '"',
     xh = '$',
@@ -11089,22 +11058,17 @@ var xV = D((MZe, bV) => {
     r || (r = {});
     var n = r.escape || '\\',
       s =
-        r.splitUnquoted === !0
-          ? ` 	
-`
-          : typeof r.splitUnquoted == 'string'
-            ? r.splitUnquoted
-            : '';
+        r.splitUnquoted === !0 ? ' 	\n' : typeof r.splitUnquoted == 'string' ? r.splitUnquoted : '';
     if (n !== fV) {
       var o =
           '(\\' +
           n +
-          `['"$\\` +
+          '[\'"$\\' +
           n +
           CP +
           ']|\\$\\$|\\$(?!' +
           TP.slice(2) +
-          `)|[^ \\t\\n\\r\\v\\f'"$` +
+          ')|[^ \\t\\n\\r\\v\\f\'"$' +
           CP +
           '])+',
         i = '"(?:\\' + n + '[\\s\\S]|[^"\\' + n + '])*"';
@@ -11124,21 +11088,9 @@ var xV = D((MZe, bV) => {
         (fV = n));
     }
     typeof t == 'string' &&
-      t.indexOf(
-        n +
-          `
-`,
-      ) >= 0 &&
+      t.indexOf(n + '\n') >= 0 &&
       (t = t.replace(mV, function (c, l, u) {
-        return u
-          ? l + u
-          : c.charAt(0) === kP ||
-              c ===
-                n +
-                  `
-`
-            ? c.replace(gV, '$1')
-            : c;
+        return u ? l + u : c.charAt(0) === kP || c === n + '\n' ? c.replace(gV, '$1') : c;
       }));
     var a = lRe(t, hV);
     return a.length === 0
@@ -11236,20 +11188,8 @@ var xV = D((MZe, bV) => {
                       s.indexOf(M) < 0
                         ? (O(), (p += M))
                         : y === null
-                          ? (y =
-                              M === ' ' ||
-                              M === '	' ||
-                              M ===
-                                `
-`
-                                ? 0
-                                : 1)
-                          : M !== ' ' &&
-                            M !== '	' &&
-                            M !==
-                              `
-` &&
-                            (y += 1);
+                          ? (y = M === ' ' || M === '	' || M === '\n' ? 0 : 1)
+                          : M !== ' ' && M !== '	' && M !== '\n' && (y += 1);
                     }
                 } else p += F;
               }
@@ -11456,13 +11396,7 @@ var _V = D((FZe, EV) => {
   'use strict';
   EV.exports = function (t) {
     if (typeof t != 'string') throw new Error('expected a string');
-    return t
-      .split(
-        `
-`,
-      )
-      .map(SRe)
-      .filter(Boolean);
+    return t.split('\n').map(SRe).filter(Boolean);
   };
   function SRe(t, e) {
     if (!t || !t.length || t.charAt(0) === '#') return null;
@@ -11539,13 +11473,13 @@ var Oh = D((zZe, DV) => {
     kV = '[^/]',
     iC = '(?:\\/|$)',
     NV = '(?:^|\\/)',
-    aC = `\\.{1,2}${iC}`,
+    aC = '\\.{1,2}'.concat(iC),
     RRe = '(?!\\.)',
-    PRe = `(?!${NV}${aC})`,
-    CRe = `(?!\\.{0,1}${iC})`,
-    TRe = `(?!${aC})`,
+    PRe = '(?!'.concat(NV).concat(aC, ')'),
+    CRe = '(?!\\.{0,1}'.concat(iC, ')'),
+    TRe = '(?!'.concat(aC, ')'),
     IRe = '[^.\\/]',
-    kRe = `${kV}*?`,
+    kRe = ''.concat(kV, '*?'),
     NRe = '/',
     BV = {
       DOT_LITERAL: '\\.',
@@ -11569,7 +11503,7 @@ var Oh = D((zZe, DV) => {
       ...BV,
       SLASH_LITERAL: '[\\\\/]',
       QMARK: IV,
-      STAR: `${IV}*?`,
+      STAR: ''.concat(IV, '*?'),
       DOTS_SLASH: '\\.{1,2}(?:[\\\\/]|$)',
       NO_DOT: '(?!\\.)',
       NO_DOTS: '(?!(?:^|[\\\\/])\\.{1,2}(?:[\\\\/]|$))',
@@ -11653,7 +11587,7 @@ var Oh = D((zZe, DV) => {
     CHAR_ZERO_WIDTH_NOBREAK_SPACE: 65279,
     extglobChars(t) {
       return {
-        '!': { type: 'negate', open: '(?:(?!(?:', close: `))${t.STAR})` },
+        '!': { type: 'negate', open: '(?:(?!(?:', close: '))'.concat(t.STAR, ')') },
         '?': { type: 'qmark', open: '(?:', close: ')?' },
         '+': { type: 'plus', open: '(?:', close: ')+' },
         '*': { type: 'star', open: '(?:', close: ')*' },
@@ -11692,7 +11626,7 @@ var Rh = D((Es) => {
       ? t
       : t[n - 1] === '\\'
         ? Es.escapeLast(t, e, n - 1)
-        : `${t.slice(0, n)}\\${t.slice(n)}`;
+        : ''.concat(t.slice(0, n), '\\').concat(t.slice(n));
   };
   Es.removePrefix = (t, e = {}) => {
     let r = t;
@@ -11701,8 +11635,8 @@ var Rh = D((Es) => {
   Es.wrapOutput = (t, e = {}, r = {}) => {
     let n = r.contains ? '' : '^',
       s = r.contains ? '' : '$',
-      o = `${n}(?:${t})${s}`;
-    return (e.negated === !0 && (o = `(?:^(?!${o}).*$)`), o);
+      o = ''.concat(n, '(?:').concat(t, ')').concat(s);
+    return (e.negated === !0 && (o = '(?:^(?!'.concat(o, ').*$)')), o);
   };
   Es.basename = (t, { windows: e } = {}) => {
     let r = t.split(e ? /[\\/]/ : '/'),
@@ -11965,7 +11899,7 @@ var WV = D((GZe, GV) => {
     XRe = (t, e) => {
       if (typeof e.expandRange == 'function') return e.expandRange(...t, e);
       t.sort();
-      let r = `[${t.join('-')}]`;
+      let r = '['.concat(t.join('-'), ']');
       try {
         new RegExp(r);
       } catch {
@@ -11973,7 +11907,11 @@ var WV = D((GZe, GV) => {
       }
       return r;
     },
-    Sd = (t, e) => `Missing ${t}: "${e}" - use "\\\\${e}" to match literal characters`,
+    Sd = (t, e) =>
+      'Missing '
+        .concat(t, ': "')
+        .concat(e, '" - use "\\\\')
+        .concat(e, '" to match literal characters'),
     HV = (t) => {
       let e = [],
         r = 0,
@@ -12089,8 +12027,13 @@ var WV = D((GZe, GV) => {
         }
       }
     },
-    ZRe = (t) =>
-      `${t.length === 1 ? zs.escapeRegex(t[0]) : `[${t.map((r) => zs.escapeRegex(r)).join('')}]`}*`,
+    ZRe = (t) => {
+      let e =
+        t.length === 1
+          ? zs.escapeRegex(t[0])
+          : '['.concat(t.map((r) => zs.escapeRegex(r)).join(''), ']');
+      return ''.concat(e, '*');
+    },
     ePe = (t) => {
       let e = 0,
         r = [];
@@ -12149,7 +12092,10 @@ var WV = D((GZe, GV) => {
       let r = { ...e },
         n = typeof r.maxLength == 'number' ? Math.min(jS, r.maxLength) : jS,
         s = t.length;
-      if (s > n) throw new SyntaxError(`Input length: ${s}, exceeds maximum allowed length: ${n}`);
+      if (s > n)
+        throw new SyntaxError(
+          'Input length: '.concat(s, ', exceeds maximum allowed length: ').concat(n),
+        );
       let o = { type: 'bos', value: '', output: r.prepend || '' },
         i = [o],
         a = r.capture ? '' : '?:',
@@ -12169,11 +12115,16 @@ var WV = D((GZe, GV) => {
           STAR: R,
           START_ANCHOR: O,
         } = c,
-        k = (pe) => `(${a}(?:(?!${O}${pe.dot ? g : u}).)*?)`,
+        k = (pe) =>
+          '('
+            .concat(a, '(?:(?!')
+            .concat(O)
+            .concat(pe.dot ? g : u, ').)*?)'),
         F = r.dot ? '' : y,
         z = r.dot ? E : w,
         j = r.bash === !0 ? k(r) : R;
-      (r.capture && (j = `(${j})`), typeof r.noext == 'boolean' && (r.noextglob = r.noext));
+      (r.capture && (j = '('.concat(j, ')')),
+        typeof r.noext == 'boolean' && (r.noextglob = r.noext));
       let M = {
         input: t,
         index: -1,
@@ -12261,7 +12212,7 @@ var WV = D((GZe, GV) => {
             q = rPe(L, r);
           if ((pe.type === 'plus' || pe.type === 'star') && q.risky) {
             let me = q.safeOutput
-                ? (pe.output ? '' : f) + (r.capture ? `(${q.safeOutput})` : q.safeOutput)
+                ? (pe.output ? '' : f) + (r.capture ? '('.concat(q.safeOutput, ')') : q.safeOutput)
                 : void 0,
               Se = i[pe.tokensIndex];
             ((Se.type = 'text'), (Se.value = B), (Se.output = me || zs.escapeRegex(B)));
@@ -12279,11 +12230,11 @@ var WV = D((GZe, GV) => {
             let me = j;
             if (
               (pe.inner && pe.inner.length > 1 && pe.inner.includes('/') && (me = k(r)),
-              (me !== j || U() || /^\)+$/.test(X())) && (J = pe.close = `)$))${me}`),
+              (me !== j || U() || /^\)+$/.test(X())) && (J = pe.close = ')$))'.concat(me)),
               pe.inner.includes('*') && (Z = X()) && /^\.[^\\/.]+$/.test(Z))
             ) {
               let Se = hC(Z, { ...e, fastpaths: !1 }).output;
-              J = pe.close = `)${Se})${me})`;
+              J = pe.close = ')'.concat(Se, ')').concat(me, ')');
             }
             pe.prev.type === 'bos' && (M.negatedExtglob = !0);
           }
@@ -12308,7 +12259,7 @@ var WV = D((GZe, GV) => {
                       : j
                     : q
                       ? L
-                      : `\\${L}`,
+                      : '\\'.concat(L),
           );
         return (
           pe === !0 &&
@@ -12359,8 +12310,8 @@ var WV = D((GZe, GV) => {
               }
             }
           }
-          (((C === '[' && $() !== ':') || (C === '-' && $() === ']')) && (C = `\\${C}`),
-            C === ']' && (_.value === '[' || _.value === '[^') && (C = `\\${C}`),
+          (((C === '[' && $() !== ':') || (C === '-' && $() === ']')) && (C = '\\'.concat(C)),
+            C === ']' && (_.value === '[' || _.value === '[^') && (C = '\\'.concat(C)),
             r.posix === !0 && C === '!' && _.value === '[' && (C = '^'),
             (_.value += C),
             ue({ value: C }));
@@ -12393,25 +12344,25 @@ var WV = D((GZe, GV) => {
           if (r.nobracket === !0 || !X().includes(']')) {
             if (r.nobracket !== !0 && r.strictBrackets === !0)
               throw new SyntaxError(Sd('closing', ']'));
-            C = `\\${C}`;
+            C = '\\'.concat(C);
           } else ye('brackets');
           ge({ type: 'bracket', value: C });
           continue;
         }
         if (C === ']') {
           if (r.nobracket === !0 || (_ && _.type === 'bracket' && _.value.length === 1)) {
-            ge({ type: 'text', value: C, output: `\\${C}` });
+            ge({ type: 'text', value: C, output: '\\'.concat(C) });
             continue;
           }
           if (M.brackets === 0) {
             if (r.strictBrackets === !0) throw new SyntaxError(Sd('opening', '['));
-            ge({ type: 'text', value: C, output: `\\${C}` });
+            ge({ type: 'text', value: C, output: '\\'.concat(C) });
             continue;
           }
           ke('brackets');
           let L = _.value.slice(1);
           if (
-            (_.posix !== !0 && L[0] === '^' && !L.includes('/') && (C = `/${C}`),
+            (_.posix !== !0 && L[0] === '^' && !L.includes('/') && (C = '/'.concat(C)),
             (_.value += C),
             ue({ value: C }),
             r.literalBrackets === !1 || zs.hasRegexChars(L))
@@ -12422,7 +12373,7 @@ var WV = D((GZe, GV) => {
             ((M.output += q), (_.value = q));
             continue;
           }
-          ((_.value = `(${a}${q}|${_.value})`), (M.output += _.value));
+          ((_.value = '('.concat(a).concat(q, '|').concat(_.value, ')')), (M.output += _.value));
           continue;
         }
         if (C === '{' && r.nobrace !== !0) {
@@ -12502,7 +12453,7 @@ var WV = D((GZe, GV) => {
             let q = $(),
               J = C;
             (((_.value === '(' && !/[!=<:]/.test(q)) || (q === '<' && !/<([!=]|\w+>)/.test(X()))) &&
-              (J = `\\${C}`),
+              (J = '\\'.concat(C)),
               ge({ type: 'text', value: C, output: J }));
             continue;
           }
@@ -12551,7 +12502,7 @@ var WV = D((GZe, GV) => {
           continue;
         }
         if (C !== '*') {
-          (C === '$' || C === '^') && (C = `\\${C}`);
+          (C === '$' || C === '^') && (C = '\\'.concat(C));
           let L = KRe.exec(X());
           (L && ((C += L[0]), (M.index += L[0].length)), ge({ type: 'text', value: C }));
           continue;
@@ -12609,7 +12560,7 @@ var WV = D((GZe, GV) => {
           }
           if (L.type === 'slash' && L.prev.type !== 'bos' && !Z && Oe) {
             ((M.output = M.output.slice(0, -(L.output + _.output).length)),
-              (L.output = `(?:${L.output}`),
+              (L.output = '(?:'.concat(L.output)),
               (_.type = 'globstar'),
               (_.output = k(r) + (r.strictSlashes ? ')' : '|$)')),
               (_.value += C),
@@ -12621,9 +12572,9 @@ var WV = D((GZe, GV) => {
           if (L.type === 'slash' && L.prev.type !== 'bos' && pe[0] === '/') {
             let ze = pe[1] !== void 0 ? '|$' : '';
             ((M.output = M.output.slice(0, -(L.output + _.output).length)),
-              (L.output = `(?:${L.output}`),
+              (L.output = '(?:'.concat(L.output)),
               (_.type = 'globstar'),
-              (_.output = `${k(r)}${p}|${p}${ze})`),
+              (_.output = ''.concat(k(r)).concat(p, '|').concat(p).concat(ze, ')')),
               (_.value += C),
               (M.output += L.output + _.output),
               (M.globstar = !0),
@@ -12634,7 +12585,7 @@ var WV = D((GZe, GV) => {
           if (L.type === 'bos' && pe[0] === '/') {
             ((_.type = 'globstar'),
               (_.value += C),
-              (_.output = `(?:^|${p}|${k(r)}${p})`),
+              (_.output = '(?:^|'.concat(p, '|').concat(k(r)).concat(p, ')')),
               (M.output = _.output),
               (M.globstar = !0),
               se(C + te()),
@@ -12685,7 +12636,7 @@ var WV = D((GZe, GV) => {
       if (
         (r.strictSlashes !== !0 &&
           (_.type === 'star' || _.type === 'bracket') &&
-          ge({ type: 'maybe_slash', value: '', output: `${p}?` }),
+          ge({ type: 'maybe_slash', value: '', output: ''.concat(p, '?') }),
         M.backtrack === !0)
       ) {
         M.output = '';
@@ -12699,7 +12650,10 @@ var WV = D((GZe, GV) => {
     let r = { ...e },
       n = typeof r.maxLength == 'number' ? Math.min(jS, r.maxLength) : jS,
       s = t.length;
-    if (s > n) throw new SyntaxError(`Input length: ${s}, exceeds maximum allowed length: ${n}`);
+    if (s > n)
+      throw new SyntaxError(
+        'Input length: '.concat(s, ', exceeds maximum allowed length: ').concat(n),
+      );
     t = qV[t] || t;
     let {
         DOT_LITERAL: o,
@@ -12717,26 +12671,40 @@ var WV = D((GZe, GV) => {
       S = r.capture ? '' : '?:',
       x = { negated: !1, prefix: '' },
       E = r.bash === !0 ? '.*?' : p;
-    r.capture && (E = `(${E})`);
-    let w = (F) => (F.noglobstar === !0 ? E : `(${S}(?:(?!${f}${F.dot ? c : o}).)*?)`),
+    r.capture && (E = '('.concat(E, ')'));
+    let w = (F) =>
+        F.noglobstar === !0
+          ? E
+          : '('
+              .concat(S, '(?:(?!')
+              .concat(f)
+              .concat(F.dot ? c : o, ').)*?)'),
       R = (F) => {
         switch (F) {
           case '*':
-            return `${g}${a}${E}`;
+            return ''.concat(g).concat(a).concat(E);
           case '.*':
-            return `${o}${a}${E}`;
+            return ''.concat(o).concat(a).concat(E);
           case '*.*':
-            return `${g}${E}${o}${a}${E}`;
+            return ''.concat(g).concat(E).concat(o).concat(a).concat(E);
           case '*/*':
-            return `${g}${E}${i}${a}${y}${E}`;
+            return ''.concat(g).concat(E).concat(i).concat(a).concat(y).concat(E);
           case '**':
             return g + w(r);
           case '**/*':
-            return `(?:${g}${w(r)}${i})?${y}${a}${E}`;
+            return '(?:'.concat(g).concat(w(r)).concat(i, ')?').concat(y).concat(a).concat(E);
           case '**/*.*':
-            return `(?:${g}${w(r)}${i})?${y}${E}${o}${a}${E}`;
+            return '(?:'
+              .concat(g)
+              .concat(w(r))
+              .concat(i, ')?')
+              .concat(y)
+              .concat(E)
+              .concat(o)
+              .concat(a)
+              .concat(E);
           case '**/.*':
-            return `(?:${g}${w(r)}${i})?${o}${a}${E}`;
+            return '(?:'.concat(g).concat(w(r)).concat(i, ')?').concat(o).concat(a).concat(E);
           default: {
             let z = /^(.*?)\.(\w+)$/.exec(F);
             if (!z) return;
@@ -12747,7 +12715,7 @@ var WV = D((GZe, GV) => {
       },
       O = zs.removePrefix(t, x),
       k = R(O);
-    return (k && r.strictSlashes !== !0 && (k += `${i}?`), k);
+    return (k && r.strictSlashes !== !0 && (k += ''.concat(i, '?')), k);
   };
   GV.exports = hC;
 });
@@ -12823,8 +12791,8 @@ var XV = D((WZe, YV) => {
     let s = e || {},
       o = s.contains ? '' : '^',
       i = s.contains ? '' : '$',
-      a = `${o}(?:${t.output})${i}`;
-    t && t.negated === !0 && (a = `^(?!${a}).*$`);
+      a = ''.concat(o, '(?:').concat(t.output, ')').concat(i);
+    t && t.negated === !0 && (a = '^(?!'.concat(a, ').*$'));
     let c = Er.toRegex(a, e);
     return (n === !0 && (c.state = t), c);
   };
@@ -13389,7 +13357,7 @@ var w3 = D((Gl) => {
   var vCe = /^[A-Z]:\/$/i,
     ECe = bC ? (t) => vCe.test(t) : (t) => t === '/';
   function p3(t, e, r) {
-    if (t === e || e.startsWith(`${t}/`)) {
+    if (t === e || e.startsWith(''.concat(t, '/'))) {
       if (r) {
         let s = t.length + +!ECe(t);
         return (o, i) => o.slice(s, i ? -1 : void 0) || '.';
@@ -13398,27 +13366,27 @@ var w3 = D((Gl) => {
       return n
         ? (s, o) => {
             if (s === '.') return n;
-            let i = `${n}/${s}`;
+            let i = ''.concat(n, '/').concat(s);
             return o ? i.slice(0, -1) : i;
           }
         : (s, o) => (o && s !== '.' ? s.slice(0, -1) : s);
     }
     return r
       ? (n) => Fa.posix.relative(t, n) || '.'
-      : (n) => Fa.posix.relative(t, `${e}/${n}`) || '.';
+      : (n) => Fa.posix.relative(t, ''.concat(e, '/').concat(n)) || '.';
   }
   function _Ce(t, e) {
-    if (e.startsWith(`${t}/`)) {
+    if (e.startsWith(''.concat(t, '/'))) {
       let r = e.slice(t.length + 1);
-      return (n) => `${r}/${n}`;
+      return (n) => ''.concat(r, '/').concat(n);
     }
     return (r) => {
-      let n = Fa.posix.relative(t, `${e}/${r}`);
-      return r[r.length - 1] === '/' && n !== '' ? `${n}/` : n || '.';
+      let n = Fa.posix.relative(t, ''.concat(e, '/').concat(r));
+      return r[r.length - 1] === '/' && n !== '' ? ''.concat(n, '/') : n || '.';
     };
   }
   function f3(t) {
-    return t.replace(SCe, (e) => `${e}/`);
+    return t.replace(SCe, (e) => ''.concat(e, '/'));
   }
   var ACe = { parts: !0 };
   function y3(t) {
@@ -13445,7 +13413,7 @@ var w3 = D((Gl) => {
     return r.isGlob || r.negated;
   }
   function Ch(...t) {
-    console.log(`[tinyglobby ${new Date().toLocaleTimeString('es')}]`, ...t);
+    console.log('[tinyglobby '.concat(new Date().toLocaleTimeString('es'), ']'), ...t);
   }
   function E3(t) {
     return typeof t == 'string' ? [t] : (t ?? []);
@@ -13542,7 +13510,7 @@ var w3 = D((Gl) => {
           ? (O, k) => {
               let F = S(O, k),
                 z = f(F) && !g(F);
-              return (z && Ch(`matched ${F}`), z);
+              return (z && Ch('matched '.concat(F)), z);
             }
           : (O, k) => {
               let F = S(O, k);
@@ -13552,7 +13520,7 @@ var w3 = D((Gl) => {
       exclude: a
         ? (O, k) => {
             let F = E(O, k);
-            return (Ch(`${F ? 'skipped' : 'crawling'} ${k}`), F);
+            return (Ch(''.concat(F ? 'skipped' : 'crawling', ' ').concat(k)), F);
           }
         : E,
       fs: t.fs,
@@ -14205,8 +14173,7 @@ var $3 = D((Ee) => {
               l +
               '=' +
               d +
-              `
-`,
+              '\n',
             f = (0, r.utf8Length)(p),
             g = Math.floor(Math.log(f) / Math.log(10)) + 1;
           return (f + g >= 10 ** g && (g += 1), g + f + p);
@@ -14362,7 +14329,7 @@ var $3 = D((Ee) => {
         (t.countOption = (e, r, n) => {
           if (r == null || r === 0) return n;
           if (r === 1 / 0 || (Number.isInteger(r) && Number(r) > 0)) return r;
-          throw TypeError(`${e} must be a positive integer`);
+          throw TypeError(''.concat(e, ' must be a positive integer'));
         }));
     }),
     zS = et((t) => {
@@ -14563,7 +14530,10 @@ var $3 = D((Ee) => {
         o
       );
       ((t.tarError = (r, n, s, o = {}) =>
-        Object.assign(typeof s == 'object' ? s : Error(`${n}: ${s}`), e(r, n, s, o))),
+        Object.assign(
+          typeof s == 'object' ? s : Error(''.concat(n, ': ').concat(s)),
+          e(r, n, s, o),
+        )),
         (t.warn = (r, n, s, o = {}) => {
           let i = Object.hasOwn(o, 'recoverable') && o.recoverable === !1;
           if (r.strict || i) throw (0, t.tarError)(r, n, s, o);
@@ -14731,7 +14701,7 @@ var $3 = D((Ee) => {
               (this.#m = f === 2),
               this.warn(
                 'TAR_BAD_ARCHIVE',
-                `Truncated input (needed ${S} more bytes, only ${y} available)`,
+                'Truncated input (needed '.concat(S, ' more bytes, only ').concat(y, ' available)'),
                 { entry: g, header: this.#d },
               ));
           } else {
@@ -14791,7 +14761,7 @@ var $3 = D((Ee) => {
           let F = w.size;
           (F === void 0 && this.#l('invalid size', w),
             ((F && u.has(R)) || (R === 'Directory' && S?.size)) &&
-              this.#l(`${R} entry with a body`, w),
+              this.#l(''.concat(R, ' entry with a body'), w),
             F &&
               !O &&
               R !== 'GNUDumpDir' &&
@@ -14804,7 +14774,7 @@ var $3 = D((Ee) => {
               ? ((j && d(f, g + 386, 4)) ||
                   this.#l('GNU sparse extension without the GNU magic and 4 extents', w),
                 (z = !0))
-              : j && f[g + 386] && this.#l(`GNU sparse extension in a ${R} header`, w);
+              : j && f[g + 386] && this.#l('GNU sparse extension in a '.concat(R, ' header'), w);
           }
           if (!w.path && !O)
             (z && this.#l('path is required', w), this.#R(w, 'path is required', !0));
@@ -14817,14 +14787,17 @@ var $3 = D((Ee) => {
             F || (this.#S = !0),
             O)
           )
-            (F > this.maxMetaEntrySize && this.#l(`${R} entry larger than maxMetaEntrySize`, w),
+            (F > this.maxMetaEntrySize &&
+              this.#l(''.concat(R, ' entry larger than maxMetaEntrySize'), w),
               (R === 'NextFileHasLongPath'
                 ? x !== void 0
                 : R === 'NextFileHasLongLinkpath'
                   ? E !== void 0
                   : R !== 'GlobalExtendedHeader' && this.#h) &&
-                this.#l(`two ${R} entries for one entry`, w),
-              this.#h && R.startsWith('NextFile') && this.#l(`${R} entry after a PAX header`, w),
+                this.#l('two '.concat(R, ' entries for one entry'), w),
+              this.#h &&
+                R.startsWith('NextFile') &&
+                this.#l(''.concat(R, ' entry after a PAX header'), w),
               F > 0 && ((this.#y = new Uint8Array(F)), (this.#b = 0), (this.#c = 4)));
           else if (z) this.#v = { ex: S };
           else return this.#C(w, S);
@@ -14991,7 +14964,8 @@ var $3 = D((Ee) => {
         (d(k) ? void 0 : O.find((z) => z.extensions?.some((j) => F.endsWith(j))));
       let p = (O) => (typeof O.maxDecompressionRatio == 'number' ? O.maxDecompressionRatio : 1e3),
         f = (O, k) => (0, l.tarError)(O, 'TAR_ABORT', k, { recoverable: !1 }),
-        g = (O, k, F) => f(O, Error(`max decompression ratio exceeded: ${k.toFixed(2)} > ${F}`)),
+        g = (O, k, F) =>
+          f(O, Error('max decompression ratio exceeded: '.concat(k.toFixed(2), ' > ').concat(F))),
         y = () => TypeError('The body of an entry cannot be read after a later entry');
       var S = class {
         parser;
@@ -15188,7 +15162,7 @@ var $3 = D((Ee) => {
           let V = j && (0, t.findCodec)(F, j, k.file);
           if (!j || !V) return ((this.#o = j), O);
           let { decompressSync: Q } = V;
-          if (!Q) throw f(k, Error(`the ${V.name} codec has no decompressSync function`));
+          if (!Q) throw f(k, Error('the '.concat(V.name, ' codec has no decompressSync function')));
           let A = [j];
           for (; !(M = O.next()).done;) A.push(M.value);
           let _ = (0, s.concat)(A),
@@ -15496,7 +15470,7 @@ var $3 = D((Ee) => {
         E = () => {},
         w = (B) => 512 * Math.ceil(B / 512),
         R = (B) => B.replaceAll('\\', '/'),
-        O = (B) => `${B.dev}:${B.ino}`,
+        O = (B) => ''.concat(B.dev, ':').concat(B.ino),
         k = { bigint: !0 },
         F = ({ dev: B, ino: L }) =>
           typeof L == 'number' && !(Number.isSafeInteger(B) && Number.isSafeInteger(L)),
@@ -15526,9 +15500,19 @@ var $3 = D((Ee) => {
           (B.dev !== L.dev || B.ino !== L.ino),
         Q = (B, L) => Object.assign(Error(B), { path: L, syscall: 'read', code: 'EOF' }),
         A = (B, L) =>
-          Q(`encountered unexpected EOF: ${B} has fewer than the ${L} bytes of its stat`, B),
+          Q(
+            'encountered unexpected EOF: '
+              .concat(B, ' has fewer than the ')
+              .concat(L, ' bytes of its stat'),
+            B,
+          ),
         _ = (B, L) =>
-          Q(`did not encounter expected EOF: ${B} has more than the ${L} bytes of its stat`, B),
+          Q(
+            'did not encounter expected EOF: '
+              .concat(B, ' has more than the ')
+              .concat(L, ' bytes of its stat'),
+            B,
+          ),
         C = (B) => B.absolute ?? B.path,
         U = (B) => Object.assign(Error('writing more data than expected'), { path: C(B) }),
         $ = (B) => Symbol.asyncIterator in B || Symbol.iterator in B,
@@ -15573,7 +15557,7 @@ var $3 = D((Ee) => {
           this.cwd = Z && this.#t(Z, '');
           let me = B,
             Se = ['gzip', 'brotli', 'zstd', 'compress'].filter((ze) => me[ze]);
-          if (Se.length > 1) throw TypeError(`${Se.join(', ')} are mutually exclusive`);
+          if (Se.length > 1) throw TypeError(''.concat(Se.join(', '), ' are mutually exclusive'));
           let [Oe] = Se;
           if (Oe) {
             let ze = B.compress,
@@ -15582,7 +15566,10 @@ var $3 = D((Ee) => {
                   ? ze
                   : [ze]
                 : [[...(B.codecs ?? []), l.gzip].find((ht) => ht.name === Oe), me[Oe]];
-            if (!Xe?.[L]) throw TypeError(`no codec named ${Xe?.name ?? Oe} has a ${L} function`);
+            if (!Xe?.[L])
+              throw TypeError(
+                'no codec named '.concat(Xe?.name ?? Oe, ' has a ').concat(L, ' function'),
+              );
             ((this.codec = Xe),
               (this.codecOptions = {
                 ...(typeof At == 'object' ? At : void 0),
@@ -15719,7 +15706,7 @@ var $3 = D((Ee) => {
             (B.path = Se),
             L && B.path === '' && (B.path = './'),
             me &&
-              (0, y.warn)(q, 'TAR_ENTRY_INFO', `stripping ${me} from absolute path`, {
+              (0, y.warn)(q, 'TAR_ENTRY_INFO', 'stripping '.concat(me, ' from absolute path'), {
                 entry: B,
                 path: me + B.path,
               }),
@@ -16218,7 +16205,9 @@ var $3 = D((Ee) => {
           },
           (y) => {
             for (let S of p)
-              (0, i.warn)(y, 'TAR_ENTRY_ERROR', `${S}: not found in archive`, { path: S });
+              (0, i.warn)(y, 'TAR_ENTRY_ERROR', ''.concat(S, ': not found in archive'), {
+                path: S,
+              });
           },
         ];
       };
@@ -16361,7 +16350,9 @@ var $3 = D((Ee) => {
           code;
           syscall = 'chdir';
           constructor(e, r) {
-            (super(`${r}: Cannot cd into '${e}'`), (this.path = e), (this.code = r));
+            (super(''.concat(r, ": Cannot cd into '").concat(e, "'")),
+              (this.path = e),
+              (this.code = r));
           }
           get name() {
             return 'CwdError';
@@ -16811,14 +16802,17 @@ var $3 = D((Ee) => {
             te = $.replaceAll('\\', '/').split('/');
           if (te.includes('..')) {
             if (_ === 'path' || A.type === 'Link')
-              return (this.warn('TAR_ENTRY_ERROR', `${_} contains '..'`, { entry: A, [_]: C }), !1);
+              return (
+                this.warn('TAR_ENTRY_ERROR', ''.concat(_, " contains '..'"), { entry: A, [_]: C }),
+                !1
+              );
             let X = (Ue) => {
               let ye = Ue.findIndex((ke) => ke !== '..' && ke !== '.' && ke !== '');
               return ye !== -1 && Ue.includes('..', ye);
             };
             if (X(te) || X($.split('/')))
               return (
-                this.warn('TAR_ENTRY_ERROR', `${_} contains '..' after a path portion`, {
+                this.warn('TAR_ENTRY_ERROR', ''.concat(_, " contains '..' after a path portion"), {
                   entry: A,
                   [_]: C,
                 }),
@@ -16828,7 +16822,7 @@ var $3 = D((Ee) => {
               ue = (0, p.normalize)((0, p.join)(se, te.join('/')));
             if (ue.startsWith('../') || ue === '..')
               return (
-                this.warn('TAR_ENTRY_ERROR', `${_} escapes extraction directory`, {
+                this.warn('TAR_ENTRY_ERROR', ''.concat(_, ' escapes extraction directory'), {
                   entry: A,
                   [_]: C,
                 }),
@@ -16838,7 +16832,7 @@ var $3 = D((Ee) => {
           return (
             U &&
               ((A[_] = $),
-              this.warn('TAR_ENTRY_INFO', `stripping ${U} from absolute ${_}`, {
+              this.warn('TAR_ENTRY_INFO', 'stripping '.concat(U, ' from absolute ').concat(_), {
                 entry: A,
                 [_]: C,
               })),
@@ -16884,7 +16878,7 @@ var $3 = D((Ee) => {
             let { length: ue } = A[se] ?? '';
             if (ue > x)
               return (
-                this.warn('TAR_ENTRY_ERROR', `${se} excessively long`, {
+                this.warn('TAR_ENTRY_ERROR', ''.concat(se, ' excessively long'), {
                   entry: A,
                   path: _,
                   length: ue,
@@ -16918,7 +16912,9 @@ var $3 = D((Ee) => {
           else if (!E.has(A.type) && !R.has(A.type))
             return (
               (A.unsupported = !0),
-              this.warn('TAR_ENTRY_UNSUPPORTED', `unsupported entry type: ${A.type}`, { entry: A }),
+              this.warn('TAR_ENTRY_UNSUPPORTED', 'unsupported entry type: '.concat(A.type), {
+                entry: A,
+              }),
               !1
             );
           return !0;
@@ -18017,7 +18013,12 @@ var $3 = D((Ee) => {
               return S(x, l(E));
             } catch (w) {
               throw w?.code === 'ERR_BUFFER_TOO_LARGE'
-                ? Error(`max decompression ratio exceeded: the output is larger than ${E} bytes`)
+                ? Error(
+                    'max decompression ratio exceeded: the output is larger than '.concat(
+                      E,
+                      ' bytes',
+                    ),
+                  )
                 : w;
             }
           },
@@ -18319,7 +18320,11 @@ var Rc,
       let s = t[e].toUpperCase();
       if (!Object.values(r).includes(s))
         throw new TypeError(
-          `Cannot load ${n} '${e}'. Expected one of ${Object.values(r)}, got '${t[e]}'.`,
+          'Cannot load '
+            .concat(n, " '")
+            .concat(e, "'. Expected one of ")
+            .concat(Object.values(r), ", got '")
+            .concat(t[e], "'."),
         );
       return s;
     };
@@ -18373,7 +18378,10 @@ var eu,
       if ((t && r.push(t), e)) for (let n of e) r.push(n);
       return r;
     }),
-      (Pc = (t, e) => `${t || 'anonymous'}${e && e.length > 0 ? ` (a.k.a. ${e.join(',')})` : ''}`),
+      (Pc = (t, e) =>
+        ''
+          .concat(t || 'anonymous')
+          .concat(e && e.length > 0 ? ' (a.k.a. '.concat(e.join(','), ')') : '')),
       (Cc = () => {
         let t = [],
           e = [],
@@ -18453,7 +18461,9 @@ var eu,
                   if (x === void 0) {
                     if (d) return;
                     throw new Error(
-                      `${S.toMiddleware} is not found when adding ${Pc(S.name, S.aliases)} middleware ${S.relation} ${S.toMiddleware}`,
+                      ''.concat(S.toMiddleware, ' is not found when adding ') +
+                        ''.concat(Pc(S.name, S.aliases), ' ') +
+                        'middleware '.concat(S.relation, ' ').concat(S.toMiddleware),
                     );
                   }
                   (S.relation === 'after' && x.after.push(S),
@@ -18472,14 +18482,17 @@ var eu,
                 x = eu(f, y);
               if (x.length > 0) {
                 if (x.some((E) => n.has(E))) {
-                  if (!g) throw new Error(`Duplicate middleware name '${Pc(f, y)}'`);
+                  if (!g) throw new Error("Duplicate middleware name '".concat(Pc(f, y), "'"));
                   for (let E of x) {
                     let w = t.findIndex((O) => O.name === E || O.aliases?.some((k) => k === E));
                     if (w === -1) continue;
                     let R = t[w];
                     if (R.step !== S.step || S.priority !== R.priority)
                       throw new Error(
-                        `"${Pc(R.name, R.aliases)}" middleware with ${R.priority} priority in ${R.step} step cannot be overridden by "${Pc(f, y)}" middleware with ${S.priority} priority in ${S.step} step.`,
+                        '"'.concat(Pc(R.name, R.aliases), '" middleware with ') +
+                          ''.concat(R.priority, ' priority in ').concat(R.step, ' step cannot ') +
+                          'be overridden by "'.concat(Pc(f, y), '" middleware with ') +
+                          ''.concat(S.priority, ' priority in ').concat(S.step, ' step.'),
                       );
                     t.splice(w, 1);
                   }
@@ -18494,14 +18507,19 @@ var eu,
                 x = eu(f, y);
               if (x.length > 0) {
                 if (x.some((E) => n.has(E))) {
-                  if (!g) throw new Error(`Duplicate middleware name '${Pc(f, y)}'`);
+                  if (!g) throw new Error("Duplicate middleware name '".concat(Pc(f, y), "'"));
                   for (let E of x) {
                     let w = e.findIndex((O) => O.name === E || O.aliases?.some((k) => k === E));
                     if (w === -1) continue;
                     let R = e[w];
                     if (R.toMiddleware !== S.toMiddleware || R.relation !== S.relation)
                       throw new Error(
-                        `"${Pc(R.name, R.aliases)}" middleware ${R.relation} "${R.toMiddleware}" middleware cannot be overridden by "${Pc(f, y)}" middleware ${S.relation} "${S.toMiddleware}" middleware.`,
+                        '"'.concat(Pc(R.name, R.aliases), '" middleware ') +
+                          ''
+                            .concat(R.relation, ' "')
+                            .concat(R.toMiddleware, '" middleware cannot be overridden ') +
+                          'by "'.concat(Pc(f, y), '" middleware ').concat(S.relation, ' ') +
+                          '"'.concat(S.toMiddleware, '" middleware.'),
                       );
                     e.splice(w, 1);
                   }
@@ -18668,10 +18686,10 @@ var Re,
           (this.body = e.body),
           (this.protocol = e.protocol
             ? e.protocol.slice(-1) !== ':'
-              ? `${e.protocol}:`
+              ? ''.concat(e.protocol, ':')
               : e.protocol
             : 'https:'),
-          (this.path = e.path ? (e.path.charAt(0) !== '/' ? `/${e.path}` : e.path) : '/'),
+          (this.path = e.path ? (e.path.charAt(0) !== '/' ? '/'.concat(e.path) : e.path) : '/'),
           (this.username = e.username),
           (this.password = e.password),
           (this.fragment = e.fragment));
@@ -18841,12 +18859,14 @@ var KS,
     })(qs || (qs = {}));
     lz = (t) => {
       if (t.state === qs.ABORTED) {
-        let e = new Error(`${JSON.stringify({ ...t, reason: 'Request was aborted' }, wd())}`);
+        let e = new Error(''.concat(JSON.stringify({ ...t, reason: 'Request was aborted' }, wd())));
         throw ((e.name = 'AbortError'), e);
       } else if (t.state === qs.TIMEOUT) {
-        let e = new Error(`${JSON.stringify({ ...t, reason: 'Waiter has timed out' }, wd())}`);
+        let e = new Error(
+          ''.concat(JSON.stringify({ ...t, reason: 'Waiter has timed out' }, wd())),
+        );
         throw ((e.name = 'TimeoutError'), e);
-      } else if (t.state !== qs.SUCCESS) throw new Error(`${JSON.stringify(t, wd())}`);
+      } else if (t.state !== qs.SUCCESS) throw new Error(''.concat(JSON.stringify(t, wd())));
       return t;
     };
   });
@@ -18908,11 +18928,13 @@ var uz,
       (CTe = (t) => {
         let e = t?.$response?.statusCode ?? t?.$metadata?.httpStatusCode;
         return t?.$responseBodyText
-          ? `${e ? e + ': ' : ''}Deserialization error for body: ${t.$responseBodyText}`
+          ? ''
+              .concat(e ? e + ': ' : '', 'Deserialization error for body: ')
+              .concat(t.$responseBodyText)
           : e
             ? t?.$response || t?.message
-              ? `${e ?? 'Unknown'}: ${t?.message}`
-              : `${e}: OK`
+              ? ''.concat(e ?? 'Unknown', ': ').concat(t?.message)
+              : ''.concat(e, ': OK')
             : String(t?.message ?? JSON.stringify(t, wd()) ?? 'Unknown');
       }),
       (TTe = (t, e, r, n) => {
@@ -18938,11 +18960,15 @@ var pz,
       if (t.maxDelay <= 0) throw new Error('WaiterConfiguration.maxDelay must be greater than 0');
       if (t.maxWaitTime <= t.minDelay)
         throw new Error(
-          `WaiterConfiguration.maxWaitTime [${t.maxWaitTime}] must be greater than WaiterConfiguration.minDelay [${t.minDelay}] for this waiter`,
+          'WaiterConfiguration.maxWaitTime ['
+            .concat(t.maxWaitTime, '] must be greater than WaiterConfiguration.minDelay [')
+            .concat(t.minDelay, '] for this waiter'),
         );
       if (t.maxDelay < t.minDelay)
         throw new Error(
-          `WaiterConfiguration.maxDelay [${t.maxDelay}] must be greater than WaiterConfiguration.minDelay [${t.minDelay}] for this waiter`,
+          'WaiterConfiguration.maxDelay ['
+            .concat(t.maxDelay, '] must be greater than WaiterConfiguration.minDelay [')
+            .concat(t.minDelay, '] for this waiter'),
         );
     };
   });
@@ -19074,9 +19100,7 @@ var Sz,
           let a =
             'Deserialization error: to see the raw response, inspect the hidden field {error}.$response on this object.';
           try {
-            i.message +=
-              `
-  ` + a;
+            i.message += '\n  ' + a;
           } catch {
             !r.logger || r.logger?.constructor?.name === 'NoOpLogger'
               ? console.warn(a)
@@ -19312,13 +19336,16 @@ var ru,
           if (
             ((this.schema = ki(o)),
             tT(this.schema)
-              ? ((this.name = `${this.schema[1]}#${this.schema[2]}`),
+              ? ((this.name = ''.concat(this.schema[1], '#').concat(this.schema[2])),
                 (this.traits = this.schema[3]))
               : ((this.name = this.memberName ?? String(o)), (this.traits = 0)),
             this._isMemberSchema && !r)
           )
             throw new Error(
-              `@smithy/core/schema - NormalizedSchema member init ${this.getName(!0)} missing member name.`,
+              '@smithy/core/schema - NormalizedSchema member init '.concat(
+                this.getName(!0),
+                ' missing member name.',
+              ),
             );
         }
         static [Symbol.hasInstance](e) {
@@ -19338,7 +19365,10 @@ var ru,
             let [o, i] = n;
             if (o instanceof t) return (Object.assign(o.getMergedTraits(), $a(i)), o);
             throw new Error(
-              `@smithy/core/schema - may not init unwrapped member schema=${JSON.stringify(e, null, 2)}.`,
+              '@smithy/core/schema - may not init unwrapped member schema='.concat(
+                JSON.stringify(e, null, 2),
+                '.',
+              ),
             );
           }
           let s = new t(n);
@@ -19434,7 +19464,7 @@ var ru,
           let [e, r] = [this.isDocumentSchema(), this.isMapSchema()];
           if (!e && !r)
             throw new Error(
-              `@smithy/core/schema - cannot get key for non-map: ${this.getName(!0)}`,
+              '@smithy/core/schema - cannot get key for non-map: '.concat(this.getName(!0)),
             );
           let n = this.getSchema(),
             s = e ? 15 : (n[4] ?? 0);
@@ -19452,7 +19482,9 @@ var ru,
                     ? 15
                     : void 0;
           if (o != null) return Vh([o, 0], n ? 'value' : 'member');
-          throw new Error(`@smithy/core/schema - ${this.getName(!0)} has no value member.`);
+          throw new Error(
+            '@smithy/core/schema - '.concat(this.getName(!0), ' has no value member.'),
+          );
         }
         getMemberSchema(e) {
           let r = this.getSchema();
@@ -19462,7 +19494,9 @@ var ru,
             return Vh(eT(s) ? s : [s, 0], e);
           }
           if (this.isDocumentSchema()) return Vh([15, 0], e);
-          throw new Error(`@smithy/core/schema - ${this.getName(!0)} has no member=${e}.`);
+          throw new Error(
+            '@smithy/core/schema - '.concat(this.getName(!0), ' has no member=').concat(e, '.'),
+          );
         }
         getMemberSchemas() {
           let e = this.getSchema(),
@@ -19573,7 +19607,7 @@ var qt,
             for (let [o, i] of this.schemas.entries()) o.endsWith(n) && s.push(i);
             if (s.length === 1) return s[0];
           }
-          throw new Error(`@smithy/core/schema - schema not found for ${r}`);
+          throw new Error('@smithy/core/schema - schema not found for '.concat(r));
         }
         return this.schemas.get(r);
       }
@@ -19840,7 +19874,7 @@ var Bi,
             if (typeof u == 'function') this.send(p, u);
             else if (typeof d == 'function') {
               if (typeof u != 'object')
-                throw new Error(`Expected http options but got ${typeof u}`);
+                throw new Error('Expected http options but got '.concat(typeof u));
               this.send(p, u || {}, d);
             } else return this.send(p, u);
           },
@@ -20354,14 +20388,15 @@ var Hh,
             r = 22;
           e < r &&
             ((Hh.warningEmitted = !0),
-            process.emitWarning(`NodeVersionSupportWarning: The AWS SDK for JavaScript (v3)
-versions published after the first week of January 2027
-will require node >=${r}. You are running node ${t}.
-
-To continue receiving updates to AWS services, bug fixes,
-and security updates please upgrade to node >=${r}.
-
-More information can be found at: https://a.co/c895JFp`));
+            process.emitWarning(
+              'NodeVersionSupportWarning: The AWS SDK for JavaScript (v3)\nversions published after the first week of January 2027\nwill require node >='
+                .concat(r, '. You are running node ')
+                .concat(
+                  t,
+                  '.\n\nTo continue receiving updates to AWS services, bug fixes,\nand security updates please upgrade to node >=',
+                )
+                .concat(r, '.\n\nMore information can be found at: https://a.co/c895JFp'),
+            ));
         }
       }));
   });
@@ -20427,7 +20462,7 @@ var Hs,
           super(e),
           (this.tryNextLink = s),
           Object.setPrototypeOf(this, t.prototype),
-          n?.debug?.(`@smithy/property-provider ${s ? '->' : '(!)'} ${e}`));
+          n?.debug?.('@smithy/property-provider '.concat(s ? '->' : '(!)', ' ').concat(e)));
       }
       static from(e, r = !0) {
         return Object.assign(new this(e.message, r), e);
@@ -20506,7 +20541,12 @@ var Vt,
       if (e in t) {
         if (t[e] === 'true') return !0;
         if (t[e] === 'false') return !1;
-        throw new Error(`Cannot load ${r} "${e}". Expected "true" or "false", got ${t[e]}.`);
+        throw new Error(
+          'Cannot load '
+            .concat(r, ' "')
+            .concat(e, '". Expected "true" or "false", got ')
+            .concat(t[e], '.'),
+        );
       }
     };
   });
@@ -20516,7 +20556,9 @@ var wq,
       if (!(e in t)) return;
       let n = parseInt(t[e], 10);
       if (Number.isNaN(n))
-        throw new TypeError(`Cannot load ${r} '${e}'. Expected number, got '${t[e]}'.`);
+        throw new TypeError(
+          'Cannot load '.concat(r, " '").concat(e, "'. Expected number, got '").concat(t[e], "'."),
+        );
       return n;
     };
   });
@@ -20533,12 +20575,12 @@ var yT,
   zi,
   Cd = b(() => {
     ((yT = {}),
-      (VTe = () => (process && process.geteuid ? `${process.geteuid()}` : 'DEFAULT')),
+      (VTe = () => (process && process.geteuid ? ''.concat(process.geteuid()) : 'DEFAULT')),
       (zi = () => {
-        let { HOME: t, USERPROFILE: e, HOMEPATH: r, HOMEDRIVE: n = `C:${$Te}` } = process.env;
+        let { HOME: t, USERPROFILE: e, HOMEPATH: r, HOMEDRIVE: n = 'C:'.concat($Te) } = process.env;
         if (t) return t;
         if (e) return e;
-        if (r) return `${n}${r}`;
+        if (r) return ''.concat(n).concat(r);
         let s = VTe();
         return (yT[s] || (yT[s] = jTe()), yT[s]);
       }));
@@ -20556,7 +20598,7 @@ var hb,
     Cd();
     hb = (t) => {
       let r = zTe('sha1').update(t).digest('hex');
-      return qTe(zi(), '.aws', 'sso', 'cache', `${r}.json`);
+      return qTe(zi(), '.aws', 'sso', 'cache', ''.concat(r, '.json'));
     };
   });
 import { readFile as HTe } from 'node:fs/promises';
@@ -20632,7 +20674,7 @@ var Nq,
               let [, l, , u] = c;
               Object.values(Nq.IniSectionType).includes(l) && (r = [l, u].join('.'));
             } else r = a;
-            if (QTe.includes(a)) throw new Error(`Found invalid profile name "${a}"`);
+            if (QTe.includes(a)) throw new Error('Found invalid profile name "'.concat(a, '"'));
           } else if (r) {
             let a = o.indexOf('=');
             if (![0, -1].includes(a)) {
@@ -20771,7 +20813,9 @@ var Wq,
         if (r === void 0) throw new Error();
         return r;
       } catch (r) {
-        throw new Vi(r.message || `Not found in ENV: ${yb(t.toString())}`, { logger: e?.logger });
+        throw new Vi(r.message || 'Not found in ENV: '.concat(yb(t.toString())), {
+          logger: e?.logger,
+        });
       }
     };
   });
@@ -20795,7 +20839,8 @@ var Yq,
           return u;
         } catch (l) {
           throw new Vi(
-            l.message || `Not found in config files w/ profile [${n}]: ${yb(t.toString())}`,
+            l.message ||
+              'Not found in config files w/ profile ['.concat(n, ']: ').concat(yb(t.toString())),
             { logger: r.logger },
           );
         }
@@ -20888,7 +20933,7 @@ var oH,
         { hostname: i } =
           (await t.regionInfoProvider(r, { useDualstackEndpoint: s, useFipsEndpoint: o })) ?? {};
       if (!i) throw new Error('Cannot resolve hostname from client config');
-      return t.urlParser(`${e ? 'https:' : 'http:'}//${i}`);
+      return t.urlParser(''.concat(e ? 'https:' : 'http:', '//').concat(i));
     };
   });
 var aH,
@@ -21044,7 +21089,7 @@ var xH,
             );
           else
             throw new Error(
-              `Region not accepted: region="${t}" is not a valid hostname component.`,
+              'Region not accepted: region="'.concat(t, '" is not a valid hostname component.'),
             );
         else xH.add(t);
       }));
@@ -21134,7 +21179,11 @@ var NH,
         d = RH(a, { regionHostname: l, partitionHostname: u });
       if (d === void 0)
         throw new Error(
-          `Endpoint resolution failed for: ${{ resolvedRegion: a, useFipsEndpoint: e, useDualstackEndpoint: r }}`,
+          'Endpoint resolution failed for: '.concat({
+            resolvedRegion: a,
+            useFipsEndpoint: e,
+            useDualstackEndpoint: r,
+          }),
         );
       let p = IH(d, {
         signingRegion: s[a]?.signingRegion,
@@ -21188,7 +21237,9 @@ var Wi,
             return Promise.resolve('legacy');
           default:
             throw new Error(
-              `Invalid parameter for "defaultsMode", expect ${dH.join(', ')}, got ${r}`,
+              'Invalid parameter for "defaultsMode", expect '
+                .concat(dH.join(', '), ', got ')
+                .concat(r),
             );
         }
       })),
@@ -21471,7 +21522,14 @@ var Ob,
         ((this.nextRefreshAllowedAt = Date.now() + s),
           (this.lastRefreshFailedUnrecoverably = !1),
           this.warnRefreshFailed(
-            `Credential refresh failed: ${e}. The SDK will continue using cached credentials. A refresh of these credentials will be attempted again after ${Math.round(s / 1e3)} seconds.`,
+            'Credential refresh failed: '.concat(
+              e,
+              '. The SDK will continue using cached credentials. ',
+            ) +
+              'A refresh of these credentials will be attempted again after '.concat(
+                Math.round(s / 1e3),
+                ' seconds.',
+              ),
           ));
       }
       cacheUnrecoverableError(e) {
@@ -21612,14 +21670,18 @@ var jo,
     ((jo = (t, e = 0, r = t.byteLength - e) => {
       if (!Nc(t))
         throw new TypeError(
-          `The "input" argument must be ArrayBuffer. Received type ${typeof t} (${t})`,
+          'The "input" argument must be ArrayBuffer. Received type '
+            .concat(typeof t, ' (')
+            .concat(t, ')'),
         );
       return Buffer.from(t, e, r);
     }),
       (Bc = (t, e) => {
         if (typeof t != 'string')
           throw new TypeError(
-            `The "input" argument must be of type string. Received type ${typeof t} (${t})`,
+            'The "input" argument must be of type string. Received type '
+              .concat(typeof t, ' (')
+              .concat(t, ')'),
           );
         return e ? Buffer.from(t, e) : Buffer.from(t);
       }));
@@ -21664,7 +21726,9 @@ function ZH(t, e, r, n) {
   return class Cb extends Uint8Array {
     static fromString(o, i = 'utf-8') {
       if (typeof o == 'string') return i === 'base64' ? Cb.mutate(n(o)) : Cb.mutate(e(o));
-      throw new Error(`Unsupported conversion from ${typeof o} to Uint8ArrayBlobAdapter.`);
+      throw new Error(
+        'Unsupported conversion from '.concat(typeof o, ' to Uint8ArrayBlobAdapter.'),
+      );
     }
     static mutate(o) {
       return (Object.setPrototypeOf(o, Cb.prototype), o);
@@ -21773,14 +21837,15 @@ var i4,
         case 'false':
           return !1;
         default:
-          throw new Error(`Unable to parse boolean value "${t}"`);
+          throw new Error('Unable to parse boolean value "'.concat(t, '"'));
       }
     }),
       (a4 = (t) => {
         if (t != null) {
           if (typeof t == 'number') {
             if (
-              ((t === 0 || t === 1) && Dd.warn(Nb(`Expected boolean, got ${typeof t}: ${t}`)),
+              ((t === 0 || t === 1) &&
+                Dd.warn(Nb('Expected boolean, got '.concat(typeof t, ': ').concat(t))),
               t === 0)
             )
               return !1;
@@ -21790,14 +21855,14 @@ var i4,
             let e = t.toLowerCase();
             if (
               ((e === 'false' || e === 'true') &&
-                Dd.warn(Nb(`Expected boolean, got ${typeof t}: ${t}`)),
+                Dd.warn(Nb('Expected boolean, got '.concat(typeof t, ': ').concat(t))),
               e === 'false')
             )
               return !1;
             if (e === 'true') return !0;
           }
           if (typeof t == 'boolean') return t;
-          throw new TypeError(`Expected boolean, got ${typeof t}: ${t}`);
+          throw new TypeError('Expected boolean, got '.concat(typeof t, ': ').concat(t));
         }
       }),
       (Nd = (t) => {
@@ -21806,25 +21871,26 @@ var i4,
             let e = parseFloat(t);
             if (!Number.isNaN(e))
               return (
-                String(e) !== String(t) && Dd.warn(Nb(`Expected number but observed string: ${t}`)),
+                String(e) !== String(t) &&
+                  Dd.warn(Nb('Expected number but observed string: '.concat(t))),
                 e
               );
           }
           if (typeof t == 'number') return t;
-          throw new TypeError(`Expected number, got ${typeof t}: ${t}`);
+          throw new TypeError('Expected number, got '.concat(typeof t, ': ').concat(t));
         }
       }),
       (pIe = Math.ceil(2 ** 127 * (2 - 2 ** -23))),
       (Jh = (t) => {
         let e = Nd(t);
         if (e !== void 0 && !Number.isNaN(e) && e !== 1 / 0 && e !== -1 / 0 && Math.abs(e) > pIe)
-          throw new TypeError(`Expected 32-bit float, got ${t}`);
+          throw new TypeError('Expected 32-bit float, got '.concat(t));
         return e;
       }),
       (Bd = (t) => {
         if (t != null) {
           if (Number.isInteger(t) && !Number.isNaN(t)) return t;
-          throw new TypeError(`Expected integer, got ${typeof t}: ${t}`);
+          throw new TypeError('Expected integer, got '.concat(typeof t, ': ').concat(t));
         }
       }),
       (c4 = Bd),
@@ -21834,7 +21900,7 @@ var i4,
       (zT = (t, e) => {
         let r = Bd(t);
         if (r !== void 0 && fIe(r, e) !== r)
-          throw new TypeError(`Expected ${e}-bit integer, got ${t}`);
+          throw new TypeError('Expected '.concat(e, '-bit integer, got ').concat(t));
         return r;
       }),
       (fIe = (t, e) => {
@@ -21850,7 +21916,7 @@ var i4,
       (l4 = (t, e) => {
         if (t == null)
           throw e
-            ? new TypeError(`Expected a non-null value for ${e}`)
+            ? new TypeError('Expected a non-null value for '.concat(e))
             : new TypeError('Expected a non-null value');
         return t;
       }),
@@ -21858,14 +21924,17 @@ var i4,
         if (t == null) return;
         if (typeof t == 'object' && !Array.isArray(t)) return t;
         let e = Array.isArray(t) ? 'array' : typeof t;
-        throw new TypeError(`Expected object, got ${e}: ${t}`);
+        throw new TypeError('Expected object, got '.concat(e, ': ').concat(t));
       }),
       (u4 = (t) => {
         if (t != null) {
           if (typeof t == 'string') return t;
           if (['boolean', 'number', 'bigint'].includes(typeof t))
-            return (Dd.warn(Nb(`Expected string, got ${typeof t}: ${t}`)), String(t));
-          throw new TypeError(`Expected string, got ${typeof t}: ${t}`);
+            return (
+              Dd.warn(Nb('Expected string, got '.concat(typeof t, ': ').concat(t))),
+              String(t)
+            );
+          throw new TypeError('Expected string, got '.concat(typeof t, ': ').concat(t));
         }
       }),
       (d4 = (t) => {
@@ -21877,7 +21946,7 @@ var i4,
           throw new TypeError('Unions must have exactly one non-null member. None were found.');
         if (r.length > 1)
           throw new TypeError(
-            `Unions must have exactly one non-null member. Keys ${r} were not null.`,
+            'Unions must have exactly one non-null member. Keys '.concat(r, ' were not null.'),
           );
         return e;
       }),
@@ -21904,7 +21973,7 @@ var i4,
           case '-Infinity':
             return -1 / 0;
           default:
-            throw new Error(`Unable to parse float value: ${t}`);
+            throw new Error('Unable to parse float value: '.concat(t));
         }
       }),
       (HT = (t) => Bd(typeof t == 'string' ? Md(t) : t)),
@@ -21914,13 +21983,10 @@ var i4,
       (Mb = (t) => kb(typeof t == 'string' ? Md(t) : t)),
       (Nb = (t) =>
         String(new TypeError(t).stack || t)
-          .split(
-            `
-`,
-          )
+          .split('\n')
           .slice(0, 5)
-          .filter((e) => !e.includes('stackTraceWarning')).join(`
-`)),
+          .filter((e) => !e.includes('stackTraceWarning'))
+          .join('\n')),
       (Dd = { warn: console.warn }));
   });
 function fo(t) {
@@ -21931,11 +21997,18 @@ function fo(t) {
     o = t.getUTCHours(),
     i = t.getUTCMinutes(),
     a = t.getUTCSeconds(),
-    c = s < 10 ? `0${s}` : `${s}`,
-    l = o < 10 ? `0${o}` : `${o}`,
-    u = i < 10 ? `0${i}` : `${i}`,
-    d = a < 10 ? `0${a}` : `${a}`;
-  return `${mIe[n]}, ${c} ${KT[r]} ${e} ${l}:${u}:${d} GMT`;
+    c = s < 10 ? '0'.concat(s) : ''.concat(s),
+    l = o < 10 ? '0'.concat(o) : ''.concat(o),
+    u = i < 10 ? '0'.concat(i) : ''.concat(i),
+    d = a < 10 ? '0'.concat(a) : ''.concat(a);
+  return ''
+    .concat(mIe[n], ', ')
+    .concat(c, ' ')
+    .concat(KT[r], ' ')
+    .concat(e, ' ')
+    .concat(l, ':')
+    .concat(u, ':')
+    .concat(d, ' GMT');
 }
 var mIe,
   KT,
@@ -22091,19 +22164,22 @@ var mIe,
           : t),
       (WT = (t) => {
         let e = KT.indexOf(t);
-        if (e < 0) throw new TypeError(`Invalid month: ${t}`);
+        if (e < 0) throw new TypeError('Invalid month: '.concat(t));
         return e + 1;
       }),
       (AIe = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]),
       (wIe = (t, e, r) => {
         let n = AIe[e];
         if ((e === 1 && OIe(t) && (n = 29), r > n))
-          throw new TypeError(`Invalid day for ${KT[e]} in ${t}: ${r}`);
+          throw new TypeError('Invalid day for '.concat(KT[e], ' in ').concat(t, ': ').concat(r));
       }),
       (OIe = (t) => t % 4 === 0 && (t % 100 !== 0 || t % 400 === 0)),
       (Ki = (t, e, r, n) => {
         let s = Mb(Ld(t));
-        if (s < r || s > n) throw new TypeError(`${e} must be between ${r} and ${n}, inclusive`);
+        if (s < r || s > n)
+          throw new TypeError(
+            ''.concat(e, ' must be between ').concat(r, ' and ').concat(n, ', inclusive'),
+          );
         return s;
       }),
       (RIe = (t) => (t == null ? 0 : Bb('0.' + t) * 1e3)),
@@ -22112,7 +22188,7 @@ var mIe,
           r = 1;
         if (e == '+') r = 1;
         else if (e == '-') r = -1;
-        else throw new TypeError(`Offset direction, ${e}, must be "+" or "-"`);
+        else throw new TypeError('Offset direction, '.concat(e, ', must be "+" or "-"'));
         let n = Number(t.substring(1, 3)),
           s = Number(t.substring(4, 6));
         return r * (n * 60 + s) * 60 * 1e3;
@@ -22149,14 +22225,15 @@ var kr,
 function Lb(t) {
   return (
     (t.includes(',') || t.includes('"')) &&
-      (t = `"${t.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`),
+      (t = '"'.concat(t.replace(/\\/g, '\\\\').replace(/"/g, '\\"'), '"')),
     t
   );
 }
 var E4 = b(() => {});
 function Va(t, e, r) {
   let n = Number(t);
-  if (n < e || n > r) throw new Error(`Value ${n} out of range [${e}, ${r}]`);
+  if (n < e || n > r)
+    throw new Error('Value '.concat(n, ' out of range [').concat(e, ', ').concat(r, ']'));
 }
 var YT,
   XT,
@@ -22183,9 +22260,15 @@ var YT,
       )),
       (TIe =
         /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:0[1-9]|[12]\d|3[01]) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [1-9]\d{3} (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d GMT$/),
-      (IIe = new RegExp(`^${YT}, ${_4} ${XT} ${A4} ${QT} GMT$`)),
-      (kIe = new RegExp(`^${YT}, ${_4}-${XT}-(\\d\\d) ${QT} GMT$`)),
-      (NIe = new RegExp(`^${YT} ${XT} ( [1-9]|\\d\\d) ${QT} ${A4}$`)),
+      (IIe = new RegExp(
+        '^'.concat(YT, ', ').concat(_4, ' ').concat(XT, ' ').concat(A4, ' ').concat(QT, ' GMT$'),
+      )),
+      (kIe = new RegExp(
+        '^'.concat(YT, ', ').concat(_4, '-').concat(XT, '-(\\d\\d) ').concat(QT, ' GMT$'),
+      )),
+      (NIe = new RegExp(
+        '^'.concat(YT, ' ').concat(XT, ' ( [1-9]|\\d\\d) ').concat(QT, ' ').concat(A4, '$'),
+      )),
       (BIe = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']),
       (Ub = (t) => {
         if (t == null) return;
@@ -22204,7 +22287,7 @@ var YT,
         if (t == null) return;
         if (typeof t != 'string') throw new TypeError('RFC3339 timestamps must be strings');
         let e = CIe.exec(t);
-        if (!e) throw new TypeError(`Invalid RFC3339 timestamp format ${t}`);
+        if (!e) throw new TypeError('Invalid RFC3339 timestamp format '.concat(t));
         let [, r, n, s, o, i, a, , c, l] = e;
         (Va(n, 1, 12), Va(s, 1, 31), Va(o, 0, 23), Va(i, 0, 59), Va(a, 0, 60));
         let u = new Date(
@@ -22215,7 +22298,7 @@ var YT,
             Number(o),
             Number(i),
             Number(a),
-            Number(c) ? Math.round(parseFloat(`0.${c}`) * 1e3) : 0,
+            Number(c) ? Math.round(parseFloat('0.'.concat(c)) * 1e3) : 0,
           ),
         );
         if ((u.setUTCFullYear(Number(r)), l.toUpperCase() != 'Z')) {
@@ -22244,13 +22327,13 @@ var YT,
             Number(s),
             Number(o),
             Number(i),
-            a ? Math.round(parseFloat(`0.${a}`) * 1e3) : 0,
+            a ? Math.round(parseFloat('0.'.concat(a)) * 1e3) : 0,
           );
           (Va(e, 1, 31), Va(s, 0, 23), Va(o, 0, 59), Va(i, 0, 60));
           let u = new Date(l);
           return (u.setUTCFullYear(Number(n)), u);
         }
-        throw new TypeError(`Invalid RFC7231 date-time value ${t}.`);
+        throw new TypeError('Invalid RFC7231 date-time value '.concat(t, '.'));
       }));
   });
 function $b(t, e, r) {
@@ -22313,7 +22396,10 @@ var P4,
         constructor(e, r) {
           if (((this.string = e), (this.type = r), !P4.test(e)))
             throw new Error(
-              `@smithy/core/serde - NumericValue string must conform to the Smithy bigDecimal format. Received: "${e}"`,
+              '@smithy/core/serde - NumericValue string must conform to the Smithy bigDecimal format. Received: "'.concat(
+                e,
+                '"',
+              ),
             );
         }
         toString() {
@@ -22332,7 +22418,7 @@ function Vb(t) {
   for (let r = 0; r < t.length; r += 2) {
     let n = t.slice(r, r + 2).toLowerCase();
     if (n in JT) e[r / 2] = JT[n];
-    else throw new Error(`Cannot decode unrecognized sequence ${n} as hexadecimal`);
+    else throw new Error('Cannot decode unrecognized sequence '.concat(n, ' as hexadecimal'));
   }
   return e;
 }
@@ -22347,7 +22433,7 @@ var I4,
     ((I4 = {}), (JT = {}));
     for (let t = 0; t < 256; t++) {
       let e = t.toString(16).toLowerCase();
-      (e.length === 1 && (e = `0${e}`), (I4[t] = e), (JT[e] = t));
+      (e.length === 1 && (e = '0'.concat(e)), (I4[t] = e), (JT[e] = t));
     }
   });
 import { ReadStream as DIe, fstatSync as MIe, lstatSync as LIe } from 'node:fs';
@@ -22363,7 +22449,7 @@ var Xi,
         if (t.path != null) return LIe(t.path).size;
         if (typeof t.fd == 'number') return MIe(t.fd).size;
       }
-      throw new Error(`Body Length computation failed for ${t}`);
+      throw new Error('Body Length computation failed for '.concat(t));
     };
   });
 var Gt,
@@ -22411,9 +22497,7 @@ var zb,
           let a =
             'Deserialization error: to see the raw response, inspect the hidden field {error}.$response on this object.';
           try {
-            i.message +=
-              `
-  ` + a;
+            i.message += '\n  ' + a;
           } catch {
             !n.logger || n.logger?.constructor?.name === 'NoOpLogger'
               ? console.warn(a)
@@ -22459,7 +22543,10 @@ var N4,
             let s = ['services', e.services].join('.');
             if (!r || !r[s])
               throw new Error(
-                `The services section "${e.services}" specified in the profile is not present in the shared configuration file.`,
+                'The services section "'.concat(
+                  e.services,
+                  '" specified in the profile is not present in the shared configuration file.',
+                ),
               );
             let o = r[s],
               i = t.split(' ').map((c) => c.toLowerCase()),
@@ -22549,7 +22636,7 @@ var sI,
         let [e, r, n, , , s] = t.split(':'),
           o = e === 'arn' && t.split(':').length >= 6,
           i = !!(o && r && n && s);
-        if (o && !i) throw new Error(`Invalid ARN: ${t} was an invalid ARN.`);
+        if (o && !i) throw new Error('Invalid ARN: '.concat(t, ' was an invalid ARN.'));
         return i;
       }));
   });
@@ -22584,7 +22671,11 @@ var q4,
                   if ('url' in o) return o.url.href;
                   if ('hostname' in o) {
                     let { protocol: i, hostname: a, port: c, path: l } = o;
-                    return `${i}//${a}${c ? ':' + c : ''}${l}`;
+                    return ''
+                      .concat(i, '//')
+                      .concat(a)
+                      .concat(c ? ':' + c : '')
+                      .concat(l);
                   }
                 }
                 return o;
@@ -22615,7 +22706,7 @@ function Wb(t) {
             n.serviceConfiguredEndpoint && G4.set(n, c));
         }
         ((n = c),
-          s?.logger?.debug?.(`@smithy/core/endpoints - resolved endpoint from config: ${a}`));
+          s?.logger?.debug?.('@smithy/core/endpoints - resolved endpoint from config: '.concat(a)));
       }
     }
     let o = await nm(e, r, n, s);
@@ -22951,9 +23042,9 @@ function Ks(t) {
   return typeof t != 'object' || t == null
     ? t
     : 'ref' in t
-      ? `$${Ks(t.ref)}`
+      ? '$'.concat(Ks(t.ref))
       : 'fn' in t
-        ? `${t.fn}(${(t.argv || []).map(Ks).join(', ')})`
+        ? ''.concat(t.fn, '(').concat((t.argv || []).map(Ks).join(', '), ')')
         : JSON.stringify(t, null, 2);
 }
 var nG = b(() => {});
@@ -22982,10 +23073,11 @@ var iG,
       for (let n of e) {
         let s = n.indexOf('[');
         if (s !== -1) {
-          if (n.indexOf(']') !== n.length - 1) throw new ft(`Path: '${t}' does not end with ']'`);
+          if (n.indexOf(']') !== n.length - 1)
+            throw new ft("Path: '".concat(t, "' does not end with ']'"));
           let o = n.slice(s + 1, -1);
           if (Number.isNaN(parseInt(o)))
-            throw new ft(`Invalid array index: '${o}' in path: '${t}'`);
+            throw new ft("Invalid array index: '".concat(o, "' in path: '").concat(t, "'"));
           (s !== 0 && r.push(n.slice(0, s)), r.push(o));
         } else r.push(n);
       }
@@ -22999,7 +23091,12 @@ var om,
     om = (t, e) =>
       iG(e).reduce((r, n) => {
         if (typeof r != 'object')
-          throw new ft(`Index '${n}' in '${e}' not found in '${JSON.stringify(t)}'`);
+          throw new ft(
+            "Index '"
+              .concat(n, "' in '")
+              .concat(e, "' not found in '")
+              .concat(JSON.stringify(t), "'"),
+          );
         if (Array.isArray(r)) {
           let s = parseInt(n);
           return r[s < 0 ? r.length + s : s];
@@ -23040,10 +23137,16 @@ var Xb,
             if (t instanceof URL) return t;
             if (typeof t == 'object' && 'hostname' in t) {
               let { hostname: p, port: f, protocol: g = '', path: y = '', query: S = {} } = t,
-                x = new URL(`${g}//${p}${f ? `:${f}` : ''}${y}`);
+                x = new URL(
+                  ''
+                    .concat(g, '//')
+                    .concat(p)
+                    .concat(f ? ':'.concat(f) : '')
+                    .concat(y),
+                );
               return (
                 (x.search = Object.entries(S)
-                  .map(([E, w]) => `${E}=${w}`)
+                  .map(([E, w]) => ''.concat(E, '=').concat(w))
                   .join('&')),
                 x
               );
@@ -23054,20 +23157,25 @@ var Xb,
           }
         })();
         if (!e)
-          return (console.error(`Unable to parse ${JSON.stringify(t)} as a whatwg URL.`), null);
+          return (
+            console.error('Unable to parse '.concat(JSON.stringify(t), ' as a whatwg URL.')),
+            null
+          );
         let r = e.href,
           { host: n, hostname: s, pathname: o, protocol: i, search: a } = e;
         if (a) return null;
         let c = i.slice(0, -1);
         if (!Object.values(Xb.EndpointURLScheme).includes(c)) return null;
         let l = za(s),
-          u = r.includes(`${n}:${gI[c]}`) || (typeof t == 'string' && t.includes(`${n}:${gI[c]}`)),
-          d = `${n}${u ? `:${gI[c]}` : ''}`;
+          u =
+            r.includes(''.concat(n, ':').concat(gI[c])) ||
+            (typeof t == 'string' && t.includes(''.concat(n, ':').concat(gI[c]))),
+          d = ''.concat(n).concat(u ? ':'.concat(gI[c]) : '');
         return {
           scheme: c,
           authority: d,
           path: o,
-          normalizedPath: o.endsWith('/') ? o : `${o}/`,
+          normalizedPath: o.endsWith('/') ? o : ''.concat(o, '/'),
           isIp: l,
         };
       }));
@@ -23095,9 +23203,8 @@ var xI,
 var vI,
   gG = b(() => {
     vI = (t) =>
-      encodeURIComponent(t).replace(
-        /[!*'()]/g,
-        (e) => `%${e.charCodeAt(0).toString(16).toUpperCase()}`,
+      encodeURIComponent(t).replace(/[!*'()]/g, (e) =>
+        '%'.concat(e.charCodeAt(0).toString(16).toUpperCase()),
       );
   });
 var EI = b(() => {
@@ -23179,7 +23286,9 @@ var qa,
       if (typeof t == 'string') return Qb(t, r);
       if (t.fn) return vG.callFunction(t, r);
       if (t.ref) return bG(t, r);
-      throw new ft(`'${e}': ${String(t)} is not a string, function or reference.`);
+      throw new ft(
+        "'".concat(e, "': ").concat(String(t), ' is not a string, function or reference.'),
+      );
     }),
       (Jb = ({ fn: t, argv: e }, r) => {
         let n = Array(e.length);
@@ -23196,7 +23305,7 @@ var qa,
         }
         let o = yG[t];
         if (typeof o == 'function') return o(...n);
-        throw new Error(`function ${t} not loaded in endpointFunctions.`);
+        throw new Error('function '.concat(t, ' not loaded in endpointFunctions.'));
       }),
       (vG = { evaluateExpression: qa, callFunction: Jb }));
   });
@@ -23211,9 +23320,9 @@ var Zb,
     Zb = (t, e) => {
       let { assign: r } = t;
       if (r && r in e.referenceRecord)
-        throw new ft(`'${r}' is already defined in Reference Record.`);
+        throw new ft("'".concat(r, "' is already defined in Reference Record."));
       let n = Jb(t, e);
-      e.logger?.debug?.(`${Qi} evaluateCondition: ${Ks(t)} = ${Ks(n)}`);
+      e.logger?.debug?.(''.concat(Qi, ' evaluateCondition: ').concat(Ks(t), ' = ').concat(Ks(n)));
       let s = n === '' ? !0 : !!n;
       return r != null ? { result: s, toAssign: { name: r, value: n } } : { result: s };
     };
@@ -23227,7 +23336,8 @@ var ex,
         (r, [n, s]) => (
           (r[n] = s.map((o) => {
             let i = qa(o, 'Header value entry', e);
-            if (typeof i != 'string') throw new ft(`Header '${n}' value '${i}' is not a string`);
+            if (typeof i != 'string')
+              throw new ft("Header '".concat(n, "' value '").concat(i, "' is not a string"));
             return i;
           })),
           r
@@ -23249,12 +23359,12 @@ var im,
           case 'string':
             return Qb(t, e);
           case 'object':
-            if (t === null) throw new ft(`Unexpected endpoint property: ${t}`);
+            if (t === null) throw new ft('Unexpected endpoint property: '.concat(t));
             return AG.getEndpointProperties(t, e);
           case 'boolean':
             return t;
           default:
-            throw new ft(`Unexpected endpoint property type: ${typeof t}`);
+            throw new ft('Unexpected endpoint property type: '.concat(typeof t));
         }
       }),
       (AG = { getEndpointProperty: _G, getEndpointProperties: im }));
@@ -23269,9 +23379,9 @@ var tx,
         try {
           return new URL(r);
         } catch (n) {
-          throw (console.error(`Failed to construct URL with ${r}`, n), n);
+          throw (console.error('Failed to construct URL with '.concat(r), n), n);
         }
-      throw new ft(`Endpoint URL must be a string, got ${typeof r}`);
+      throw new ft('Endpoint URL must be a string, got '.concat(typeof r));
     };
   });
 var PI,
@@ -23327,7 +23437,7 @@ var Vd,
           ((s = !0),
           (r[a.name] = a.value),
           (n.referenceRecord[a.name] = a.value),
-          e.logger?.debug?.(`${Qi} assign: ${a.name} := ${Ks(a.value)}`));
+          e.logger?.debug?.(''.concat(Qi, ' assign: ').concat(a.name, ' := ').concat(Ks(a.value))));
       }
       return s ? { result: !0, referenceRecord: r } : { result: !0 };
     };
@@ -23345,7 +23455,7 @@ var OG,
       if (!s) return;
       let i = o ? { ...e, referenceRecord: { ...e.referenceRecord, ...o } } : e,
         { url: a, properties: c, headers: l } = n;
-      e.logger?.debug?.(`${Qi} Resolving endpoint from template: ${Ks(n)}`);
+      e.logger?.debug?.(''.concat(Qi, ' Resolving endpoint from template: ').concat(Ks(n)));
       let u = { url: tx(a, i) };
       return (l != null && (u.headers = ex(l, i)), c != null && (u.properties = im(c, i)), u);
     };
@@ -23380,7 +23490,7 @@ var nx,
         else if (r.type === 'tree') {
           let n = CI.evaluateTreeRule(r, e);
           if (n) return n;
-        } else throw new ft(`Unknown endpoint rule: ${r}`);
+        } else throw new ft('Unknown endpoint rule: '.concat(r));
       throw new ft('Rules evaluation failed');
     }),
       (TG = (t, e) => {
@@ -23404,7 +23514,7 @@ var am,
     am = (t, e) => {
       let { endpointParams: r, logger: n } = e,
         { parameters: s, rules: o } = t;
-      e.logger?.debug?.(`${Qi} Initial EndpointParams: ${Ks(r)}`);
+      e.logger?.debug?.(''.concat(Qi, ' Initial EndpointParams: ').concat(Ks(r)));
       for (let a in s) {
         if (!ve(s, a)) continue;
         let c = s[a],
@@ -23413,10 +23523,10 @@ var am,
           r[a] = c.default;
           continue;
         }
-        if (c.required && l == null) throw new ft(`Missing required parameter: '${a}'`);
+        if (c.required && l == null) throw new ft("Missing required parameter: '".concat(a, "'"));
       }
       let i = nx(o, { endpointParams: r, logger: n, referenceRecord: {} });
-      return (e.logger?.debug?.(`${Qi} Resolved endpoint: ${Ks(i)}`), i);
+      return (e.logger?.debug?.(''.concat(Qi, ' Resolved endpoint: ').concat(Ks(i))), i);
     };
   });
 var BG,
@@ -23568,7 +23678,10 @@ var zd,
       }) {
         if ((super(), typeof n.pipe != 'function'))
           throw new Error(
-            `@smithy/util-stream: unsupported source type ${n?.constructor?.name ?? n} in ChecksumStream.`,
+            '@smithy/util-stream: unsupported source type '.concat(
+              n?.constructor?.name ?? n,
+              ' in ChecksumStream.',
+            ),
           );
         ((this.source = n),
           (this.base64Encoder = o ?? Ht),
@@ -23600,7 +23713,10 @@ var zd,
             if (this.expectedChecksum !== r) {
               this.destroy(
                 new Error(
-                  `Checksum mismatch: expected "${this.expectedChecksum}" but received "${r}" in response header "${this.checksumSourceLocation}".`,
+                  'Checksum mismatch: expected "'
+                    .concat(this.expectedChecksum, '" but received "')
+                    .concat(r, '"') +
+                    ' in response header "'.concat(this.checksumSourceLocation, '".'),
                 ),
               );
               return;
@@ -23709,7 +23825,10 @@ var KG,
     }) => {
       if (!zr(r))
         throw new Error(
-          `@smithy/util-stream: unsupported source type ${r?.constructor?.name ?? r} in ChecksumStream.`,
+          '@smithy/util-stream: unsupported source type '.concat(
+            r?.constructor?.name ?? r,
+            ' in ChecksumStream.',
+          ),
         );
       let o = s ?? ax;
       if (typeof TransformStream != 'function')
@@ -23726,7 +23845,8 @@ var KG,
             u = o(l);
           if (t !== u) {
             let d = new Error(
-              `Checksum mismatch: expected "${t}" but received "${u}" in response header "${n}".`,
+              'Checksum mismatch: expected "'.concat(t, '" but received "').concat(u, '"') +
+                ' in response header "'.concat(n, '".'),
             );
             c.error(d);
           } else c.terminate();
@@ -23806,7 +23926,9 @@ function QG(t, e, r) {
             o > e * 2 &&
             ((s = !0),
             r?.warn(
-              `@smithy/util-stream - stream chunk size ${g} is below threshold of ${e}, automatically buffering.`,
+              '@smithy/util-stream - stream chunk size '
+                .concat(g, ' is below threshold of ')
+                .concat(e, ', automatically buffering.'),
             )),
             S >= e ? l.enqueue(au(i, a)) : await c(l));
         }
@@ -23832,7 +23954,7 @@ function au(t, e) {
     case 2:
       return t[e].flush();
   }
-  throw new Error(`@smithy/util-stream - invalid index ${e} given to flush()`);
+  throw new Error('@smithy/util-stream - invalid index '.concat(e, ' given to flush()'));
 }
 function Wa(t) {
   return t?.byteLength ?? t?.length ?? 0;
@@ -23874,7 +23996,9 @@ function ux(t, e, r) {
           o > e * 2 &&
           ((s = !0),
           r?.warn(
-            `@smithy/util-stream - stream chunk size ${u} is below threshold of ${e}, automatically buffering.`,
+            '@smithy/util-stream - stream chunk size '
+              .concat(u, ' is below threshold of ')
+              .concat(e, ', automatically buffering.'),
           )),
           p >= e && n.push(au(i, a)));
       }
@@ -23901,7 +24025,9 @@ var nke,
       if (t instanceof Uint8Array) return t;
       if (typeof t == 'string') return e.encode(t);
       throw new TypeError(
-        `aws-chunked encoding: unsupported stream chunk type ${t?.constructor?.name ?? typeof t}`,
+        'aws-chunked encoding: unsupported stream chunk type '.concat(
+          t?.constructor?.name ?? typeof t,
+        ),
       );
     }),
       (e6 = (t, e) => {
@@ -23921,19 +24047,9 @@ var nke,
             for (;;) {
               let { value: p, done: f } = await u.read();
               if (f) {
-                if (
-                  (d.enqueue(
-                    l.encode(`0\r
-`),
-                  ),
-                  a)
-                ) {
+                if ((d.enqueue(l.encode('0\r\n')), a)) {
                   let y = r(await c.digest());
-                  d.enqueue(
-                    l.encode(`${o}:${y}\r
-\r
-`),
-                  );
+                  d.enqueue(l.encode(''.concat(o, ':').concat(y, '\r\n\r\n')));
                 }
                 d.close();
                 return;
@@ -23941,15 +24057,9 @@ var nke,
               let g = nke(p, l);
               if (g.byteLength !== 0) {
                 (c?.update(g),
-                  d.enqueue(
-                    l.encode(`${g.byteLength.toString(16)}\r
-`),
-                  ),
+                  d.enqueue(l.encode(''.concat(g.byteLength.toString(16), '\r\n'))),
                   d.enqueue(g),
-                  d.enqueue(
-                    l.encode(`\r
-`),
-                  ));
+                  d.enqueue(l.encode('\r\n')));
                 return;
               }
             }
@@ -23984,11 +24094,7 @@ function r6(t, e) {
     r.on('data', (p) => {
       let f = o(p) || 0;
       f !== 0 &&
-        (d.push(`${f.toString(16)}\r
-`),
-        d.push(p),
-        d.push(`\r
-`) || r.pause());
+        (d.push(''.concat(f.toString(16), '\r\n')), d.push(p), d.push('\r\n') || r.pause());
     }),
     r.on('error', (p) => {
       d.destroy(p);
@@ -23996,16 +24102,9 @@ function r6(t, e) {
     r.pause(),
     r.on('end', async () => {
       try {
-        if (
-          (d.push(`0\r
-`),
-          l)
-        ) {
+        if ((d.push('0\r\n'), l)) {
           let p = s(await u);
-          (d.push(`${a}:${p}\r
-`),
-            d.push(`\r
-`));
+          (d.push(''.concat(a, ':').concat(p, '\r\n')), d.push('\r\n'));
         }
         d.push(null);
       } catch (p) {
@@ -24132,7 +24231,7 @@ var d6,
         if (!p6(t) && !zr(t)) {
           let s = t?.__proto__?.constructor?.name || t;
           throw new Error(
-            `Unexpected stream implementation, expect Blob or ReadableStream, got ${s}`,
+            'Unexpected stream implementation, expect Blob or ReadableStream, got '.concat(s),
           );
         }
         let e = !1,
@@ -24142,8 +24241,9 @@ var d6,
           },
           n = (s) => {
             if (typeof s.stream != 'function')
-              throw new Error(`Cannot transform payload Blob to web stream. Please make sure the Blob.stream() is polyfilled.
-If you are using React Native, this API is not yet supported, see: https://react-native.canny.io/feature-requests/p/fetch-streaming-body`);
+              throw new Error(
+                'Cannot transform payload Blob to web stream. Please make sure the Blob.stream() is polyfilled.\nIf you are using React Native, this API is not yet supported, see: https://react-native.canny.io/feature-requests/p/fetch-streaming-body',
+              );
             return s.stream();
           };
         return Object.assign(t, {
@@ -24160,7 +24260,7 @@ If you are using React Native, this API is not yet supported, see: https://react
             if (e) throw new Error(d6);
             if (((e = !0), p6(t))) return n(t);
             if (zr(t)) return t;
-            throw new Error(`Cannot transform payload to web stream, got ${t}`);
+            throw new Error('Cannot transform payload to web stream, got '.concat(t));
           },
         });
       }),
@@ -24218,7 +24318,7 @@ var m6,
           } catch {
             let s = t?.__proto__?.constructor?.name || t;
             throw new Error(
-              `Unexpected stream implementation, expect Stream.Readable instance, got ${s}`,
+              'Unexpected stream implementation, expect Stream.Readable instance, got '.concat(s),
             );
           }
         let e = !1,
@@ -25186,10 +25286,11 @@ var Go,
           throw new Error('Int64 buffers must be exactly 8 bytes');
       }
       static fromNumber(e) {
-        if (!Number.isFinite(e)) throw new Error(`${e} must be finite to represent as an Int64`);
+        if (!Number.isFinite(e))
+          throw new Error(''.concat(e, ' must be finite to represent as an Int64'));
         if (e >= 2 ** 63 || e < -(2 ** 63))
           throw new Error(
-            `${e} is too large (or, if negative, too small) to represent as an Int64`,
+            ''.concat(e, ' is too large (or, if negative, too small) to represent as an Int64'),
           );
         let r = new Uint8Array(8);
         for (let n = 7, s = Math.abs(Math.round(e)); n > -1 && s > 0; n--, s /= 256) r[n] = s;
@@ -25235,7 +25336,7 @@ var Xd,
           let i = this.fromUtf8(o);
           if (i.byteLength > 255)
             throw new Error(
-              `@smithy/core/event-streams - header name exceeds 255 bytes: ${i.byteLength}`,
+              '@smithy/core/event-streams - header name exceeds 255 bytes: '.concat(i.byteLength),
             );
           r.push(Uint8Array.from([i.byteLength]), i, this.formatHeaderValue(e[o]));
         }
@@ -25262,7 +25363,9 @@ var Xd,
           case 'binary':
             if (e.value.byteLength > xx)
               throw new Error(
-                `@smithy/core/event-streams - header value (binary) exceeds ${xx} bytes: ${e.value.byteLength}`,
+                '@smithy/core/event-streams - header value (binary) exceeds '
+                  .concat(xx, ' bytes: ')
+                  .concat(e.value.byteLength),
               );
             let o = new DataView(new ArrayBuffer(3 + e.value.byteLength));
             (o.setUint8(0, 6), o.setUint16(1, e.value.byteLength, !1));
@@ -25272,7 +25375,9 @@ var Xd,
             let a = this.fromUtf8(e.value);
             if (a.byteLength > xx)
               throw new Error(
-                `@smithy/core/event-streams - header value (string) exceeds ${xx} bytes: ${a.byteLength}`,
+                '@smithy/core/event-streams - header value (string) exceeds '
+                  .concat(xx, ' bytes: ')
+                  .concat(a.byteLength),
               );
             let c = new DataView(new ArrayBuffer(3 + a.byteLength));
             (c.setUint8(0, 7), c.setUint16(1, a.byteLength, !1));
@@ -25282,7 +25387,7 @@ var Xd,
             let u = new Uint8Array(9);
             return ((u[0] = 8), u.set(Go.fromNumber(e.value.valueOf()).bytes, 1), u);
           case 'uuid':
-            if (!Fke.test(e.value)) throw new Error(`Invalid UUID received: ${e.value}`);
+            if (!Fke.test(e.value)) throw new Error('Invalid UUID received: '.concat(e.value));
             let d = new Uint8Array(17);
             return ((d[0] = 9), d.set(Vb(e.value.replace(/-/g, '')), 1), d);
         }
@@ -25335,7 +25440,12 @@ var Xd,
               ((n += 16),
                 (r[i] = {
                   type: Uke,
-                  value: `${ho(l.subarray(0, 4))}-${ho(l.subarray(4, 6))}-${ho(l.subarray(6, 8))}-${ho(l.subarray(8, 10))}-${ho(l.subarray(10))}`,
+                  value: ''
+                    .concat(ho(l.subarray(0, 4)), '-')
+                    .concat(ho(l.subarray(4, 6)), '-')
+                    .concat(ho(l.subarray(6, 8)), '-')
+                    .concat(ho(l.subarray(8, 10)), '-')
+                    .concat(ho(l.subarray(10))),
                 }));
               break;
             default:
@@ -25381,11 +25491,15 @@ function G6({ byteLength: t, byteOffset: e, buffer: r }) {
     c = new zo();
   if ((c.update(new Uint8Array(r, e, Fc)), i !== c.digestSync()))
     throw new Error(
-      `The prelude checksum specified in the message (${i}) does not match the calculated CRC32 checksum (${c.digestSync()})`,
+      'The prelude checksum specified in the message ('
+        .concat(i, ') does not match the calculated CRC32 checksum (')
+        .concat(c.digestSync(), ')'),
     );
   if ((c.update(new Uint8Array(r, e + Fc, t - (Fc + du))), a !== c.digestSync()))
     throw new Error(
-      `The message checksum (${c.digestSync()}) did not match the expected value of ${a}`,
+      'The message checksum ('
+        .concat(c.digestSync(), ') did not match the expected value of ')
+        .concat(a),
     );
   return {
     headers: new DataView(r, e + Fc + du, o),
@@ -25609,7 +25723,7 @@ function cm(t, e) {
       let s = { [r.headers[':event-type'].value]: r },
         o = await t(s);
       return o.$unknown ? void 0 : o;
-    } else throw Error(`Unrecognizable event type: ${r.headers[':event-type'].value}`);
+    } else throw Error('Unrecognizable event type: '.concat(r.headers[':event-type'].value));
   };
 }
 var uk = b(() => {});
@@ -26068,11 +26182,13 @@ var jc,
           if (!((c >> 17) & 1)) continue;
           let l = n[a];
           if (typeof l != 'string')
-            throw new Error(`@smithy/core/schema - ${a} in input must be a string as hostLabel.`);
-          i = i.replace(`{${a}}`, l);
+            throw new Error(
+              '@smithy/core/schema - '.concat(a, ' in input must be a string as hostLabel.'),
+            );
+          i = i.replace('{'.concat(a, '}'), l);
         }
         if (((e.hostname = i + e.hostname), !Dh(e.hostname)))
-          throw new Error(`[${e.hostname}] is not a valid hostname.`);
+          throw new Error('['.concat(e.hostname, '] is not a valid hostname.'));
       }
       deserializeMetadata(e) {
         return {
@@ -26145,7 +26261,10 @@ var jc,
       }
       getDefaultContentType() {
         throw new Error(
-          `@smithy/core/protocols - ${this.constructor.name} getDefaultContentType() implementation missing.`,
+          '@smithy/core/protocols - '.concat(
+            this.constructor.name,
+            ' getDefaultContentType() implementation missing.',
+          ),
         );
       }
       async deserializeHttpMessage(e, r, n, s, o) {
@@ -26307,8 +26426,8 @@ var $c,
           let a = r && ve(r, o) ? r[o] : void 0;
           if (a === void 0) {
             if (ve(n.byName, o) && n.byName[o][2] === 33)
-              throw new Error(`No value provided for input HTTP label: ${o}.`);
-            s += `{${o}${i === 2 ? '+' : ''}}`;
+              throw new Error('No value provided for input HTTP label: '.concat(o, '.'));
+            s += '{'.concat(o).concat(i === 2 ? '+' : '', '}');
           } else s += i === 2 ? a.split('/').map(Rs).join('/') : Rs(a);
         }
         return s;
@@ -26504,7 +26623,7 @@ var o8,
             Ae.of(e.input).getEventStreamMember() && (s.headers['content-type'] = o8),
             Ae.of(e.output).getEventStreamMember() && (s.headers.accept = o8));
           let { service: o, operation: i } = Mt(n),
-            a = `/service/${o}/operation/${i}`;
+            a = '/service/'.concat(o, '/operation/').concat(i);
           return (s.path.endsWith('/') ? (s.path += a.slice(1)) : (s.path += a), s);
         }
         isErrorResponse(e) {
@@ -26579,7 +26698,7 @@ var um,
       bp(e) {
         return (
           this.resolvePathStack.push((r) => {
-            this.path = `${r?.endsWith('/') ? r.slice(0, -1) : r || ''}` + e;
+            this.path = ''.concat(r?.endsWith('/') ? r.slice(0, -1) : r || '') + e;
           }),
           this
         );
@@ -26761,7 +26880,9 @@ var np,
             if (i >= 4 && i <= 7) {
               if (!(s instanceof Date))
                 throw new Error(
-                  `@smithy/core/protocols - received non-Date value ${s} when schema expected Date in ${e.getName(!0)}`,
+                  '@smithy/core/protocols - received non-Date value '
+                    .concat(s, ' when schema expected Date in ')
+                    .concat(e.getName(!0)),
                 );
               let l = this.settings.httpBindings ? (r >> 14) & 3 : 0;
               switch (
@@ -26898,7 +27019,7 @@ var l8,
         }
         toString() {
           return this.values
-            .map((e) => (e.includes(',') || e.includes(' ') ? `"${e}"` : e))
+            .map((e) => (e.includes(',') || e.includes(' ') ? '"'.concat(e, '"') : e))
             .join(', ');
         }
         get() {
@@ -26998,7 +27119,7 @@ var Wo,
   qke,
   Px = b(() => {
     ((Wo = (t) => encodeURIComponent(t).replace(/[!'()*]/g, qke)),
-      (qke = (t) => `%${t.charCodeAt(0).toString(16).toUpperCase()}`));
+      (qke = (t) => '%'.concat(t.charCodeAt(0).toString(16).toUpperCase())));
   });
 var m8,
   g8 = b(() => {
@@ -27010,10 +27131,10 @@ function y8(t) {
   for (let r of Object.keys(t).sort()) {
     let n = t[r];
     if (((r = Wo(r)), Array.isArray(n)))
-      for (let s = 0, o = n.length; s < o; s++) e.push(`${r}=${Wo(n[s])}`);
+      for (let s = 0, o = n.length; s < o; s++) e.push(''.concat(r, '=').concat(Wo(n[s])));
     else {
       let s = r;
-      ((n || typeof n == 'string') && (s += `=${Wo(n)}`), e.push(s));
+      ((n || typeof n == 'string') && (s += '='.concat(Wo(n))), e.push(s));
     }
   }
   return e.join('&');
@@ -27583,7 +27704,7 @@ var Mx,
         let n = this.rootSchema;
         if (n.isStructSchema() && r != null && typeof r == 'object') {
           this.writeValue(n, r, void 0);
-          let s = `"__type":"${n.getName(!0) ?? 'Unknown'}",`,
+          let s = '"__type":"'.concat(n.getName(!0) ?? 'Unknown', '",'),
             o = s.length;
           (this.ensure(o),
             this.json.copyWithin(1 + o, 1, this.i),
@@ -28152,13 +28273,13 @@ var k8,
             (this.stage = 1),
             (e, r) => {
               if (r instanceof gt) {
-                let n = `${k8 + 'nv' + this.counter++}_` + r.string;
-                return (this.values.set(`"${n}"`, r.string), n);
+                let n = ''.concat(k8 + 'nv' + this.counter++, '_') + r.string;
+                return (this.values.set('"'.concat(n, '"'), r.string), n);
               }
               if (typeof r == 'bigint') {
                 let n = r.toString(),
-                  s = `${k8 + 'b' + this.counter++}_` + n;
-                return (this.values.set(`"${s}"`, n), s);
+                  s = ''.concat(k8 + 'b' + this.counter++, '_') + n;
+                return (this.values.set('"'.concat(s, '"'), n), s);
               }
               return r;
             }
@@ -28428,7 +28549,7 @@ var kk,
           (n.headers[':authority'] = n.hostname + (n.port ? ':' + n.port : '')));
       else if (!n.headers.host) {
         let o = n.hostname;
-        (n.port != null && (o += `:${n.port}`), (n.headers.host = o));
+        (n.port != null && (o += ':'.concat(n.port)), (n.headers.host = o));
       }
       return e(r);
     }),
@@ -28509,7 +28630,7 @@ var Gc,
         }
         set(e, r) {
           if (this.isProtectedKey(e))
-            throw new Error(`Cannot modify protected Lambda context field: ${String(e)}`);
+            throw new Error('Cannot modify protected Lambda context field: '.concat(String(e)));
           ((this.currentContext = this.currentContext || {}), (this.currentContext[e] = r));
         }
         run(e, r) {
@@ -28534,7 +28655,7 @@ var Gc,
         }
         set(e, r) {
           if (this.isProtectedKey(e))
-            throw new Error(`Cannot modify protected Lambda context field: ${String(e)}`);
+            throw new Error('Cannot modify protected Lambda context field: '.concat(String(e)));
           let n = this.als.getStore();
           if (!n) throw new Error('No context available');
           n[e] = r;
@@ -28663,12 +28784,14 @@ var gu,
       for (let d of a) {
         let p = c.get(d.schemeId);
         if (!p) {
-          u.push(`HttpAuthScheme \`${d.schemeId}\` was not enabled for this service.`);
+          u.push('HttpAuthScheme `'.concat(d.schemeId, '` was not enabled for this service.'));
           continue;
         }
         let f = p.identityProvider(await e.identityProviderConfigProvider(t));
         if (!f) {
-          u.push(`HttpAuthScheme \`${d.schemeId}\` did not have an IdentityProvider configured.`);
+          u.push(
+            'HttpAuthScheme `'.concat(d.schemeId, '` did not have an IdentityProvider configured.'),
+          );
           continue;
         }
         let { identityProperties: g = {}, signingProperties: y = {} } =
@@ -28682,11 +28805,7 @@ var gu,
           }));
         break;
       }
-      if (!l.selectedHttpAuthScheme)
-        throw new Error(
-          u.join(`
-`),
-        );
+      if (!l.selectedHttpAuthScheme) throw new Error(u.join('\n'));
       return r(s);
     };
   });
@@ -28802,7 +28921,7 @@ function K8(t, e, r, n, s, o) {
     for (; f;) {
       if (((d[r] = p), s && (d[s] = d[s] ?? c.pageSize), c.client instanceof t))
         g = await o1e(e, c.client, l, c.withCommand, ...u);
-      else throw new Error(`Invalid client, expected instance of ${t.name}`);
+      else throw new Error('Invalid client, expected instance of '.concat(t.name));
       yield g;
       let y = p;
       ((p = Y8(g, n)), (f = !!(p && (!c.stopOnSameToken || p !== y))));
@@ -28890,7 +29009,7 @@ var zk,
           let s = Re.clone(e);
           if (n.in === zk.HttpApiKeyAuthLocation.QUERY) s.query[n.name] = r.apiKey;
           else if (n.in === zk.HttpApiKeyAuthLocation.HEADER)
-            s.headers[n.name] = n.scheme ? `${n.scheme} ${r.apiKey}` : r.apiKey;
+            s.headers[n.name] = n.scheme ? ''.concat(n.scheme, ' ').concat(r.apiKey) : r.apiKey;
           else
             throw new Error(
               'request can only be signed with `apiKey` locations `query` or `header`, but found: `' +
@@ -28911,7 +29030,7 @@ var mp,
           throw new Error(
             'request could not be signed with `token` since the `token` is not defined',
           );
-        return ((s.headers.Authorization = `Bearer ${r.token}`), s);
+        return ((s.headers.Authorization = 'Bearer '.concat(r.token)), s);
       }
     };
   });
@@ -29405,7 +29524,7 @@ function r1(t, e) {
         let s = t.headers[r],
           o = Number(s);
         if (isNaN(o)) {
-          e?.trace?.(`Failed to parse x-amz-retry-after=${s}`);
+          e?.trace?.('Failed to parse x-amz-retry-after='.concat(s));
           return;
         }
         return new Date(Date.now() + o);
@@ -29429,7 +29548,7 @@ var s0,
           ? Object.assign(new Error(), t)
           : typeof t == 'string'
             ? new Error(t)
-            : new Error(`AWS SDK error wrapper for ${t}`);
+            : new Error('AWS SDK error wrapper for '.concat(t));
   });
 function o1(t) {
   return (e) => (r, n) => async (s) => {
@@ -29447,7 +29566,7 @@ function o1(t) {
         g = Re.isInstance(f);
       for (g && (f.headers[Kc] = qd()); ;)
         try {
-          g && (f.headers[Yc] = `attempt=${d + 1}; max=${i}`);
+          g && (f.headers[Yc] = 'attempt='.concat(d + 1, '; max=').concat(i));
           let { response: y, output: S } = await r(s);
           return (
             o.recordSuccess(l),
@@ -29789,7 +29908,7 @@ var a0,
             return await this.maxAttemptsProvider();
           } catch {
             return (
-              console.warn(`Max attempts provider could not resolve. Using default of ${Xo}`),
+              console.warn('Max attempts provider could not resolve. Using default of '.concat(Xo)),
               Xo
             );
           }
@@ -29936,7 +30055,7 @@ var vp,
           { request: c } = r;
         for (Re.isInstance(c) && (c.headers[Kc] = qd()); ;)
           try {
-            (Re.isInstance(c) && (c.headers[Yc] = `attempt=${o + 1}; max=${a}`),
+            (Re.isInstance(c) && (c.headers[Yc] = 'attempt='.concat(o + 1, '; max=').concat(a)),
               n?.beforeRequest && (await n.beforeRequest()));
             let { response: l, output: u } = await e(r);
             return (
@@ -30018,7 +30137,9 @@ var p0,
           if (!e) return;
           let r = parseInt(e);
           if (Number.isNaN(r))
-            throw new Error(`Environment variable ${p0} mast be a number, got "${e}"`);
+            throw new Error(
+              'Environment variable '.concat(p0, ' mast be a number, got "').concat(e, '"'),
+            );
           return r;
         },
         configFileSelector: (t) => {
@@ -30026,7 +30147,9 @@ var p0,
           if (!e) return;
           let r = parseInt(e);
           if (Number.isNaN(r))
-            throw new Error(`Shared config file entry ${f0} mast be a number, got "${e}"`);
+            throw new Error(
+              'Shared config file entry '.concat(f0, ' mast be a number, got "').concat(e, '"'),
+            );
           return r;
         },
         default: Xo,
@@ -30237,17 +30360,19 @@ var S1,
       await N5(r, t, n);
       let l = r;
       c.push(
-        `m/${U5(Object.assign({}, r.__smithy_context?.features, l.__aws_sdk_context?.features))}`,
+        'm/'.concat(
+          U5(Object.assign({}, r.__smithy_context?.features, l.__aws_sdk_context?.features)),
+        ),
       );
       let u = t?.customUserAgent?.map(m0) || [],
         d = await t.userAgentAppId();
-      d && c.push(m0(['app', `${d}`]));
+      d && c.push(m0(['app', ''.concat(d)]));
       let p = Xx(),
         f = (p ? [p] : []).concat([...c, ...i, ...u]).join(' '),
         g = [...a.sdk, ...u].join(' ');
       return (
         t.runtime !== 'browser'
-          ? (g && (o[h0] = o[h0] ? `${o[g1]} ${g}` : g), (o[g1] = f))
+          ? (g && (o[h0] = o[h0] ? ''.concat(o[g1], ' ').concat(g) : g), (o[g1] = f))
           : (o[h0] = f),
         e({ ...n, request: s })
       );
@@ -30277,9 +30402,9 @@ var S1,
                 case 0:
                   return a;
                 case 1:
-                  return `${i}/${a}`;
+                  return ''.concat(i, '/').concat(a);
                 default:
-                  return `${i}#${a}`;
+                  return ''.concat(i, '#').concat(a);
               }
             }, '')
         );
@@ -30303,7 +30428,7 @@ var q5,
   H5 = b(() => {
     q5 = () => {
       let t = ['deno', 'bun', 'llrt'];
-      for (let e of t) if (x1[e]) return [`md/${e}`, x1[e]];
+      for (let e of t) if (x1[e]) return ['md/'.concat(e), x1[e]];
       return ['md/nodejs', x1.node];
     };
   });
@@ -30330,13 +30455,16 @@ var Zo,
       return async (s) => {
         let o = G5(),
           i = await s?.userAgentAppId?.(),
-          a = `${o ? 1 : 0}\0${E1.AWS_EXECUTION_ENV ?? ''}\0${i ?? ''}`;
+          a = ''
+            .concat(o ? 1 : 0, '\0')
+            .concat(E1.AWS_EXECUTION_ENV ?? '', '\0')
+            .concat(i ?? '');
         if (n?.key === a) return n.userAgent;
-        let c = [['aws-sdk-js', e], ['ua', '2.1'], [`os/${y1e()}`, S1e()], ['lang/js'], r];
+        let c = [['aws-sdk-js', e], ['ua', '2.1'], ['os/'.concat(y1e()), S1e()], ['lang/js'], r];
         (o && c.push(o),
-          t && c.push([`api/${t}`, e]),
-          E1.AWS_EXECUTION_ENV && c.push([`exec-env/${E1.AWS_EXECUTION_ENV}`]));
-        let l = i ? [...c, [`app/${i}`]] : [...c];
+          t && c.push(['api/'.concat(t), e]),
+          E1.AWS_EXECUTION_ENV && c.push(['exec-env/'.concat(E1.AWS_EXECUTION_ENV)]));
+        let l = i ? [...c, ['app/'.concat(i)]] : [...c];
         return ((n = { key: a, userAgent: l }), l);
       };
     }),
@@ -32290,13 +32418,18 @@ var tW,
           i = [
             ['aws-sdk-js', e],
             ['ua', '2.1'],
-            [`os/${o?.os?.name || 'other'}`, o?.os?.version],
+            ['os/'.concat(o?.os?.name || 'other'), o?.os?.version],
             ['lang/js'],
-            ['md/browser', `${o?.browser?.name ?? 'unknown'}_${o?.browser?.version ?? 'unknown'}`],
+            [
+              'md/browser',
+              ''
+                .concat(o?.browser?.name ?? 'unknown', '_')
+                .concat(o?.browser?.version ?? 'unknown'),
+            ],
           ];
-        t && i.push([`api/${t}`, e]);
+        t && i.push(['api/'.concat(t), e]);
         let a = await r?.userAgentAppId?.();
-        return (a && i.push([`app/${a}`]), i);
+        return (a && i.push(['app/'.concat(a)]), i);
       };
   });
 var nW,
@@ -32545,7 +32678,7 @@ var hW,
 var bu,
   S0 = b(() => {
     co();
-    bu = (t) => (t === pt.MD5 ? 'content-md5' : `x-amz-checksum-${t.toLowerCase()}`);
+    bu = (t) => (t === pt.MD5 ? 'content-md5' : 'x-amz-checksum-'.concat(t.toLowerCase()));
   });
 var gW,
   yW = b(() => {
@@ -32755,7 +32888,9 @@ var _0,
         default:
           if (r?.[t]) return r[t];
           throw new Error(
-            `The checksum algorithm "${t}" is not supported by the client. Select one of ${PW}, or provide an implementation to  the client constructor checksums field.`,
+            'The checksum algorithm "'.concat(t, '" is not supported by the client.') +
+              ' Select one of '.concat(PW, ', or provide an implementation to ') +
+              ' the client constructor checksums field.',
           );
       }
     };
@@ -32842,7 +32977,7 @@ var w0,
               (E = {
                 ...c,
                 'content-encoding': c['content-encoding']
-                  ? `${c['content-encoding']},aws-chunked`
+                  ? ''.concat(c['content-encoding'], ',aws-chunked')
                   : 'aws-chunked',
                 'transfer-encoding': 'chunked',
                 'x-amz-decoded-content-length': c['content-length'],
@@ -32957,7 +33092,7 @@ var MW,
             u = _0(a, e);
           } catch (f) {
             if (a === pt.CRC64NVME) {
-              n?.warn(`Skipping ${pt.CRC64NVME} checksum validation: ${f.message}`);
+              n?.warn('Skipping '.concat(pt.CRC64NVME, ' checksum validation: ').concat(f.message));
               continue;
             }
             throw f;
@@ -32976,7 +33111,8 @@ var MW,
           let p = await BW(o, { checksumAlgorithmFn: u, base64Encoder: d });
           if (p === l) break;
           throw new Error(
-            `Checksum mismatch: expected "${p}" but received "${l}" in response header "${c}".`,
+            'Checksum mismatch: expected "'.concat(p, '" but received "').concat(l, '"') +
+              ' in response header "'.concat(c, '".'),
           );
         }
       }
@@ -33163,7 +33299,7 @@ function X1(t) {
         ) {
           try {
             let c = a;
-            (r.logger?.debug(`Redirecting from ${await t.region()} to ${c}`),
+            (r.logger?.debug('Redirecting from '.concat(await t.region(), ' to ').concat(c)),
               (r.__s3RegionRedirect = c),
               $t(r, 'S3_REGION_REDIRECT', 'Ah'));
           } catch (c) {
@@ -33307,8 +33443,7 @@ var _p,
                       })
                       .catch((u) => {
                         (console.warn(
-                          `Error while refreshing S3 Express identity in the background: 
-` + u,
+                          'Error while refreshing S3 Express identity in the background: \n' + u,
                         ),
                           (i.isRefreshing = !1));
                       })),
@@ -33328,10 +33463,7 @@ var _p,
       }
       async getIdentity(e) {
         await this.cache.purgeExpired().catch((s) => {
-          console.warn(
-            `Error while clearing expired entries in S3ExpressIdentityCache: 
-` + s,
-          );
+          console.warn('Error while clearing expired entries in S3ExpressIdentityCache: \n' + s);
         });
         let r = await this.createSessionFn(e);
         if (!r.Credentials?.AccessKeyId || !r.Credentials?.SecretAccessKey)
@@ -33387,7 +33519,11 @@ var nN,
           Yi(o.headers.expires);
         } catch (i) {
           (r.logger?.warn(
-            `AWS SDK Warning for ${r.clientName}::${r.commandName} response parsing (${o.headers.expires}): ${i}`,
+            'AWS SDK Warning for '
+              .concat(r.clientName, '::')
+              .concat(r.commandName, ' response parsing (')
+              .concat(o.headers.expires, '): ')
+              .concat(i),
           ),
             delete o.headers.expires);
         }
@@ -33462,7 +33598,7 @@ var Cm = D((Qe) => {
             let u = new Uint8Array(9);
             return ((u[0] = 8), u.set(oN.fromNumber(e.value.valueOf()).bytes, 1), u);
           case 'uuid':
-            if (!M1e.test(e.value)) throw new Error(`Invalid UUID received: ${e.value}`);
+            if (!M1e.test(e.value)) throw new Error('Invalid UUID received: '.concat(e.value));
             let d = new Uint8Array(17);
             return ((d[0] = 9), d.set(B1e(e.value.replace(/-/g, '')), 1), d);
         }
@@ -33491,7 +33627,7 @@ var Cm = D((Qe) => {
       static fromNumber(e) {
         if (e > 9223372036854776e3 || e < -9223372036854776e3)
           throw new Error(
-            `${e} is too large (or, if negative, too small) to represent as an Int64`,
+            ''.concat(e, ' is too large (or, if negative, too small) to represent as an Int64'),
           );
         let r = new Uint8Array(8);
         for (let n = 7, s = Math.abs(Math.round(e)); n > -1 && s > 0; n--, s /= 256) r[n] = s;
@@ -33562,11 +33698,11 @@ var Cm = D((Qe) => {
         (e.push(s), s === '__proto__' && cK(r));
         let o = t[n];
         typeof o == 'string'
-          ? (r[s] = `${s}=${I0(o)}`)
+          ? (r[s] = ''.concat(s, '=').concat(I0(o)))
           : Array.isArray(o) &&
             (r[s] = o
               .slice(0)
-              .reduce((i, a) => i.concat([`${s}=${I0(a)}`]), [])
+              .reduce((i, a) => i.concat([''.concat(s, '=').concat(I0(a))]), [])
               .sort()
               .join('&'));
       }
@@ -33612,30 +33748,29 @@ var Cm = D((Qe) => {
       }
       createCanonicalRequest(e, r, n) {
         let s = Object.keys(r).sort();
-        return `${e.method}
-${this.getCanonicalPath(e)}
-${wK(e)}
-${s.map((o) => `${o}:${r[o]}`).join(`
-`)}
-
-${s.join(';')}
-${n}`;
+        return ''
+          .concat(e.method, '\n')
+          .concat(this.getCanonicalPath(e), '\n')
+          .concat(wK(e), '\n')
+          .concat(s.map((o) => ''.concat(o, ':').concat(r[o])).join('\n'), '\n\n')
+          .concat(s.join(';'), '\n')
+          .concat(n);
       }
       async createStringToSign(e, r, n, s) {
         let o = new this.sha256();
         o.update(Pm(n));
         let i = await o.digest();
-        return `${s}
-${e}
-${r}
-${vu(i)}`;
+        return ''.concat(s, '\n').concat(e, '\n').concat(r, '\n').concat(vu(i));
       }
       getCanonicalPath({ path: e }) {
         if (this.uriEscapePath) {
           let r = [];
           for (let o of e.split('/'))
             o?.length !== 0 && o !== '.' && (o === '..' ? r.pop() : r.push(o));
-          let n = `${e?.startsWith('/') ? '/' : ''}${r.join('/')}${r.length > 0 && e?.endsWith('/') ? '/' : ''}`;
+          let n = ''
+            .concat(e?.startsWith('/') ? '/' : '')
+            .concat(r.join('/'))
+            .concat(r.length > 0 && e?.endsWith('/') ? '/' : '');
           return I0(n).replace(/%2F/g, '/');
         }
         return e;
@@ -33658,13 +33793,18 @@ ${vu(i)}`;
     },
     Ap = {},
     N0 = [],
-    B0 = (t, e, r) => `${t}/${e}/${r}/${hN}`,
+    B0 = (t, e, r) => ''.concat(t, '/').concat(e, '/').concat(r, '/').concat(hN),
     OK = async (t, e, r, n, s) => {
       let o = await aK(t, e.secretAccessKey, e.accessKeyId),
-        i = `${r}:${n}:${s}:${vu(o)}:${e.sessionToken}`;
+        i = ''
+          .concat(r, ':')
+          .concat(n, ':')
+          .concat(s, ':')
+          .concat(vu(o), ':')
+          .concat(e.sessionToken);
       if (i in Ap) return Ap[i];
       for (N0.push(i); N0.length > _K;) delete Ap[N0.shift()];
-      let a = `AWS4${e.secretAccessKey}`;
+      let a = 'AWS4'.concat(e.secretAccessKey);
       for (let c of [r, n, s, hN]) a = await aK(t, a, c);
       return (Ap[i] = a);
     },
@@ -33765,7 +33905,7 @@ ${vu(i)}`;
           S = PK(aN(e), { unhoistableHeaders: i, hoistableHeaders: c });
         (d.sessionToken && (S.query[dN] = d.sessionToken),
           (S.query[uK] = k0),
-          (S.query[dK] = `${d.accessKeyId}/${y}`),
+          (S.query[dK] = ''.concat(d.accessKeyId, '/').concat(y)),
           (S.query[lN] = f),
           (S.query[fK] = s.toString(10)));
         let x = iN(S, o, a);
@@ -33806,8 +33946,7 @@ ${vu(i)}`;
           f = new this.sha256();
         f.update(e);
         let g = vu(await f.digest()),
-          y = [vK, u, d, s, g, p].join(`
-`);
+          y = [vK, u, d, s, g, p].join('\n');
         return this.signString(y, {
           signingDate: n,
           signingRegion: c,
@@ -33879,7 +34018,10 @@ ${vu(i)}`;
           );
         return (
           (l.headers[pN] =
-            `${k0} Credential=${a.accessKeyId}/${p}, SignedHeaders=${this.getCanonicalHeaderList(g)}, Signature=${y}`),
+            ''.concat(k0, ' ') +
+            'Credential='.concat(a.accessKeyId, '/').concat(p, ', ') +
+            'SignedHeaders='.concat(this.getCanonicalHeaderList(g), ', ') +
+            'Signature='.concat(y)),
           l
         );
       }
@@ -34056,12 +34198,7 @@ var wp,
         let d = '',
           p = '';
         for (let f = 0; f < u; f++)
-          (f > 0 &&
-            ((d += ';'),
-            (p += `
-`)),
-            (d += i[f]),
-            (p += i[f] + ':' + a[f]));
+          (f > 0 && ((d += ';'), (p += '\n')), (d += i[f]), (p += i[f] + ':' + a[f]));
         return (
           o && l && u > 0 && tNe({ keys: s, positions: c, names: i, signedHeaders: d }),
           { signedHeaders: d, block: p }
@@ -34086,14 +34223,7 @@ var wp,
         for (let s = 0; s < t.names.length; s++) {
           let o = e[r[t.positions[s]]];
           if (o == null) return;
-          n +=
-            (s > 0
-              ? `
-`
-              : '') +
-            t.names[s] +
-            ':' +
-            NK(o);
+          n += (s > 0 ? '\n' : '') + t.names[s] + ':' + NK(o);
         }
         return n;
       }),
@@ -34112,8 +34242,7 @@ var wp,
           s = Object.keys(n).sort();
         return {
           signedHeaders: s.join(';'),
-          block: s.map((o) => `${o}:${n[o]}`).join(`
-`),
+          block: s.map((o) => ''.concat(o, ':').concat(n[o])).join('\n'),
         };
       }),
       (BK = (t) => {
@@ -34129,10 +34258,10 @@ var wp,
           if (i === '__proto__') return (0, wp.getCanonicalQuery)(t);
           let a = e[o],
             c;
-          if (typeof a == 'string') c = `${i}=${mN(a)}`;
+          if (typeof a == 'string') c = ''.concat(i, '=').concat(mN(a));
           else if (Array.isArray(a) && a.length > 0)
             c = a
-              .map((u) => `${i}=${mN(u)}`)
+              .map((u) => ''.concat(i, '=').concat(mN(u)))
               .sort()
               .join('&');
           else continue;
@@ -34155,7 +34284,10 @@ var wp,
         let r = [];
         for (let s of t.split('/'))
           s.length === 0 || s === '.' || (s === '..' ? r.pop() : r.push(s));
-        let n = `${t.startsWith('/') ? '/' : ''}${r.join('/')}${r.length > 0 && t.endsWith('/') ? '/' : ''}`;
+        let n = ''
+          .concat(t.startsWith('/') ? '/' : '')
+          .concat(r.join('/'))
+          .concat(r.length > 0 && t.endsWith('/') ? '/' : '');
         return Wo(n).replace(/%2F/g, '/');
       }));
   });
@@ -34279,7 +34411,9 @@ var UK,
                 return Qc(
                   this.calculateSignature(c, p, u, this.createCanonicalRequest(f, w, E)),
                   (R) => (
-                    (f.headers.authorization = `${bN} Credential=${a.accessKeyId}/${p}, SignedHeaders=${w.signedHeaders}, Signature=${R}`),
+                    (f.headers.authorization =
+                      ''.concat(bN, ' Credential=').concat(a.accessKeyId, '/').concat(p, ', ') +
+                      'SignedHeaders='.concat(w.signedHeaders, ', Signature=').concat(R)),
                     f
                   ),
                 );
@@ -34324,7 +34458,7 @@ var UK,
             }
             (u.sessionToken && (x['X-Amz-Security-Token'] = u.sessionToken),
               (x['X-Amz-Algorithm'] = bN),
-              (x['X-Amz-Credential'] = `${u.accessKeyId}/${y}`),
+              (x['X-Amz-Credential'] = ''.concat(u.accessKeyId, '/').concat(y)),
               (x['X-Amz-Date'] = d),
               (x['X-Amz-Expires'] = r.toString(10)));
             let E = SN(S, n, o);
@@ -34369,12 +34503,13 @@ var UK,
             { shortDate: l, longDate: u } = this.formatDate(n),
             d = this.scopeFor(void 0, l, c, i),
             p = await this.hasher.sha256Hex(e),
-            f = `${nNe}
-${u}
-${d}
-${s}
-${p}
-${await this.hashBody(r)}`;
+            f = ''
+              .concat(nNe, '\n')
+              .concat(u, '\n')
+              .concat(d, '\n')
+              .concat(s, '\n')
+              .concat(p, '\n')
+              .concat(await this.hashBody(r));
           return this.signString(f, {
             signingDate: n,
             signingRegion: c,
@@ -34391,23 +34526,17 @@ ${await this.hashBody(r)}`;
           return typeof this.region == 'function' ? this.region() : this.region;
         }
         createCanonicalRequest(e, r, n) {
-          return `${e.method}
-${DK(e.path, this.uriEscapePath)}
-${BK(e)}
-${r.block}
-
-${r.signedHeaders}
-${n}`;
+          return (
+            ''
+              .concat(e.method, '\n')
+              .concat(DK(e.path, this.uriEscapePath), '\n')
+              .concat(BK(e), '\n') +
+            ''.concat(r.block, '\n\n').concat(r.signedHeaders, '\n').concat(n)
+          );
         }
         calculateSignature(e, r, n, s) {
           return Qc(this.hasher.sha256Hex(s), (o) =>
-            this.hasher.hmacHex(
-              n,
-              `${bN}
-${e}
-${r}
-${o}`,
-            ),
+            this.hasher.hmacHex(n, ''.concat(bN, '\n').concat(e, '\n').concat(r, '\n').concat(o)),
           );
         }
         hashBody(e) {
@@ -34427,7 +34556,9 @@ ${o}`,
         }
         scopeFor(e, r, n, s) {
           let o = s ?? this.service;
-          return e !== void 0 && (s || this.service) === o ? e : `${r}/${n}/${o}/aws4_request`;
+          return e !== void 0 && (s || this.service) === o
+            ? e
+            : ''.concat(r, '/').concat(n, '/').concat(o, '/aws4_request');
         }
         getDerivedKey(e, r, n, s) {
           let o = s || this.service,
@@ -34441,7 +34572,12 @@ ${o}`,
             i.secretAccessKey === e.secretAccessKey
           )
             return i;
-          let a = `${e.accessKeyId}\0${e.secretAccessKey}\0${n}\0${r}\0${o}`,
+          let a = ''
+              .concat(e.accessKeyId, '\0')
+              .concat(e.secretAccessKey, '\0')
+              .concat(n, '\0')
+              .concat(r, '\0')
+              .concat(o),
             c = this.derivedKeys.get(a);
           return c
             ? ((this.lastDerived = c), c)
@@ -34453,7 +34589,7 @@ ${o}`,
                   region: r,
                   service: o,
                   key: l,
-                  scope: `${n}/${r}/${o}/aws4_request`,
+                  scope: ''.concat(n, '/').concat(r, '/').concat(o, '/aws4_request'),
                 };
                 return (
                   this.derivedKeys.size >= aNe &&
@@ -34468,7 +34604,13 @@ ${o}`,
           let r = Math.floor(cNe(e) / 1e3);
           if (r !== this.cachedSecond) {
             let n = new Date(r * 1e3).toISOString();
-            ((this.cachedLongDate = `${n.slice(0, 4)}${n.slice(5, 7)}${n.slice(8, 10)}T${n.slice(11, 13)}${n.slice(14, 16)}${n.slice(17, 19)}Z`),
+            ((this.cachedLongDate = ''
+              .concat(n.slice(0, 4))
+              .concat(n.slice(5, 7))
+              .concat(n.slice(8, 10), 'T')
+              .concat(n.slice(11, 13))
+              .concat(n.slice(14, 16))
+              .concat(n.slice(17, 19), 'Z')),
               (this.cachedSecond = r));
           }
           return { longDate: this.cachedLongDate, shortDate: this.cachedLongDate.slice(0, 8) };
@@ -34502,7 +34644,7 @@ var $K,
       (zK = {
         sha256Hex: (t) => ($K ? $K('sha256', t, 'hex') : lNe('sha256').update(t).digest('hex')),
         deriveKey: (t, e, r, n) => {
-          let s = km('sha256', `AWS4${t}`).update(e).digest();
+          let s = km('sha256', 'AWS4'.concat(t)).update(e).digest();
           return (
             (s = km('sha256', s).update(r).digest()),
             (s = km('sha256', s).update(n).digest()),
@@ -34580,7 +34722,7 @@ var Bm = D((Op) => {
           o = _u.CrtSignerV4;
         if (o && s instanceof o) return s.signWithCredentials(e, r, n);
         throw new Error(
-          `signWithCredentials with signingRegion '*' is only supported when using the CRT dependency @aws-sdk/signature-v4-crt. Please check whether you have installed the "@aws-sdk/signature-v4-crt" package explicitly. You must also register the package by calling [require("@aws-sdk/signature-v4-crt");] or an ESM equivalent such as [import "@aws-sdk/signature-v4-crt";]. For more information please go to https://github.com/aws/aws-sdk-js-v3#functionality-requiring-aws-common-runtime-crt`,
+          'signWithCredentials with signingRegion \'*\' is only supported when using the CRT dependency @aws-sdk/signature-v4-crt. Please check whether you have installed the "@aws-sdk/signature-v4-crt" package explicitly. You must also register the package by calling [require("@aws-sdk/signature-v4-crt");] or an ESM equivalent such as [import "@aws-sdk/signature-v4-crt";]. For more information please go to https://github.com/aws/aws-sdk-js-v3#functionality-requiring-aws-common-runtime-crt',
         );
       }
       return this.sigv4Signer.signWithCredentials(e, r, n);
@@ -34591,7 +34733,7 @@ var Bm = D((Op) => {
           s = _u.CrtSignerV4;
         if (s && n instanceof s) return n.presign(e, r);
         throw new Error(
-          `presign with signingRegion '*' is only supported when using the CRT dependency @aws-sdk/signature-v4-crt. Please check whether you have installed the "@aws-sdk/signature-v4-crt" package explicitly. You must also register the package by calling [require("@aws-sdk/signature-v4-crt");] or an ESM equivalent such as [import "@aws-sdk/signature-v4-crt";]. For more information please go to https://github.com/aws/aws-sdk-js-v3#functionality-requiring-aws-common-runtime-crt`,
+          'presign with signingRegion \'*\' is only supported when using the CRT dependency @aws-sdk/signature-v4-crt. Please check whether you have installed the "@aws-sdk/signature-v4-crt" package explicitly. You must also register the package by calling [require("@aws-sdk/signature-v4-crt");] or an ESM equivalent such as [import "@aws-sdk/signature-v4-crt";]. For more information please go to https://github.com/aws/aws-sdk-js-v3#functionality-requiring-aws-common-runtime-crt',
         );
       }
       return this.sigv4Signer.presign(e, r);
@@ -34649,7 +34791,11 @@ var Bm = D((Op) => {
           n = _u.CrtSignerV4;
         if (n && r instanceof n) return r;
         throw new Error(
-          `${e} with signingRegion '*' is only supported when using the CRT dependency @aws-sdk/signature-v4-crt. Please check whether you have installed the "@aws-sdk/signature-v4-crt" package explicitly. You must also register the package by calling [require("@aws-sdk/signature-v4-crt");] or an ESM equivalent such as [import "@aws-sdk/signature-v4-crt";]. For more information please go to https://github.com/aws/aws-sdk-js-v3#functionality-requiring-aws-common-runtime-crt`,
+          ''.concat(
+            e,
+            " with signingRegion '*' is only supported when using the CRT dependency @aws-sdk/signature-v4-crt. ",
+          ) +
+            'Please check whether you have installed the "@aws-sdk/signature-v4-crt" package explicitly. You must also register the package by calling [require("@aws-sdk/signature-v4-crt");] or an ESM equivalent such as [import "@aws-sdk/signature-v4-crt";]. For more information please go to https://github.com/aws/aws-sdk-js-v3#functionality-requiring-aws-common-runtime-crt',
         );
       }
       getSigv4aSigner() {
@@ -34887,7 +35033,10 @@ function p9(t) {
             let i = new URL(o);
             r.endpointV2 = { ...s, url: i };
           } catch (i) {
-            let a = `@aws-sdk/middleware-sdk-s3: bucketEndpoint=true was set but Bucket=${o} could not be parsed as URL.`;
+            let a = '@aws-sdk/middleware-sdk-s3: bucketEndpoint=true was set but Bucket='.concat(
+              o,
+              ' could not be parsed as URL.',
+            );
             throw (
               r.logger?.constructor?.name === 'NoOpLogger' ? console.warn(a) : r.logger?.warn?.(a),
               i
@@ -34913,7 +35062,7 @@ function IN({ bucketEndpoint: t }) {
       input: { Bucket: n },
     } = r;
     if (!t && typeof n == 'string' && !Rm(n) && n.indexOf('/') >= 0) {
-      let s = new Error(`Bucket name shouldn't contain '/', received '${n}'`);
+      let s = new Error("Bucket name shouldn't contain '/', received '".concat(n, "'"));
       throw ((s.name = 'InvalidBucketName'), s);
     }
     return e({ ...r });
@@ -35237,7 +35386,9 @@ var H0,
           }
           if (n.isDocumentSchema()) return r;
           throw new Error(
-            `@aws-sdk/core/protocols - xml deserializer unhandled schema type for ${n.getName(!0)}`,
+            '@aws-sdk/core/protocols - xml deserializer unhandled schema type for '.concat(
+              n.getName(!0),
+            ),
           );
         }
         return n.isListSchema()
@@ -35751,11 +35902,7 @@ var Cp,
           return ((this.i = o), this.closeTag(e, r), (this.textStart = a), o);
         }
         trimWhitespaceOnly(e) {
-          return e.trim() === '' &&
-            e.includes(`
-`)
-            ? ''
-            : e;
+          return e.trim() === '' && e.includes('\n') ? '' : e;
         }
         skipElement(e, r) {
           if (this.readAttributes(void 0, void 0)) return;
@@ -35831,17 +35978,11 @@ var Cp,
           if (!s && a.length === 0 && !c) return '';
           if (!s && !c) {
             let u = a.length === 1 ? a[0] : a.join('');
-            return u.trim() === '' &&
-              u.includes(`
-`)
-              ? ''
-              : u;
+            return u.trim() === '' && u.includes('\n') ? '' : u;
           }
           let l = {};
           for (let u of a)
-            (u.trim() === '' &&
-              u.includes(`
-`)) ||
+            (u.trim() === '' && u.includes('\n')) ||
               (l['#text'] = ve(l, '#text') ? l['#text'] + u : u);
           if (c)
             for (let [u, d] of c)
@@ -35940,7 +36081,9 @@ var Cp,
           }
           let l = (u) => (u.length > E9 ? u.slice(0, E9) + '\u2026' : u);
           throw new Error(
-            `@aws-sdk XML parse error: mismatched tags <${l(this.text(e, r))}> and </${l(c)}>.`,
+            '@aws-sdk XML parse error: mismatched tags <'
+              .concat(l(this.text(e, r)), '> and </')
+              .concat(l(c), '>.'),
           );
         }
         skipMarkup() {
@@ -35981,7 +36124,7 @@ var Cp,
             i = r;
           for (;;) {
             if (((i = n.indexOf(o, i)), i === -1))
-              throw new Error(`@aws-sdk XML parse error: expected "${e}" not found.`);
+              throw new Error('@aws-sdk XML parse error: expected "'.concat(e, '" not found.'));
             let a = 1;
             for (; a < e.length && i + a < s && n[i + a] === e.charCodeAt(a);) ++a;
             if (a === e.length) return i;
@@ -36005,13 +36148,7 @@ var Cp,
           return !0;
         }
         normalizeNewlines(e) {
-          return e.includes('\r')
-            ? e.replace(
-                /\r\n?/g,
-                `
-`,
-              )
-            : e;
+          return e.includes('\r') ? e.replace(/\r\n?/g, '\n') : e;
         }
         decodeRange(e, r) {
           let n = this.b,
@@ -36058,8 +36195,7 @@ var Cp,
               }
             } else if (a === BN) {
               (i > o && (s += this.text(o, i)),
-                (s += `
-`),
+                (s += '\n'),
                 (i += i + 1 < r && n[i + 1] === NN ? 2 : 1),
                 (o = i));
               continue;
@@ -36161,7 +36297,8 @@ var K0,
         return i && s === 'struct' ? a[0].toUpperCase() + a.slice(1) : a;
       }
       writeKey(e) {
-        (e.endsWith('.') && (e = e.slice(0, e.length - 1)), (this.buffer += `&${Rs(e)}=`));
+        (e.endsWith('.') && (e = e.slice(0, e.length - 1)),
+          (this.buffer += '&'.concat(Rs(e), '=')));
       }
       writeValue(e) {
         this.buffer += Rs(e);
@@ -36214,7 +36351,7 @@ var K0,
                 if (c == null) continue;
                 let l = o.getMergedTraits(),
                   u = this.getKey('member', l.xmlName, l.ec2QueryName),
-                  d = i ? `${n}${a}` : `${n}${u}.${a}`;
+                  d = i ? ''.concat(n).concat(a) : ''.concat(n).concat(u, '.').concat(a);
                 (this._write(o, c, d), ++a);
               }
             }
@@ -36229,10 +36366,14 @@ var K0,
               if (u == null) continue;
               let d = o.getMergedTraits(),
                 p = this.getKey('key', d.xmlName, d.ec2QueryName),
-                f = a ? `${n}${c}.${p}` : `${n}entry.${c}.${p}`,
+                f = a
+                  ? ''.concat(n).concat(c, '.').concat(p)
+                  : ''.concat(n, 'entry.').concat(c, '.').concat(p),
                 g = i.getMergedTraits(),
                 y = this.getKey('value', g.xmlName, g.ec2QueryName),
-                S = a ? `${n}${c}.${y}` : `${n}entry.${c}.${y}`;
+                S = a
+                  ? ''.concat(n).concat(c, '.').concat(y)
+                  : ''.concat(n, 'entry.').concat(c, '.').concat(y);
               (this._write(o, l, f), this._write(i, u, S), ++c);
             }
           }
@@ -36243,21 +36384,23 @@ var K0,
               if (r[i] == null && !a.isIdempotencyToken()) continue;
               let c = a.getMergedTraits(),
                 l = this.getKey(i, c.xmlName, c.ec2QueryName, 'struct'),
-                u = `${n}${l}`;
+                u = ''.concat(n).concat(l);
               (this._write(a, r[i], u), (o = !0));
             }
             if (!o && s.isUnionSchema()) {
               let { $unknown: i } = r;
               if (Array.isArray(i)) {
                 let [a, c] = i,
-                  l = `${n}${a}`;
+                  l = ''.concat(n).concat(a);
                 this._write(15, c, l);
               }
             }
           }
         } else if (!s.isUnitSchema())
           throw new Error(
-            `@aws-sdk/core/protocols - QuerySerializer unrecognized schema type ${s.getName(!0)}`,
+            '@aws-sdk/core/protocols - QuerySerializer unrecognized schema type '.concat(
+              s.getName(!0),
+            ),
           );
       }
     };
@@ -36311,7 +36454,7 @@ var D9,
             (ki(e.input) === 'unit' || !s.body) && (s.body = ''));
           let o = e.name.split('#')[1] ?? e.name;
           return (
-            (s.body = `Action=${o}&Version=${this.options.version}` + s.body),
+            (s.body = 'Action='.concat(o, '&Version=').concat(this.options.version) + s.body),
             s.body.endsWith('&') && (s.body = s.body.slice(-1)),
             s
           );
@@ -36534,9 +36677,9 @@ var Y0,
           r = new RegExp(t, 'g');
         return (n) => (e.test(n) ? n.replace(r, (s) => CNe[s] ?? '\uFFFD') : n);
       }),
-      (X0 = q9(`[&<>"'\\r\\n\\x85\\u2028]|${z9}`)),
-      (Q0 = q9(`[&<>"]|${z9}`)),
-      (Tp = (t, e, r) => (e ? `${t}>${e}</${r}>` : t + '/>')),
+      (X0 = q9('[&<>"\'\\r\\n\\x85\\u2028]|'.concat(z9))),
+      (Q0 = q9('[&<>"]|'.concat(z9))),
+      (Tp = (t, e, r) => (e ? ''.concat(t, '>').concat(e, '</').concat(r, '>') : t + '/>')),
       (zN = (t) => {
         let e = t.getMergedTraits();
         return t.isMemberSchema() && !e.httpPayload
@@ -36551,8 +36694,8 @@ var Y0,
       (qN = (t) => {
         let [e, r] = t.getMergedTraits().xmlNamespace ?? [];
         if (!r) return [void 0, void 0, ''];
-        let n = e ? `xmlns:${e}` : Y0;
-        return [r, n, ` ${n}="${Q0(r)}"`];
+        let n = e ? 'xmlns:'.concat(e) : Y0;
+        return [r, n, ' '.concat(n, '="').concat(Q0(r), '"')];
       }));
   });
 var Z0,
@@ -36592,7 +36735,10 @@ var Z0,
               : (s.xmlName ?? n.getName());
         if (!o || !n.isStructSchema())
           throw new Error(
-            `@aws-sdk/core/protocols - xml serializer, cannot write struct with empty name or non-struct, schema=${n.getName(!0)}.`,
+            '@aws-sdk/core/protocols - xml serializer, cannot write struct with empty name or non-struct, schema='.concat(
+              n.getName(!0),
+              '.',
+            ),
           );
         let i = this.roots.get(n);
         (i || ((i = this.compile(n)), this.roots.set(n, i)),
@@ -36617,14 +36763,15 @@ var Z0,
           u = '<' + s;
         for (let g of a) {
           let y = l[g.memberName];
-          (y != null || g.idempotent) && (u += ` ${g.attributeName}="${Q0(this.text(g, y))}"`);
+          (y != null || g.idempotent) &&
+            (u += ' '.concat(g.attributeName, '="').concat(Q0(this.text(g, y)), '"'));
         }
         let d = J0(e, n);
         ((u += d ? e.namespace : ''),
           o &&
             this.settings.xmlNamespace &&
             !(d && e.xmlnsAttribute === Y0) &&
-            (u += ` ${Y0}="${Q0(this.settings.xmlNamespace)}"`));
+            (u += ' '.concat(Y0, '="').concat(Q0(this.settings.xmlNamespace), '"')));
         let p = '';
         for (let g of i) {
           let y = l[g.memberName];
@@ -36641,7 +36788,7 @@ var Z0,
             throw new Error(
               '@aws-sdk/core/protocols - xml serializer, $unknown union member name is not a valid XML name.',
             );
-          p += `<${g}>${X0(y)}</${g}>`;
+          p += '<'.concat(g, '>').concat(X0(y), '</').concat(g, '>');
         }
         return Tp(u, p, s);
       }
@@ -36658,13 +36805,19 @@ var Z0,
               throw new Error(
                 '@aws-sdk/core/protocols - (XML serializer) cannot write null value.',
               );
-            return `<${s}${J0(e, n) ? e.namespace : ''}>${X0(this.text(e, r))}</${s}>`;
+            return '<'
+              .concat(s)
+              .concat(J0(e, n) ? e.namespace : '', '>')
+              .concat(X0(this.text(e, r)), '</')
+              .concat(s, '>');
         }
       }
       list(e, r, n) {
         if (!e.ns.isMemberSchema())
           throw new Error(
-            `@aws-sdk/core/protocols - xml serializer, cannot write non-member list: ${e.ns.getName(!0)}`,
+            '@aws-sdk/core/protocols - xml serializer, cannot write non-member list: '.concat(
+              e.ns.getName(!0),
+            ),
           );
         let s = J0(e, n),
           o = e.item,
@@ -36678,7 +36831,9 @@ var Z0,
       map(e, r, n, s) {
         if (!e.ns.isMemberSchema())
           throw new Error(
-            `@aws-sdk/core/protocols - xml serializer, cannot write non-member map: ${e.ns.getName(!0)}`,
+            '@aws-sdk/core/protocols - xml serializer, cannot write non-member map: '.concat(
+              e.ns.getName(!0),
+            ),
           );
         let o = J0(e, n),
           i = e.item,
@@ -36688,7 +36843,7 @@ var Z0,
         for (let u in r) {
           let d = r[u];
           if (ve(r, u) && (e.sparse || d != null)) {
-            let p = `<${e.keyName}${c}>${X0(u)}</${e.keyName}>`;
+            let p = '<'.concat(e.keyName).concat(c, '>').concat(X0(u), '</').concat(e.keyName, '>');
             (i.kind === 7
               ? (p += this.struct(i, d, o, e.valueStructName))
               : i.kind === 8 || i.kind === 9
@@ -36724,7 +36879,9 @@ var Z0,
           if (n <= 3) return String(r);
         }
         throw new Error(
-          `@aws-sdk/core/protocols - xml serializer, unhandled schema-value pair ${e.ns.getName(!0)}`,
+          '@aws-sdk/core/protocols - xml serializer, unhandled schema-value pair '.concat(
+            e.ns.getName(!0),
+          ),
         );
       }
       structPlan(e) {
@@ -36920,10 +37077,10 @@ var INe,
       (s7 = (t) => INe.test(t) && !kNe.test(t) && !NNe.test(t)),
       (o7 = (t) => {
         let e = t.match(BNe);
-        return [e[4], t.replace(new RegExp(`^${e[0]}`), '')];
+        return [e[4], t.replace(new RegExp('^'.concat(e[0])), '')];
       }),
       (i7 = (t) => (r7.test(t) ? ['us-east-1', XN] : o7(t))),
-      (rv = (t) => (r7.test(t) ? [t.replace(`.${XN}`, ''), XN] : o7(t))),
+      (rv = (t) => (r7.test(t) ? [t.replace('.'.concat(XN), ''), XN] : o7(t))),
       (a7 = (t) => {
         if (t.pathStyleEndpoint)
           throw new Error('Path-style S3 endpoint is not supported when bucket is an ARN');
@@ -36947,13 +37104,15 @@ var INe,
       (sv = (t, e) => {
         if (t !== e.clientPartition)
           throw new Error(
-            `Partition in ARN is incompatible, got "${t}" but expected "${e.clientPartition}"`,
+            'Partition in ARN is incompatible, got "'
+              .concat(t, '" but expected "')
+              .concat(e.clientPartition, '"'),
           );
       }),
       (u7 = (t, e) => {}),
       (ov = (t) => {
         if (['s3-external-1', 'aws-global'].includes(t))
-          throw new Error(`Client region ${t} is not regional`);
+          throw new Error('Client region '.concat(t, ' is not regional'));
       }),
       (iv = (t) => {
         if (!/[0-9]{12}/.exec(t))
@@ -36967,7 +37126,7 @@ var INe,
           /[.-]{2}/.test(t) ||
           (e?.tlsCompatible && QN.test(t))
         )
-          throw new Error(`Invalid DNS label ${t}`);
+          throw new Error('Invalid DNS label '.concat(t));
       }),
       (d7 = (t) => {
         if (t.isCustomEndpoint) {
@@ -36983,17 +37142,26 @@ var INe,
         if (r === 'accesspoint') {
           if (n.length !== 1 || n[0] === '')
             throw new Error(
-              `Access Point ARN should have one resource accesspoint${e}{accesspointname}`,
+              'Access Point ARN should have one resource accesspoint'.concat(
+                e,
+                '{accesspointname}',
+              ),
             );
           return { accesspointName: n[0] };
         } else if (r === 'outpost') {
           if (!n[0] || n[1] !== 'accesspoint' || !n[2] || n.length !== 3)
             throw new Error(
-              `Outpost ARN should have resource outpost${e}{outpostId}${e}accesspoint${e}{accesspointName}`,
+              'Outpost ARN should have resource outpost'
+                .concat(e, '{outpostId}')
+                .concat(e, 'accesspoint')
+                .concat(e, '{accesspointName}'),
             );
           let [s, o, i] = n;
           return { outpostId: s, accesspointName: i };
-        } else throw new Error(`ARN resource should begin with 'accesspoint${e}' or 'outpost${e}'`);
+        } else
+          throw new Error(
+            "ARN resource should begin with 'accesspoint".concat(e, "' or 'outpost").concat(e, "'"),
+          );
       }),
       (p7 = (t) => {}),
       (cv = (t) => {
@@ -37005,7 +37173,7 @@ var INe,
             tl(e);
           });
         } catch {
-          throw new Error(`"${t}" is not a DNS compatible name.`);
+          throw new Error('"'.concat(t, '" is not a DNS compatible name.'));
         }
       }));
   });
@@ -37032,11 +37200,11 @@ var Mm,
       }) => {
         let [l, u] = c ? [e, r] : i7(r);
         return i || !s7(n) || (a && QN.test(n))
-          ? { bucketEndpoint: !1, hostname: s ? `s3.dualstack.${l}.${u}` : r }
+          ? { bucketEndpoint: !1, hostname: s ? 's3.dualstack.'.concat(l, '.').concat(u) : r }
           : (t
-              ? (r = `s3-accelerate${s ? '.dualstack' : ''}.${u}`)
-              : s && (r = `s3.dualstack.${l}.${u}`),
-            { bucketEndpoint: !0, hostname: `${n}.${r}` });
+              ? (r = 's3-accelerate'.concat(s ? '.dualstack' : '', '.').concat(u))
+              : s && (r = 's3.dualstack.'.concat(l, '.').concat(u)),
+            { bucketEndpoint: !0, hostname: ''.concat(n, '.').concat(r) });
       }),
       (MNe = (t) => {
         let { isCustomEndpoint: e, baseHostname: r, clientRegion: n } = t,
@@ -37074,13 +37242,18 @@ var Mm,
       }) => {
         let { accountId: l, region: u, service: d } = a;
         ov(s);
-        let p = `${i}-${l}`;
+        let p = ''.concat(i, '-').concat(l);
         tl(p, { tlsCompatible: r });
         let f = n ? u : s,
           g = n ? u : o;
         return {
           bucketEndpoint: !0,
-          hostname: `${p}.${d}${e ? '-fips' : ''}.${f}.${c}`,
+          hostname: ''
+            .concat(p, '.')
+            .concat(d)
+            .concat(e ? '-fips' : '', '.')
+            .concat(f, '.')
+            .concat(c),
           signingRegion: g,
           signingService: d,
         };
@@ -37098,7 +37271,10 @@ var Mm,
           f7(n),
           {
             bucketEndpoint: !0,
-            hostname: `${n}${r ? '' : '.accesspoint.s3-global'}.${s}`,
+            hostname: ''
+              .concat(n)
+              .concat(r ? '' : '.accesspoint.s3-global', '.')
+              .concat(s),
             signingRegion: '*',
           }
         );
@@ -37117,21 +37293,21 @@ var Mm,
         hostnameSuffix: u,
       }) => {
         ov(e);
-        let d = `${c}-${n.accountId}`;
+        let d = ''.concat(c, '-').concat(n.accountId);
         tl(d, { tlsCompatible: a });
         let p = t ? n.region : e,
           f = t ? n.region : r;
-        return (
-          nv(n.service),
-          tl(s, { tlsCompatible: a }),
-          cv(i),
-          {
-            bucketEndpoint: !0,
-            hostname: `${`${d}.${s}`}${l ? '' : `.s3-outposts.${p}`}.${u}`,
-            signingRegion: f,
-            signingService: 's3-outposts',
-          }
-        );
+        (nv(n.service), tl(s, { tlsCompatible: a }), cv(i));
+        let g = ''.concat(d, '.').concat(s);
+        return {
+          bucketEndpoint: !0,
+          hostname: ''
+            .concat(g)
+            .concat(l ? '' : '.s3-outposts.'.concat(p), '.')
+            .concat(u),
+          signingRegion: f,
+          signingService: 's3-outposts',
+        };
       }),
       (jNe = ({
         useArnRegion: t,
@@ -37146,7 +37322,7 @@ var Mm,
         hostnameSuffix: l,
       }) => {
         ov(e);
-        let u = `${a}-${n.accountId}`;
+        let u = ''.concat(a, '-').concat(n.accountId);
         tl(u, { tlsCompatible: i });
         let d = t ? n.region : e,
           p = t ? n.region : r;
@@ -37154,7 +37330,18 @@ var Mm,
           l7(n.service),
           {
             bucketEndpoint: !0,
-            hostname: `${u}${c ? '' : `.s3-accesspoint${o ? '-fips' : ''}${s ? '.dualstack' : ''}.${d}`}.${l}`,
+            hostname: ''
+              .concat(u)
+              .concat(
+                c
+                  ? ''
+                  : '.s3-accesspoint'
+                      .concat(o ? '-fips' : '')
+                      .concat(s ? '.dualstack' : '', '.')
+                      .concat(d),
+                '.',
+              )
+              .concat(l),
             signingRegion: p,
           }
         );
@@ -37529,7 +37716,7 @@ var k7,
     lB();
     uB();
     ((Um = (t, e) => {
-      if (!e) throw new Error(`Property \`${t}\` is not resolved for AWS SDK SigV4Auth`);
+      if (!e) throw new Error('Property `'.concat(t, '` is not resolved for AWS SDK SigV4Auth'));
       return e;
     }),
       (qNe = (t) => t.context?.[k7.SMITHY_CONTEXT_KEY]?.eventStream?.output === !0),
@@ -37645,7 +37832,7 @@ var fB,
   });
 var fv,
   hB = b(() => {
-    fv = (t) => `AWS_BEARER_TOKEN_${t.replace(/[\s-]/g, '_').toUpperCase()}`;
+    fv = (t) => 'AWS_BEARER_TOKEN_'.concat(t.replace(/[\s-]/g, '_').toUpperCase());
   });
 var D7,
   M7,
@@ -38016,21 +38203,21 @@ var mv = D((Xs) => {
         try {
           e = new URL(process.env[$m]);
         } catch {
-          throw new nl(`${process.env[$m]} is not a valid container metadata service URL`, {
-            tryNextLink: !1,
-            logger: t,
-          });
+          throw new nl(
+            ''.concat(process.env[$m], ' is not a valid container metadata service URL'),
+            { tryNextLink: !1, logger: t },
+          );
         }
         if (!e.hostname || !sBe.has(e.hostname))
-          throw new nl(`${e.hostname} is not a valid container metadata service hostname`, {
-            tryNextLink: !1,
-            logger: t,
-          });
+          throw new nl(
+            ''.concat(e.hostname, ' is not a valid container metadata service hostname'),
+            { tryNextLink: !1, logger: t },
+          );
         if (!e.protocol || !oBe.has(e.protocol))
-          throw new nl(`${e.protocol} is not a valid container metadata service protocol`, {
-            tryNextLink: !1,
-            logger: t,
-          });
+          throw new nl(
+            ''.concat(e.protocol, ' is not a valid container metadata service protocol'),
+            { tryNextLink: !1, logger: t },
+          );
         return {
           protocol: e.protocol,
           hostname: e.hostname,
@@ -38039,7 +38226,9 @@ var mv = D((Xs) => {
         };
       }
       throw new nl(
-        `The container metadata credential provider cannot be used unless the ${hv} or ${$m} environment variable is set`,
+        'The container metadata credential provider cannot be used unless' +
+          ' the '.concat(hv, ' or ').concat($m, ' environment') +
+          ' variable is set',
         { tryNextLink: !1, logger: t },
       );
     },
@@ -38082,7 +38271,10 @@ var mv = D((Xs) => {
         case Np.IPv6:
           return Vm.IPv6;
         default:
-          throw new Error(`Unsupported endpoint mode: ${t}. Select from ${Object.values(Np)}`);
+          throw new Error(
+            'Unsupported endpoint mode: '.concat(t, '.') +
+              ' Select from '.concat(Object.values(Np)),
+          );
       }
     },
     mBe = 300,
@@ -38092,8 +38284,12 @@ var mv = D((Xs) => {
       let r = mBe + Math.floor(Math.random() * gBe),
         n = new Date(Date.now() + r * 1e3);
       e.warn(
-        `Attempting credential expiration extension due to a credential service availability issue. A refresh of these credentials will be attempted after ${new Date(n)}.
-For more information, please visit: ` + yBe,
+        'Attempting credential expiration extension due to a credential service availability issue. A refresh of these ' +
+          'credentials will be attempted after '.concat(
+            new Date(n),
+            '.\nFor more information, please visit: ',
+          ) +
+          yBe,
       );
       let s = t.originalExpiration ?? t.expiration;
       return { ...t, ...(s ? { originalExpiration: s } : {}), expiration: n };
@@ -38132,7 +38328,7 @@ For more information, please visit: ` + yBe,
                   environmentVariableSelector: (g) => {
                     let y = g[vB];
                     if (((p = !!y && y !== 'false'), y === void 0))
-                      throw new nl(`${vB} not set in env, checking config file next.`, {
+                      throw new nl(''.concat(vB, ' not set in env, checking config file next.'), {
                         logger: t.logger,
                       });
                     return p;
@@ -38152,10 +38348,13 @@ For more information, please visit: ` + yBe,
                   g.push(
                     'credential provider initialization (runtime option ec2MetadataV1Disabled)',
                   ),
-                d && g.push(`config file profile (${J7})`),
-                p && g.push(`process environment variable (${vB})`),
+                d && g.push('config file profile ('.concat(J7, ')')),
+                p && g.push('process environment variable ('.concat(vB, ')')),
                 new AB(
-                  `AWS EC2 Metadata v1 fallback has been blocked by AWS SDK configuration in the following: [${g.join(', ')}].`,
+                  'AWS EC2 Metadata v1 fallback has been blocked by AWS SDK configuration in the following: ['.concat(
+                    g.join(', '),
+                    '].',
+                  ),
                 )
               );
             }
@@ -38275,7 +38474,10 @@ var Ou = D((Gm) => {
               e(
                 Object.assign(
                   new Error(
-                    `@smithy/node-http-handler - the request socket did not establish a connection with the server within the configured timeout of ${r} ms.`,
+                    '@smithy/node-http-handler - the request socket did not establish a connection with the server within the configured timeout of '.concat(
+                      r,
+                      ' ms.',
+                    ),
                   ),
                   { name: 'TimeoutError' },
                 ),
@@ -38295,7 +38497,9 @@ var Ou = D((Gm) => {
     CBe = (t, e, r = 0, n, s) =>
       r
         ? kn.setTimeout(() => {
-            let o = `@smithy/node-http-handler - [${n ? 'ERROR' : 'WARN'}] a request has exceeded the configured ${r} ms requestTimeout.`;
+            let o = '@smithy/node-http-handler - ['
+              .concat(n ? 'ERROR' : 'WARN', '] a request has exceeded the configured ')
+              .concat(r, ' ms requestTimeout.');
             if (n) {
               let i = Object.assign(new Error(o), { name: 'TimeoutError', code: 'ETIMEDOUT' });
               (t.destroy(i), e(i));
@@ -38333,7 +38537,12 @@ var Ou = D((Gm) => {
           }
           let c = Object.assign(
             new Error(
-              `@smithy/node-http-handler - the request socket timed out after ${r} ms of inactivity (${n ? 'service default socket timeout' : 'configured by client requestHandler'}).`,
+              '@smithy/node-http-handler - the request socket timed out after '
+                .concat(r, ' ms of inactivity (')
+                .concat(
+                  n ? 'service default socket timeout' : 'configured by client requestHandler',
+                  ').',
+                ),
             ),
             { name: 'TimeoutError' },
           );
@@ -38428,9 +38637,14 @@ var Ou = D((Gm) => {
               u = o[c]?.length ?? 0;
             if (l >= i && u >= 2 * i)
               return (
-                n?.warn?.(`@smithy/node-http-handler:WARN - socket usage at capacity=${l} and ${u} additional requests are enqueued.
-See https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/node-configuring-maxsockets.html
-or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler config.`),
+                n?.warn?.(
+                  '@smithy/node-http-handler:WARN - socket usage at capacity='
+                    .concat(l, ' and ')
+                    .concat(
+                      u,
+                      ' additional requests are enqueued.\nSee https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/node-configuring-maxsockets.html\nor increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler config.',
+                    ),
+                ),
                 Date.now()
               );
           }
@@ -38501,10 +38715,10 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
             if (e.username != null || e.password != null) {
               let _ = e.username ?? '',
                 C = e.password ?? '';
-              O = `${_}:${C}`;
+              O = ''.concat(_, ':').concat(C);
             }
             let k = e.path;
-            (R && (k += `?${R}`), e.fragment && (k += `#${e.fragment}`));
+            (R && (k += '?'.concat(R)), e.fragment && (k += '#'.concat(e.fragment)));
             let F = e.hostname ?? '';
             F[0] === '[' && F.endsWith(']') ? (F = e.hostname.slice(1, -1)) : (F = e.hostname);
             let z = {
@@ -38862,9 +39076,13 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
           if (e.username != null || e.password != null) {
             let U = e.username ?? '',
               $ = e.password ?? '';
-            k = `${U}:${$}@`;
+            k = ''.concat(U, ':').concat($, '@');
           }
-          let F = `${R}//${k}${x}${w ? `:${w}` : ''}`,
+          let F = ''
+              .concat(R, '//')
+              .concat(k)
+              .concat(x)
+              .concat(w ? ':'.concat(w) : ''),
             z = { destination: new URL(F) },
             j = { requestTimeout: this.config?.sessionTimeout, isEventStream: s },
             M = c
@@ -38876,7 +39094,7 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
             },
             A = O ? fY(O) : '',
             _ = e.path;
-          (A && (_ += `?${A}`), e.fragment && (_ += `#${e.fragment}`));
+          (A && (_ += '?'.concat(A)), e.fragment && (_ += '#'.concat(e.fragment)));
           let C = V.request({
             ...e.headers,
             [dY.HTTP2_HEADER_PATH]: _,
@@ -38886,12 +39104,16 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
             (l
               ? C.setTimeout(l, () => {
                   C.close();
-                  let U = new Error(`Stream timed out because of no activity for ${l} ms`);
+                  let U = new Error(
+                    'Stream timed out because of no activity for '.concat(l, ' ms'),
+                  );
                   ((U.name = 'TimeoutError'), Q(U));
                 })
               : u &&
                 (C.setTimeout(u, () => {
-                  let U = new Error(`Stream timed out because of no activity for ${u} ms`);
+                  let U = new Error(
+                    'Stream timed out because of no activity for '.concat(u, ' ms'),
+                  );
                   ((U.name = 'TimeoutError'), (f = !0), S(U), C.destroy(U), c && M.destroy());
                 }),
                 C.once('response', () => C.setTimeout(u))),
@@ -38909,13 +39131,23 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
             } else r.onabort = U;
           }
           (C.on('frameError', (U, $, te) => {
-            Q(new Error(`Frame type id ${U} in stream id ${te} has failed with code ${$}.`));
+            Q(
+              new Error(
+                'Frame type id '
+                  .concat(U, ' in stream id ')
+                  .concat(te, ' has failed with code ')
+                  .concat($, '.'),
+              ),
+            );
           }),
             C.on('error', Q),
             C.on('aborted', () => {
               Q(
                 new Error(
-                  `HTTP/2 stream is abnormally aborted in mid-communication with result code ${C.rstCode}.`,
+                  'HTTP/2 stream is abnormally aborted in mid-communication with result code '.concat(
+                    C.rstCode,
+                    '.',
+                  ),
                 ),
               );
             }),
@@ -38985,10 +39217,7 @@ var kB = D((SY) => {
           if (r[0] === '127' && n(r[1]) && n(r[2]) && n(r[3]) && r.length === 4) return;
         }
         throw new Ru(
-          `URL not accepted. It must either be HTTPS or match one of the following:
-  - loopback CIDR 127.0.0.0/8 or [::1/128]
-  - ECS container host 169.254.170.2
-  - EKS container host 169.254.170.23 or [fd00:ec2::23]`,
+          'URL not accepted. It must either be HTTPS or match one of the following:\n  - loopback CIDR 127.0.0.0/8 or [::1/128]\n  - ECS container host 169.254.170.2\n  - EKS container host 169.254.170.23 or [fd00:ec2::23]',
           { logger: e },
         );
       }
@@ -39029,12 +39258,12 @@ var kB = D((SY) => {
       try {
         s = JSON.parse(n);
       } catch {}
-      throw Object.assign(new Ru(`Server responded with status: ${t.statusCode}`, { logger: e }), {
-        Code: s.Code,
-        Message: s.Message,
-      });
+      throw Object.assign(
+        new Ru('Server responded with status: '.concat(t.statusCode), { logger: e }),
+        { Code: s.Code, Message: s.Message },
+      );
     }
-    throw new Ru(`Server responded with status: ${t.statusCode}`, { logger: e });
+    throw new Ru('Server responded with status: '.concat(t.statusCode), { logger: e });
   }
   var YBe = (t, e, r) => async () => {
       for (let n = 0; n < e; ++n)
@@ -39076,12 +39305,11 @@ var kB = D((SY) => {
           i('awsContainerAuthorizationTokenFile will take precedence.')),
         r)
       )
-        e = `${QBe}${r}`;
+        e = ''.concat(QBe).concat(r);
       else if (n) e = n;
       else
         throw new Ru(
-          `No HTTP credential provider host provided.
-Set AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI.`,
+          'No HTTP credential provider host provided.\nSet AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI.',
           { logger: t.logger },
         );
       let a = new URL(e);
@@ -39116,11 +39344,7 @@ Set AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
       );
     },
     yY = (t) => {
-      if (
-        t.includes(`\r
-`)
-      )
-        throw new Ru('Authorization token contains invalid \\r\\n sequence.');
+      if (t.includes('\r\n')) throw new Ru('Authorization token contains invalid \\r\\n sequence.');
       return t;
     };
   SY.fromHttp = tDe;
@@ -40041,7 +40265,7 @@ var SX = D((cg) => {
           });
         let r = YDe(e);
         if (!(r in process.env))
-          throw new ai(`Token not present in '${r}' environment variable`, { logger: t });
+          throw new ai("Token not present in '".concat(r, "' environment variable"), { logger: t });
         let n = { token: process.env[r] };
         return (KDe(n, 'BEARER_SERVICE_ENV_VARS', '3'), n);
       },
@@ -40071,12 +40295,15 @@ var SX = D((cg) => {
     },
     mX = (t) => {
       if (t.expiration && t.expiration.getTime() < Date.now())
-        throw new ai(`Token is expired. ${qB}`, !1);
+        throw new ai('Token is expired. '.concat(qB), !1);
     },
     Cu = (t, e, r = !1) => {
       if (typeof e > 'u')
         throw new ai(
-          `Value not present for '${t}' in SSO Token${r ? '. Cannot refresh' : ''}. ${qB}`,
+          "Value not present for '"
+            .concat(t, "' in SSO Token")
+            .concat(r ? '. Cannot refresh' : '', '. ')
+            .concat(qB),
           !1,
         );
     },
@@ -40097,16 +40324,27 @@ var SX = D((cg) => {
           s = r[n];
         if (s) {
           if (!s.sso_session)
-            throw new ai(`Profile '${n}' is missing required property 'sso_session'.`);
-        } else throw new ai(`Profile '${n}' could not be found in shared credentials file.`, !1);
+            throw new ai("Profile '".concat(n, "' is missing required property 'sso_session'."));
+        } else
+          throw new ai(
+            "Profile '".concat(n, "' could not be found in shared credentials file."),
+            !1,
+          );
         let o = s.sso_session,
           i = wv.get(o);
         if (i) return await i;
         let c = (await ZDe(t))[o];
         if (!c)
-          throw new ai(`Sso session '${o}' could not be found in shared credentials file.`, !1);
+          throw new ai(
+            "Sso session '".concat(o, "' could not be found in shared credentials file."),
+            !1,
+          );
         for (let x of ['sso_start_url', 'sso_region'])
-          if (!c[x]) throw new ai(`Sso session '${o}' is missing required property '${x}'.`, !1);
+          if (!c[x])
+            throw new ai(
+              "Sso session '".concat(o, "' is missing required property '").concat(x, "'."),
+              !1,
+            );
         c.sso_start_url;
         let l = c.sso_region,
           u;
@@ -40114,7 +40352,9 @@ var SX = D((cg) => {
           u = await eMe(o);
         } catch {
           throw new ai(
-            `The SSO session token associated with profile=${n} was not found or is invalid. ${qB}`,
+            'The SSO session token associated with profile='
+              .concat(n, ' was not found or is invalid. ')
+              .concat(qB),
             !1,
           );
         }
@@ -40816,7 +41056,7 @@ var tD = D((Mv) => {
           y = { accessToken: A.token, expiresAt: new Date(A.expiration).toISOString() };
         } catch (A) {
           let _ = A?.name === 'TokenProviderError' ? await QMe(e, g) : 'recoverable',
-            C = _ === 'expired' ? `${pQ} ${A.message}` : A.message,
+            C = _ === 'expired' ? ''.concat(pQ, ' ').concat(A.message) : A.message,
             U = new Qs(C, { tryNextLink: Iu, logger: f });
           throw _ === 'unrecoverable' ? yg(U) : U;
         }
@@ -40825,7 +41065,7 @@ var tD = D((Mv) => {
           y = await fQ(t);
         } catch {
           throw yg(
-            new Qs(`The SSO session associated with this profile is invalid. ${S}`, {
+            new Qs('The SSO session associated with this profile is invalid. '.concat(S), {
               tryNextLink: Iu,
               logger: f,
             }),
@@ -40833,7 +41073,7 @@ var tD = D((Mv) => {
         }
         if (!y?.accessToken || Number.isNaN(new Date(y.expiresAt).getTime()))
           throw yg(
-            new Qs(`The SSO session associated with this profile is invalid. ${S}`, {
+            new Qs('The SSO session associated with this profile is invalid. '.concat(S), {
               tryNextLink: Iu,
               logger: f,
             }),
@@ -40841,9 +41081,9 @@ var tD = D((Mv) => {
       }
       if (new Date(y.expiresAt).getTime() - Date.now() <= 0)
         throw g
-          ? new Qs(`${pQ} ${S}`, { tryNextLink: Iu, logger: f })
+          ? new Qs(''.concat(pQ, ' ').concat(S), { tryNextLink: Iu, logger: f })
           : yg(
-              new Qs(`The SSO session associated with this profile has expired. ${S}`, {
+              new Qs('The SSO session associated with this profile has expired. '.concat(S), {
                 tryNextLink: Iu,
                 logger: f,
               }),
@@ -40912,8 +41152,11 @@ var tD = D((Mv) => {
       let { sso_start_url: r, sso_account_id: n, sso_region: s, sso_role_name: o } = t;
       if (!r || !n || !s || !o)
         throw new Qs(
-          `Profile is configured with invalid SSO credentials. Required parameters "sso_account_id", "sso_region", "sso_role_name", "sso_start_url". Got ${Object.keys(t).join(', ')}
-Reference: https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html`,
+          'Profile is configured with invalid SSO credentials. Required parameters "sso_account_id", ' +
+            '"sso_region", "sso_role_name", "sso_start_url". Got '.concat(
+              Object.keys(t).join(', '),
+              '\nReference: https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html',
+            ),
           { tryNextLink: !1, logger: e },
         );
       return t;
@@ -40928,14 +41171,16 @@ Reference: https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.ht
             l = uQ({ profile: t.profile ?? e?.profile });
           if (!n && !s && !o && !i && !a) {
             let d = (await KMe(t))[l];
-            if (!d) throw new Qs(`Profile ${l} was not found.`, { logger: t.logger });
+            if (!d) throw new Qs('Profile '.concat(l, ' was not found.'), { logger: t.logger });
             if (!hQ(d))
-              throw new Qs(`Profile ${l} is not configured with SSO credentials.`, {
+              throw new Qs('Profile '.concat(l, ' is not configured with SSO credentials.'), {
                 logger: t.logger,
               });
             if (d?.sso_session) {
               let E = (await YMe(t))[d.sso_session],
-                w = ` configurations in profile ${l} and sso-session ${d.sso_session}`;
+                w = ' configurations in profile '
+                  .concat(l, ' and sso-session ')
+                  .concat(d.sso_session);
               if (o && o !== E.sso_region)
                 throw new Qs('Conflicting SSO region' + w, { tryNextLink: !1, logger: t.logger });
               if (n && n !== E.sso_start_url)
@@ -41241,7 +41486,9 @@ var RQ,
       let s = await t(e, r, n),
         o = Mt(r)?.commandInstance?.constructor?.getEndpointParameterInstructions;
       if (!o)
-        throw new Error(`getEndpointParameterInstructions() is not defined on '${r.commandName}'`);
+        throw new Error(
+          "getEndpointParameterInstructions() is not defined on '".concat(r.commandName, "'"),
+        );
       let i = await nm(n, { getEndpointParameterInstructions: o }, e, r);
       return Object.assign(s, i);
     }),
@@ -41266,13 +41513,17 @@ var RQ,
           let { name: f, properties: g = {}, ...y } = p,
             S = f.toLowerCase();
           f !== S &&
-            console.warn(`HttpAuthScheme has been normalized with lowercasing: '${f}' to '${S}'`);
+            console.warn(
+              "HttpAuthScheme has been normalized with lowercasing: '"
+                .concat(f, "' to '")
+                .concat(S, "'"),
+            );
           let x;
           if (S === 'sigv4a') ((x = 'aws.auth#sigv4a'), (u = !0));
           else if (S.startsWith('sigv4')) ((x = 'aws.auth#sigv4'), (l = !0));
           else
             throw new Error(
-              `Unknown HttpAuthScheme found in '@smithy.rules#endpointRuleSet': '${S}'`,
+              "Unknown HttpAuthScheme found in '@smithy.rules#endpointRuleSet': '".concat(S, "'"),
             );
           let E;
           for (let w of o)
@@ -41283,7 +41534,8 @@ var RQ,
           if (!E) {
             if (x !== 'aws.auth#sigv4a') continue;
             let w = r[x];
-            if (!w) throw new Error(`Could not find HttpAuthOption create function for '${x}'`);
+            if (!w)
+              throw new Error("Could not find HttpAuthOption create function for '".concat(x, "'"));
             ((E = w(s)), (E.schemeId = x));
           }
           ((E.signingProperties = { ...(E.signingProperties || {}), ...y, ...g }),
@@ -41996,9 +42248,9 @@ var CJ,
           r?.debug?.(
             '@aws-sdk/client-sts::resolveRegion',
             'accepting first of:',
-            `${s} (credential provider clientConfig)`,
-            `${o} (contextual client)`,
-            `${i} (STS default: AWS_REGION, profile region, or us-east-1)`,
+            ''.concat(s, ' (credential provider clientConfig)'),
+            ''.concat(o, ' (contextual client)'),
+            ''.concat(i, ' (STS default: AWS_REGION, profile region, or us-east-1)'),
           ),
           a
         );
@@ -42029,7 +42281,9 @@ var CJ,
           }
           let { Credentials: i, AssumedRoleUser: a } = await r.send(new Nu(o), Gh());
           if (!i || !i.AccessKeyId || !i.SecretAccessKey)
-            throw new Error(`Invalid response from STS.assumeRole call with role ${o.RoleArn}`);
+            throw new Error(
+              'Invalid response from STS.assumeRole call with role '.concat(o.RoleArn),
+            );
           let c = CJ(a),
             l = {
               accessKeyId: i.AccessKeyId,
@@ -42068,7 +42322,9 @@ var CJ,
           let { Credentials: s, AssumedRoleUser: o } = await r.send(new Bu(n), Gh());
           if (!s || !s.AccessKeyId || !s.SecretAccessKey)
             throw new Error(
-              `Invalid response from STS.assumeRoleWithWebIdentity call with role ${n.RoleArn}`,
+              'Invalid response from STS.assumeRoleWithWebIdentity call with role '.concat(
+                n.RoleArn,
+              ),
             );
           let i = CJ(o),
             a = {
@@ -43034,7 +43290,10 @@ var GZ = D((HZ) => {
         if (!n)
           throw tE(
             new ui(
-              `Failed to load a token for session ${this.loginSession}, please re-authenticate using aws login`,
+              'Failed to load a token for session '.concat(
+                this.loginSession,
+                ', please re-authenticate using aws login',
+              ),
               { tryNextLink: !1, logger: this.logger },
             ),
           );
@@ -43147,7 +43406,10 @@ var GZ = D((HZ) => {
                   "Unable to refresh credentials due to insufficient permissions. You may be missing permission for the 'CreateOAuth2Token' action.";
                 break;
               default:
-                ((z = `Failed to refresh token: ${String(O)}. Please re-authenticate using \`aws login\``),
+                ((z = 'Failed to refresh token: '.concat(
+                  String(O),
+                  '. Please re-authenticate using `aws login`',
+                )),
                   (j = !1));
             }
             let M = new ui(z, { logger: this.logger, tryNextLink: !1 });
@@ -43156,30 +43418,41 @@ var GZ = D((HZ) => {
           if (O.name === 'ValidationException')
             throw tE(
               new ui(
-                `Failed to refresh token: ${String(O)}. Please re-authenticate using \`aws login\``,
+                'Failed to refresh token: '.concat(
+                  String(O),
+                  '. Please re-authenticate using `aws login`',
+                ),
                 { logger: this.logger, tryNextLink: !1 },
               ),
             );
           if (u)
             throw new ui(
-              `Failed to refresh token after the current credentials were rejected: ${String(O)}`,
+              'Failed to refresh token after the current credentials were rejected: '.concat(
+                String(O),
+              ),
               { logger: this.logger, tryNextLink: !1 },
             );
           if (new Date(c.accessToken.expiresAt).getTime() > Date.now()) {
             if (n)
-              throw new ui(`Failed to refresh token: ${String(O)}`, {
+              throw new ui('Failed to refresh token: '.concat(String(O)), {
                 logger: this.logger,
                 tryNextLink: !1,
               });
             return (
               this.logger?.warn?.(
-                `Failed to refresh token: ${String(O)}. Using existing token until expiry.`,
+                'Failed to refresh token: '.concat(
+                  String(O),
+                  '. Using existing token until expiry.',
+                ),
               ),
               this.toCredentials(c.accessToken)
             );
           }
           throw new ui(
-            `Failed to refresh token: ${String(O)}. Please re-authenticate using aws login`,
+            'Failed to refresh token: '.concat(
+              String(O),
+              '. Please re-authenticate using aws login',
+            ),
             { logger: this.logger },
           );
         }
@@ -43200,14 +43473,14 @@ var GZ = D((HZ) => {
             Number.isNaN(new Date(o.expiresAt).getTime()) && s.push('expiresAt'),
             s.length > 0)
           )
-            throw new ui(`Token validation failed, missing or invalid fields: ${s.join(', ')}`, {
-              logger: this.logger,
-              tryNextLink: !1,
-            });
+            throw new ui(
+              'Token validation failed, missing or invalid fields: '.concat(s.join(', ')),
+              { logger: this.logger, tryNextLink: !1 },
+            );
           return n;
         } catch (r) {
           throw tE(
-            new ui(`Failed to load token from ${e}: ${String(r)}`, {
+            new ui('Failed to load token from '.concat(e, ': ').concat(String(r)), {
               logger: this.logger,
               tryNextLink: !1,
             }),
@@ -43226,7 +43499,7 @@ var GZ = D((HZ) => {
         let e = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? qZ(sFe(), '.aws', 'login', 'cache'),
           r = Buffer.from(this.loginSession, 'utf8'),
           n = eFe('sha256').update(r).digest('hex');
-        return qZ(e, `${n}.json`);
+        return qZ(e, ''.concat(n, '.json'));
       }
       derToRawSignature(e) {
         let r = 2;
@@ -43248,7 +43521,11 @@ var GZ = D((HZ) => {
           (r) => async (n) => {
             if (ZUe.isInstance(n.request)) {
               let s = n.request,
-                o = `${s.protocol}//${s.hostname}${s.port ? `:${s.port}` : ''}${s.path}`,
+                o = ''
+                  .concat(s.protocol, '//')
+                  .concat(s.hostname)
+                  .concat(s.port ? ':'.concat(s.port) : '')
+                  .concat(s.path),
                 i = await this.generateDpop(s.method, o);
               s.headers = { ...s.headers, DPoP: i };
             }
@@ -43283,13 +43560,13 @@ var GZ = D((HZ) => {
             d = { jti: crypto.randomUUID(), htm: e, htu: r, iat: Math.floor(Date.now() / 1e3) },
             p = Buffer.from(JSON.stringify(u)).toString('base64url'),
             f = Buffer.from(JSON.stringify(d)).toString('base64url'),
-            g = `${p}.${f}`,
+            g = ''.concat(p, '.').concat(f),
             y = nFe('sha256', Buffer.from(g), s),
             x = this.derToRawSignature(y).toString('base64url');
-          return `${g}.${x}`;
+          return ''.concat(g, '.').concat(x);
         } catch (s) {
           throw new ui(
-            `Failed to generate Dpop proof: ${s instanceof Error ? s.message : String(s)}`,
+            'Failed to generate Dpop proof: '.concat(s instanceof Error ? s.message : String(s)),
             { logger: this.logger, tryNextLink: !1 },
           );
         }
@@ -43308,7 +43585,7 @@ var GZ = D((HZ) => {
             o = zZ({ profile: t?.profile ?? e?.profile }),
             i = s[o];
           if (!i?.login_session)
-            throw new ui(`Profile ${o} does not contain login_session.`, {
+            throw new ui('Profile '.concat(o, ' does not contain login_session.'), {
               tryNextLink: !0,
               logger: t?.logger,
             });
@@ -43330,13 +43607,14 @@ var jD = D((WZ) => {
     { promisify: dFe } = fe('node:util'),
     { setCredentialFeature: pFe } = (yt(), Ce(ri)),
     fFe = (t, e, r) => {
-      if (e.Version !== 1) throw Error(`Profile ${t} credential_process did not return Version 1.`);
+      if (e.Version !== 1)
+        throw Error('Profile '.concat(t, ' credential_process did not return Version 1.'));
       if (e.AccessKeyId === void 0 || e.SecretAccessKey === void 0)
-        throw Error(`Profile ${t} credential_process returned invalid credentials.`);
+        throw Error('Profile '.concat(t, ' credential_process returned invalid credentials.'));
       if (e.Expiration) {
         let o = new Date();
         if (new Date(e.Expiration) < o)
-          throw Error(`Profile ${t} credential_process returned expired credentials.`);
+          throw Error('Profile '.concat(t, ' credential_process returned expired credentials.'));
       }
       let n = e.AccountId;
       !n && r?.[t]?.aws_account_id && (n = r[t].aws_account_id);
@@ -43362,15 +43640,18 @@ var jD = D((WZ) => {
             try {
               a = JSON.parse(i.trim());
             } catch {
-              throw Error(`Profile ${t} credential_process returned invalid JSON.`);
+              throw Error('Profile '.concat(t, ' credential_process returned invalid JSON.'));
             }
             return fFe(t, a, e);
           } catch (i) {
             throw new FD(i.message, { logger: r });
           }
-        } else throw new FD(`Profile ${t} did not contain credential_process.`, { logger: r });
+        } else
+          throw new FD('Profile '.concat(t, ' did not contain credential_process.'), { logger: r });
       } else
-        throw new FD(`Profile ${t} could not be found in shared credentials file.`, { logger: r });
+        throw new FD('Profile '.concat(t, ' could not be found in shared credentials file.'), {
+          logger: r,
+        });
     },
     mFe =
       (t = {}) =>
@@ -43417,7 +43698,7 @@ var VD = D(($D) => {
           try {
             return await l({
               RoleArn: r,
-              RoleSessionName: n ?? `aws-sdk-js-session-${Date.now()}`,
+              RoleSessionName: n ?? 'aws-sdk-js-session-'.concat(Date.now()),
               WebIdentityToken: s,
               ProviderId: o,
               PolicyArns: i,
@@ -43495,7 +43776,8 @@ var oee = D((see) => {
       };
       if (t in n) return n[t];
       throw new rE(
-        `Unsupported credential source in profile ${e}. Got ${t}, expected EcsContainer or Ec2InstanceMetadata or Environment.`,
+        'Unsupported credential source in profile '.concat(e, '. Got ').concat(t, ', ') +
+          'expected EcsContainer or Ec2InstanceMetadata or Environment.',
         { logger: r },
       );
     },
@@ -43512,7 +43794,11 @@ var oee = D((see) => {
       let n = typeof t.source_profile == 'string' && typeof t.credential_source > 'u';
       return (
         n &&
-          r?.debug?.(`    ${e} isAssumeRoleWithSourceProfile source_profile=${t.source_profile}`),
+          r?.debug?.(
+            '    '
+              .concat(e, ' isAssumeRoleWithSourceProfile source_profile=')
+              .concat(t.source_profile),
+          ),
         n
       );
     },
@@ -43520,7 +43806,11 @@ var oee = D((see) => {
       let n = typeof t.credential_source == 'string' && typeof t.source_profile > 'u';
       return (
         n &&
-          r?.debug?.(`    ${e} isCredentialSourceProfile credential_source=${t.credential_source}`),
+          r?.debug?.(
+            '    '
+              .concat(e, ' isCredentialSourceProfile credential_source=')
+              .concat(t.credential_source),
+          ),
         n
       );
     },
@@ -43545,12 +43835,15 @@ var oee = D((see) => {
       }
       if (a && a in s)
         throw new rE(
-          `Detected a cycle attempting to resolve credentials for profile ${eee(r)}. Profiles visited: ` +
+          'Detected a cycle attempting to resolve credentials for profile' +
+            ' '.concat(eee(r), '. Profiles visited: ') +
             Object.keys(s).join(', '),
           { logger: r.logger },
         );
       r.logger?.debug(
-        `@aws-sdk/credential-provider-ini - finding credential resolver using ${a ? `source_profile=[${a}]` : `profile=[${t}]`}`,
+        '@aws-sdk/credential-provider-ini - finding credential resolver using '.concat(
+          a ? 'source_profile=['.concat(a, ']') : 'profile=['.concat(t, ']'),
+        ),
       );
       let l = a
         ? o(a, e, r, n, { ...s, [a]: !0 }, JZ(e[a] ?? {}))
@@ -43559,7 +43852,7 @@ var oee = D((see) => {
       {
         let u = {
             RoleArn: i.role_arn,
-            RoleSessionName: i.role_session_name || `aws-sdk-js-${Date.now()}`,
+            RoleSessionName: i.role_session_name || 'aws-sdk-js-'.concat(Date.now()),
             ExternalId: i.external_id,
             DurationSeconds: parseInt(i.duration_seconds || '3600', 10),
           },
@@ -43567,7 +43860,10 @@ var oee = D((see) => {
         if (d) {
           if (!r.mfaCodeProvider)
             throw new rE(
-              `Profile ${t} requires multi-factor authentication, but no MFA code callback was provided.`,
+              'Profile '.concat(
+                t,
+                ' requires multi-factor authentication, but no MFA code callback was provided.',
+              ),
               { logger: r.logger, tryNextLink: !1 },
             );
           ((u.SerialNumber = d), (u.TokenCode = await r.mfaCodeProvider(d)));
@@ -43718,7 +44014,10 @@ var oee = D((see) => {
           return MFe(e, n, s, i, a);
         default:
           throw new rE(
-            `Could not resolve credentials using profile: [${e}] in configuration/credentials file(s).`,
+            'Could not resolve credentials using profile: ['.concat(
+              e,
+              '] in configuration/credentials file(s).',
+            ),
             { logger: n.logger },
           );
       }
@@ -43927,15 +44226,9 @@ var pee = D((sE) => {
                   (lee ||
                     ((t.logger?.warn && t.logger?.constructor?.name !== 'NoOpLogger'
                       ? t.logger.warn.bind(t.logger)
-                      : console.warn)(`@aws-sdk/credential-provider-node - defaultProvider::fromEnv WARNING:
-    Multiple credential sources detected: 
-    Both AWS_PROFILE and the pair AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY static credentials are set.
-    This SDK will proceed with the AWS_PROFILE value.
-    
-    However, a future version may change this behavior to prefer the ENV static credentials.
-    Please ensure that your environment only sets either the AWS_PROFILE or the
-    AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY pair.
-`),
+                      : console.warn)(
+                      '@aws-sdk/credential-provider-node - defaultProvider::fromEnv WARNING:\n    Multiple credential sources detected: \n    Both AWS_PROFILE and the pair AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY static credentials are set.\n    This SDK will proceed with the AWS_PROFILE value.\n    \n    However, a future version may change this behavior to prefer the ENV static credentials.\n    Please ensure that your environment only sets either the AWS_PROFILE or the\n    AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY pair.\n',
+                    ),
                     (lee = !0))),
                 new nE('AWS_PROFILE is set, skipping fromEnv provider.', {
                   logger: t.logger,
@@ -46863,7 +47156,9 @@ var kL = D((m) => {
       let s = await t(e, r, n),
         o = hte(r)?.commandInstance?.constructor?.getEndpointParameterInstructions;
       if (!o)
-        throw new Error(`getEndpointParameterInstructions() is not defined on '${r.commandName}'`);
+        throw new Error(
+          "getEndpointParameterInstructions() is not defined on '".concat(r.commandName, "'"),
+        );
       let i = await u2e(n, { getEndpointParameterInstructions: o }, e, r);
       return Object.assign(s, i);
     },
@@ -46902,13 +47197,17 @@ var kL = D((m) => {
           let { name: f, properties: g = {}, ...y } = p,
             S = f.toLowerCase();
           f !== S &&
-            console.warn(`HttpAuthScheme has been normalized with lowercasing: '${f}' to '${S}'`);
+            console.warn(
+              "HttpAuthScheme has been normalized with lowercasing: '"
+                .concat(f, "' to '")
+                .concat(S, "'"),
+            );
           let x;
           if (S === 'sigv4a') ((x = 'aws.auth#sigv4a'), (u = !0));
           else if (S.startsWith('sigv4')) ((x = 'aws.auth#sigv4'), (l = !0));
           else
             throw new Error(
-              `Unknown HttpAuthScheme found in '@smithy.rules#endpointRuleSet': '${S}'`,
+              "Unknown HttpAuthScheme found in '@smithy.rules#endpointRuleSet': '".concat(S, "'"),
             );
           let E;
           for (let w of o)
@@ -46919,7 +47218,8 @@ var kL = D((m) => {
           if (!E) {
             if (x !== 'aws.auth#sigv4a') continue;
             let w = r[x];
-            if (!w) throw new Error(`Could not find HttpAuthOption create function for '${x}'`);
+            if (!w)
+              throw new Error("Could not find HttpAuthOption create function for '".concat(x, "'"));
             ((E = w(s)), (E.schemeId = x));
           }
           ((E.signingProperties = { ...(E.signingProperties || {}), ...y, ...g }),
@@ -53891,14 +54191,24 @@ var $n,
             .join('/'),
           d = Rs(this.params.Bucket),
           p = (() => {
-            let g = l.hostname.startsWith(`${d}.`),
+            let g = l.hostname.startsWith(''.concat(d, '.')),
               y = this.client.config.forcePathStyle,
-              S = l.port ? `:${l.port}` : '';
+              S = l.port ? ':'.concat(l.port) : '';
             return y
-              ? `${l.protocol}//${l.hostname}${S}/${d}/${u}`
+              ? ''
+                  .concat(l.protocol, '//')
+                  .concat(l.hostname)
+                  .concat(S, '/')
+                  .concat(d, '/')
+                  .concat(u)
               : g
-                ? `${l.protocol}//${l.hostname}${S}/${u}`
-                : `${l.protocol}//${d}.${l.hostname}${S}/${u}`;
+                ? ''.concat(l.protocol, '//').concat(l.hostname).concat(S, '/').concat(u)
+                : ''
+                    .concat(l.protocol, '//')
+                    .concat(d, '.')
+                    .concat(l.hostname)
+                    .concat(S, '/')
+                    .concat(u);
           })();
         this.singleUploadResult = {
           ...c,
@@ -53940,7 +54250,10 @@ var $n,
         for await (let r of e) {
           if (this.uploadEnqueuedPartsCount > this.MAX_PARTS)
             throw new Error(
-              `Exceeded ${this.MAX_PARTS} parts in multipart upload to Bucket: ${this.params.Bucket} Key: ${this.params.Key}.`,
+              'Exceeded '
+                .concat(this.MAX_PARTS, ' parts in multipart upload to Bucket: ')
+                .concat(this.params.Bucket, ' Key: ')
+                .concat(this.params.Key, '.'),
             );
           if (this.abortController.signal.aborted) return;
           if (r.partNumber === 1 && r.lastPart) return await this.__uploadUsingPut(r);
@@ -53979,7 +54292,10 @@ var $n,
             return;
           if (!c.ETag)
             throw new Error(
-              `Part ${r.partNumber} is missing ETag in UploadPart response. Missing Bucket CORS configuration for ETag header?`,
+              'Part '.concat(
+                r.partNumber,
+                ' is missing ETag in UploadPart response. Missing Bucket CORS configuration for ETag header?',
+              ),
             );
           (this.uploadedParts.push({
             PartNumber: r.partNumber,
@@ -54027,12 +54343,19 @@ var $n,
           if (i !== void 0 && s !== void 0 && o.length !== s)
             throw (
               await this.markUploadAsAborted(),
-              new Error(`Expected ${s} part(s) but uploaded ${o.length} part(s).
-The expected part count is based on the byte-count of the input.params.Body,
-which was read from ${a} and is ${i}.
-If this is not correct, provide an override value by setting a number
-to input.params.ContentLength in bytes.
-`)
+              new Error(
+                'Expected '
+                  .concat(s, ' part(s) but uploaded ')
+                  .concat(
+                    o.length,
+                    ' part(s).\nThe expected part count is based on the byte-count of the input.params.Body,\nwhich was read from ',
+                  )
+                  .concat(a, ' and is ')
+                  .concat(
+                    i,
+                    '.\nIf this is not correct, provide an override value by setting a number\nto input.params.ContentLength in bytes.\n',
+                  ),
+              )
             );
           this.uploadedParts.sort((l, u) => l.PartNumber - u.PartNumber);
           let c = {
@@ -54086,17 +54409,24 @@ to input.params.ContentLength in bytes.
         let r = Py(e.data);
         if (r === void 0)
           throw new Error(
-            `A dataPart was generated without a measurable data chunk size for part number ${e.partNumber}`,
+            'A dataPart was generated without a measurable data chunk size for part number '.concat(
+              e.partNumber,
+            ),
           );
         if (!(e.partNumber === 1 && e.lastPart) && !e.lastPart && r !== this.partSize)
           throw new Error(
-            `The byte size for part number ${e.partNumber}, size ${r} does not match expected size ${this.partSize}`,
+            'The byte size for part number '
+              .concat(e.partNumber, ', size ')
+              .concat(r, ' does not match expected size ')
+              .concat(this.partSize),
           );
       }
       __validateInput() {
         if (this.partSize < t.MIN_PART_SIZE)
           throw new Error(
-            `EntityTooSmall: Your proposed upload part size [${this.partSize}] is smaller than the minimum allowed size [${t.MIN_PART_SIZE}] (5MB)`,
+            'EntityTooSmall: Your proposed upload part size ['
+              .concat(this.partSize, '] is smaller than the minimum allowed size [')
+              .concat(t.MIN_PART_SIZE, '] (5MB)'),
           );
         if (this.queueSize < 1)
           throw new Error('Queue size: Must have at least one uploading queue.');
@@ -54187,10 +54517,10 @@ function cYe(t) {
   }
 }
 function the(t) {
-  return /[\^$\\.*+?()[\]{}|/]/.test(t) ? `\\${t}` : t;
+  return /[\^$\\.*+?()[\]{}|/]/.test(t) ? '\\'.concat(t) : t;
 }
 function rhe(t) {
-  return /[\\\]^[-]/.test(t) ? `\\${t}` : t;
+  return /[\\\]^[-]/.test(t) ? '\\'.concat(t) : t;
 }
 function FL(t, e, r) {
   for (let n = r; n + e.length <= t.length; n++)
@@ -54215,31 +54545,36 @@ function ohe(t, e) {
   if (Qfe.has(r)) {
     let n = e + 2;
     for (; n < e + 4 && n < t.length && Qfe.has(t[n]);) n++;
-    if (r !== '0' && n === e + 2) throw new Dr(`invalid escape \\${r}`);
+    if (r !== '0' && n === e + 2) throw new Dr('invalid escape \\'.concat(r));
     return [String.fromCodePoint(parseInt(t.slice(e + 1, n).join(''), 8)), n];
   }
   if (!/^[0-9A-Za-z]$/.test(r)) {
-    if ((r.codePointAt(0) ?? 0) > 127) throw new Dr(`invalid escape \\${r}`);
+    if ((r.codePointAt(0) ?? 0) > 127) throw new Dr('invalid escape \\'.concat(r));
     return [r, e + 2];
   }
 }
 function nhe(t, e) {
   if (t[e] !== '\\') return [rhe(t[e]), t[e].codePointAt(0) ?? 0, e + 1];
   let r = ohe(t, e);
-  if (r === void 0) throw new Dr(`unsupported escape \\${t[e + 1]} in a character class`);
+  if (r === void 0) throw new Dr('unsupported escape \\'.concat(t[e + 1], ' in a character class'));
   let [n, s] = r;
   return [rhe(n), n.codePointAt(0) ?? 0, s];
 }
 function lYe(t, e, r) {
   return e.length === 0
-    ? `[${r ? '^' : ''}${t}]`
+    ? '['.concat(r ? '^' : '').concat(t, ']')
     : !t && e.length === 1
       ? r
-        ? `[${e[0]}]`
-        : `[^${e[0]}]`
+        ? '['.concat(e[0], ']')
+        : '[^'.concat(e[0], ']')
       : r
-        ? `(?:${t ? `(?![${t}])` : ''}${e.map((n) => `(?=[${n}])`).join('')}[\\s\\S])`
-        : `(?:${[...(t ? [`[${t}]`] : []), ...e.map((n) => `[^${n}]`)].join('|')})`;
+        ? '(?:'
+            .concat(t ? '(?!['.concat(t, '])') : '')
+            .concat(e.map((n) => '(?=['.concat(n, '])')).join(''), '[\\s\\S])')
+        : '(?:'.concat(
+            [...(t ? ['['.concat(t, ']')] : []), ...e.map((n) => '[^'.concat(n, ']'))].join('|'),
+            ')',
+          );
 }
 function uYe(t, e) {
   let r = e,
@@ -54258,20 +54593,21 @@ function uYe(t, e) {
           p = d.startsWith('^'),
           f = p ? d.slice(1) : d,
           g = Object.prototype.hasOwnProperty.call(Wfe, f) ? Wfe[f] : void 0;
-        if (g === void 0) throw new Dr(`unsupported character class [:${d}:]`);
+        if (g === void 0) throw new Dr('unsupported character class [:'.concat(d, ':]'));
         (p ? o.push(g) : (n += g), (r = u + 2));
         continue;
       }
     }
     if (t[r] === '\\' && she.has(t[r + 1])) {
-      (t[r + 1] === 'S' ? o.push(qw) : (n += t[r + 1] === 's' ? qw : `\\${t[r + 1]}`), (r += 2));
+      (t[r + 1] === 'S' ? o.push(qw) : (n += t[r + 1] === 's' ? qw : '\\'.concat(t[r + 1])),
+        (r += 2));
       continue;
     }
     let [a, c, l] = nhe(t, r);
     if (((r = l), r + 1 < t.length && t[r] === '-' && t[r + 1] !== ']')) {
       let [u, d, p] = nhe(t, r + 1);
       if (((r = p), d < c)) throw new Dr('invalid character class range');
-      n += `${a}-${u}`;
+      n += ''.concat(a, '-').concat(u);
     } else n += a;
   }
 }
@@ -54279,9 +54615,9 @@ function dYe(t, e) {
   let r = ohe(t, e);
   if (r !== void 0) return [the(r[0]), r[1]];
   let n = t[e + 1];
-  if (n === 's') return [`[${qw}]`, e + 2];
-  if (n === 'S') return [`[^${qw}]`, e + 2];
-  if (she.has(n)) return [`\\${n}`, e + 2];
+  if (n === 's') return ['['.concat(qw, ']'), e + 2];
+  if (n === 'S') return ['[^'.concat(qw, ']'), e + 2];
+  if (she.has(n)) return ['\\'.concat(n), e + 2];
   if (n in Yfe) return [Yfe[n], e + 2];
   if (n === 'Q') {
     let s = FL(t, '\\E', e + 2);
@@ -54293,7 +54629,7 @@ function dYe(t, e) {
       s === -1 ? t.length : s + 2,
     ];
   }
-  throw new Dr(`unsupported escape \\${n}`);
+  throw new Dr('unsupported escape \\'.concat(n));
 }
 function pYe(t) {
   let e = Array.from(t),
@@ -54316,11 +54652,11 @@ function pYe(t) {
       let i = Number(o[1]),
         a = o[3] ? Number(o[3]) : void 0;
       if (i > Gfe || (a !== void 0 && (a > Gfe || a < i)))
-        throw new Dr(`invalid repeat count ${o[0]}`);
+        throw new Dr('invalid repeat count '.concat(o[0]));
       ((r += o[0]), (n += o[0].length));
     } else
       s === '}' || s === ']'
-        ? ((r += `\\${s}`), n++)
+        ? ((r += '\\'.concat(s)), n++)
         : s === '.'
           ? ((r += '[^\\n]'), n++)
           : ((r += s), n++);
@@ -54351,10 +54687,10 @@ function fYe(t, e) {
         : a === '?'
           ? ((n += '[^/]'), (s = 'regex'))
           : tYe.has(a)
-            ? (n += `\\${a}`)
+            ? (n += '\\'.concat(a))
             : a === '\\'
               ? o < r.length
-                ? ((n += `\\${r[o]}`), o++, (s = 'regex'))
+                ? ((n += '\\'.concat(r[o])), o++, (s = 'regex'))
                 : (n += '\\')
               : a === '[' || a === ']'
                 ? ((n += a), (s = 'regex'))
@@ -54363,7 +54699,12 @@ function fYe(t, e) {
   }
   if (s !== 'regex') return { cleaned: t, exclusion: e, matchType: s };
   try {
-    return { cleaned: t, exclusion: e, matchType: s, regex: new RegExp(pYe(`${n}$`), 'u') };
+    return {
+      cleaned: t,
+      exclusion: e,
+      matchType: s,
+      regex: new RegExp(pYe(''.concat(n, '$')), 'u'),
+    };
   } catch (a) {
     throw a instanceof SyntaxError ? new Dr(a.message) : a;
   }
@@ -54371,31 +54712,32 @@ function fYe(t, e) {
 function hYe(t, e, r = typeof process < 'u' && process.platform === 'win32') {
   let n = [];
   return (
-    t
-      .split(
-        `
-`,
+    t.split('\n').forEach((s, o) => {
+      let i = s.endsWith('\r') ? s.slice(0, -1) : s;
+      if (
+        (o === 0 && i.startsWith('\uFEFF') && (i = i.slice(1)),
+        i.startsWith('#') || ((i = UL(i)), !i))
       )
-      .forEach((s, o) => {
-        let i = s.endsWith('\r') ? s.slice(0, -1) : s;
-        if (
-          (o === 0 && i.startsWith('\uFEFF') && (i = i.slice(1)),
-          i.startsWith('#') || ((i = UL(i)), !i))
-        )
-          return;
-        r && (i = i.split('\\').join('/'));
-        let a = i.startsWith('!');
-        (a && (i = UL(i.slice(1))),
-          i && ((i = iYe(i)), i.length > 1 && i.startsWith('/') && (i = i.slice(1))));
-        try {
-          if (a && !i) throw new Dr('illegal exclusion pattern: "!"');
-          n.push(fYe(i, a));
-        } catch (c) {
-          throw c instanceof Dr
-            ? new dr(`${e}:${o + 1}: invalid pattern ${JSON.stringify(UL(s))}: ${c.message}`)
-            : c;
-        }
-      }),
+        return;
+      r && (i = i.split('\\').join('/'));
+      let a = i.startsWith('!');
+      (a && (i = UL(i.slice(1))),
+        i && ((i = iYe(i)), i.length > 1 && i.startsWith('/') && (i = i.slice(1))));
+      try {
+        if (a && !i) throw new Dr('illegal exclusion pattern: "!"');
+        n.push(fYe(i, a));
+      } catch (c) {
+        throw c instanceof Dr
+          ? new dr(
+              ''
+                .concat(e, ':')
+                .concat(o + 1, ': invalid pattern ')
+                .concat(JSON.stringify(UL(s)), ': ')
+                .concat(c.message),
+            )
+          : c;
+      }
+    }),
     n
   );
 }
@@ -54412,8 +54754,16 @@ function* ihe(t, e, r, n, s, o, i) {
   }
   if (a)
     for (let u of t.readdirSync(e)) {
-      let d = n === void 0 ? void 0 : n === '.' ? u : `${n}/${u}`;
-      yield* ihe(t, ao(e, u), r.endsWith('/') ? `${r}${u}` : `${r}/${u}`, d, l, o, i);
+      let d = n === void 0 ? void 0 : n === '.' ? u : ''.concat(n, '/').concat(u);
+      yield* ihe(
+        t,
+        ao(e, u),
+        r.endsWith('/') ? ''.concat(r).concat(u) : ''.concat(r, '/').concat(u),
+        d,
+        l,
+        o,
+        i,
+      );
     }
 }
 function* ahe(t, e, r, n) {
@@ -54469,21 +54819,13 @@ var tYe,
         word: '0-9A-Za-z_',
         xdigit: '0-9A-Fa-f',
       }),
-      (Kfe = {
-        a: '\x07',
-        f: '\f',
-        n: `
-`,
-        r: '\r',
-        t: '	',
-        v: '\v',
-      }),
+      (Kfe = { a: '\x07', f: '\f', n: '\n', r: '\r', t: '	', v: '\v' }),
       (Yfe = { A: '^', b: '\\b', B: '\\B', z: '$' }),
       (Xfe = /^[0-9a-fA-F]+$/),
       (Qfe = new Set(['0', '1', '2', '3', '4', '5', '6', '7'])),
       (Jfe =
         '\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000'),
-      (sYe = new RegExp(`^[${Jfe}]+|[${Jfe}]+$`, 'gu')),
+      (sYe = new RegExp('^['.concat(Jfe, ']+|[').concat(Jfe, ']+$'), 'gu')),
       (Dr = class extends Error {}));
     Hw = class t {
       contextRoot;
@@ -54533,8 +54875,8 @@ var tYe,
       mayIncludeBelow(e) {
         if (!this.hasExclusions) return !1;
         if (!this.onlyPrefixExclusions) return !0;
-        let r = `${e}/`;
-        return this.patterns.some((n) => n.exclusion && `${Zfe(n)}/`.startsWith(r));
+        let r = ''.concat(e, '/');
+        return this.patterns.some((n) => n.exclusion && ''.concat(Zfe(n), '/').startsWith(r));
       }
     };
   });
@@ -54661,13 +55003,13 @@ var yYe,
         async upload(n, s, o, i) {
           let a = await Pa('fs', '"upload" is not supported: ');
           if (!a.existsSync(n)) {
-            let p = `Path does not exist: ${n}`;
+            let p = 'Path does not exist: '.concat(n);
             throw new Vr(p);
           }
           let c = Hw.load(a, i),
             l = await this.computeHashForPathMd5(n, o, c),
-            u = `${s}/${l}/`,
-            d = `${u}context.tar`;
+            u = ''.concat(s, '/').concat(l, '/'),
+            d = ''.concat(u, 'context.tar');
           return ((await this.folderExistsInS3(u)) || (await this.uploadAsTar(d, n, o, c)), l);
         }
         async computeHashForPathMd5(n, s, o) {
@@ -54678,10 +55020,11 @@ var yYe,
             for (let [l, u] of lhe(i, c, s, o)) {
               let d = i.lstatSync(l);
               d.isSymbolicLink()
-                ? a.update(`l\0${u}\0${i.readlinkSync(l)}\0`)
+                ? a.update('l\0'.concat(u, '\0').concat(i.readlinkSync(l), '\0'))
                 : d.isDirectory()
-                  ? a.update(`d\0${u}\0`)
-                  : (a.update(`f\0${u}\0${d.size}\0`), await this.hashFile(l, a));
+                  ? a.update('d\0'.concat(u, '\0'))
+                  : (a.update('f\0'.concat(u, '\0').concat(d.size, '\0')),
+                    await this.hashFile(l, a));
             }
             return a.digest('hex');
           }
@@ -61416,7 +61759,7 @@ var Nhe = D((Jw) => {
           (this.baseOptions = {
             ...e.baseOptions,
             headers: {
-              'User-Agent': `api-client-typescript/${vXe.version}`,
+              'User-Agent': 'api-client-typescript/'.concat(vXe.version),
               ...e.baseOptions?.headers,
             },
           }),
@@ -63087,19 +63430,23 @@ var Lf = D((NDt, nxe) => {
           e.forEach((r) => {
             Object.keys(r).forEach((n) => {
               let s = r[n];
-              if (s.length > 1) throw new Error(`Parameter "${n}" must have only a single value`);
+              if (s.length > 1)
+                throw new Error('Parameter "'.concat(n, '" must have only a single value'));
               if (((s = s[0]), n === 'client_max_window_bits')) {
                 if (s !== !0) {
-                  if (!Zbe.test(s)) throw new TypeError(`Invalid value for parameter "${n}": ${s}`);
+                  if (!Zbe.test(s))
+                    throw new TypeError('Invalid value for parameter "'.concat(n, '": ').concat(s));
                   s = +s;
                 } else if (!this._isServer)
-                  throw new TypeError(`Invalid value for parameter "${n}": ${s}`);
+                  throw new TypeError('Invalid value for parameter "'.concat(n, '": ').concat(s));
               } else if (n === 'server_max_window_bits') {
-                if (!Zbe.test(s)) throw new TypeError(`Invalid value for parameter "${n}": ${s}`);
+                if (!Zbe.test(s))
+                  throw new TypeError('Invalid value for parameter "'.concat(n, '": ').concat(s));
                 s = +s;
               } else if (n === 'client_no_context_takeover' || n === 'server_no_context_takeover') {
-                if (s !== !0) throw new TypeError(`Invalid value for parameter "${n}": ${s}`);
-              } else throw new Error(`Unknown parameter "${n}"`);
+                if (s !== !0)
+                  throw new TypeError('Invalid value for parameter "'.concat(n, '": ').concat(s));
+              } else throw new Error('Unknown parameter "'.concat(n, '"'));
               r[n] = s;
             });
           }),
@@ -63123,7 +63470,7 @@ var Lf = D((NDt, nxe) => {
       _decompress(e, r, n) {
         let s = this._isServer ? 'client' : 'server';
         if (!this._inflate) {
-          let o = `${s}_max_window_bits`,
+          let o = ''.concat(s, '_max_window_bits'),
             i = typeof this.params[o] != 'number' ? Dy.Z_DEFAULT_WINDOWBITS : this.params[o];
           ((this._inflate = Dy.createInflateRaw({
             ...this._options.zlibInflateOptions,
@@ -63145,14 +63492,14 @@ var Lf = D((NDt, nxe) => {
               ? (this._inflate.close(), (this._inflate = null))
               : ((this._inflate[Sc] = 0),
                 (this._inflate[Tl] = []),
-                r && this.params[`${s}_no_context_takeover`] && this._inflate.reset()),
+                r && this.params[''.concat(s, '_no_context_takeover')] && this._inflate.reset()),
               n(null, i));
           }));
       }
       _compress(e, r, n) {
         let s = this._isServer ? 'server' : 'client';
         if (!this._deflate) {
-          let o = `${s}_max_window_bits`,
+          let o = ''.concat(s, '_max_window_bits'),
             i = typeof this.params[o] != 'number' ? Dy.Z_DEFAULT_WINDOWBITS : this.params[o];
           ((this._deflate = Dy.createDeflateRaw({
             ...this._options.zlibDeflateOptions,
@@ -63171,7 +63518,7 @@ var Lf = D((NDt, nxe) => {
               (this._deflate[Mf] = null),
               (this._deflate[Sc] = 0),
               (this._deflate[Tl] = []),
-              r && this.params[`${s}_no_context_takeover`] && this._deflate.reset(),
+              r && this.params[''.concat(s, '_no_context_takeover')] && this._deflate.reset(),
               n(null, o));
           }));
       }
@@ -63473,7 +63820,7 @@ var bU = D((DDt, dxe) => {
           if (this._fragmented) {
             let s = this.createError(
               RangeError,
-              `invalid opcode ${this._opcode}`,
+              'invalid opcode '.concat(this._opcode),
               !0,
               1002,
               'WS_ERR_INVALID_OPCODE',
@@ -63508,7 +63855,7 @@ var bU = D((DDt, dxe) => {
           if (this._payloadLength > 125 || (this._opcode === 8 && this._payloadLength === 1)) {
             let s = this.createError(
               RangeError,
-              `invalid payload length ${this._payloadLength}`,
+              'invalid payload length '.concat(this._payloadLength),
               !0,
               1002,
               'WS_ERR_INVALID_CONTROL_PAYLOAD_LENGTH',
@@ -63519,7 +63866,7 @@ var bU = D((DDt, dxe) => {
         } else {
           let s = this.createError(
             RangeError,
-            `invalid opcode ${this._opcode}`,
+            'invalid opcode '.concat(this._opcode),
             !0,
             1002,
             'WS_ERR_INVALID_OPCODE',
@@ -63728,7 +64075,7 @@ var bU = D((DDt, dxe) => {
             if (!qXe(n)) {
               let o = this.createError(
                 RangeError,
-                `invalid status code ${n}`,
+                'invalid status code '.concat(n),
                 !0,
                 1002,
                 'WS_ERR_INVALID_CLOSE_CODE',
@@ -63764,7 +64111,7 @@ var bU = D((DDt, dxe) => {
       }
       createError(e, r, n, s, o) {
         ((this._loop = !1), (this._errored = !0));
-        let i = new e(n ? `Invalid WebSocket frame: ${r}` : r);
+        let i = new e(n ? 'Invalid WebSocket frame: '.concat(r) : r);
         return (Error.captureStackTrace(i, this.createError), (i.code = o), (i[jXe] = s), i);
       }
     };
@@ -64182,35 +64529,35 @@ var $O = D((FDt, Axe) => {
         if (u === -1 && jy[l] === 1) c === -1 && (c = d);
         else if (d !== 0 && (l === 32 || l === 9)) u === -1 && c !== -1 && (u = d);
         else if (l === 59 || l === 44) {
-          if (c === -1) throw new SyntaxError(`Unexpected character at index ${d}`);
+          if (c === -1) throw new SyntaxError('Unexpected character at index '.concat(d));
           u === -1 && (u = d);
           let f = t.slice(c, u);
           (l === 44 ? (Ta(e, f, r), (r = Object.create(null))) : (i = f), (c = u = -1));
-        } else throw new SyntaxError(`Unexpected character at index ${d}`);
+        } else throw new SyntaxError('Unexpected character at index '.concat(d));
       else if (a === void 0)
         if (u === -1 && jy[l] === 1) c === -1 && (c = d);
         else if (l === 32 || l === 9) u === -1 && c !== -1 && (u = d);
         else if (l === 59 || l === 44) {
-          if (c === -1) throw new SyntaxError(`Unexpected character at index ${d}`);
+          if (c === -1) throw new SyntaxError('Unexpected character at index '.concat(d));
           (u === -1 && (u = d),
             Ta(r, t.slice(c, u), !0),
             l === 44 && (Ta(e, i, r), (r = Object.create(null)), (i = void 0)),
             (c = u = -1));
         } else if (l === 61 && c !== -1 && u === -1) ((a = t.slice(c, d)), (c = u = -1));
-        else throw new SyntaxError(`Unexpected character at index ${d}`);
+        else throw new SyntaxError('Unexpected character at index '.concat(d));
       else if (s) {
-        if (jy[l] !== 1) throw new SyntaxError(`Unexpected character at index ${d}`);
+        if (jy[l] !== 1) throw new SyntaxError('Unexpected character at index '.concat(d));
         (c === -1 ? (c = d) : n || (n = !0), (s = !1));
       } else if (o)
         if (jy[l] === 1) c === -1 && (c = d);
         else if (l === 34 && c !== -1) ((o = !1), (u = d));
         else if (l === 92) s = !0;
-        else throw new SyntaxError(`Unexpected character at index ${d}`);
+        else throw new SyntaxError('Unexpected character at index '.concat(d));
       else if (l === 34 && t.charCodeAt(d - 1) === 61) o = !0;
       else if (u === -1 && jy[l] === 1) c === -1 && (c = d);
       else if (c !== -1 && (l === 32 || l === 9)) u === -1 && (u = d);
       else if (l === 59 || l === 44) {
-        if (c === -1) throw new SyntaxError(`Unexpected character at index ${d}`);
+        if (c === -1) throw new SyntaxError('Unexpected character at index '.concat(d));
         u === -1 && (u = d);
         let f = t.slice(c, u);
         (n && ((f = f.replace(/\\/g, '')), (n = !1)),
@@ -64218,7 +64565,7 @@ var $O = D((FDt, Axe) => {
           l === 44 && (Ta(e, i, r), (r = Object.create(null)), (i = void 0)),
           (a = void 0),
           (c = u = -1));
-      } else throw new SyntaxError(`Unexpected character at index ${d}`);
+      } else throw new SyntaxError('Unexpected character at index '.concat(d));
     if (c === -1 || o || l === 32 || l === 9) throw new SyntaxError('Unexpected end of input');
     u === -1 && (u = d);
     let p = t.slice(c, u);
@@ -64244,7 +64591,7 @@ var $O = D((FDt, Axe) => {
                     let o = n[s];
                     return (
                       Array.isArray(o) || (o = [o]),
-                      o.map((i) => (i === !0 ? s : `${s}=${i}`)).join('; ')
+                      o.map((i) => (i === !0 ? s : ''.concat(s, '=').concat(i))).join('; ')
                     );
                   }),
                 )
@@ -64536,7 +64883,7 @@ var qO = D((VDt, Dxe) => {
     Object.defineProperty(tr.prototype, t, { enumerable: !0 });
   });
   ['open', 'error', 'close', 'message'].forEach((t) => {
-    Object.defineProperty(tr.prototype, `on${t}`, {
+    Object.defineProperty(tr.prototype, 'on'.concat(t), {
       enumerable: !0,
       get() {
         for (let e of this.listeners(t)) if (e[AU]) return e[mQe];
@@ -64582,7 +64929,8 @@ var qO = D((VDt, Dxe) => {
     };
     if (!wU.includes(s.protocolVersion))
       throw new RangeError(
-        `Unsupported protocol version: ${s.protocolVersion} (supported versions: ${wU.join(', ')})`,
+        'Unsupported protocol version: '.concat(s.protocolVersion, ' ') +
+          '(supported versions: '.concat(wU.join(', '), ')'),
       );
     let o;
     if (e instanceof VO) o = e;
@@ -64590,7 +64938,7 @@ var qO = D((VDt, Dxe) => {
       try {
         o = new VO(e);
       } catch {
-        throw new SyntaxError(`Invalid URL: ${e}`);
+        throw new SyntaxError('Invalid URL: '.concat(e));
       }
     ((o.protocol === 'http:' || o.protocol === 'https:') &&
       ((o = new VO(o)), (o.protocol = o.protocol === 'http:' ? 'ws:' : 'wss:')),
@@ -64600,7 +64948,7 @@ var qO = D((VDt, Dxe) => {
       c;
     if (
       (o.protocol !== 'ws:' && !i && !a
-        ? (c = `The URL's protocol must be one of "ws:", "wss:", "http:", "https:", or "ws+unix:"`)
+        ? (c = 'The URL\'s protocol must be one of "ws:", "wss:", "http:", "https:", or "ws+unix:"')
         : a && !o.pathname
           ? (c = "The URL's pathname is empty")
           : o.hash && (c = 'The URL contains a fragment identifier'),
@@ -64651,7 +64999,7 @@ var qO = D((VDt, Dxe) => {
     ) {
       let y = wxe.unescape(o.username),
         S = wxe.unescape(o.password);
-      s.auth = `${y}:${S}`;
+      s.auth = ''.concat(y, ':').concat(S);
     }
     if (a) {
       let y = s.path.indexOf(':');
@@ -64703,7 +65051,7 @@ var qO = D((VDt, Dxe) => {
         g === null || g[Vy] || ((g = t._req = null), zy(t, y));
       }),
       g.on('information', (y) => {
-        g[Vy] || Us(t, g, `Unexpected server response: ${y.statusCode}`);
+        g[Vy] || Us(t, g, 'Unexpected server response: '.concat(y.statusCode));
       }),
       g.on('response', (y) => {
         if (g[Vy]) return;
@@ -64719,14 +65067,14 @@ var qO = D((VDt, Dxe) => {
           try {
             E = new VO(S, e);
           } catch {
-            let R = new SyntaxError(`Invalid URL: ${S}`);
+            let R = new SyntaxError('Invalid URL: '.concat(S));
             zy(t, R);
             return;
           }
           Cxe(t, E, r, n);
         } else
           t.emit('unexpected-response', g, y) ||
-            Us(t, g, `Unexpected server response: ${y.statusCode}`);
+            Us(t, g, 'Unexpected server response: '.concat(y.statusCode));
       }),
       g.on('upgrade', (y, S, x) => {
         if (g[Vy] || (t.emit('upgrade', y), t.readyState !== tr.CONNECTING)) return;
@@ -64832,7 +65180,10 @@ var qO = D((VDt, Dxe) => {
       t._socket ? (t._sender._bufferedBytes += n) : (t._bufferedAmount += n);
     }
     if (r) {
-      let n = new Error(`WebSocket is not open: readyState ${t.readyState} (${xc[t.readyState]})`);
+      let n = new Error(
+        'WebSocket is not open: readyState '.concat(t.readyState, ' ') +
+          '('.concat(xc[t.readyState], ')'),
+      );
       process.nextTick(r, n);
     }
   }
@@ -65018,16 +65369,16 @@ var RU = D((HDt, jxe) => {
       if (n === -1 && LQe[i] === 1) r === -1 && (r = s);
       else if (s !== 0 && (i === 32 || i === 9)) n === -1 && r !== -1 && (n = s);
       else if (i === 44) {
-        if (r === -1) throw new SyntaxError(`Unexpected character at index ${s}`);
+        if (r === -1) throw new SyntaxError('Unexpected character at index '.concat(s));
         n === -1 && (n = s);
         let a = t.slice(r, n);
-        if (e.has(a)) throw new SyntaxError(`The "${a}" subprotocol is duplicated`);
+        if (e.has(a)) throw new SyntaxError('The "'.concat(a, '" subprotocol is duplicated'));
         (e.add(a), (r = n = -1));
-      } else throw new SyntaxError(`Unexpected character at index ${s}`);
+      } else throw new SyntaxError('Unexpected character at index '.concat(s));
     }
     if (r === -1 || n !== -1) throw new SyntaxError('Unexpected end of input');
     let o = t.slice(r, s);
-    if (e.has(o)) throw new SyntaxError(`The "${o}" subprotocol is duplicated`);
+    if (e.has(o)) throw new SyntaxError('The "'.concat(o, '" subprotocol is duplicated'));
     return (e.add(o), e);
   }
   jxe.exports = { parse: UQe };
@@ -65202,7 +65553,7 @@ var Wxe = D((WDt, Gxe) => {
         }
         if (this.options.verifyClient) {
           let p = {
-            origin: e.headers[`${a === '8' ? 'sec-websocket-origin' : 'origin'}`],
+            origin: e.headers[''.concat(a === '8' ? 'sec-websocket-origin' : 'origin')],
             secure: !!(e.socket.authorized || e.socket.encrypted),
             req: e,
           };
@@ -65224,32 +65575,29 @@ var Wxe = D((WDt, Gxe) => {
             'server.handleUpgrade() was called more than once with the same socket, possibly due to a misconfiguration',
           );
         if (this._state > Vxe) return Hy(o, 503);
-        let l = [
+        let c = jQe('sha1')
+            .update(r + qQe)
+            .digest('base64'),
+          l = [
             'HTTP/1.1 101 Switching Protocols',
             'Upgrade: websocket',
             'Connection: Upgrade',
-            `Sec-WebSocket-Accept: ${jQe('sha1')
-              .update(r + qQe)
-              .digest('base64')}`,
+            'Sec-WebSocket-Accept: '.concat(c),
           ],
           u = new this.options.WebSocket(null, void 0, this.options);
         if (n.size) {
           let d = this.options.handleProtocols
             ? this.options.handleProtocols(n, s)
             : n.values().next().value;
-          d && (l.push(`Sec-WebSocket-Protocol: ${d}`), (u._protocol = d));
+          d && (l.push('Sec-WebSocket-Protocol: '.concat(d)), (u._protocol = d));
         }
         if (e[Yu.extensionName]) {
           let d = e[Yu.extensionName].params,
             p = $xe.format({ [Yu.extensionName]: [d] });
-          (l.push(`Sec-WebSocket-Extensions: ${p}`), (u._extensions = e));
+          (l.push('Sec-WebSocket-Extensions: '.concat(p)), (u._extensions = e));
         }
         (this.emit('headers', l, s),
-          o.write(
-            l.concat(`\r
-`).join(`\r
-`),
-          ),
+          o.write(l.concat('\r\n').join('\r\n')),
           o.removeListener('error', qxe),
           u.setSocket(o, i, {
             allowSynchronousEvents: this.options.allowSynchronousEvents,
@@ -65290,13 +65638,11 @@ var Wxe = D((WDt, Gxe) => {
       }),
       t.once('finish', t.destroy),
       t.end(
-        `HTTP/1.1 ${e} ${HO.STATUS_CODES[e]}\r
-` +
-          Object.keys(n).map((s) => `${s}: ${n[s]}`).join(`\r
-`) +
-          `\r
-\r
-` +
+        'HTTP/1.1 '.concat(e, ' ').concat(HO.STATUS_CODES[e], '\r\n') +
+          Object.keys(n)
+            .map((s) => ''.concat(s, ': ').concat(n[s]))
+            .join('\r\n') +
+          '\r\n\r\n' +
           r,
       ));
   }
@@ -65341,12 +65687,12 @@ Ty();
 var Gw = ['3.9', '3.10', '3.11', '3.12', '3.13'],
   EYe = ['3.9.22', '3.10.17', '3.11.12', '3.12.10', '3.13.3'];
 function fhe(t) {
-  let e = `[${t.map((r) => `"${r}"`).join(', ')}]`;
+  let e = '['.concat(t.map((r) => '"'.concat(r, '"')).join(', '), ']');
   try {
     let r = JSON.parse(e);
     if (Array.isArray(r) && r.length === t.length && r.every((n) => typeof n == 'string')) return e;
   } catch {}
-  return `[${t.map((r) => JSON.stringify(r)).join(', ')}]`;
+  return '['.concat(t.map((r) => JSON.stringify(r)).join(', '), ']');
 }
 var jL = class t {
   _dockerfile = '';
@@ -65363,8 +65709,9 @@ var jL = class t {
     if (!n.length) return this;
     let s = this.formatPipInstallArgs(r);
     return (
-      (this._dockerfile += `RUN python -m pip install${s} -- ${(0, dc.quote)(n.sort())}
-`),
+      (this._dockerfile += 'RUN python -m pip install'
+        .concat(s, ' -- ')
+        .concat((0, dc.quote)(n.sort()), '\n')),
       this
     );
   }
@@ -65373,15 +65720,14 @@ var jL = class t {
       s = on('expand-tilde', n),
       o = on('fs', n),
       i = s(e);
-    if (!o.existsSync(i)) throw new Vr(`Requirements file ${e} does not exist`);
-    if (!o.statSync(i).isFile()) throw new dr(`Requirements path ${e} exists but is not a file`);
+    if (!o.existsSync(i)) throw new Vr('Requirements file '.concat(e, ' does not exist'));
+    if (!o.statSync(i).isFile())
+      throw new dr('Requirements path '.concat(e, ' exists but is not a file'));
     let a = this.formatPipInstallArgs(r);
     return (
       this._contextList.push({ sourcePath: i, archivePath: i }),
-      (this._dockerfile += `COPY ${i} /.requirements.txt
-`),
-      (this._dockerfile += `RUN python -m pip install -r /.requirements.txt${a}
-`),
+      (this._dockerfile += 'COPY '.concat(i, ' /.requirements.txt\n')),
+      (this._dockerfile += 'RUN python -m pip install -r /.requirements.txt'.concat(a, '\n')),
       this
     );
   }
@@ -65391,14 +65737,15 @@ var jL = class t {
       o = on('@iarna/toml', n),
       i = on('fs', n),
       a = s(e);
-    if (!i.existsSync(a)) throw new Vr(`pyproject.toml file ${e} does not exist`);
-    if (!i.statSync(a).isFile()) throw new dr(`pyproject.toml path ${e} exists but is not a file`);
+    if (!i.existsSync(a)) throw new Vr('pyproject.toml file '.concat(e, ' does not exist'));
+    if (!i.statSync(a).isFile())
+      throw new dr('pyproject.toml path '.concat(e, ' exists but is not a file'));
     let c;
     try {
       c = o.parse(i.readFileSync(a, 'utf-8'));
     } catch (u) {
       let d = u instanceof Error ? u.message : String(u);
-      throw new dr(`Invalid pyproject.toml file ${e}: ${d}`);
+      throw new dr('Invalid pyproject.toml file '.concat(e, ': ').concat(d));
     }
     let l = [];
     if (!c || !c.project || !Array.isArray(c.project.dependencies)) {
@@ -65426,12 +65773,11 @@ var jL = class t {
       o = on('fs', n);
     r.endsWith('/') && (r = r + OP(e));
     let i = s(e);
-    if (!o.existsSync(i)) throw new Vr(`Local file ${e} does not exist`);
-    if (!o.statSync(i).isFile()) throw new dr(`Local path ${e} exists but is not a file`);
+    if (!o.existsSync(i)) throw new Vr('Local file '.concat(e, ' does not exist'));
+    if (!o.statSync(i).isFile()) throw new dr('Local path '.concat(e, ' exists but is not a file'));
     return (
       this._contextList.push({ sourcePath: i, archivePath: i }),
-      (this._dockerfile += `COPY ${i} ${r}
-`),
+      (this._dockerfile += 'COPY '.concat(i, ' ').concat(r, '\n')),
       this
     );
   }
@@ -65440,58 +65786,46 @@ var jL = class t {
       s = on('expand-tilde', n),
       o = on('fs', n),
       i = s(e);
-    if (!o.existsSync(i)) throw new Vr(`Local directory ${e} does not exist`);
-    if (!o.statSync(i).isDirectory()) throw new dr(`Local path ${e} exists but is not a directory`);
+    if (!o.existsSync(i)) throw new Vr('Local directory '.concat(e, ' does not exist'));
+    if (!o.statSync(i).isDirectory())
+      throw new dr('Local path '.concat(e, ' exists but is not a directory'));
     return (
       this._contextList.push({ sourcePath: i, archivePath: i }),
-      (this._dockerfile += `COPY ${i} ${r}
-`),
+      (this._dockerfile += 'COPY '.concat(i, ' ').concat(r, '\n')),
       this
     );
   }
   runCommands(...e) {
     for (let r of e)
       Array.isArray(r)
-        ? (this._dockerfile += `RUN ${r.map((n) => `"${n.replace(/"/g, '\\"')}"`).join(' ')}
-`)
-        : (this._dockerfile += `RUN ${r}
-`);
+        ? (this._dockerfile += 'RUN '.concat(
+            r.map((n) => '"'.concat(n.replace(/"/g, '\\"'), '"')).join(' '),
+            '\n',
+          ))
+        : (this._dockerfile += 'RUN '.concat(r, '\n'));
     return this;
   }
   env(e) {
     let r = Object.entries(e)
       .filter(([, n]) => typeof n != 'string')
       .map(([n]) => n);
-    if (r.length) throw new dr(`Image ENV variables must be strings. Invalid keys: ${r}`);
+    if (r.length) throw new dr('Image ENV variables must be strings. Invalid keys: '.concat(r));
     for (let [n, s] of Object.entries(e))
-      this._dockerfile += `ENV ${n}=${(0, dc.quote)([s])}
-`;
+      this._dockerfile += 'ENV '.concat(n, '=').concat((0, dc.quote)([s]), '\n');
     return this;
   }
   workdir(e) {
-    return (
-      (this._dockerfile += `WORKDIR ${(0, dc.quote)([e])}
-`),
-      this
-    );
+    return ((this._dockerfile += 'WORKDIR '.concat((0, dc.quote)([e]), '\n')), this);
   }
   entrypoint(e) {
     if (!Array.isArray(e) || !e.every((r) => typeof r == 'string'))
       throw new dr('entrypoint_commands must be a list of strings');
-    return (
-      (this._dockerfile += `ENTRYPOINT ${fhe(e)}
-`),
-      this
-    );
+    return ((this._dockerfile += 'ENTRYPOINT '.concat(fhe(e), '\n')), this);
   }
   cmd(e) {
     if (!Array.isArray(e) || !e.every((r) => typeof r == 'string'))
       throw new dr('Image CMD must be a list of strings');
-    return (
-      (this._dockerfile += `CMD ${fhe(e)}
-`),
-      this
-    );
+    return ((this._dockerfile += 'CMD '.concat(fhe(e), '\n')), this);
   }
   dockerfileCommands(e, r, n) {
     let s = n?.strictContext ?? !1;
@@ -65506,45 +65840,34 @@ var jL = class t {
         u = on('fs', c),
         d = l(r);
       if (((o = ao(d, '.dockerignore')), !u.existsSync(d)))
-        throw new Vr(`Context directory ${r} does not exist`);
+        throw new Vr('Context directory '.concat(r, ' does not exist'));
       if (!u.statSync(d).isDirectory())
-        throw new dr(`Context path ${r} exists but is not a directory`);
+        throw new dr('Context path '.concat(r, ' exists but is not a directory'));
       s && (r = d);
     }
     let i = r ? ao(r, '.') : '',
       a = i === '.' ? 0 : i.length;
-    for (let [c, l] of t.extractCopySources(
-      e.join(`
-`),
-      r || '',
-      s,
-    )) {
+    for (let [c, l] of t.extractCopySources(e.join('\n'), r || '', s)) {
       let u = c;
       (r &&
         !(Vs(l) && l.startsWith(r)) &&
         ((u = c.substring(a)), (u = u.replace(/^[\/\\]+/, '').replace(/^\.\/?$/, ''))),
         this._contextList.push({ sourcePath: c, archivePath: u, dockerignorePath: o }));
     }
-    return (
-      (this._dockerfile +=
-        e.join(`
-`) +
-        `
-`),
-      this
-    );
+    return ((this._dockerfile += e.join('\n') + '\n'), this);
   }
   static fromDockerfile(e, r) {
     let n = '"fromDockerfile" is not supported: ',
       s = on('expand-tilde', n),
       o = on('fs', n),
       i = $s(s(e));
-    if (!o.existsSync(i)) throw new Vr(`Dockerfile ${e} does not exist`);
-    if (!o.statSync(i).isFile()) throw new dr(`Dockerfile path ${e} exists but is not a file`);
+    if (!o.existsSync(i)) throw new Vr('Dockerfile '.concat(e, ' does not exist'));
+    if (!o.statSync(i).isFile())
+      throw new dr('Dockerfile path '.concat(e, ' exists but is not a file'));
     let a = o.readFileSync(i, 'utf-8'),
       c = new t();
     c._dockerfile = a;
-    let l = `${i}.dockerignore`;
+    let l = ''.concat(i, '.dockerignore');
     (!o.existsSync(l) || !o.statSync(l).isFile()) && (l = ao(Ti(i), '.dockerignore'));
     let u = Ti(i) + AP;
     for (let [d, p] of t.extractCopySources(a, u, r?.strictContext ?? !1)) {
@@ -65556,60 +65879,56 @@ var jL = class t {
   }
   static base(e) {
     let r = new t();
-    return (
-      (r._dockerfile = `FROM ${e}
-`),
-      r
-    );
+    return ((r._dockerfile = 'FROM '.concat(e, '\n')), r);
   }
   static debianSlim(e) {
     let r = t.processPythonVersion(e),
       n = new t(),
       s = [
-        `FROM python:${r}-slim-bookworm`,
+        'FROM python:'.concat(r, '-slim-bookworm'),
         'RUN apt-get update',
         'RUN apt-get install -y gcc gfortran build-essential',
         'RUN pip install --upgrade pip',
         "RUN echo 'debconf debconf/frontend select Noninteractive' | debconf-set-selections",
       ];
-    return (
-      (n._dockerfile =
-        s.join(`
-`) +
-        `
-`),
-      n
-    );
+    return ((n._dockerfile = s.join('\n') + '\n'), n);
   }
   formatPipInstallArgs(e) {
     if (!e) return '';
     let r = '';
-    if (e.findLinks) for (let n of e.findLinks) r += ` --find-links ${(0, dc.quote)([n])}`;
-    if ((e.indexUrl && (r += ` --index-url ${(0, dc.quote)([e.indexUrl])}`), e.extraIndexUrls))
-      for (let n of e.extraIndexUrls) r += ` --extra-index-url ${(0, dc.quote)([n])}`;
-    return (e.pre && (r += ' --pre'), e.extraOptions && (r += ` ${e.extraOptions.trim()}`), r);
+    if (e.findLinks) for (let n of e.findLinks) r += ' --find-links '.concat((0, dc.quote)([n]));
+    if (
+      (e.indexUrl && (r += ' --index-url '.concat((0, dc.quote)([e.indexUrl]))), e.extraIndexUrls)
+    )
+      for (let n of e.extraIndexUrls) r += ' --extra-index-url '.concat((0, dc.quote)([n]));
+    return (
+      e.pre && (r += ' --pre'),
+      e.extraOptions && (r += ' '.concat(e.extraOptions.trim())),
+      r
+    );
   }
   flattenStringArgs(e, r, n) {
     let s = [],
       o = (i) => {
         if (typeof i == 'string') s.push(i);
         else if (Array.isArray(i)) for (let a of i) o(a);
-        else throw new dr(`${e}: ${r} must only contain strings`);
+        else throw new dr(''.concat(e, ': ').concat(r, ' must only contain strings'));
       };
     return (o(n), s);
   }
   static processPythonVersion(e) {
     if ((e || (e = Gw[Gw.length - 1]), !Gw.includes(e)))
       throw new dr(
-        `Unsupported Python version: ${e}. Daytona supports the following series: ${Gw.join(', ')}`,
+        'Unsupported Python version: '.concat(e, '. ') +
+          'Daytona supports the following series: '.concat(Gw.join(', ')),
       );
     let n = Object.fromEntries(
       EYe.map((s) => {
         let [o, i, a] = s.split('.');
-        return [`${o}.${i}`, a];
+        return [''.concat(o, '.').concat(i), a];
       }),
     )[e];
-    return `${e}.${n}`;
+    return ''.concat(e, '.').concat(n);
   }
   static dockerfileLogicalLines(e) {
     let r = [],
@@ -65681,7 +66000,7 @@ var jL = class t {
     }
   }
   static ensureSourceWithinContext(e) {
-    if (t.isOutsideContext(e)) throw new dr(`forbidden path outside the build context: ${e}`);
+    if (t.isOutsideContext(e)) throw new dr('forbidden path outside the build context: '.concat(e));
   }
   static isOutsideContext(e) {
     let r = Do(e);
@@ -65689,7 +66008,7 @@ var jL = class t {
   }
   static ensureWithinBuildContext(e, r, n) {
     let s = t.findOutsideBuildContext(e, r, n);
-    if (s !== null) throw new dr(`forbidden path outside the build context: ${s}`);
+    if (s !== null) throw new dr('forbidden path outside the build context: '.concat(s));
   }
   static findOutsideBuildContext(e, r, n) {
     if (r === null) return null;
@@ -65753,7 +66072,7 @@ var jL = class t {
     let l = i.slice(0, c).join('/'),
       u = s ? l || '/' : ao(r, l),
       d = a.slice(c).join('/');
-    d.startsWith('!') && !d.startsWith('!(') && (d = `\\${d}`);
+    d.startsWith('!') && !d.startsWith('!(') && (d = '\\'.concat(d));
     let p = e.globSync([d], {
         cwd: u,
         dot: !0,
@@ -66069,7 +66388,7 @@ var eJe = function (t, e, r) {
           typeof c == 'string' ? this.ws.send(new TextEncoder().encode(c)) : this.ws.send(c);
         } catch (l) {
           let u = l instanceof Error ? l.message : String(l);
-          throw new Mo(`Failed to send input to PTY: ${u}`);
+          throw new Mo('Failed to send input to PTY: '.concat(u));
         }
       }
       async resize(c, l) {
@@ -66165,13 +66484,13 @@ var eJe = function (t, e, r) {
                   g = new Uint8Array(y);
                 } else
                   throw new Dt(
-                    `Unsupported message data type: ${Object.prototype.toString.call(f)}`,
+                    'Unsupported message data type: '.concat(Object.prototype.toString.call(f)),
                   );
                 this.onPty && (await this.onPty(g));
               }
             } catch (f) {
               let g = f instanceof Error ? f.message : String(f);
-              throw new Dt(`Error handling PTY message: ${g}`);
+              throw new Dt('Error handling PTY message: '.concat(g));
             }
           },
           u = async (p) => {
@@ -66283,8 +66602,8 @@ async function Wy(t, e, r, n) {
   if (GO === No.BROWSER || GO === No.DENO || GO === No.SERVERLESS) {
     let s = await r(),
       o = t.includes('?') ? '&' : '?';
-    return new IU.default(`${t}${o}DAYTONA_SANDBOX_AUTH_KEY=${s}`, [
-      `X-Daytona-SDK-Version~${String(e['X-Daytona-SDK-Version'] ?? '')}`,
+    return new IU.default(''.concat(t).concat(o, 'DAYTONA_SANDBOX_AUTH_KEY=').concat(s), [
+      'X-Daytona-SDK-Version~'.concat(String(e['X-Daytona-SDK-Version'] ?? '')),
       ...(n ?? []),
     ]);
   }
@@ -66686,7 +67005,10 @@ var mMt = (() => {
           stderr: F.data.stderr ?? '',
         };
       }
-      let O = `${this.clientConfig.basePath.replace(/^http/, 'ws')}/process/session/${x}/command/${E}/logs?follow=true`,
+      let O = ''
+          .concat(this.clientConfig.basePath.replace(/^http/, 'ws'), '/process/session/')
+          .concat(x, '/command/')
+          .concat(E, '/logs?follow=true'),
         k = await Wy(O, this.clientConfig.baseOptions?.headers || {}, this.getPreviewToken);
       await kU(k, w, R);
     }
@@ -66699,7 +67021,10 @@ var mMt = (() => {
           stderr: O.data.stderr ?? '',
         };
       }
-      let w = `${this.clientConfig.basePath.replace(/^http/, 'ws')}/process/session/entrypoint/logs?follow=true`,
+      let w = ''.concat(
+          this.clientConfig.basePath.replace(/^http/, 'ws'),
+          '/process/session/entrypoint/logs?follow=true',
+        ),
         R = await Wy(w, this.clientConfig.baseOptions?.headers || {}, this.getPreviewToken);
       await kU(R, x, E);
     }
@@ -66718,7 +67043,9 @@ var mMt = (() => {
         R = x.rows ?? 24,
         O = new URLSearchParams({ id: E, cols: String(w), rows: String(R) });
       x.cwd && O.set('cwd', x.cwd);
-      let k = `${this.clientConfig.basePath.replace(/^http/, 'ws')}/process/pty/create-connect?${O.toString()}`,
+      let k = ''
+          .concat(this.clientConfig.basePath.replace(/^http/, 'ws'), '/process/pty/create-connect?')
+          .concat(O.toString()),
         F = { ...(this.clientConfig.baseOptions?.headers || {}) },
         z = [];
       if (x.envs && Object.keys(x.envs).length) {
@@ -66727,7 +67054,7 @@ var mMt = (() => {
           .replace(/\+/g, '-')
           .replace(/\//g, '_')
           .replace(/=+$/, '');
-        z.push(`X-Daytona-Pty-Envs~${V}`);
+        z.push('X-Daytona-Pty-Envs~'.concat(V));
       }
       z.push(Zxe);
       let j = await Wy(k, F, this.getPreviewToken, z),
@@ -66746,7 +67073,9 @@ var mMt = (() => {
       return M;
     }
     async connectPty(x, E) {
-      let w = `${this.clientConfig.basePath.replace(/^http/, 'ws')}/process/pty/${x}/connect`,
+      let w = ''
+          .concat(this.clientConfig.basePath.replace(/^http/, 'ws'), '/process/pty/')
+          .concat(x, '/connect'),
         R = await Wy(w, this.clientConfig.baseOptions?.headers || {}, this.getPreviewToken, [Zxe]),
         O = new TU(
           R,
@@ -66891,7 +67220,9 @@ function kU(t, e, r) {
             );
             return;
           } else
-            throw new Error(`Unsupported message data type: ${Object.prototype.toString.call(O)}`);
+            throw new Error(
+              'Unsupported message data type: '.concat(Object.prototype.toString.call(O)),
+            );
           S(k);
         } catch (k) {
           w();
@@ -67193,7 +67524,8 @@ var r0e = function (t, e, r) {
           y,
           S = async (E = () => {}) => {
             if (!y) {
-              let R = `${(await this.snapshotsApi.getSnapshotBuildLogsUrl(p.id)).data.url}?follow=true`;
+              let w = await this.snapshotsApi.getSnapshotBuildLogsUrl(p.id),
+                R = ''.concat(w.data.url, '?follow=true');
               y = t0e(
                 () => fetch(R, { method: 'GET', headers: this.clientConfig.baseOptions.headers }),
                 (O) => E(O.trimEnd()),
@@ -67202,7 +67534,7 @@ var r0e = function (t, e, r) {
             }
           };
         u.onLogs &&
-          (u.onLogs(`Creating snapshot ${p.name} (${p.state})`),
+          (u.onLogs('Creating snapshot '.concat(p.name, ' (').concat(p.state, ')')),
           d.buildInfo &&
             p.state !== vc.SnapshotState.PENDING &&
             !f.includes(p.state) &&
@@ -67212,7 +67544,7 @@ var r0e = function (t, e, r) {
           (u.onLogs &&
             x !== p.state &&
             (d.buildInfo && p.state !== vc.SnapshotState.PENDING && !y && (await S(u.onLogs)),
-            u.onLogs(`Creating snapshot ${p.name} (${p.state})`),
+            u.onLogs('Creating snapshot '.concat(p.name, ' (').concat(p.state, ')')),
             (x = p.state)),
             await new Promise((E) => setTimeout(E, 1e3)),
             (p = await this.get(p.name)),
@@ -67221,10 +67553,12 @@ var r0e = function (t, e, r) {
           (u.onLogs &&
             (y && (await y),
             p.state === vc.SnapshotState.ACTIVE &&
-              u.onLogs(`Created snapshot ${p.name} (${p.state})`)),
+              u.onLogs('Created snapshot '.concat(p.name, ' (').concat(p.state, ')'))),
           p.state === vc.SnapshotState.ERROR || p.state === vc.SnapshotState.BUILD_FAILED)
         ) {
-          let E = `Failed to create snapshot. Name: ${p.name} Reason: ${p.errorReason}`;
+          let E = 'Failed to create snapshot. Name: '
+            .concat(p.name, ' Reason: ')
+            .concat(p.errorReason);
           throw new Dt(E);
         }
         return p;

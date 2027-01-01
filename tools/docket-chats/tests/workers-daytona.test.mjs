@@ -416,3 +416,25 @@ test('snapshot rights, failed builds and missing files fail before sandbox creat
   assert.equal((await start()).why, 'dockerfile');
   assert.equal(sandboxes.length, 0);
 });
+
+test('a COPY source uses the Dockerfile context and denied upload access stops the build', async (t) => {
+  const { home, box, fake } = await fixture(t);
+  const dockerfile = join(home, 'Dockerfile');
+  await writeFile(dockerfile, 'FROM alpine\nCOPY input.txt /input.txt\n');
+  await writeFile(join(home, 'input.txt'), 'fixture');
+  fake.reply = ({ path }, res) => {
+    res.statusCode = path === '/object-storage/push-access' ? 403 : 404;
+    return { message: res.statusCode === 403 ? 'Access denied' : 'Not found' };
+  };
+  const result = await box.snapshotEnsure(name, {
+    snapshot: 'docket-DKT-123456789abc',
+    dockerfile,
+    size: { vcpu: 2, ram_gib: 4, disk_gib: 10 },
+    limitMs: 10000,
+  });
+  assert.deepEqual(
+    fake.calls.map((c) => c.path),
+    ['/snapshots/docket-DKT-123456789abc', '/object-storage/push-access'],
+  );
+  assert.deepEqual(result, { result: 'refused', why: 'snapshot_rights' });
+});
