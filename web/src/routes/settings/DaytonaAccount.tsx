@@ -1,5 +1,10 @@
 import type { Draft } from './daytonaModel';
-export type Field = (key: keyof Draft, label: string, hint?: string) => React.ReactNode;
+export type Field = (
+  key: keyof Draft,
+  label: string,
+  hint?: string,
+  descriptionId?: string,
+) => React.ReactNode;
 export function DaytonaAccount({
   d,
   field,
@@ -73,7 +78,7 @@ export function DaytonaAccount({
         {field('create_min', 'Create (min)')}
         {field('setup_min', 'Setup (min)')}
         {field('snapshot_min', 'Snapshot (min)')}
-        {field('auto_stop_min', 'Stop after idle (min)')}
+        {field('auto_stop_min', 'Stop after idle (min)', 'Daytona stops an idle sandbox')}
         {field('auto_archive_min', 'Archive after (days)')}
       </div>
     </section>

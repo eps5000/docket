@@ -81,10 +81,14 @@ function Form(props: Props & { rows: (RouteResult<'workers.sandbox'> & { key: st
     setErrors({});
     setDraft({ ...d, ...patch });
   };
-  const field: Field = (key, label, hint) => {
+  const field: Field = (key, label, hint, descriptionId) => {
     const target = id + key;
     const error = errors[key];
     const rate = key in model.account.rates;
+    const rejectedSize = model.tooBig && ['vcpu', 'ram_gib', 'disk_gib'].includes(key);
+    const descriptions = [error || hint ? target + '-help' : undefined, descriptionId]
+      .filter(Boolean)
+      .join(' ');
     return (
       <div className="ws-field">
         <label htmlFor={target}>{label}</label>
@@ -94,8 +98,8 @@ function Form(props: Props & { rows: (RouteResult<'workers.sandbox'> & { key: st
           disabled={key === 'auto_delete_min' && d.unit === 'never'}
           value={key === 'auto_delete_min' && d.unit === 'never' ? '' : String(d[key])}
           inputMode={['region', 'name', 'dockerfile'].includes(key) ? 'text' : 'decimal'}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error || hint ? target + '-help' : undefined}
+          aria-invalid={error || rejectedSize ? true : undefined}
+          aria-describedby={descriptions || undefined}
           onChange={(e) => set({ [key]: e.target.value, ...(rate ? { set_by_owner: true } : {}) })}
         />
         {(error || hint) && (
@@ -233,7 +237,7 @@ function Form(props: Props & { rows: (RouteResult<'workers.sandbox'> & { key: st
       footer={
         <>
           {missing.length > 0 && (
-            <div className="dt-note dt-warning">
+            <div id={id + 'missing'} className="dt-note dt-warning">
               <b>Save needs: </b>
               {missing.join(', ')}.
             </div>
@@ -241,6 +245,11 @@ function Form(props: Props & { rows: (RouteResult<'workers.sandbox'> & { key: st
           <Button onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
+            aria-describedby={
+              [missing.length ? id + 'missing' : undefined, model.tooBig ? id + 'size' : undefined]
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
             disabled={!!problem || !!missing.length || model.tooBig || model.slots === 0 || saving}
             onClick={() => void save()}
           >

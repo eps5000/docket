@@ -24,34 +24,39 @@ export function DaytonaSandbox({
         Sandboxes for {project} <small>· {project}’s own settings</small>
       </h3>
       <div className="dt-grid">
-        {field('vcpu', 'vCPU')}
-        {field('ram_gib', 'Memory (GiB)')}
-        {field('disk_gib', 'Disk (GiB)')}
+        {field('vcpu', 'vCPU', undefined, id + 'size')}
+        {field('ram_gib', 'Memory (GiB)', undefined, id + 'size')}
+        {field('disk_gib', 'Disk (GiB)', undefined, id + 'size')}
       </div>
       {tooBig ? (
-        <p role="alert" className="dt-error">
+        <p id={id + 'size'} role="alert" className="dt-error">
           <b>Too big for Tier 1.</b> Daytona allows at most 4 vCPU / 8 GiB / 10 GiB per sandbox.
           Reduce the size or raise your tier in Daytona first.
         </p>
       ) : (
-        <p>
+        <p id={id + 'size'}>
           Check your per-sandbox limit on Daytona’s Limits page. Tier 1 allows 4 vCPU / 8 GiB / 10
           GiB. Each vCPU costs USD {d.vcpu_hour} an hour and each GiB of memory USD {d.ram_gib_hour}
           .
         </p>
       )}
       <div className="dt-row">
-        {field('auto_delete_min', 'Delete after stopped')}
+        {field('auto_delete_min', 'Delete after stopped', undefined, id + 'delete-help')}
         <div className="ws-field">
           <label htmlFor={id + 'unit'}>Unit</label>
-          <select id={id + 'unit'} value={d.unit} onChange={(e) => set({ unit: e.target.value })}>
+          <select
+            aria-describedby={id + 'delete-help'}
+            id={id + 'unit'}
+            value={d.unit}
+            onChange={(e) => set({ unit: e.target.value })}
+          >
             <option>hours</option>
             <option>days</option>
             <option>never</option>
           </select>
         </div>
       </div>
-      <p>
+      <p id={id + 'delete-help'}>
         Daytona deletes a stopped sandbox after this, even one kept for unpushed work. Stopped, a 10
         GiB sandbox costs about USD{' '}
         {(Math.max(0, 10 - Number(d.free_disk_gib)) * Number(d.disk_gib_hour)).toFixed(4)} an hour
@@ -69,22 +74,23 @@ export function DaytonaSandbox({
       <textarea
         className="input"
         id={id + 'setup'}
+        aria-describedby={id + 'setup-help'}
         value={d.setup}
         onChange={(e) => set({ setup: e.target.value })}
       />
-      <p>
+      <p id={id + 'setup-help'}>
         Runs once in each new sandbox. Docket’s suggestion installs Node 22, pnpm, Git, the agents’
         tools, PowerShell 7, Docker and Buildx in about 40 seconds.
       </p>
-      {field('dockerfile', 'Dockerfile (optional)')}
+      {field('dockerfile', 'Dockerfile (optional)', undefined, id + 'dockerfile-help')}
       {d.dockerfile ? (
-        <div className="dt-note">
+        <div id={id + 'dockerfile-help'} className="dt-note">
           <b>Needs a key that may create and delete snapshots.</b> Docket builds a snapshot at{' '}
           {project}’s size before the next sandbox, rebuilds when the file or size changes and
           deletes old snapshots. A sandbox-only key fails without falling back to setup.
         </div>
       ) : (
-        <p>
+        <p id={id + 'dockerfile-help'}>
           A path in {project}’s repository. Building a snapshot instead of running setup needs a key
           that may create snapshots.
         </p>
