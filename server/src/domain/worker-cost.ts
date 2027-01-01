@@ -196,7 +196,7 @@ export function cloudMoney(db: Db, now: string): CloudMoney {
     if (provider.cap !== null && price === null) {
       denied.push(row.id);
       missingPrice.push(row.id);
-    } else if (provider.cap !== null && provider.spent + (price ?? 0) > provider.cap + 1e-9)
+    } else if (provider.cap !== null && exceedsWeeklyCap(provider.spent, price ?? 0, provider.cap))
       denied.push(row.id);
     else {
       provider.spent += price ?? 0;
@@ -223,6 +223,10 @@ function weeklyWait(provider: string, cap: number) {
     : `Weekly cloud cap reached ($${cap.toFixed(2)})`;
 }
 
+export function exceedsWeeklyCap(spent: number, price: number, cap: number) {
+  return spent + price > cap + 1e-9;
+}
+
 export function nextBoxReason(
   money: CloudMoney,
   machineId: string,
@@ -235,7 +239,7 @@ export function nextBoxReason(
   if (!provider || provider.cap === null) return null;
   const price = reservation(machine, project);
   if (price === null) return `Set an hourly price for ${providerName(provider)}`;
-  if ((spent ?? provider.spent) + price > provider.cap + 1e-9)
+  if (exceedsWeeklyCap(spent ?? provider.spent, price, provider.cap))
     return weeklyWait(provider.provider, provider.cap);
   return null;
 }

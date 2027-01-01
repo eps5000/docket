@@ -6,7 +6,7 @@ useSeededContainer();
 test.use({ viewport: { width: 1440, height: 900 } });
 const cases = {
   normal: [7.95, 'This week USD 7.95 of USD 20.00'],
-  capped: [19.6, "Daytona's weekly budget is reached."],
+  capped: [19.6, 'New Daytona starts for DKT wait until Monday'],
   over: [23.1, "Daytona is USD 3.10 over this week's budget because 2 running workers continued."],
   quota: [9.4, "Daytona has no room: your account's vCPU, memory or disk limit is used up."],
   stray: [
@@ -25,10 +25,12 @@ function fixture(state: State): RouteResult<'workers.list'> {
   const { machine, box, data, wait, ago, row, group } = workersFixture(Date.now());
   const provider = 'daytona';
   const capped = state === 'capped' || state === 'over';
+  const budget_wait_projects = state === 'over' ? ['DKT', 'GF'] : capped ? ['DKT'] : [];
   const quota = state === 'quota';
-  const cap_wait = capped
-    ? 'Weekly cloud cap reached (USD 20.00) for Daytona. Starts again on Monday, or when you raise the budget.'
-    : null;
+  const cap_wait =
+    state === 'over'
+      ? 'Weekly cloud cap reached (USD 20.00) for Daytona. Starts again on Monday, or when you raise the budget.'
+      : null;
   const failure =
     "Daytona refused to build WEB's snapshot: the saved key can't create snapshots. Save a key that may create snapshots, or clear the Dockerfile to use the setup command.";
   return data({
@@ -42,6 +44,7 @@ function fixture(state: State): RouteResult<'workers.list'> {
         used_slots: 4,
         hourly_price_usd: 0.66,
         project_prices_usd: { DKT: 0.66, GF: 0.33 },
+        budget_wait_projects,
         cap_wait,
         ...(quota
           ? { health: { state: 'paused', message: 'No box capacity', until: ago(-120) } }
@@ -49,6 +52,7 @@ function fixture(state: State): RouteResult<'workers.list'> {
       }),
       box(),
     ],
+    provider_budgets: [{ provider, weekly_cap_usd: 20, budget_wait_projects }],
     weekly_provider_costs: [{ provider, machine_id: 'wm_daytona', cost_usd: cases[state][0] }],
     insights:
       state === 'over'
@@ -157,6 +161,8 @@ for (const state of Object.keys(cases) as State[])
         'aria-valuenow',
         String(Math.min(20, cases[state][0])),
       );
+      if (state === 'capped')
+        await expect(section).toContainText('Daytona’s weekly budget won’t cover the next start.');
       if (state === 'waits')
         for (const text of [
           "Building EX's Daytona snapshot from .docket/box.Dockerfile",

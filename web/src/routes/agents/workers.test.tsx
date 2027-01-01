@@ -954,6 +954,35 @@ const daytonaBox = box({
   config: { provider: 'daytona', create: ['a'], reach: ['a'], list: ['a'], delete: ['a'] },
 });
 
+it.each([true, false])(
+  'uses only server budget answers with provider_budgets present=%s',
+  async (present) => {
+    const machine = {
+      ...daytonaBox,
+      weekly_cap_usd: 30,
+      cap_wait: 'Weekly cloud cap reached',
+      budget_wait_projects: ['ALT'],
+    };
+    const section = await show(
+      data({
+        machines: [machine],
+        weekly_provider_costs: [{ provider: 'daytona', machine_id: machine.id, cost_usd: 19.9 }],
+        ...(present
+          ? {
+              provider_budgets: [
+                { provider: 'daytona', weekly_cap_usd: 20, budget_wait_projects: [] },
+              ],
+            }
+          : {}),
+      }),
+    );
+    expect.soft(section.querySelector('meter')?.max).toBe(present ? 20 : undefined);
+    expect.soft(section.textContent).not.toContain('of USD 30.00');
+    expect.soft(section.textContent).not.toContain('wait until Monday');
+    expect(section.textContent).not.toContain('Weekly cap reached');
+  },
+);
+
 it('names only the project whose next Daytona reservation exceeds the budget', async () => {
   const machine = {
     ...daytonaBox,
@@ -963,6 +992,9 @@ it('names only the project whose next Daytona reservation exceeds the budget', a
   const section = await show(
     data({
       machines: [machine],
+      provider_budgets: [
+        { provider: 'daytona', weekly_cap_usd: 20, budget_wait_projects: ['DKT'] },
+      ],
       weekly_provider_costs: [{ provider: 'daytona', machine_id: machine.id, cost_usd: 19.6 }],
     }),
   );
@@ -1034,6 +1066,9 @@ it('reports every blocked Daytona project and the provider minimum on both meter
           project_prices_usd: { DKT: 0.66 },
           budget_wait_projects: ['DKT'],
         },
+      ],
+      provider_budgets: [
+        { provider: 'daytona', weekly_cap_usd: 20, budget_wait_projects: ['DKT', 'GF'] },
       ],
       weekly_provider_costs: [{ provider: 'daytona', machine_id: daytonaBox.id, cost_usd: 19.9 }],
     }),

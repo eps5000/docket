@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "compatible_reason": "DKT-772 adds optional project_prices_usd and budget_wait_projects to machines in GET /api/workers. Older pages ignore the fields and newer pages tolerate their absence.",
+  "compatible_reason": "DKT-772 adds optional project_prices_usd and budget_wait_projects to machines in GET /api/workers. It also adds optional provider_budgets with the global effective weekly cap and in-scope projects blocked on every eligible machine. Older pages ignore these fields. Newer pages omit Daytona cap and wait claims when provider_budgets is absent.",
   "sources": ["api/workers.ts"]
 }

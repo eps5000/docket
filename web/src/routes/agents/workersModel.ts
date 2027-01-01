@@ -279,7 +279,7 @@ export function machineOf(machine: Machine, data: Workers, now: number) {
     state = { text: 'New boxes fail', tone: 'bad' };
   else if (health?.state === 'not_working' || /^(unavailable|not_working)$/.test(machine.state))
     state = { text: 'Not working', tone: 'bad' };
-  else if (machine.cap_wait?.startsWith('Weekly'))
+  else if (!daytona && machine.cap_wait?.startsWith('Weekly'))
     state = { text: 'Weekly cap reached', tone: 'warn' };
   // The runner reports a machine only while it has a worker there; this PC is the runner's own.
   else if (machine.state !== 'ready' && kind !== 'local')

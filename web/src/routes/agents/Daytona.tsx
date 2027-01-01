@@ -7,10 +7,12 @@ import { snapshotFailure } from './workerReasons';
 
 const usd = (n: number) => 'USD ' + n.toFixed(2);
 
+const daytonaBudget = (data: Workers) =>
+  data.provider_budgets?.find((b) => b.provider === 'daytona');
+
 export function DaytonaBudget({ machine, data }: { machine: Machine; data: Workers }) {
   const spent = data.weekly_provider_costs.find((c) => c.provider === 'daytona')?.cost_usd ?? 0;
-  const caps = data.machines.filter(isDaytona).flatMap((m) => m.weekly_cap_usd ?? []);
-  const cap = caps.length ? Math.min(...caps) : null;
+  const cap = daytonaBudget(data)?.weekly_cap_usd ?? null;
   const prices = Object.entries(machine.project_prices_usd ?? {}).sort(([a], [b]) =>
     a.localeCompare(b),
   );
@@ -67,10 +69,7 @@ function insightText(i: Insight) {
 export function CloudInsights({ data }: { data: Workers }) {
   const insights = data.insights ?? [];
   const machines = data.machines.filter(isDaytona);
-  const projects = [...new Set(machines.flatMap((m) => m.budget_wait_projects ?? []))]
-    .sort()
-    .join(', ');
-  const capped = projects || machines.some((m) => m.cap_wait?.startsWith('Weekly'));
+  const projects = daytonaBudget(data)?.budget_wait_projects.join(', ');
   const running = machines.reduce(
     (total, m) => total + Math.max(0, (m.used_slots ?? 0) - (m.left_slots ?? 0)),
     0,
@@ -88,15 +87,10 @@ export function CloudInsights({ data }: { data: Workers }) {
   const settings = <Link to={paths.settings('workers')}>Change budget</Link>;
   return (
     <>
-      {capped && !insights.some((i) => i.provider === 'daytona' && i.kind === 'over_budget') && (
+      {projects && !insights.some((i) => i.provider === 'daytona' && i.kind === 'over_budget') && (
         <Callout tone="warn">
-          <strong>
-            {projects
-              ? 'Daytona’s weekly budget won’t cover the next start.'
-              : "Daytona's weekly budget is reached."}
-          </strong>{' '}
-          New Daytona starts{projects && ` for ${projects}`} wait until Monday or until you raise
-          the budget.{' '}
+          <strong>Daytona’s weekly budget won’t cover the next start.</strong> New Daytona starts
+          for {projects} wait until Monday or until you raise the budget.{' '}
           {running > 0 && `${running} running worker${running === 1 ? ' goes' : 's go'} on.`}{' '}
           {settings}
         </Callout>

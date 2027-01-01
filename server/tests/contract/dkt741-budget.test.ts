@@ -1,4 +1,4 @@
-import { boxName } from '@docket/shared';
+import { API_ROUTES, boxName } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
@@ -222,6 +222,91 @@ describe('DKT-741 provider budget', () => {
         expect.objectContaining({ id: 'wm_box', cap_wait: null, budget_wait_projects: ['ALT'] }),
       ]),
     });
+  });
+  it.each([
+    ['hidden tighter cap', 'RCP', 0.01, ['ALT']],
+    ['affordable alternative', null, 0.04, []],
+    ['both blocked', null, 0.06, ['ALT']],
+    ['exact fit', null, 0.05, []],
+  ] as const)('reports the provider budget with %s', async (_, binding, rate, blocked) => {
+    insertProject(s.runtime.db, 'ALT');
+    sql()
+      .prepare(`INSERT INTO settings VALUES ('worker_runner_boxes', '{"on":true}', '', '')`)
+      .run();
+    const config = (hourlyRate: number) =>
+      JSON.stringify({
+        provider: 'daytona',
+        create: ['a'],
+        list: ['a'],
+        reach: ['a'],
+        delete: ['a'],
+        box_settings: {
+          account_limits: { vcpu: 4, ram_gib: 4, disk_gib: 4 },
+          provider_lifecycle: { auto_stop_min: 5, auto_archive_min: 10 },
+          time_limits: { create_min: 1, setup_min: 1, snapshot_min: 1 },
+          rates: {
+            vcpu_hour: hourlyRate - 0.005,
+            ram_gib_hour: 0.005,
+            disk_gib_hour: 1,
+            free_disk_gib: 1,
+            as_of: '2026-12-01',
+            set_by_owner: true,
+          },
+        },
+      });
+    sql()
+      .prepare("UPDATE worker_machines SET config_json=?,weekly_cap_usd=30 WHERE id='wm_box'")
+      .run(config(0.08));
+    sql()
+      .prepare(
+        "INSERT INTO worker_machines(id,name,kind,config_json,slots,sort,state,hourly_price_usd,weekly_cap_usd,project_key) VALUES ('wm_other','Other','box',?,2,2,'ready',1,20,?)",
+      )
+      .run(config(rate), binding);
+    for (const [id, key] of [
+      ['wm_box', 'ALT'],
+      ['wm_box', 'RCP'],
+      ['wm_other', binding ?? 'ALT'],
+    ]) {
+      sql()
+        .prepare('INSERT INTO box_project_settings VALUES (?,?,?,?,1)')
+        .run(
+          id + '_' + key,
+          id,
+          key,
+          JSON.stringify({
+            size: { vcpu: 1, ram_gib: 1, disk_gib: 1 },
+            setup: 'true',
+            auto_delete_min: 60,
+          }),
+        );
+    }
+    box(0, 2, 9.95, 'daytona');
+    const res = await s.request('/api/workers?project=ALT');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({
+      weekly_provider_costs: [{ cost_usd: 19.9 }],
+      machines: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'wm_box',
+          weekly_cap_usd: 30,
+          budget_wait_projects: ['ALT'],
+        }),
+      ]),
+    });
+    if (binding) expect(body).toMatchObject({ machines: [{ id: 'wm_box' }] });
+    expect(body).toMatchObject({
+      provider_budgets: [
+        { provider: 'daytona', weekly_cap_usd: 20, budget_wait_projects: blocked },
+      ],
+    });
+  });
+  it('accepts a Workers response from before provider budgets', async () => {
+    const legacy = { ...(await workers()) } as Record<string, unknown>;
+    delete legacy.provider_budgets;
+    expect(API_ROUTES['workers.list'].response.schema.parse(legacy)).not.toHaveProperty(
+      'provider_budgets',
+    );
   });
   it('preserves the snapshot marker and long Dockerfile path in the Workers response', async () => {
     const progress = 'Building Daytona snapshot from ' + 'a'.repeat(175) + '/Dockerfile';

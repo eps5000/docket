@@ -389,6 +389,15 @@ export const workersRoutes = {
         /** DKT-452: the shown projects that Docket starts workers for. */
         docket_projects: z.array(projectKey).optional(),
         week_cost_usd: z.number(),
+        provider_budgets: z
+          .array(
+            z.object({
+              provider: z.string(),
+              weekly_cap_usd: z.number().nullable(),
+              budget_wait_projects: z.array(projectKey),
+            }),
+          )
+          .optional(),
         weekly_provider_costs: z.array(
           z.object({ machine_id: machineId, provider: z.string(), cost_usd: z.number() }),
         ),

@@ -23,6 +23,7 @@ import {
   cloudCapReason,
   cloudMoney,
   nextBoxReason,
+  exceedsWeeklyCap,
   reservation,
   spendInsights,
   weekDispatches,
@@ -752,6 +753,44 @@ function startGate(db: Db, config: Config, now: string) {
     const refusal = ticketStartRefusal(page, ticket, config, now);
     return refusal && unclaimableWait(refusal);
   };
+}
+
+// The cap and reserved spend are global. Only the projects we report are scoped.
+function providerBudgets(state: DispatchState, project?: string) {
+  const cloud = state.cloud;
+  if (!cloud) return [];
+  const machines = new Map(state.machines.map((m) => [m.id, m]));
+  const keys = state.projects
+    .map((p) => p.key)
+    .filter((key) => !project || key === project)
+    .sort();
+  return cloud.providers.map(({ provider, cap, spent }) => {
+    const candidates = cloud.machines.filter((m) => m.provider === provider);
+    const blocked =
+      cap === null
+        ? []
+        : keys.filter((key) => {
+            let priced = false;
+            for (const candidate of candidates) {
+              const m = machines.get(candidate.id);
+              if (
+                !m ||
+                (m.project && m.project !== key) ||
+                m.state === 'not_working' ||
+                m.invalid_facts ||
+                m.provider?.off ||
+                (m.sandboxProjects && !m.sandboxProjects.has(key))
+              )
+                continue;
+              const price = reservation(candidate, key);
+              if (price === null) continue;
+              if (!exceedsWeeklyCap(spent, price, cap)) return false;
+              priced = true;
+            }
+            return priced;
+          });
+    return { provider, weekly_cap_usd: cap, budget_wait_projects: blocked };
+  });
 }
 
 /** One bounded snapshot; no event-history scan. Ready eligibility reuses Work's rule. */
@@ -1775,6 +1814,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       .map((p) => p.key),
     week_cost_usd: totalWeekCost,
     insights: state.cloud ? spendInsights(db, now, state.cloud) : [],
+    provider_budgets: providerBudgets(state, project),
     weekly_provider_costs: providerCosts.map((c) => ({
       machine_id: c.machine_id,
       provider: c.provider,
