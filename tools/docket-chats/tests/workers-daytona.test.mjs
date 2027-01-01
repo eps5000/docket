@@ -351,11 +351,11 @@ async function snapshotFixture(t) {
   };
   await commit();
   let serial = 100;
-  const start = (vcpu = 8) =>
+  const start = (vcpu = 8, repository = home, token) =>
     projectSnapshot(
       {
         dispatch: { project_key: 'DKT' },
-        workspace: { repository: home, base_ref: 'origin/main' },
+        workspace: { repository, base_ref: 'origin/main' },
         commands: () => box,
         name: 'docket-aaaaaaaa-' + serial++,
       },
@@ -364,9 +364,12 @@ async function snapshotFixture(t) {
         size: { vcpu, ram_gib: 16, disk_gib: 10 },
         time_limits: { snapshot_min: 1 },
       },
+      undefined,
+      async () => token,
     );
   return {
     start,
+    home,
     commit,
     snapshots,
     sandboxes,
@@ -438,3 +441,55 @@ test('a COPY source uses the Dockerfile context and denied upload access stops t
   );
   assert.deepEqual(result, { result: 'refused', why: 'snapshot_rights' });
 });
+
+test('pruning preserves private lookalikes with no Docket creation record', async (t) => {
+  const { start, snapshots, fake } = await snapshotFixture(t);
+  const manual = 'docket-DKT-0123456789ab';
+  snapshots.set(manual, {
+    name: manual,
+    id: 'manual-id',
+    general: false,
+    createdAt: new Date(0).toISOString(),
+  });
+  assert.equal((await start()).result, 'done');
+  assert.deepEqual(
+    fake.calls.filter((c) => c.method === 'DELETE').map((c) => c.path),
+    [],
+  );
+  assert.ok(snapshots.has(manual));
+});
+
+test(
+  'private GitHub snapshot clone uses the saved project token only for clone',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { start, home } = await snapshotFixture(t);
+    const original = process.env.PATH;
+    const git = (await promisify(execFile)('which', ['git'])).stdout.trim();
+    const secret = 'fixture-private-github-value';
+    const shim = join(home, 'git');
+    await writeFile(
+      shim,
+      `#!/bin/sh
+case "$*" in
+  *fixture-private-github-value*) exit 10 ;;
+  *https://github.com/example/private.git*)
+    test "$GIT_CONFIG_PARAMETERS" = "'credential.helper='" || exit 11
+    test "$("$GIT_ASKPASS" "Password for 'https://x-access-token@github.com': ")" = fixture-private-github-value || exit 12
+    if "$GIT_ASKPASS" "Password for 'https://x-access-token@example.com': "; then exit 13; fi
+    for last do :; done
+    exec "${git}" clone --no-checkout --branch main -- "${home}" "$last" ;;
+  *) test -z "$DOCKET_GIT_PASSWORD" || exit 14
+    exec "${git}" "$@" ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    process.env.PATH = home + ':' + original;
+    try {
+      assert.equal((await start(8, 'example/private', secret)).result, 'done');
+    } finally {
+      process.env.PATH = original;
+    }
+  },
+);
