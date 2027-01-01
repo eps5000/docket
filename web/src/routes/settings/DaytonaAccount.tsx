@@ -55,7 +55,7 @@ export function DaytonaAccount({
           · {d.set_by_owner ? 'set by you' : 'Daytona’s'} · {d.as_of}
         </small>
       </h3>
-      <div className="dt-grid two">
+      <div className="dt-grid rates">
         {field('vcpu_hour', 'Per vCPU-hour (USD)')}
         {field('ram_gib_hour', 'Per GiB memory-hour')}
         {field('disk_gib_hour', 'Per GiB disk-hour')}

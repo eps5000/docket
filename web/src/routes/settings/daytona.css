@@ -1,6 +1,6 @@
 .tl .dlg.daytona {
-  width: min(1120px, 100%);
-  max-height: calc(100dvh - 96px);
+  width: min(1180px, 100%);
+  max-height: calc(100dvh - 44px);
   font-size: 14px;
 }
 .tl .daytona .body {
@@ -14,7 +14,6 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .dt-columns,
-.dt-grid.two,
 .dt-title {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -31,6 +30,10 @@
   margin-left: -12px;
 }
 .tl .daytona h3 {
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--ink);
+  line-height: 1.2;
   font-size: 15px;
   margin: 10px 0 6px;
 }
@@ -92,6 +95,13 @@
 .dt-row button {
   flex: none;
 }
+.dt-grid.rates {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: end;
+}
+.daytona .ws-field small {
+  margin: 0;
+}
 @media (max-width: 850px) {
   .dt-columns,
   .dt-title {
@@ -106,10 +116,46 @@
 }
 @media (max-width: 540px) {
   .dt-grid,
-  .dt-grid.two {
+  .dt-grid.rates {
     grid-template-columns: 1fr;
   }
   .dt-row {
+    flex-wrap: wrap;
+  }
+}
+.tl .ov:has(.daytona) {
+  padding-top: 20px;
+  align-items: center;
+}
+.daytona footer {
+  align-items: center;
+}
+.daytona footer .dt-note {
+  margin: 0 auto 0 0;
+  font-size: 13px;
+}
+.daytona .dt-grid {
+  row-gap: 5px;
+}
+.daytona .dt-title {
+  grid-template-columns: 1fr 1fr;
+}
+.daytona .dt-title .ws-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.daytona .dt-title label {
+  white-space: nowrap;
+}
+.daytona .dt-title .input {
+  flex: 1;
+}
+@media (max-width: 650px) {
+  .daytona .dt-title {
+    grid-template-columns: 1fr;
+  }
+  .daytona footer {
     flex-wrap: wrap;
   }
 }

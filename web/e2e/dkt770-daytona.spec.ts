@@ -70,7 +70,8 @@ test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) 
       local.facts.box_presets = [{ name: 'daytona', ...preset }];
       await route.fulfill({ response, json });
     });
-    await page.goto('/settings#workers');
+    if (accepted === undefined) await page.goto('/settings#workers');
+    else await page.reload();
     await page.getByRole('button', { name: 'Add a machine…' }).click();
     await field('Kind').selectOption('box');
     await expect(field('Provider')).toHaveValue('');
@@ -155,7 +156,7 @@ test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) 
   for (const [name, value] of Object.entries(times))
     await expect(field(name)).toHaveValue(String(Number(value) + 1));
   await expect(field('vCPU')).toHaveValue('8');
-  await expect(dialog).toContainText('Shared by RCP');
+  await expect(dialog).toContainText(/Shared by (RCP, DOC|DOC, RCP)/);
   await check('shared');
   await dialog.getByText('Cancel').click();
   const project = page.locator('.ws-project select');
