@@ -1,0 +1,186 @@
+import { readFileSync } from 'node:fs';
+import type { RouteResult } from '@docket/shared';
+import {
+  test,
+  expect,
+  expectAxeClean,
+  setTheme,
+  useSeededContainer,
+  resetSeededContainer,
+} from './fixtures';
+import { SUGGESTED_BOX_SETUP } from '@docket/shared';
+
+useSeededContainer();
+test.use({ viewport: { width: 1440, height: 900 } });
+test.afterAll(() => resetSeededContainer());
+
+test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) => {
+  test.slow();
+  await page.addInitScript(() => sessionStorage.setItem('docket.scope', 'RCP'));
+  const dialog = page.getByRole('dialog');
+  const field = (name: string) => dialog.getByLabel(name, { exact: true });
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  async function check(state: string) {
+    await expectAxeClean(page, 'Daytona ' + state);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(
+        await dialog.evaluate(
+          (el) =>
+            el.scrollHeight <= el.clientHeight + 1 &&
+            el.scrollWidth <= el.clientWidth + 1 &&
+            el.getBoundingClientRect().bottom <= innerHeight,
+        ),
+      ).toBe(true);
+      await info.attach(state + '-' + theme, {
+        body: await page.screenshot(),
+        contentType: 'image/png',
+      });
+    }
+  }
+  async function add(accepted?: boolean) {
+    const status =
+      accepted === undefined ? {} : { daytona: { saved_at: '2026-12-15T09:12:00.000Z', accepted } };
+    // Simulate only runner facts. Both owner saves and reloads hit the real routes.
+    const preset = JSON.parse(
+      readFileSync(new URL('../../tools/docket-chats/providers.json', import.meta.url), 'utf8'),
+    ).daytona.config;
+    await page.unroute('**/api/workers?*');
+    await page.route('**/api/workers?*', async (route) => {
+      const response = await route.fetch();
+      const json = (await response.json()) as RouteResult<'workers.list'>;
+      if (!json.machines.some((m) => m.kind === 'local'))
+        json.machines.push({
+          id: 'wm_local770',
+          project_key: null,
+          name: 'This PC',
+          kind: 'local',
+          config: {},
+          slots: null,
+          sort: 0,
+          hourly_price_usd: null,
+          weekly_cap_usd: null,
+          state: 'ready',
+          facts: {},
+          last_seen: null,
+          version: 1,
+        });
+      const local = json.machines.find((m) => m.kind === 'local')!;
+      local.facts.provider_keys = status;
+      local.facts.box_presets = [{ name: 'daytona', ...preset }];
+      await route.fulfill({ response, json });
+    });
+    await page.goto('/settings#workers');
+    await page.getByRole('button', { name: 'Add a machine…' }).click();
+    await field('Kind').selectOption('box');
+    await expect(field('Provider')).toHaveValue('');
+    if (accepted === undefined) {
+      await expect(dialog.getByRole('button', { name: 'Add machine' })).toBeDisabled();
+      await check('new');
+    }
+    await field('Name').fill('Cloud');
+    await field('Provider').fill('daytona');
+    await expect(dialog.getByText(/save-provider-key daytona/)).toBeVisible();
+    await expect(dialog.locator('input[type=password]')).toHaveCount(0);
+  }
+  await add();
+  await expect(dialog).toContainText('No key saved');
+  await check('nokey');
+  await dialog.getByText('Cancel').click();
+  await add(false);
+  await expect(dialog).toContainText("didn't accept");
+  await check('badkey');
+  await dialog.getByText('Cancel').click();
+  await add(true);
+  await expect(dialog).toContainText('Key saved');
+  await expect(save).toBeDisabled();
+  await expect(dialog).toContainText('Save needs');
+  const entries = {
+    'Total vCPU': '100',
+    'Total memory (GiB)': '200',
+    'Total disk (GiB)': '300',
+    'Sandboxes at once': '3',
+    'Weekly budget (USD)': '20',
+    vCPU: '8',
+    'Memory (GiB)': '16',
+    'Disk (GiB)': '10',
+    'Delete after stopped': '24',
+    Region: 'us',
+  };
+  for (const name of [...Object.keys(entries), 'Setup command', 'Dockerfile (optional)'])
+    await expect(field(name)).toHaveValue('');
+  await check('empty');
+  for (const [name, value] of Object.entries(entries)) await field(name).fill(value);
+  await dialog.getByText("Insert Docket's suggested setup").click();
+  await expect(field('Setup command')).toHaveValue(SUGGESTED_BOX_SETUP);
+  await expect(dialog).toContainText('USD 0.66');
+  await expect(dialog).toContainText('12 at once');
+  await check('ready');
+  await field('Total vCPU').fill('10');
+  await expect(dialog).toContainText('Too big for Tier 1');
+  await expect(save).toBeDisabled();
+  await check('tier1');
+  await field('Total vCPU').fill('100');
+  await field('Total disk (GiB)').fill('9');
+  await expect(save).toBeDisabled();
+  await expect(dialog).toContainText("doesn't fit");
+  await field('Total disk (GiB)').fill('300');
+  await field('Dockerfile (optional)').fill('Dockerfile');
+  await expect(dialog).toContainText('create and delete snapshots');
+  await check('dockerfile');
+  await field('Per vCPU-hour (USD)').fill('0.06');
+  await expect(dialog).toContainText('set by you');
+  const times = {
+    'Create (min)': '8',
+    'Setup (min)': '15',
+    'Snapshot (min)': '30',
+    'Stop after idle (min)': '45',
+    'Archive after (days)': '1',
+  };
+  for (const [name, value] of Object.entries(times)) {
+    await expect(field(name)).toHaveValue(value);
+    await field(name).fill(String(Number(value) + 1));
+  }
+  await field('Available to all projects').check();
+  await field('Create (min)').fill('0');
+  await save.click();
+  await expect(field('Create (min)')).toHaveAttribute('aria-invalid', 'true');
+  await expect(field('Create (min)')).toHaveAccessibleDescription(/.+/);
+  await field('Create (min)').fill('9');
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await page.getByRole('button', { name: 'Edit Cloud' }).click();
+  await expect(field('Region')).toHaveValue('us');
+  for (const [name, value] of Object.entries(times))
+    await expect(field(name)).toHaveValue(String(Number(value) + 1));
+  await expect(field('vCPU')).toHaveValue('8');
+  await expect(dialog).toContainText('Shared by RCP');
+  await check('shared');
+  await dialog.getByText('Cancel').click();
+  const project = page.locator('.ws-project select');
+  const other = await project
+    .locator('option')
+    .evaluateAll((opts) =>
+      opts.map((o) => (o as HTMLOptionElement).value).find((k) => k !== 'RCP'),
+    );
+  expect(other).toBeTruthy();
+  await project.selectOption(other!);
+  await page.getByRole('button', { name: 'Edit Cloud' }).click();
+  await expect(dialog).toContainText('Sandboxes for ' + other);
+  await expect(field('vCPU')).toHaveValue('');
+  for (const [name, value] of Object.entries({
+    vCPU: '2',
+    'Memory (GiB)': '4',
+    'Disk (GiB)': '5',
+    'Delete after stopped': '1',
+    'Setup command': 'echo ready',
+  }))
+    await field(name).fill(value);
+  await expect(dialog).toContainText('12 at once');
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await project.selectOption('RCP');
+  await page.getByRole('button', { name: 'Edit Cloud' }).click();
+  await expect(field('vCPU')).toHaveValue('8');
+});
