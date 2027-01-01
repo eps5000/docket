@@ -33,7 +33,11 @@ test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) 
         ),
       ).toBe(true);
       await info.attach(state + '-' + theme, {
-        body: await page.screenshot(),
+        body: await page.screenshot({
+          path: process.env.DOCKET_E2E_SCREENSHOTS
+            ? process.env.DOCKET_E2E_SCREENSHOTS + '/dkt770-' + state + '-' + theme + '.png'
+            : undefined,
+        }),
         contentType: 'image/png',
       });
     }
@@ -166,6 +170,12 @@ test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) 
       opts.map((o) => (o as HTMLOptionElement).value).find((k) => k !== 'RCP'),
     );
   expect(other).toBeTruthy();
+  // A sandbox-only edit must not PUT the account and clear provider health.
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'PUT' && request.url().includes('/worker-machines/'))
+      writes.push(new URL(request.url()).pathname);
+  });
   await project.selectOption(other!);
   await page.getByRole('button', { name: 'Edit Cloud' }).click();
   await expect(dialog).toContainText('Sandboxes for ' + other);
@@ -181,6 +191,11 @@ test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) 
   await expect(dialog).toContainText('12 at once');
   await save.click();
   await expect(dialog).toBeHidden();
+  expect(writes).toEqual([
+    expect.stringMatching(
+      new RegExp('^/api/projects/' + other + '/worker-machines/wm_[A-Za-z0-9]+/sandbox$'),
+    ),
+  ]);
   await project.selectOption('RCP');
   await page.getByRole('button', { name: 'Edit Cloud' }).click();
   await expect(field('vCPU')).toHaveValue('8');
