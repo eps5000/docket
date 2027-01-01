@@ -4,8 +4,20 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { check, count } from './check.mjs';
 import { machines } from './model.mjs';
+import { today } from './today.mjs';
 
 const bad = check(machines);
+for (const [id, m] of Object.entries(machines))
+  for (const n of new Set([...Object.keys(m.states), ...Object.keys(today[id] ?? {})]))
+    if (!today[id]?.[n] || !m.states[n])
+      bad.push(`today.mjs and model.mjs disagree on ${id} / ${n}`);
+const MARK = { yes: '#2E7D32', partly: '#B26A00', no: '#B71C1C' };
+const tally = (id) =>
+  Object.values(today[id]).reduce((t, [k]) => ({ ...t, [k]: t[k] + 1 }), {
+    yes: 0,
+    partly: 0,
+    no: 0,
+  });
 if (bad.length) throw new Error(`Fix the model first:\n${bad.join('\n')}`);
 
 const COLORS = {
@@ -159,14 +171,20 @@ pages.push(
     [
       `${total.machines} kinds of thing, ${total.states} states, ${total.moves} moves. Click a box to open its states.`,
       'An arrow is a message one sends to another. Every message has a sender and a listener, checked by code.',
+      'Yes, partly and no count the states Docket has today (2027-01-01).',
     ],
     Object.entries(machines).map(([id, m]) => ({
       id,
       w: 170,
-      h: 54,
+      h: 68,
       fill: '#DAE8FC',
       link: id,
-      html: `<b>${esc(m.title)}</b><br>${Object.keys(m.states).length} states`,
+      html: `<b>${esc(m.title)}</b><br>${Object.keys(m.states).length} states<br>${Object.entries(
+        tally(id),
+      )
+        .filter(([, v]) => v)
+        .map(([k, v]) => `<font color="${MARK[k]}">${v} ${k}</font>`)
+        .join(' ')}`,
     })),
     [...links].map(([k, names]) => ({
       from: k.split('>')[0],
@@ -200,9 +218,9 @@ for (const [id, m] of Object.entries(machines)) {
     return {
       id: n,
       w: 210,
-      h: 40 + means.length * 14 + limit.length * 14,
+      h: 54 + means.length * 14 + limit.length * 14,
       fill: color(s.who),
-      html: `<b>${esc(n)}</b><br><i>${esc(ROLE(s.who))}</i><br>${means.map(esc).join(' ')}${limit.length ? `<br><font color="#666666">${esc(limit.join(' '))}</font>` : ''}`,
+      html: `<b>${esc(n)}</b><br><i>${esc(ROLE(s.who))}</i><br>${means.map(esc).join(' ')}${limit.length ? `<br><font color="#666666">${esc(limit.join(' '))}</font>` : ''}<br><font color="${MARK[today[id][n][0]]}"><b>Today: ${today[id][n][0]}</b></font>`,
     };
   });
   pages.push(
@@ -274,4 +292,32 @@ for (const m of Object.values(machines)) {
     );
 }
 writeFileSync(new URL('contracts.md', import.meta.url), md.join('\n'));
-console.log(total);
+const sum = Object.keys(machines).map((id) => [id, tally(id)]);
+const all = (k) => sum.reduce((t, [, v]) => t + v[k], 0);
+const cmp = [
+  '# The ideal workflow compared with Docket today',
+  '',
+  'Generated from [today.mjs](today.mjs) by `render.mjs`. Today means main at a60b3743f on 2027-01-01, from reading the code; nothing was run.',
+  '',
+  `Of ${total.states} states, Docket has ${all('yes')}, has part of ${all('partly')} and lacks ${all('no')}.`,
+  '',
+  '| Kind of thing | Yes | Partly | No |',
+  '| --- | --- | --- | --- |',
+  ...sum.map(([id, t]) => `| ${machines[id].title} | ${t.yes} | ${t.partly} | ${t.no} |`),
+  '',
+];
+for (const [id, m] of Object.entries(machines)) {
+  cmp.push(
+    `## ${m.title}`,
+    '',
+    '| State | Today | What exists | What is missing |',
+    '| --- | --- | --- | --- |',
+  );
+  for (const n of Object.keys(m.states)) {
+    const [k, now, missing] = today[id][n];
+    cmp.push(`| **${n}** | ${k} | ${cell(now) || '-'} | ${cell(missing) || '-'} |`);
+  }
+  cmp.push('');
+}
+writeFileSync(new URL('comparison.md', import.meta.url), cmp.join('\n'));
+console.log(total, { yes: all('yes'), partly: all('partly'), no: all('no') });

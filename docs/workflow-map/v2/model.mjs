@@ -29,7 +29,7 @@ export const machines = {
           out: [
             go('folder and repo read', 'Setting rules', { gives: ['folder known', 'repo known'] }),
             go('no Git or no GitHub repo', 'Creating repo', { gives: ['folder known'] }),
-            go('already a Docket project', 'Abandoned', { by: 'owner' }),
+            go('already a Docket project', 'Already here'),
             go('owner stops', 'Abandoned', { by: 'owner' }),
           ],
         },
@@ -121,6 +121,7 @@ export const machines = {
         },
       ),
       Archived: end('Kept for reference'),
+      'Already here': end('The existing project is opened'),
       Abandoned: end('Setup stopped; can be started again'),
     },
   },
@@ -862,27 +863,31 @@ export const machines = {
           ],
         },
       ),
-      Watching: state('docket', 'Docket watches for serious problems', {
-        holds: [
-          'spec approved',
-          'look agreed',
-          'plans approved',
-          'tickets cover plan',
-          'release agreed',
-          'live',
-        ],
-        limit: ['1 day', 'move to Closing'],
-        out: [
-          go('nothing serious for 1 day', 'Closing', {
-            gives: ['watch passed'],
-            sends: ['ticket:remove the switch', 'prototype:epic live'],
-          }),
-          go('@live problem', 'Build decision', {
-            gives: ['options written', 'switched off'],
-            clears: ['live', 'release agreed'],
-          }),
-        ],
-      }),
+      Watching: state(
+        'docket',
+        'Docket watches for serious problems; one is fixed by switching the epic off',
+        {
+          holds: [
+            'spec approved',
+            'look agreed',
+            'plans approved',
+            'tickets cover plan',
+            'release agreed',
+            'live',
+          ],
+          limit: ['1 day', 'move to Closing'],
+          out: [
+            go('nothing serious for 1 day', 'Closing', {
+              gives: ['watch passed'],
+              sends: ['ticket:remove the switch', 'prototype:epic live'],
+            }),
+            go('@live problem', 'Build decision', {
+              gives: ['options written', 'switched off'],
+              clears: ['live', 'release agreed'],
+            }),
+          ],
+        },
+      ),
       Closing: state('producer', 'Remove the switch, clean up, save the lessons', {
         holds: ['live', 'watch passed'],
         limit: ['1 day', 'tell the coordinator'],
@@ -1418,7 +1423,9 @@ export const machines = {
       }),
       'Never released': end('The fix arrives as a newer version'),
       Replaced: end('A newer version took its place'),
-      'Rolled back': end('The last good version is live again'),
+      'Rolled back': end(
+        'The last good version is live again; data saved since is never replaced by an old backup',
+      ),
     },
     late: {
       'change merged':

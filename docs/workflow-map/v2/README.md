@@ -1,12 +1,15 @@
 # Workflow map, version 2: the ideal workflow
 
-How the owner wants work to move through Docket, agreed in the [walkthrough](../ideal-workflow-notes.md). It describes the target, not what Docket does today. Version 1, one folder up, maps the workflow as it was on 2026-12-13.
+How the owner wants work to move through Docket, agreed in the [walkthrough](../ideal-workflow-notes.md). It describes the target. Each state also shows whether Docket has it today: yes, partly or no. Version 1, one folder up, maps the workflow as it was on 2026-12-13.
 
 | File                                     | Use it to                                                             |
 | ---------------------------------------- | --------------------------------------------------------------------- |
 | [workflow-v2.pdf](workflow-v2.pdf)       | Read the map: one overview, then one page per kind of thing           |
 | [workflow-v2.drawio](workflow-v2.drawio) | Open the map in Draw.io and click through it                          |
 | [contracts.md](contracts.md)             | Look up what must be true in a state, its time limit and its ways out |
+| [comparison.md](comparison.md)           | See what Docket has today and what is missing, state by state         |
+| [today.mjs](today.mjs)                   | Update that comparison                                                |
+| [proposed-epics.md](proposed-epics.md) | See the epics that would close the gaps, in order |
 | [model.mjs](model.mjs)                   | Change the workflow. Everything else is generated from it             |
 
 ## The rule
