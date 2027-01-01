@@ -23,6 +23,7 @@ import {
   cloudCapReason,
   cloudMoney,
   nextBoxReason,
+  exceedsWeeklyCap,
   reservation,
   spendInsights,
   weekDispatches,
@@ -754,6 +755,44 @@ function startGate(db: Db, config: Config, now: string) {
   };
 }
 
+// The cap and reserved spend are global. Only the projects we report are scoped.
+function providerBudgets(state: DispatchState, project?: string) {
+  const cloud = state.cloud;
+  if (!cloud) return [];
+  const machines = new Map(state.machines.map((m) => [m.id, m]));
+  const keys = state.projects
+    .map((p) => p.key)
+    .filter((key) => !project || key === project)
+    .sort();
+  return cloud.providers.map(({ provider, cap, spent }) => {
+    const candidates = cloud.machines.filter((m) => m.provider === provider);
+    const blocked =
+      cap === null
+        ? []
+        : keys.filter((key) => {
+            let priced = false;
+            for (const candidate of candidates) {
+              const m = machines.get(candidate.id);
+              if (
+                !m ||
+                (m.project && m.project !== key) ||
+                m.state === 'not_working' ||
+                m.invalid_facts ||
+                m.provider?.off ||
+                (m.sandboxProjects && !m.sandboxProjects.has(key))
+              )
+                continue;
+              const price = reservation(candidate, key);
+              if (price === null) continue;
+              if (!exceedsWeeklyCap(spent, price, cap)) return false;
+              priced = true;
+            }
+            return priced;
+          });
+    return { provider, weekly_cap_usd: cap, budget_wait_projects: blocked };
+  });
+}
+
 /** One bounded snapshot; no event-history scan. Ready eligibility reuses Work's rule. */
 export function dispatchState(db: Db, config: Config, now: string): DispatchState {
   const sql = db.sqlite;
@@ -1337,11 +1376,24 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     .machines({ db, actor: SYSTEM_ACTOR, now }, project)
     .machines.map((m) => {
       const box = providers.get(m.id);
+      const cloud = state.cloud;
+      const machine = cloud?.machines.find((row) => row.id === m.id);
+      const prices = machine?.projects;
+      const spent = cloud?.providers.find((row) => row.provider === machine?.provider)?.spent;
+      const reason = (key?: string) => (cloud ? nextBoxReason(cloud, m.id, spent, key) : null);
+      const keys = prices ? [...prices.keys()].filter((key) => !project || key === project) : [];
+      const blocked = keys.filter((key) => reason(key)?.startsWith('Weekly')).sort();
       return {
+        ...(prices ? { project_prices_usd: Object.fromEntries(prices) } : {}),
         ...m,
         used_slots: occupied.get(m.id) ?? 0,
         left_slots: left.get(m.id) ?? 0,
-        cap_wait: state.cloud ? nextBoxReason(state.cloud, m.id, undefined, project) : null,
+        ...(prices ? { budget_wait_projects: blocked } : {}),
+        cap_wait: keys.length
+          ? blocked.length === keys.length
+            ? reason(keys[0])
+            : null
+          : reason(project),
         ...(box ? { health: { state: box.state, message: box.message, until: box.until } } : {}),
       };
     });
@@ -1430,7 +1482,10 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         CASE WHEN r.workspace IS NULL THEN 0 WHEN NOT json_valid(r.workspace) THEN 1
           WHEN json_type(r.workspace) <> 'object' THEN 1
           ELSE coalesce(json_type(r.workspace, '$.path'), 'null') NOT IN ('text', 'null') END AS workspace_unreadable,
-        d.created_at, d.ended_at, substr(d.last_output, -200) AS last_output, d.last_output_at, r.last_signal_at, d.last_write_at, d.restarts, d.box_failures
+        d.created_at, d.ended_at,
+        CASE WHEN d.state = 'starting' AND d.last_output GLOB 'Building Daytona snapshot from *'
+          THEN d.last_output ELSE substr(d.last_output, -200) END AS last_output,
+        d.last_output_at, r.last_signal_at, d.last_write_at, d.restarts, d.box_failures
     FROM json_each(?) x CROSS JOIN dispatches d ON d.id = x.value ->> '$.id' JOIN items i ON i.id = d.item_id
     LEFT JOIN runs r ON r.id = d.run_id
     LEFT JOIN worker_messages o ON o.id = (SELECT m3.id FROM json_each(x.value, '$.recent') w
@@ -1759,6 +1814,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       .map((p) => p.key),
     week_cost_usd: totalWeekCost,
     insights: state.cloud ? spendInsights(db, now, state.cloud) : [],
+    provider_budgets: providerBudgets(state, project),
     weekly_provider_costs: providerCosts.map((c) => ({
       machine_id: c.machine_id,
       provider: c.provider,

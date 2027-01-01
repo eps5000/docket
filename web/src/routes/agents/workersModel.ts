@@ -2,7 +2,7 @@
 import type { RouteResult } from '@docket/shared';
 import { formatClock, formatStamp, plural } from '../../lib/format';
 import { formatUsd } from '../usage/usageText';
-import { inline, LOSS, say, worded } from './workerReasons';
+import { daytonaQuota, snapshotFailure, inline, LOSS, say, worded } from './workerReasons';
 
 export type Workers = RouteResult<'workers.list'>;
 export type Group = Workers['groups'][number];
@@ -91,11 +91,40 @@ export function viewOf(data: Workers) {
         number(a) - number(b),
     );
   const busy = new Set(shown.flatMap((v) => v.rows.filter(isOpen).map(keyOf)));
+  // A snapshot is prepared before the sandbox starts. Keep Start disabled while
+  // the runner owns that dispatch, including when the epic is collapsed.
+  const snapshots: Wait[] = [];
+  const daytona = new Set(data.machines.filter(isDaytona).map((m) => m.id));
+  for (const { group, rows } of shown)
+    for (const row of rows) {
+      if (row.state !== 'starting' || !row.machine_id || !daytona.has(row.machine_id)) continue;
+      const project = row.item_id.split('-')[0]!;
+      const started = row.last_output_at
+        ? ' (started ' + formatClock(row.last_output_at) + ')'
+        : '';
+      const reason = row.last_output?.startsWith('Building Daytona snapshot from ')
+        ? `Building ${project}'s Daytona snapshot from ${row.last_output.slice('Building Daytona snapshot from '.length)}${started}. The sandbox starts when it's ready.`
+        : row.last_output === 'Waiting for Daytona snapshot'
+          ? `Waits for ${project}'s snapshot, which another start is building.`
+          : null;
+      if (reason)
+        snapshots.push({
+          project,
+          item_id: row.item_id,
+          role: row.role,
+          title: row.title,
+          epic: group.epic_id,
+          reason:
+            data.runner.state === 'off'
+              ? `${project}’s Daytona snapshot status is unknown while the runner is off.`
+              : reason,
+        });
+    }
   return {
     groups: shown,
     open: shown.reduce((sum, v) => sum + v.open, 0),
-    // A ticket whose worker is open above, parked or starting again, isn't listed twice.
-    waiting: data.waiting.filter((wait) => !busy.has(keyOf(wait))),
+    // Snapshot progress is visible even with the epic collapsed.
+    waiting: [...data.waiting.filter((wait) => !busy.has(keyOf(wait))), ...snapshots],
   };
 }
 
@@ -231,11 +260,14 @@ export function costOf(row: Row): string[] {
   return lines;
 }
 
+export const isDaytona = (m: Machine) => 'provider' in m.config && m.config.provider === 'daytona';
+
 const KIND = { local: 'this computer', ssh: 'SSH', box: 'cloud boxes' };
 export function machineOf(machine: Machine, data: Workers, now: number) {
   const { kind, health, facts } = machine;
   const target = 'target' in machine.config ? machine.config.target : null;
-  const price = machine.hourly_price_usd;
+  const daytona = isDaytona(machine);
+  const price = daytona ? null : machine.hourly_price_usd;
   const detail = kind === 'ssh' ? target : price !== null && `${formatUsd(price)} an hour`;
   const until = health?.until ? formatClock(health.until) : null;
   let state = { text: 'Working', tone: 'ok' };
@@ -247,7 +279,7 @@ export function machineOf(machine: Machine, data: Workers, now: number) {
     state = { text: 'New boxes fail', tone: 'bad' };
   else if (health?.state === 'not_working' || /^(unavailable|not_working)$/.test(machine.state))
     state = { text: 'Not working', tone: 'bad' };
-  else if (machine.cap_wait?.startsWith('Weekly'))
+  else if (!daytona && machine.cap_wait?.startsWith('Weekly'))
     state = { text: 'Weekly cap reached', tone: 'warn' };
   // The runner reports a machine only while it has a worker there; this PC is the runner's own.
   else if (machine.state !== 'ready' && kind !== 'local')
@@ -256,9 +288,11 @@ export function machineOf(machine: Machine, data: Workers, now: number) {
   const failure = health?.message ? say(health.message) : null;
   if (kind === 'box') {
     if (failure?.text) parts.push(failure.text);
-    const spent = data.weekly_provider_costs.find((c) => c.machine_id === machine.id)?.cost_usd;
-    const of = machine.weekly_cap_usd === null ? '' : ` of ${formatUsd(machine.weekly_cap_usd)}`;
-    parts.push(`this week ${money(spent ?? 0)}${of}`);
+    if (!daytona) {
+      const spent = data.weekly_provider_costs.find((c) => c.machine_id === machine.id)?.cost_usd;
+      const of = machine.weekly_cap_usd === null ? '' : ` of ${formatUsd(machine.weekly_cap_usd)}`;
+      parts.push(`this week ${money(spent ?? 0)}${of} · estimates, not a bill`);
+    } else if (health?.message === 'No box capacity') parts.push('no room at Daytona');
   } else {
     const { free_memory_mb: free, load } = facts;
     parts.push(
@@ -267,7 +301,7 @@ export function machineOf(machine: Machine, data: Workers, now: number) {
     );
   }
   if (machine.last_seen) parts.push(`reported ${ago(machine.last_seen, now)}`);
-  parts[0] = parts[0]!.charAt(0).toUpperCase() + parts[0]!.slice(1);
+  if (parts.length) parts[0] = parts[0]!.charAt(0).toUpperCase() + parts[0]!.slice(1);
   const used = machine.used_slots ?? 0;
   return {
     kind: [KIND[kind], detail].filter(Boolean).join(' · '),
@@ -280,9 +314,30 @@ export function machineOf(machine: Machine, data: Workers, now: number) {
 
 /** With the runner off, a free slot waits for the runner too. */
 export function waitText(
-  { until, ...wait }: { reason: string | null; failure?: string; until?: string | null },
+  {
+    until,
+    ...wait
+  }: {
+    reason: string | null;
+    failure?: string;
+    until?: string | null;
+    project?: string;
+    item_id?: string;
+  },
   runnerOff: boolean,
 ): string {
+  if (
+    wait.reason ===
+    "Set this project's Daytona sandbox size, auto-delete and tools in Settings > Workers."
+  )
+    return `Set ${wait.project ?? wait.item_id?.split('-')[0] ?? 'this project'}'s Daytona sandbox size, auto-delete and tools in Settings > Workers. No other machine can take this ticket.`;
+  if (
+    wait.failure === 'No box capacity' &&
+    /^(Waits for Daytona:|Daytona is not working:|Queued for Daytona$)/.test(wait.reason ?? '')
+  )
+    return daytonaQuota;
+  const failure = snapshotFailure(wait.failure);
+  if (failure) return failure;
   const reason = worded(wait).text!;
   if (until) return reason.replace(/ until .*$/, ` until ${formatClock(until)}`);
   const forRunner = /^(Waiting for a free slot|Runner not connected)/;
@@ -295,7 +350,7 @@ export function limitsOf(waiting: Wait[]): string[] {
     const reason = waitText(wait, false);
     const github = /^Starts wait for GitHub's limit(.*)$/.exec(reason);
     if (github) out.add(`GitHub’s API limit is low${github[1]}.`);
-    else if (reason.startsWith('Weekly cloud cap reached'))
+    else if (reason.startsWith('Weekly cloud cap reached') && !reason.includes('for Daytona.'))
       out.add(`${reason}; running boxes finish their tickets.`);
     else if (reason.startsWith('No working agent')) out.add(`${reason}.`);
   }

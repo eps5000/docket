@@ -207,7 +207,12 @@ export const workersRoutes = {
     body: null,
     response: json(
       jsonResponse({
-        machines: z.array(workerMachineSchema),
+        machines: z.array(
+          workerMachineSchema.extend({
+            project_prices_usd: z.record(projectKey, z.number()).optional(),
+            budget_wait_projects: z.array(projectKey).optional(),
+          }),
+        ),
         groups: z.array(
           z.object({
             epic_id: itemId.nullable(),
@@ -384,6 +389,15 @@ export const workersRoutes = {
         /** DKT-452: the shown projects that Docket starts workers for. */
         docket_projects: z.array(projectKey).optional(),
         week_cost_usd: z.number(),
+        provider_budgets: z
+          .array(
+            z.object({
+              provider: z.string(),
+              weekly_cap_usd: z.number().nullable(),
+              budget_wait_projects: z.array(projectKey),
+            }),
+          )
+          .optional(),
         weekly_provider_costs: z.array(
           z.object({ machine_id: machineId, provider: z.string(), cost_usd: z.number() }),
         ),

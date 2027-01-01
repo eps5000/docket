@@ -196,7 +196,7 @@ export function cloudMoney(db: Db, now: string): CloudMoney {
     if (provider.cap !== null && price === null) {
       denied.push(row.id);
       missingPrice.push(row.id);
-    } else if (provider.cap !== null && provider.spent + (price ?? 0) > provider.cap + 1e-9)
+    } else if (provider.cap !== null && exceedsWeeklyCap(provider.spent, price ?? 0, provider.cap))
       denied.push(row.id);
     else {
       provider.spent += price ?? 0;
@@ -217,6 +217,16 @@ export function cloudMoney(db: Db, now: string): CloudMoney {
 export const providerName = ({ provider }: { provider: string }) =>
   provider.charAt(0).toUpperCase() + provider.slice(1);
 
+function weeklyWait(provider: string, cap: number) {
+  return provider === 'daytona'
+    ? `Weekly cloud cap reached (USD ${cap.toFixed(2)}) for Daytona. Starts again on Monday, or when you raise the budget.`
+    : `Weekly cloud cap reached ($${cap.toFixed(2)})`;
+}
+
+export function exceedsWeeklyCap(spent: number, price: number, cap: number) {
+  return spent + price > cap + 1e-9;
+}
+
 export function nextBoxReason(
   money: CloudMoney,
   machineId: string,
@@ -229,8 +239,8 @@ export function nextBoxReason(
   if (!provider || provider.cap === null) return null;
   const price = reservation(machine, project);
   if (price === null) return `Set an hourly price for ${providerName(provider)}`;
-  if ((spent ?? provider.spent) + price > provider.cap + 1e-9)
-    return `Weekly cloud cap reached ($${provider.cap.toFixed(2)})`;
+  if (exceedsWeeklyCap(spent ?? provider.spent, price, provider.cap))
+    return weeklyWait(provider.provider, provider.cap);
   return null;
 }
 
@@ -250,7 +260,7 @@ export function cloudCapReason(
     if (!provider || provider.cap === null) return null;
     return money.missingPrice.includes(claiming)
       ? `Set an hourly price for ${providerName(provider)}`
-      : `Weekly cloud cap reached ($${provider.cap.toFixed(2)})`;
+      : weeklyWait(provider.provider, provider.cap);
   }
   const project = claiming
     ? (db.sqlite.prepare('SELECT project_key FROM dispatches WHERE id=?').pluck().get(claiming) as

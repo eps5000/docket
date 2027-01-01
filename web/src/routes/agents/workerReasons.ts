@@ -73,3 +73,26 @@ export function worded({ reason, failure }: { reason: string | null; failure?: s
     detail,
   };
 }
+
+/** Only promote known runner failures. Keep arbitrary stderr behind Details. */
+export function snapshotFailure(raw?: string) {
+  if (!raw) return null;
+  const rights =
+    /^Daytona refused to build ([A-Z0-9]+)'s snapshot: the saved key can't create snapshots\./.exec(
+      raw,
+    );
+  if (rights)
+    return `Daytona refused to build ${rights[1]}'s snapshot because the saved key can't create snapshots. Save a key that may create snapshots, or clear ${rights[1]}'s Dockerfile to use its setup command.`;
+  if (
+    /^Daytona could not build or prepare [A-Z0-9]+'s snapshot\. Check the Dockerfile and snapshot build logs\.$/.test(
+      raw,
+    ) ||
+    /^Could not read [A-Z0-9]+'s Dockerfile\. Check the file path on the project's main branch and repository access\.$/.test(
+      raw,
+    )
+  )
+    return raw;
+  return null;
+}
+export const daytonaQuota =
+  "Daytona has no room: your account's vCPU, memory or disk limit is used up. The ticket starts when a sandbox ends; a higher Daytona tier gives more room.";
