@@ -475,6 +475,37 @@ function eachLine(stream, onLine) {
   });
 }
 
+function cpuFile(file) {
+  try {
+    return fs.readFileSync(file, 'utf8').trim();
+  } catch {
+    return ''; // This controller may be absent or hidden from the worker.
+  }
+}
+
+function agentCommand(spec, read = cpuFile) {
+  const root = '/sys/fs/cgroup';
+  const maximum = read(root + '/cpu.max');
+  const [quota, period] = maximum
+    ? maximum.split(/\s+/)
+    : [read(root + '/cpu/cpu.cfs_quota_us'), read(root + '/cpu/cpu.cfs_period_us')];
+  if (!(Number(quota) > 0 && Number(period) > 0)) return spec;
+  const count = Math.ceil(Number(quota) / Number(period));
+  // CPU IDs need not start at zero, or even be contiguous inside a cpuset.
+  const allowed = read('/proc/self/status').match(/^Cpus_allowed_list:\s*([\d,-]+)/m)?.[1];
+  if (!allowed) return spec;
+  const cpus = [];
+  for (const range of allowed.split(',')) {
+    const [first, last = first] = range.split('-').map(Number);
+    for (let cpu = first; cpu <= last; cpu++) {
+      if (cpus.length === count)
+        return { command: 'taskset', args: ['-c', cpus.join(','), spec.command, ...spec.args] };
+      cpus.push(cpu);
+    }
+  }
+  return spec;
+}
+
 async function run(configPath) {
   const spec = readJson(configPath);
   const launchId = process.env[LAUNCH_ENV];
@@ -486,7 +517,8 @@ async function run(configPath) {
   let heard = clocks();
   // The wall clock also counts the time in which the machine was suspended.
   const silent = () => clocks().some((now, i) => now - heard[i] >= limit);
-  const child = spawn(spec.command, spec.args, {
+  const { command, args } = process.platform === 'linux' ? agentCommand(spec) : spec;
+  const child = spawn(command, args, {
     cwd: spec.cwd,
     env: {
       ...agentEnv(
@@ -571,6 +603,7 @@ module.exports = {
   removeWorktree,
   wipeSecrets,
   agentEnv,
+  agentCommand,
   launchSecrets,
 };
 if (process.argv[2]) run(process.argv[2]);
