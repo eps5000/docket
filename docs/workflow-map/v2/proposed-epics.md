@@ -71,4 +71,4 @@ Trustworthy tests come first because merging straight to main and automatic undo
 
 The owner decided on 2027-01-01 that an epic is Done when it is live. It takes effect when DKT-629 ships; until then an epic closes on its review-environment checks.
 
-Other work should still wait only for an epic being accepted and merged, never for it being live, because production must not hold up development. Confirm that with the owner when DKT-629 is planned.
+Other work waits only for an epic being accepted and merged, never for it being live, because production must not hold up development. The owner confirmed this the same day.
