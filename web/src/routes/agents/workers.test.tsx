@@ -1011,7 +1011,7 @@ it.each(['Building Daytona snapshot from Dockerfile', 'Waiting for Daytona snaps
         groups: [group([start])],
       }),
     );
-    expect(section.textContent).toContain("RCP’s Daytona snapshot status is unknown");
+    expect(section.textContent).toContain('RCP’s Daytona snapshot status is unknown');
     expect(section.textContent).not.toContain("Building RCP's Daytona snapshot");
     expect(section.textContent).not.toContain('another start is building');
   },
