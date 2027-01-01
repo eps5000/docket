@@ -116,6 +116,11 @@ test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) 
   for (const name of [...Object.keys(entries), 'Setup command', 'Dockerfile (optional)'])
     await expect(field(name)).toHaveValue('');
   await check('empty');
+  await expect.soft(save).toHaveAccessibleDescription(/Save needs.*account limits/);
+  await expect.soft(field('Delete after stopped')).toHaveAccessibleDescription(/unpushed work/);
+  await expect.soft(field('Setup command')).toHaveAccessibleDescription(/Node 22/);
+  await expect.soft(field('Dockerfile (optional)')).toHaveAccessibleDescription(/create snapshots/);
+  await expect.soft(field('Stop after idle (min)')).toHaveAccessibleDescription(/idle sandbox/);
   for (const [name, value] of Object.entries(entries)) await field(name).fill(value);
   await dialog.getByText("Insert Docket's suggested setup").click();
   const setup = field('Setup command');
@@ -140,7 +145,32 @@ test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) 
   await expect(dialog).toContainText('Too big for Tier 1');
   await expect(save).toBeDisabled();
   await check('tier1');
+  const sizeFields = ['vCPU', 'Memory (GiB)', 'Disk (GiB)'];
+  const reason = await dialog.getByRole('alert').getAttribute('id');
+  const links = await Promise.all(
+    sizeFields.map((name) =>
+      field(name).evaluate((input) => ({
+        invalid: input.getAttribute('aria-invalid'),
+        description: input.getAttribute('aria-describedby'),
+      })),
+    ),
+  );
+  expect(links).toEqual(
+    sizeFields.map(() => ({ invalid: 'true', description: expect.any(String) })),
+  );
+  expect(reason).toBeTruthy();
+  for (const name of sizeFields) {
+    await expect(field(name)).toHaveAttribute('aria-describedby', reason!);
+    await expect(field(name)).toHaveAccessibleDescription(
+      /Too big for Tier 1.*4 vCPU.*8 GiB.*10 GiB/,
+    );
+  }
+  await expect(save).toHaveAccessibleDescription(/Too big for Tier 1/);
   await field('Total vCPU').fill('100');
+  for (const name of sizeFields) {
+    await expect(field(name)).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(field(name)).toHaveAccessibleDescription(/per-sandbox limit/);
+  }
   await field('Total disk (GiB)').fill('9');
   await expect(save).toBeDisabled();
   await expect(dialog).toContainText("doesn't fit");
@@ -148,6 +178,9 @@ test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) 
   await field('Dockerfile (optional)').fill('Dockerfile');
   await expect(dialog).toContainText('create and delete snapshots');
   await check('dockerfile');
+  await expect(field('Dockerfile (optional)')).toHaveAccessibleDescription(
+    /create and delete snapshots/,
+  );
   await field('Per vCPU-hour (USD)').fill('0.06');
   await expect(dialog).toContainText('set by you');
   const times = {
