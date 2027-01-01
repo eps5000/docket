@@ -1,3 +1,6 @@
+import { mkdir, writeFile, rename, rm, link } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import { promisify, stripVTControlCharacters } from 'node:util';
@@ -327,6 +330,41 @@ function answerOf(kind, name, known, call, builtin) {
   return { result: 'refused', why, ...(kind === 'create' && { capacity: why === 'capacity' }) };
 }
 
+// Each launch gets an immutable file, even if two connections renew together.
+async function daytonaHost(home, name, token, test) {
+  const dir = join(home, 'daytona-hosts', name);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const known = join(home, 'daytona-known-hosts');
+  const quote = (path) => {
+    if (/["\r\n]/.test(path)) throw Error();
+    return '"' + path.replaceAll('\\', '/').replaceAll('%', '%%') + '"';
+  };
+  await writeFile(known, '', { flag: 'a', mode: 0o600 });
+  const file = join(dir, randomUUID());
+  const entry = [
+    'Host ' + name + '.daytona.docket',
+    'User ' + token,
+    'HostName ' + (test ? '127.0.0.1' : 'ssh.app.daytona.io'),
+    ...(test ? ['Port ' + test.port, 'IdentityFile ' + quote(test.identity)] : []),
+    'StrictHostKeyChecking accept-new',
+    'GlobalKnownHostsFile none',
+    'UserKnownHostsFile ' + quote(known),
+    'UpdateHostKeys no',
+    '',
+  ].join('\n');
+  await writeFile(file, entry, { flag: 'wx', mode: 0o600 });
+  await link(file, file + '.tmp');
+  await rename(file + '.tmp', join(dir, 'current'));
+  const hosts = join(home, 'provider-hosts');
+  const temp = hosts + '.' + randomUUID();
+  await writeFile(temp, 'Include ' + quote(join(home, 'daytona-hosts', '*', 'current')) + '\n', {
+    flag: 'wx',
+    mode: 0o600,
+  });
+  await rename(temp, hosts);
+  return file;
+}
+
 /**
  * create, reach, setup, list, stop and delete for one machine's config. Each takes the box name and
  * { limitMs, signal }, and answers { result: done | refused | unclear, why?, ...facts of the core }.
@@ -338,7 +376,16 @@ function answerOf(kind, name, known, call, builtin) {
  */
 export function createBoxCommands(
   config,
-  { log = () => {}, mask = maskText, readProviderKey, daytonaTestUrl, drainMs = 2000 } = {},
+  {
+    log = () => {},
+    mask = maskText,
+    readProviderKey,
+    home,
+    addKnownSecret,
+    daytonaTestUrl,
+    daytonaTestSsh,
+    drainMs = 2000,
+  } = {},
 ) {
   const commands = validateCommands(config);
   const report = async (kind, { result, why }, { stderr, stdout }) => {
@@ -391,6 +438,22 @@ export function createBoxCommands(
       key,
       daytonaTestUrl: builtin ? daytonaTestUrl : undefined,
     });
+    if (builtin && ran.code === 0 && ran.ended === 'exit') {
+      try {
+        if (kind === 'reach') {
+          const token = String(ran.stdout);
+          if (ran.cut || !token || !home) throw Error();
+          addKnownSecret(token);
+          const sshFile = await daytonaHost(home, name, token, daytonaTestUrl && daytonaTestSsh);
+          await observation?.record?.(true);
+          return { result: 'done', sshFile };
+        }
+        if (kind === 'delete' && home)
+          await rm(join(home, 'daytona-hosts', name), { recursive: true, force: true });
+      } catch {
+        return { result: 'unclear', why: 'failed' };
+      }
+    }
     const answer = answerOf(kind, name, KNOWN.get(commands.provider), ran, builtin);
     if (answer.result === 'done' || answer.why === 'key')
       await observation?.record?.(answer.result === 'done');

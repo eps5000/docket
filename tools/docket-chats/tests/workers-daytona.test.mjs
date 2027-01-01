@@ -47,7 +47,10 @@ async function fixture(t) {
         readProviderKey: credentials.readProviderKey,
         daytonaTestUrl: fake.url,
         home,
-        addKnownSecret: (value) => secrets.add(value),
+        addKnownSecret: (value) => {
+          secrets.add(value);
+          credentials.addKnownSecret(value);
+        },
         log: (line) => log.push(line),
       },
     );
@@ -223,7 +226,7 @@ test('docket-box check daytona prints a plain result and no provider diagnostics
 });
 
 test('Daytona reach pins the gateway privately, masks each token and revokes all before delete', async (t) => {
-  const { box, fake, home, secrets, log } = await fixture(t);
+  const { box, fake, home, secrets, log, credentials } = await fixture(t);
   const live = new Set();
   let serial = 0;
   fake.reply = ({ method, path }) => {
@@ -232,7 +235,7 @@ test('Daytona reach pins the gateway privately, masks each token and revokes all
         live.clear();
         return {};
       }
-      const token = 'fake-access-' + ++serial;
+      const token = 'fake-access-token-' + ++serial;
       live.add(token);
       return { token };
     }
@@ -250,12 +253,13 @@ test('Daytona reach pins the gateway privately, masks each token and revokes all
       file,
       name + '.daytona.docket',
     ]);
-    const token = 'fake-access-' + i;
+    const token = 'fake-access-token-' + i;
     assert.ok(stdout.includes('user ' + token + '\n'));
     assert.ok(stdout.includes('hostname ssh.app.daytona.io\n'));
     assert.ok(stdout.includes('stricthostkeychecking accept-new'));
     assert.ok(stdout.includes(known));
     assert.ok(secrets.has(token));
+    assert.ok(!credentials.mask('ssh error ' + token).includes(token));
     assert.ok(!JSON.stringify([answer, log]).includes(token));
   }
   assert.equal(live.size, 2);

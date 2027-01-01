@@ -156,6 +156,15 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     return key;
   }
   /** DKT-527: boxes the core no longer owns. Only tests switch it off, to count provider calls. */
+  const accessOptions = {
+    home: options.home,
+    addKnownSecret(value) {
+      know(value);
+      host.credentials?.addKnownSecret?.(value);
+    },
+    daytonaTestUrl: options.daytonaTestUrl,
+    daytonaTestSsh: options.daytonaTestSsh,
+  };
   const sweep =
     options.sweep === false
       ? null
@@ -167,6 +176,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
           log,
           mask: (text) => maskText(text, secrets),
           readProviderKey,
+          accessOptions,
+          transport: (machine) => transport(machine, options.providersPath),
           records: () =>
             [...entries.values()]
               .filter((entry) => entry.record && !entry.record.closed)
@@ -335,6 +346,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     if (typeof config.target === 'string')
       config.target = config.target.replaceAll('{name}', entry.name);
     entry.machine = { ...machine, config };
+    if (config.reach_each_connect)
+      entry.machine.refreshAccess = (signal) => entry.commands().reach(entry.name, { signal });
     entry.made = undefined;
   }
   const blameTicket = (entry) => {
@@ -422,6 +435,12 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
           }
         await pause(times.pause, undefined, { signal });
       }
+      if (
+        machine.config.setup &&
+        machine.refreshAccess &&
+        (await machine.refreshAccess(signal)).result !== 'done'
+      )
+        return fail('The setup connection could not be reached');
       const setup = await commands.setup(name, { signal });
       signal.throwIfAborted();
       if (setup.result !== 'done') return fail('The setup command of the cloud box failed');
@@ -1014,6 +1033,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     };
     entry.commands = () =>
       (entry.made ||= createBoxCommands(entry.machine.config, {
+        ...accessOptions,
         readProviderKey,
         log,
         mask: (text) => maskText(text, secrets),

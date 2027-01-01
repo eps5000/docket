@@ -94,7 +94,10 @@ function remoteNodeCommand(script, configPath, launchId) {
   return `${launchId ? `env ${LAUNCH_ENV}=${launchId} ` : ''}node -e "const p=JSON.parse(Buffer.from(process.argv[1],'base64'));process.argv[2]=p.configPath;require(p.script)" ${encoded}`;
 }
 
-function sshArgs(config, machine, command, reverse) {
+async function sshArgs(config, machine, command, reverse) {
+  const access = await machine.refreshAccess?.(config.signal);
+  if (machine.refreshAccess && access?.result !== 'done') throw new Error('SSH access unavailable');
+  config.signal?.throwIfAborted();
   const { target } = placement(machine);
   const hosts = config.home && join(config.home, 'provider-hosts');
   const file =
@@ -115,7 +118,7 @@ function sshArgs(config, machine, command, reverse) {
     'ControlPath=none',
     '-o',
     'ConnectTimeout=10',
-    ...(file ? ['-F', file] : []),
+    ...(access?.sshFile || file ? ['-F', access?.sshFile ?? file] : []),
     ...(machine.config.docket_link === 'stream' ? ['-o', 'ClearAllForwardings=yes'] : []),
     ...(reverse ? ['-o', 'ExitOnForwardFailure=yes', '-R', reverse] : []),
     '--',
@@ -132,10 +135,10 @@ const END = /\n#docket-end:(\d+)\n$/;
  * side that keeps the output open can hold ssh or its pipes back for as long as it likes.
  * config.signal stops it at once, and its ssh with it.
  */
-function remoteCommand(config, machine, source, payload = {}, timeout) {
+async function remoteCommand(config, machine, source, payload = {}, timeout) {
   const { signal } = config;
   if (signal?.aborted) return Promise.reject(stoppedError());
-  const args = sshArgs(config, machine, 'node -');
+  const args = await sshArgs(config, machine, 'node -');
   const input = `const payload=JSON.parse(Buffer.from('${Buffer.from(JSON.stringify(payload)).toString('base64')}','base64'));\nprocess.once('beforeExit',(code)=>process.stdout.write('\\n#docket-end:'+code+'\\n'));\n(async()=>{${source}\n})().catch(()=>{process.exitCode=1});\n`;
   return new Promise((resolve, reject) => {
     const child = spawn('ssh', args, { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
@@ -565,7 +568,7 @@ export function createSshAdapter(settings) {
           started = await startAgent(
             {
               command: 'ssh',
-              args: sshArgs(
+              args: await sshArgs(
                 config,
                 machine,
                 remoteNodeCommand(
@@ -845,11 +848,11 @@ export function createSshAdapter(settings) {
             listenPort: previous?.proxyPort || 0,
           }),
         });
-        const startTunnel = (port) =>
+        const startTunnel = async (port, signal = config.signal) =>
           spawn(
             'ssh',
-            sshArgs(
-              config,
+            await sshArgs(
+              { ...config, signal },
               machine,
               remoteNodeCommand(
                 remotePath.join(folder, 'remote-proxy.cjs'),
@@ -860,7 +863,7 @@ export function createSshAdapter(settings) {
             ),
             { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
           );
-        tunnel = startTunnel();
+        tunnel = await startTunnel();
         const stopTunnel = () => tunnel.kill('SIGKILL');
         signal?.addEventListener('abort', stopTunnel);
         tunnel.once('exit', () => signal?.removeEventListener('abort', stopTunnel));
@@ -903,10 +906,13 @@ export function createSshAdapter(settings) {
           stopWatching = watchStream({
             tunnel,
             signal,
-            reach: machine.config.reach_each_connect ? (slot) => reach(slot) : undefined,
+            reach:
+              machine.config.reach_each_connect && !machine.refreshAccess
+                ? (slot) => reach(slot)
+                : undefined,
             lost: () => onLink?.({ launch_id: launch, state: 'link_lost' }),
             async connect(slot) {
-              const child = startTunnel(ready.port);
+              const child = await startTunnel(ready.port, slot);
               const cancel = () => child.kill('SIGKILL');
               slot.addEventListener('abort', cancel);
               try {
@@ -1110,7 +1116,9 @@ export function createSshAdapter(settings) {
       const agent = await startAgent(
         {
           command: 'ssh',
-          args: sshArgs(config, machine, remoteCommandPath),
+          args: agentConfig.config_env_json
+            ? []
+            : await sshArgs(config, machine, remoteCommandPath),
           env: agentConfig.config_env_json ? { CODEX_CONFIG: '{}' } : {},
           config_env_json: agentConfig.config_env_json,
           config_env_json_fallback: agentConfig.config_env_json_fallback,
@@ -1130,6 +1138,7 @@ export function createSshAdapter(settings) {
                     CODEX_CONFIG: variant.env.CODEX_CONFIG,
                   }),
                 });
+                variant.args = await sshArgs(config, machine, remoteCommandPath);
               }
             : undefined,
           wire: link.wire,
