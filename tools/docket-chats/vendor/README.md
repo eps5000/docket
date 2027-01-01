@@ -5,3 +5,8 @@
 ## Daytona SDK bundle
 
 Run `node tools/docket-chats/vendor/rebuild-daytona.mjs` at the repo root. It installs `@daytona/sdk` 2.12.0 in a temporary directory and bundles its SandboxApi client (`@daytona/api-client` 0.240.0) and SDK error classes. This entry point retains HTTP status and cursor information without loading the high-level client's tracing, retries, environment discovery or event dispatcher. The rebuild checks esbuild's input graph and copies the SDK notice and Apache 2.0 licence. The initial formatted bundle is 486,062 bytes.
+
+DKT-771 also bundles the generated snapshots and object storage clients,
+Image.fromDockerfile and SnapshotService.processImageContext. The build resolves
+the SDK's optional file and storage loaders statically and disables tracing
+decorators. The installed runner needs no separate package installation.
