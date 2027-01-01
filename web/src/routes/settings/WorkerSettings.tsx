@@ -62,7 +62,7 @@ export function WorkerSettings({ projects, scope }: { projects: Project[]; scope
           ))}
         </select>
       </label>
-      <ProjectWorkers key={key} project={project} />
+      <ProjectWorkers key={key} project={project} projects={projects} />
     </div>
   );
 }
@@ -104,7 +104,7 @@ function Row({
   );
 }
 
-function ProjectWorkers({ project }: { project: Project }) {
+function ProjectWorkers({ project, projects }: { project: Project; projects: Project[] }) {
   const key = project.key;
   const qc = useQueryClient();
   const settings = useQuery({
@@ -478,6 +478,8 @@ function ProjectWorkers({ project }: { project: Project }) {
                 machine={editing === 'new' ? null : editing}
                 sort={Math.max(machines.length, ...machines.map((m) => m.sort + 1))}
                 presets={boxPresets(machines)}
+                projects={projects.map((p) => p.key)}
+                providerKeys={machines.find((m) => m.kind === 'local')?.facts.provider_keys}
                 onClose={() => setEditing(null)}
                 onSaved={() => {
                   setEditing(null);
