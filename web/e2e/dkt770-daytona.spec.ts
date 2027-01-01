@@ -8,7 +8,8 @@ import {
   useSeededContainer,
   resetSeededContainer,
 } from './fixtures';
-import { SUGGESTED_BOX_SETUP } from '@docket/shared';
+// The browser job collects specs before shared/dist exists.
+import { SUGGESTED_BOX_SETUP } from '../../shared/src/box-setup';
 
 useSeededContainer();
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -117,7 +118,21 @@ test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) 
   await check('empty');
   for (const [name, value] of Object.entries(entries)) await field(name).fill(value);
   await dialog.getByText("Insert Docket's suggested setup").click();
-  await expect(field('Setup command')).toHaveValue(SUGGESTED_BOX_SETUP);
+  const setup = field('Setup command');
+  await expect(setup).toHaveValue(SUGGESTED_BOX_SETUP);
+  // Check the promised toolchain independently of the shared command text.
+  const inserted = await setup.inputValue();
+  for (const tool of [
+    'node-v22.',
+    'pnpm@',
+    'git',
+    '@openai/codex',
+    '@anthropic-ai/claude-code',
+    'powershell',
+    'docker-ce',
+    'docker-buildx-plugin',
+  ])
+    expect(inserted).toContain(tool);
   await expect(dialog).toContainText('USD 0.66');
   await expect(dialog).toContainText('12 at once');
   await check('ready');
