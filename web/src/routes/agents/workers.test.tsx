@@ -948,3 +948,25 @@ it('explains a failed snapshot even when the epic is collapsed and the ticket ha
   );
   expect(section.textContent).toContain(failure);
 });
+
+const daytonaBox = box({
+  name: 'Daytona',
+  config: { provider: 'daytona', create: ['a'], reach: ['a'], list: ['a'], delete: ['a'] },
+});
+
+it('names only the project whose next Daytona reservation exceeds the budget', async () => {
+  const machine = {
+    ...daytonaBox,
+    project_prices_usd: { DKT: 0.66, GF: 0.33 },
+    budget_wait_projects: ['DKT'],
+  };
+  const section = await show(
+    data({
+      machines: [machine],
+      weekly_provider_costs: [{ provider: 'daytona', machine_id: machine.id, cost_usd: 19.6 }],
+    }),
+  );
+  expect(section.textContent).toContain('New Daytona starts for DKT wait until Monday');
+  expect(section.textContent).not.toContain('Weekly cap reached');
+  expect(section.textContent).not.toContain('New Daytona starts wait');
+});

@@ -215,6 +215,13 @@ describe('DKT-741 provider budget', () => {
     });
     expect(both.providers[0]?.spent).toBe(3);
     expect(workerCosts(s.runtime.db, at(2)).get('dp_alt')?.week_cost_usd).toBe(2);
+    // With USD 1 left, two expected hours fit RCP but not ALT.
+    cap(4);
+    expect(await workers()).toMatchObject({
+      machines: expect.arrayContaining([
+        expect.objectContaining({ id: 'wm_box', cap_wait: null, budget_wait_projects: ['ALT'] }),
+      ]),
+    });
   });
   it('keeps only the latest stray count outside the cap', async () => {
     for (const count of [3, 0]) {
