@@ -994,3 +994,25 @@ it.each([
     expect(section.textContent).not.toContain('work may not be on GitHub');
   },
 );
+
+it.each(['Building Daytona snapshot from Dockerfile', 'Waiting for Daytona snapshot'])(
+  'qualifies stale snapshot progress after 91 seconds without the runner (%s)',
+  async (last_output) => {
+    const start = row({
+      state: 'starting',
+      machine_id: daytonaBox.id,
+      last_output,
+      last_output_at: ago(95),
+    });
+    const section = await show(
+      data({
+        machines: [daytonaBox],
+        runner: { state: 'off', last_seen_at: ago(91) },
+        groups: [group([start])],
+      }),
+    );
+    expect(section.textContent).toContain("RCP’s Daytona snapshot status is unknown");
+    expect(section.textContent).not.toContain("Building RCP's Daytona snapshot");
+    expect(section.textContent).not.toContain('another start is building');
+  },
+);
