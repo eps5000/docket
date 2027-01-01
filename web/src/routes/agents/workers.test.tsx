@@ -970,3 +970,27 @@ it('names only the project whose next Daytona reservation exceeds the budget', a
   expect(section.textContent).not.toContain('Weekly cap reached');
   expect(section.textContent).not.toContain('New Daytona starts wait');
 });
+
+it.each([
+  ['cant_delete', 'delete_failed', 'Deleting it has failed for an hour.'],
+  ['cant_list', null, "The runner can't list Daytona"],
+  ['record_unknown', null, "The runner can't read its record"],
+  [null, null, "The box isn't reported deleted."],
+] as const)(
+  'keeps the Daytona date and reason without push advice for %s',
+  async (notice, finding, reason) => {
+    const sandbox = left({
+      state: 'parked',
+      provider: 'daytona',
+      provider_name: 'Daytona',
+      provider_delete_at: '2026-12-16T12:00:00Z',
+      notice,
+      finding,
+    });
+    const section = await show(data({ left_boxes: [sandbox] } as Partial<Data>));
+    expect(section.textContent).toContain(reason);
+    expect(section.textContent).toContain('Daytona deletes this sandbox on 16 Dec');
+    expect(section.textContent).not.toContain('Push its work');
+    expect(section.textContent).not.toContain('work may not be on GitHub');
+  },
+);
