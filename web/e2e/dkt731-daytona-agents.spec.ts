@@ -158,10 +158,15 @@ for (const state of Object.keys(cases) as State[])
       await expect(section).toContainText(cases[state][1]);
       if (state === 'normal') {
         const namespace = section.locator('[data-machine="wm_box"]');
-        await expect.soft(namespace).toContainText('$0.25 an hour · estimates, not a bill');
+        await expect.soft(namespace).toContainText('$0.25 an hour');
         await expect
           .soft(namespace)
           .toContainText('This week ~$3.40 of $20.00 · estimates, not a bill');
+        await expect(namespace.getByText('$0.25 an hour')).toBeVisible();
+        await expect(namespace.getByText('This week ~$3.40 of $20.00')).toBeVisible();
+        expect.soft((await namespace.innerText()).match(/estimates, not a bill/g)).toHaveLength(1);
+        const box = (await section.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(900);
       }
       const card = section.locator('[data-machine="wm_daytona"]');
       await expect(card).toContainText('USD 0.66 an hour for DKT');
