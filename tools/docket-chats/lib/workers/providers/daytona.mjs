@@ -1,4 +1,7 @@
 // The docket-box subprocess. Never write SDK errors, request config or response bodies.
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { readBoxName } from '../boxes.mjs';
@@ -70,9 +73,20 @@ async function list(api, used) {
   } while (cursor);
 }
 
+// Only a successful create response establishes ownership. A name lookup
+// cannot distinguish our builds from a private snapshot named by a person.
+function receipt(records, name, id) {
+  return join(
+    records,
+    createHash('sha256')
+      .update(JSON.stringify([name, id]))
+      .digest('hex'),
+  );
+}
+
 async function ensure(api, storage, name, args) {
   const options = Object.fromEntries(
-    ['dockerfile', 'cpu', 'memory', 'disk'].map((k) => [k, { type: 'string' }]),
+    ['dockerfile', 'cpu', 'memory', 'disk', 'records'].map((k) => [k, { type: 'string' }]),
   );
   const { values } = parseArgs({ args, options });
   let item;
@@ -91,6 +105,10 @@ async function ensure(api, storage, name, args) {
         buildInfo: { dockerfileContent: image.dockerfile, contextHashes },
       })
     ).data;
+    if (values.records && item.name === name && typeof item.id === 'string' && item.id) {
+      await mkdir(values.records, { recursive: true, mode: 0o700 });
+      await writeFile(receipt(values.records, name, item.id), item.id, { mode: 0o600 });
+    }
   }
   if (item.state === 'inactive') item = (await api.activateSnapshot(item.id)).data;
   while (['pending', 'building', 'pulling', 'snapshotting'].includes(item.state)) {
@@ -102,8 +120,9 @@ async function ensure(api, storage, name, args) {
 
 async function prune(api, sandboxes, project, args) {
   const {
-    values: { keep },
-  } = parseArgs({ args, options: { keep: { type: 'string' } } });
+    values: { keep, records },
+  } = parseArgs({ args, options: { keep: { type: 'string' }, records: { type: 'string' } } });
+  if (!records) return;
   const prefix = 'docket-' + project + '-';
   const items = [];
   for (let page = 1; ; page++) {
@@ -122,8 +141,11 @@ async function prune(api, sandboxes, project, args) {
       continue;
     if (item.general || !item.id || item.name === keep || used.has(item.name) || used.has(item.id))
       continue;
-    if (Date.parse(item.createdAt) < Date.parse(current.createdAt))
-      await api.removeSnapshot(item.id);
+    if (!(Date.parse(item.createdAt) < Date.parse(current.createdAt))) continue;
+    const record = receipt(records, item.name, item.id);
+    if ((await readFile(record, 'utf8').catch(() => null)) !== item.id) continue;
+    await api.removeSnapshot(item.id);
+    await unlink(record).catch(() => {});
   }
 }
 

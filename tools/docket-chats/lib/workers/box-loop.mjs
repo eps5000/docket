@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
-import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join, sep, isAbsolute } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { BOX_INSTANCE, boxName, createBoxCommands, usesDaytonaSetup } from './boxes.mjs';
 import { maskText, openBoxStore } from './box-record.mjs';
 import { createBoxSweep } from './box-sweep.mjs';
-import { sshCloneUrl, placement, requestedWorker, limitStop } from './ssh.mjs';
+import { askpass, sshCloneUrl, placement, requestedWorker, limitStop } from './ssh.mjs';
 
 // Carries out what the decision core (box-state.mjs) asks for, and decides nothing itself. Every
 // event is saved before its action is called; tries and pauses are the core's. What happens at each
@@ -111,7 +111,7 @@ const snapshotStarts = new Map();
 
 // Keep the checkout metadata outside the build context. Never follow a repository
 // symlink into the host, even for COPY . and Dockerfile-specific ignore files.
-export async function projectSnapshot(entry, settings, signal) {
+export async function projectSnapshot(entry, settings, signal, tokenOf) {
   const { repository, base_ref: base } = entry.workspace;
   const file = settings.dockerfile.replaceAll('\\', '/');
   const refused = { result: 'refused', why: 'dockerfile' };
@@ -128,6 +128,18 @@ export async function projectSnapshot(entry, settings, signal) {
     const cwd = join(root, 'repo');
     const tree = join(root, 'tree');
     const options = { signal, timeout: 600000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } };
+    const token = !isAbsolute(repository) && (await tokenOf(entry));
+    const cloneEnv = { ...options.env };
+    if (token) {
+      const helper = join(root, 'askpass');
+      await writeFile(helper, askpass('https://github.com'), { mode: 0o700 });
+      Object.assign(cloneEnv, {
+        LC_ALL: 'C',
+        GIT_ASKPASS: helper,
+        GIT_CONFIG_PARAMETERS: "'credential.helper='",
+        DOCKET_GIT_PASSWORD: token,
+      });
+    }
     await git(
       'git',
       [
@@ -141,7 +153,7 @@ export async function projectSnapshot(entry, settings, signal) {
         sshCloneUrl(repository),
         cwd,
       ],
-      options,
+      { ...options, env: cloneEnv },
     );
     const run = (...args) =>
       git('git', ['-c', 'core.autocrlf=false', '-c', 'core.symlinks=false', ...args], {
@@ -513,7 +525,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     const settings = entry.machine.config.box_settings;
     const answer =
       settings?.dockerfile && entry.machine.config.provider === 'daytona'
-        ? await projectSnapshot(entry, settings, closing.signal)
+        ? await projectSnapshot(entry, settings, closing.signal, tokenOf)
         : await box('create')(entry);
     if (['snapshot_rights', 'snapshot_build', 'dockerfile'].includes(answer.why)) {
       const project = entry.dispatch.project_key;

@@ -476,6 +476,7 @@ export function createBoxCommands(
       );
       if (kind === 'create') argv.push(...(commands.box_settings?.create_flags ?? []));
     }
+    if (snapshotCall && home) argv.push('--records', join(home, 'daytona-snapshots'));
     if (kind === 'create' && snapshot) argv.push('--snapshot', snapshot);
     const ran = await run(argv, {
       limitMs,

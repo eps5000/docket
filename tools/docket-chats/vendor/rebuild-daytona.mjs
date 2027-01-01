@@ -38,6 +38,18 @@ try {
       {
         name: 'snapshot-runtime',
         setup(builder) {
+          // Both clients read only the version for their User-Agent. Their package
+          // entry points are build metadata, not files the runner must install.
+          builder.onLoad(
+            {
+              filter:
+                /[\\/](@aws-sdk[\\/]nested-clients|@daytona[\\/]api-client)[\\/]package\.json$/,
+            },
+            async ({ path }) => {
+              const { version } = JSON.parse(await readFile(path, 'utf8'));
+              return { loader: 'json', contents: JSON.stringify({ version }) };
+            },
+          );
           builder.onResolve({ filter: /otel[.]decorator[.]js$/ }, () => ({
             path: 'instrumentation',
             namespace: 'noop',

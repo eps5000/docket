@@ -311,7 +311,7 @@ async function snapshotFixture(t) {
     if (path === '/snapshots' && method === 'POST') {
       const item = {
         name: body.name,
-        id: body.name,
+        id: 'snapshot-' + fake.calls.length,
         state: failure === 'build' ? 'build_failed' : 'active',
         createdAt: new Date(1000 * fake.calls.length).toISOString(),
       };
@@ -321,7 +321,10 @@ async function snapshotFixture(t) {
     if (path === '/snapshots') return { items: [...snapshots.values()], page: 1, totalPages: 1 };
     if (path.startsWith('/snapshots/')) {
       const id = path.split('/').pop();
-      if (method === 'DELETE') return snapshots.delete(id);
+      if (method === 'DELETE') {
+        const match = [...snapshots.values()].find((item) => item.id === id);
+        return match && snapshots.delete(match.name);
+      }
       if (!snapshots.has(id)) res.statusCode = 404;
       return snapshots.get(id) ?? {};
     }

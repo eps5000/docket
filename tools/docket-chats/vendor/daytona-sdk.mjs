@@ -107,11 +107,11 @@ var LU = D((fJe, MU) => {
     }
   };
 });
-var $U = D((hJe, jU) => {
+var jU = D((hJe, $U) => {
   var u0e = fe('util'),
     FU = fe('stream').Stream,
     UU = LU();
-  jU.exports = fr;
+  $U.exports = fr;
   function fr() {
     ((this.writable = !1),
       (this.readable = !0),
@@ -3004,14 +3004,14 @@ var VU = D((mJe, d0e) => {
     'x-shader/x-vertex': { compressible: !0 },
   };
 });
-var qU = D((gJe, zU) => {
+var HU = D((gJe, zU) => {
   zU.exports = VU();
 });
 var WU = D((bs) => {
   'use strict';
-  var Xy = qU(),
+  var Xy = HU(),
     p0e = fe('path').extname,
-    HU = /^\s*([^;\s]*)(?:;|\s|$)/,
+    qU = /^\s*([^;\s]*)(?:;|\s|$)/,
     f0e = /^text\//i;
   bs.charset = GU;
   bs.charsets = { lookup: GU };
@@ -3023,7 +3023,7 @@ var WU = D((bs) => {
   y0e(bs.extensions, bs.types);
   function GU(t) {
     if (!t || typeof t != 'string') return !1;
-    var e = HU.exec(t),
+    var e = qU.exec(t),
       r = e && Xy[e[1].toLowerCase()];
     return r && r.charset ? r.charset : e && f0e.test(e[1]) ? 'UTF-8' : !1;
   }
@@ -3039,7 +3039,7 @@ var WU = D((bs) => {
   }
   function m0e(t) {
     if (!t || typeof t != 'string') return !1;
-    var e = HU.exec(t),
+    var e = qU.exec(t),
       r = e && bs.extensions[e[1].toLowerCase()];
     return !r || !r.length ? !1 : r[0];
   }
@@ -3272,11 +3272,11 @@ var kF = D((FJe, IF) => {
   'use strict';
   IF.exports = Math.min;
 });
-var BF = D((jJe, NF) => {
+var BF = D(($Je, NF) => {
   'use strict';
   NF.exports = Math.pow;
 });
-var MF = D(($Je, DF) => {
+var MF = D((jJe, DF) => {
   'use strict';
   DF.exports = Math.round;
 });
@@ -3288,18 +3288,18 @@ var UF = D((VJe, LF) => {
       return e !== e;
     };
 });
-var jF = D((zJe, FF) => {
+var $F = D((zJe, FF) => {
   'use strict';
   var F0e = UF();
   FF.exports = function (e) {
     return F0e(e) || e === 0 ? e : e < 0 ? -1 : 1;
   };
 });
-var VF = D((qJe, $F) => {
+var VF = D((HJe, jF) => {
   'use strict';
-  $F.exports = Object.getOwnPropertyDescriptor;
+  jF.exports = Object.getOwnPropertyDescriptor;
 });
-var rR = D((HJe, zF) => {
+var rR = D((qJe, zF) => {
   'use strict';
   var Zy = VF();
   if (Zy)
@@ -3310,7 +3310,7 @@ var rR = D((HJe, zF) => {
     }
   zF.exports = Zy;
 });
-var HF = D((GJe, qF) => {
+var qF = D((GJe, HF) => {
   'use strict';
   var eS = Object.defineProperty || !1;
   if (eS)
@@ -3319,7 +3319,7 @@ var HF = D((GJe, qF) => {
     } catch {
       eS = !1;
     }
-  qF.exports = eS;
+  HF.exports = eS;
 });
 var nR = D((WJe, GF) => {
   'use strict';
@@ -3357,14 +3357,14 @@ var nR = D((WJe, GF) => {
 var YF = D((KJe, KF) => {
   'use strict';
   var WF = typeof Symbol < 'u' && Symbol,
-    j0e = nR();
+    $0e = nR();
   KF.exports = function () {
     return typeof WF != 'function' ||
       typeof Symbol != 'function' ||
       typeof WF('foo') != 'symbol' ||
       typeof Symbol('bar') != 'symbol'
       ? !1
-      : j0e();
+      : $0e();
   };
 });
 var sR = D((YJe, XF) => {
@@ -3373,15 +3373,15 @@ var sR = D((YJe, XF) => {
 });
 var oR = D((XJe, QF) => {
   'use strict';
-  var $0e = tR();
-  QF.exports = $0e.getPrototypeOf || null;
+  var j0e = tR();
+  QF.exports = j0e.getPrototypeOf || null;
 });
-var ej = D((QJe, ZF) => {
+var e2 = D((QJe, ZF) => {
   'use strict';
   var V0e = 'Function.prototype.bind called on incompatible ',
     z0e = Object.prototype.toString,
-    q0e = Math.max,
-    H0e = '[object Function]',
+    H0e = Math.max,
+    q0e = '[object Function]',
     JF = function (e, r) {
       for (var n = [], s = 0; s < e.length; s += 1) n[s] = e[s];
       for (var o = 0; o < r.length; o += 1) n[o + e.length] = r[o];
@@ -3397,7 +3397,7 @@ var ej = D((QJe, ZF) => {
     };
   ZF.exports = function (e) {
     var r = this;
-    if (typeof r != 'function' || z0e.apply(r) !== H0e) throw new TypeError(V0e + r);
+    if (typeof r != 'function' || z0e.apply(r) !== q0e) throw new TypeError(V0e + r);
     for (
       var n = G0e(arguments, 1),
         s,
@@ -3408,7 +3408,7 @@ var ej = D((QJe, ZF) => {
           }
           return r.apply(e, JF(n, arguments));
         },
-        i = q0e(0, r.length - n.length),
+        i = H0e(0, r.length - n.length),
         a = [],
         c = 0;
       c < i;
@@ -3428,108 +3428,108 @@ var ej = D((QJe, ZF) => {
     return s;
   };
 });
-var Wf = D((JJe, tj) => {
+var Wf = D((JJe, t2) => {
   'use strict';
-  var K0e = ej();
-  tj.exports = Function.prototype.bind || K0e;
+  var K0e = e2();
+  t2.exports = Function.prototype.bind || K0e;
 });
-var tS = D((ZJe, rj) => {
+var tS = D((ZJe, r2) => {
   'use strict';
-  rj.exports = Function.prototype.call;
+  r2.exports = Function.prototype.call;
 });
-var iR = D((eZe, nj) => {
+var iR = D((eZe, n2) => {
   'use strict';
-  nj.exports = Function.prototype.apply;
+  n2.exports = Function.prototype.apply;
 });
-var oj = D((tZe, sj) => {
+var o2 = D((tZe, s2) => {
   'use strict';
-  sj.exports = typeof Reflect < 'u' && Reflect && Reflect.apply;
+  s2.exports = typeof Reflect < 'u' && Reflect && Reflect.apply;
 });
-var aj = D((rZe, ij) => {
+var a2 = D((rZe, i2) => {
   'use strict';
   var Y0e = Wf(),
     X0e = iR(),
     Q0e = tS(),
-    J0e = oj();
-  ij.exports = J0e || Y0e.call(Q0e, X0e);
+    J0e = o2();
+  i2.exports = J0e || Y0e.call(Q0e, X0e);
 });
-var lj = D((nZe, cj) => {
+var l2 = D((nZe, c2) => {
   'use strict';
   var Z0e = Wf(),
     eve = Jy(),
     tve = tS(),
-    rve = aj();
-  cj.exports = function (e) {
+    rve = a2();
+  c2.exports = function (e) {
     if (e.length < 1 || typeof e[0] != 'function') throw new eve('a function is required');
     return rve(Z0e, tve, e);
   };
 });
-var mj = D((sZe, hj) => {
+var m2 = D((sZe, h2) => {
   'use strict';
-  var nve = lj(),
-    uj = rR(),
-    pj;
+  var nve = l2(),
+    u2 = rR(),
+    p2;
   try {
-    pj = [].__proto__ === Array.prototype;
+    p2 = [].__proto__ === Array.prototype;
   } catch (t) {
     if (!t || typeof t != 'object' || !('code' in t) || t.code !== 'ERR_PROTO_ACCESS') throw t;
   }
-  var aR = !!pj && uj && uj(Object.prototype, '__proto__'),
-    fj = Object,
-    dj = fj.getPrototypeOf;
-  hj.exports =
+  var aR = !!p2 && u2 && u2(Object.prototype, '__proto__'),
+    f2 = Object,
+    d2 = f2.getPrototypeOf;
+  h2.exports =
     aR && typeof aR.get == 'function'
       ? nve([aR.get])
-      : typeof dj == 'function'
+      : typeof d2 == 'function'
         ? function (e) {
-            return dj(e == null ? e : fj(e));
+            return d2(e == null ? e : f2(e));
           }
         : !1;
 });
-var xj = D((oZe, bj) => {
+var x2 = D((oZe, b2) => {
   'use strict';
-  var gj = sR(),
-    yj = oR(),
-    Sj = mj();
-  bj.exports = gj
+  var g2 = sR(),
+    y2 = oR(),
+    S2 = m2();
+  b2.exports = g2
     ? function (e) {
-        return gj(e);
+        return g2(e);
       }
-    : yj
+    : y2
       ? function (e) {
           if (!e || (typeof e != 'object' && typeof e != 'function'))
             throw new TypeError('getProto: not an object');
-          return yj(e);
+          return y2(e);
         }
-      : Sj
+      : S2
         ? function (e) {
-            return Sj(e);
+            return S2(e);
           }
         : null;
 });
-var Ej = D((iZe, vj) => {
+var E2 = D((iZe, v2) => {
   'use strict';
   var sve = async function () {}.constructor;
-  vj.exports = () => sve;
+  v2.exports = () => sve;
 });
-var Aj = D((aZe, _j) => {
+var A2 = D((aZe, _2) => {
   'use strict';
   var ove = function* () {}.constructor;
-  _j.exports = () => ove;
+  _2.exports = () => ove;
 });
-var Oj = D((cZe, wj) => {
+var O2 = D((cZe, w2) => {
   'use strict';
   var ive = async function* () {}.constructor;
-  wj.exports = () => ive;
+  w2.exports = () => ive;
 });
-var rS = D((lZe, Rj) => {
+var rS = D((lZe, R2) => {
   'use strict';
   var ave = Function.prototype.call,
     cve = Object.prototype.hasOwnProperty,
     lve = Wf();
-  Rj.exports = lve.call(ave, cve);
+  R2.exports = lve.call(ave, cve);
 });
-var Nj = D((uZe, kj) => {
+var N2 = D((uZe, k2) => {
   'use strict';
   var Je,
     uve = tR(),
@@ -3546,9 +3546,9 @@ var Nj = D((uZe, kj) => {
     bve = kF(),
     xve = BF(),
     vve = MF(),
-    Eve = jF(),
+    Eve = $F(),
     Yf = rR(),
-    _ve = HF(),
+    _ve = qF(),
     cR = function () {
       throw new Zu();
     },
@@ -3566,10 +3566,10 @@ var Nj = D((uZe, kj) => {
         })()
       : cR,
     Qu = YF()(),
-    an = xj(),
+    an = x2(),
     wve = oR(),
     Ove = sR(),
-    Ij = iR(),
+    I2 = iR(),
     Xf = tS(),
     Ju = {},
     Rve = typeof Uint8Array > 'u' || !an ? Je : an(Uint8Array),
@@ -3646,7 +3646,7 @@ var Nj = D((uZe, kj) => {
       '%WeakRef%': typeof WeakRef > 'u' ? Je : WeakRef,
       '%WeakSet%': typeof WeakSet > 'u' ? Je : WeakSet,
       '%Function.prototype.call%': Xf,
-      '%Function.prototype.apply%': Ij,
+      '%Function.prototype.apply%': I2,
       '%Object.defineProperty%': _ve,
       '%Object.getPrototypeOf%': wve,
       '%Math.abs%': gve,
@@ -3662,12 +3662,12 @@ var Nj = D((uZe, kj) => {
     try {
       null.error;
     } catch (t) {
-      ((Pj = an(an(t))), (Bl['%Error.prototype%'] = Pj));
+      ((P2 = an(an(t))), (Bl['%Error.prototype%'] = P2));
     }
-  var Pj,
-    Pve = Ej(),
-    Cve = Aj(),
-    Tve = Oj(),
+  var P2,
+    Pve = E2(),
+    Cve = A2(),
+    Tve = O2(),
     Ive = function t(e) {
       var r;
       if (e === '%AsyncFunction%') r = Pve() || void 0;
@@ -3682,7 +3682,7 @@ var Nj = D((uZe, kj) => {
       }
       return ((Bl[e] = r), r);
     },
-    Cj = {
+    C2 = {
       __proto__: null,
       '%ArrayBufferPrototype%': ['ArrayBuffer', 'prototype'],
       '%ArrayPrototype%': ['Array', 'prototype'],
@@ -3739,8 +3739,8 @@ var Nj = D((uZe, kj) => {
     Qf = Wf(),
     Kf = rS(),
     kve = Qf.call(Xf, Array.prototype.concat),
-    Nve = Qf.call(Ij, Array.prototype.splice),
-    Tj = Qf.call(Xf, String.prototype.replace),
+    Nve = Qf.call(I2, Array.prototype.splice),
+    T2 = Qf.call(Xf, String.prototype.replace),
     nS = Qf.call(Xf, String.prototype.slice),
     Bve = Qf.call(Xf, RegExp.prototype.exec),
     Dve =
@@ -3753,8 +3753,8 @@ var Nj = D((uZe, kj) => {
       if (n === '%' && r !== '%') throw new ed('invalid intrinsic syntax, expected opening `%`');
       var s = [];
       return (
-        Tj(e, Dve, function (o, i, a, c) {
-          s[s.length] = a ? Tj(c, Mve, '$1') : i || o;
+        T2(e, Dve, function (o, i, a, c) {
+          s[s.length] = a ? T2(c, Mve, '$1') : i || o;
         }),
         s
       );
@@ -3762,7 +3762,7 @@ var Nj = D((uZe, kj) => {
     Uve = function (e, r) {
       var n = e,
         s;
-      if ((Kf(Cj, n) && ((s = Cj[n]), (n = '%' + s[0] + '%')), Kf(Bl, n))) {
+      if ((Kf(C2, n) && ((s = C2[n]), (n = '%' + s[0] + '%')), Kf(Bl, n))) {
         var o = Bl[n];
         if ((o === Ju && (o = Ive(n)), typeof o > 'u' && !r))
           throw new Zu('intrinsic ' + e + ' exists, but is not available. Please file an issue!');
@@ -3770,7 +3770,7 @@ var Nj = D((uZe, kj) => {
       }
       throw new ed('intrinsic ' + e + ' does not exist!');
     };
-  kj.exports = function (e, r) {
+  k2.exports = function (e, r) {
     if (typeof e != 'string' || e.length === 0)
       throw new Zu('intrinsic name must be a non-empty string');
     if (arguments.length > 1 && typeof r != 'boolean')
@@ -3814,22 +3814,22 @@ var Nj = D((uZe, kj) => {
     return a;
   };
 });
-var Dj = D((dZe, Bj) => {
+var D2 = D((dZe, B2) => {
   'use strict';
   var Fve = nR();
-  Bj.exports = function () {
+  B2.exports = function () {
     return Fve() && !!Symbol.toStringTag;
   };
 });
-var Uj = D((pZe, Lj) => {
+var U2 = D((pZe, L2) => {
   'use strict';
-  var jve = Nj(),
-    Mj = jve('%Object.defineProperty%', !0),
-    $ve = Dj()(),
+  var $ve = N2(),
+    M2 = $ve('%Object.defineProperty%', !0),
+    jve = D2()(),
     Vve = rS(),
     zve = Jy(),
-    sS = $ve ? Symbol.toStringTag : null;
-  Lj.exports = function (e, r) {
+    sS = jve ? Symbol.toStringTag : null;
+  L2.exports = function (e, r) {
     var n = arguments.length > 2 && !!arguments[2] && arguments[2].force,
       s = arguments.length > 2 && !!arguments[2] && arguments[2].nonConfigurable;
     if ((typeof n < 'u' && typeof n != 'boolean') || (typeof s < 'u' && typeof s != 'boolean'))
@@ -3838,12 +3838,12 @@ var Uj = D((pZe, Lj) => {
       );
     sS &&
       (n || !Vve(e, sS)) &&
-      (Mj ? Mj(e, sS, { configurable: !s, enumerable: !1, value: r, writable: !1 }) : (e[sS] = r));
+      (M2 ? M2(e, sS, { configurable: !s, enumerable: !1, value: r, writable: !1 }) : (e[sS] = r));
   };
 });
-var jj = D((fZe, Fj) => {
+var $2 = D((fZe, F2) => {
   'use strict';
-  Fj.exports = function (t, e) {
+  F2.exports = function (t, e) {
     return (
       Object.keys(e).forEach(function (r) {
         t[r] = t[r] || e[r];
@@ -3852,12 +3852,12 @@ var jj = D((fZe, Fj) => {
     );
   };
 });
-var qj = D((hZe, zj) => {
+var H2 = D((hZe, z2) => {
   'use strict';
-  var pR = $U(),
-    qve = fe('util'),
+  var pR = jU(),
+    Hve = fe('util'),
     lR = fe('path'),
-    Hve = fe('http'),
+    qve = fe('http'),
     Gve = fe('https'),
     Wve = fe('url').parse,
     Kve = fe('fs'),
@@ -3865,14 +3865,14 @@ var qj = D((hZe, zj) => {
     Xve = fe('crypto'),
     uR = WU(),
     Qve = uF(),
-    Jve = Uj(),
+    Jve = U2(),
     Ec = rS(),
-    dR = jj();
-  function $j(t) {
+    dR = $2();
+  function j2(t) {
     return String(t).replace(/\r/g, '%0D').replace(/\n/g, '%0A');
   }
-  function Vj(t) {
-    return $j(t).replace(/"/g, '%22');
+  function V2(t) {
+    return j2(t).replace(/"/g, '%22');
   }
   function dt(t) {
     if (!(this instanceof dt)) return new dt(t);
@@ -3883,7 +3883,7 @@ var qj = D((hZe, zj) => {
       (t = t || {}));
     for (var e in t) this[e] = t[e];
   }
-  qve.inherits(dt, pR);
+  Hve.inherits(dt, pR);
   dt.LINE_BREAK = '\r\n';
   dt.DEFAULT_CONTENT_TYPE = 'application/octet-stream';
   dt.prototype.append = function (t, e, r) {
@@ -3936,7 +3936,7 @@ var qj = D((hZe, zj) => {
       s = this._getContentType(e, r),
       o = '',
       i = {
-        'Content-Disposition': ['form-data', 'name="' + Vj(t) + '"'].concat(n || []),
+        'Content-Disposition': ['form-data', 'name="' + V2(t) + '"'].concat(n || []),
         'Content-Type': [].concat(s || []),
       };
     typeof r.header == 'object' && dR(i, r.header);
@@ -3945,7 +3945,7 @@ var qj = D((hZe, zj) => {
       if (Ec(i, c)) {
         if (((a = i[c]), a == null)) continue;
         (Array.isArray(a) || (a = [a]),
-          a.length && (o += $j(c + ': ' + a.join('; ')) + dt.LINE_BREAK));
+          a.length && (o += j2(c + ': ' + a.join('; ')) + dt.LINE_BREAK));
       }
     return '--' + this.getBoundary() + dt.LINE_BREAK + o + dt.LINE_BREAK;
   };
@@ -3962,7 +3962,7 @@ var qj = D((hZe, zj) => {
             (r = lR.basename(t.client._httpMessage.path || '')),
       r)
     )
-      return 'filename="' + Vj(r) + '"';
+      return 'filename="' + V2(r) + '"';
   };
   dt.prototype._getContentType = function (t, e) {
     var r = e.contentType;
@@ -4058,7 +4058,7 @@ var qj = D((hZe, zj) => {
           (n = dR({ port: t.port, path: t.pathname, host: t.hostname, protocol: t.protocol }, s)))
         : ((n = dR(t, s)), n.port || (n.port = n.protocol === 'https:' ? 443 : 80)),
       (n.headers = this.getHeaders(t.headers)),
-      n.protocol === 'https:' ? (r = Gve.request(n)) : (r = Hve.request(n)),
+      n.protocol === 'https:' ? (r = Gve.request(n)) : (r = qve.request(n)),
       this.getLength(
         function (o, i) {
           if (o && o !== 'Unknown stream') {
@@ -4088,16 +4088,16 @@ var qj = D((hZe, zj) => {
     return '[object FormData]';
   };
   Jve(dt.prototype, 'FormData');
-  zj.exports = dt;
+  z2.exports = dt;
 });
-var Gj = D((mZe, Hj) => {
+var G2 = D((mZe, q2) => {
   var td = 1e3,
     rd = td * 60,
     nd = rd * 60,
     Dl = nd * 24,
     Zve = Dl * 7,
     eEe = Dl * 365.25;
-  Hj.exports = function (t, e) {
+  q2.exports = function (t, e) {
     e = e || {};
     var r = typeof t;
     if (r === 'string' && t.length > 0) return tEe(t);
@@ -4187,7 +4187,7 @@ var Gj = D((mZe, Hj) => {
     return Math.round(t / r) + ' ' + n + (s ? 's' : '');
   }
 });
-var fR = D((gZe, Wj) => {
+var fR = D((gZe, W2) => {
   function sEe(t) {
     ((r.debug = r),
       (r.default = r),
@@ -4195,7 +4195,7 @@ var fR = D((gZe, Wj) => {
       (r.disable = i),
       (r.enable = s),
       (r.enabled = a),
-      (r.humanize = Gj()),
+      (r.humanize = G2()),
       (r.destroy = l),
       Object.keys(t).forEach((u) => {
         r[u] = t[u];
@@ -4231,8 +4231,8 @@ var fR = D((gZe, Wj) => {
           R++;
           let z = r.formatters[F];
           if (typeof z == 'function') {
-            let j = S[R];
-            ((k = z.call(x, j)), S.splice(R, 1), R--);
+            let $ = S[R];
+            ((k = z.call(x, $)), S.splice(R, 1), R--);
           }
           return k;
         })),
@@ -4303,9 +4303,9 @@ var fR = D((gZe, Wj) => {
     }
     return (r.enable(r.load()), r);
   }
-  Wj.exports = sEe;
+  W2.exports = sEe;
 });
-var Kj = D((xs, iS) => {
+var K2 = D((xs, iS) => {
   xs.formatArgs = iEe;
   xs.save = aEe;
   xs.load = cEe;
@@ -4480,7 +4480,7 @@ var Kj = D((xs, iS) => {
     }
   };
 });
-var Xj = D((cn, cS) => {
+var X2 = D((cn, cS) => {
   var dEe = fe('tty'),
     aS = fe('util');
   cn.init = SEe;
@@ -4556,8 +4556,8 @@ var Xj = D((cn, cS) => {
     for (let r = 0; r < e.length; r++) t.inspectOpts[e[r]] = cn.inspectOpts[e[r]];
   }
   cS.exports = fR()(cn);
-  var { formatters: Yj } = cS.exports;
-  Yj.o = function (t) {
+  var { formatters: Y2 } = cS.exports;
+  Y2.o = function (t) {
     return (
       (this.inspectOpts.colors = this.useColors),
       aS
@@ -4567,16 +4567,16 @@ var Xj = D((cn, cS) => {
         .join(' ')
     );
   };
-  Yj.O = function (t) {
+  Y2.O = function (t) {
     return ((this.inspectOpts.colors = this.useColors), aS.inspect(t, this.inspectOpts));
   };
 });
 var Jf = D((yZe, hR) => {
   typeof process > 'u' || process.type === 'renderer' || process.browser === !0 || process.__nwjs
-    ? (hR.exports = Kj())
-    : (hR.exports = Xj());
+    ? (hR.exports = K2())
+    : (hR.exports = X2());
 });
-var Qj = D((mR) => {
+var Q2 = D((mR) => {
   'use strict';
   Object.defineProperty(mR, '__esModule', { value: !0 });
   function bEe(t) {
@@ -4590,16 +4590,16 @@ var Qj = D((mR) => {
   }
   mR.default = bEe;
 });
-var e2 = D((yR, Zj) => {
+var e$ = D((yR, Z2) => {
   'use strict';
-  var Jj =
+  var J2 =
       (yR && yR.__importDefault) ||
       function (t) {
         return t && t.__esModule ? t : { default: t };
       },
     xEe = fe('events'),
-    vEe = Jj(Jf()),
-    EEe = Jj(Qj()),
+    vEe = J2(Jf()),
+    EEe = J2(Q2()),
     Zf = vEe.default('agent-base');
   function _Ee(t) {
     return !!t && typeof t.addRequest == 'function';
@@ -4738,9 +4738,9 @@ var e2 = D((yR, Zj) => {
     }
     ((t.Agent = e), (t.prototype = t.Agent.prototype));
   })(lS || (lS = {}));
-  Zj.exports = lS;
+  Z2.exports = lS;
 });
-var t2 = D((th) => {
+var t$ = D((th) => {
   'use strict';
   var AEe =
     (th && th.__importDefault) ||
@@ -4789,7 +4789,7 @@ var t2 = D((th) => {
   }
   th.default = OEe;
 });
-var s2 = D((Ml) => {
+var s$ = D((Ml) => {
   'use strict';
   var REe =
       (Ml && Ml.__awaiter) ||
@@ -4828,13 +4828,13 @@ var s2 = D((Ml) => {
         return t && t.__esModule ? t : { default: t };
       };
   Object.defineProperty(Ml, '__esModule', { value: !0 });
-  var r2 = sd(fe('net')),
-    n2 = sd(fe('tls')),
+  var r$ = sd(fe('net')),
+    n$ = sd(fe('tls')),
     PEe = sd(fe('url')),
     CEe = sd(fe('assert')),
     TEe = sd(Jf()),
-    IEe = e2(),
-    kEe = sd(t2()),
+    IEe = e$(),
+    kEe = sd(t$()),
     rh = TEe.default('https-proxy-agent:agent'),
     SR = class extends IEe.Agent {
       constructor(e) {
@@ -4856,8 +4856,8 @@ var s2 = D((Ml) => {
           let { proxy: n, secureProxy: s } = this,
             o;
           s
-            ? (rh('Creating `tls.Socket`: %o', n), (o = n2.default.connect(n)))
-            : (rh('Creating `net.Socket`: %o', n), (o = r2.default.connect(n)));
+            ? (rh('Creating `tls.Socket`: %o', n), (o = n$.default.connect(n)))
+            : (rh('Creating `net.Socket`: %o', n), (o = r$.default.connect(n)));
           let i = Object.assign({}, n.headers),
             a = ''.concat(r.host, ':').concat(r.port),
             c = 'CONNECT '.concat(a, ' HTTP/1.1\r\n');
@@ -4873,7 +4873,7 @@ var s2 = D((Ml) => {
             if ((e.once('socket', NEe), r.secureEndpoint)) {
               rh('Upgrading socket connection to TLS');
               let S = r.servername || r.host;
-              return n2.default.connect(
+              return n$.default.connect(
                 Object.assign(Object.assign({}, LEe(r, 'host', 'hostname', 'path', 'port')), {
                   socket: o,
                   servername: S,
@@ -4885,7 +4885,7 @@ var s2 = D((Ml) => {
           if (r.secureEndpoint && !BEe(f))
             throw (o.destroy(), new Error('Unexpected proxy CONNECT response status: '.concat(f)));
           o.destroy();
-          let y = new r2.default.Socket({ writable: !1 });
+          let y = new r$.default.Socket({ writable: !1 });
           return (
             (y.readable = !0),
             e.once('socket', (S) => {
@@ -4919,25 +4919,25 @@ var s2 = D((Ml) => {
     return r;
   }
 });
-var i2 = D((vR, o2) => {
+var i$ = D((vR, o$) => {
   'use strict';
   var UEe =
       (vR && vR.__importDefault) ||
       function (t) {
         return t && t.__esModule ? t : { default: t };
       },
-    bR = UEe(s2());
+    bR = UEe(s$());
   function xR(t) {
     return new bR.default(t);
   }
   (function (t) {
     ((t.HttpsProxyAgent = bR.default), (t.prototype = bR.default.prototype));
   })(xR || (xR = {}));
-  o2.exports = xR;
+  o$.exports = xR;
 });
-var c2 = D((vZe, a2) => {
+var c$ = D((vZe, a$) => {
   var nh;
-  a2.exports = function () {
+  a$.exports = function () {
     if (!nh) {
       try {
         nh = Jf()('follow-redirects');
@@ -4947,14 +4947,14 @@ var c2 = D((vZe, a2) => {
     nh.apply(null, arguments);
   };
 });
-var f2 = D((EZe, NR) => {
+var f$ = D((EZe, NR) => {
   var oh = fe('url'),
     sh = oh.URL,
     FEe = fe('http'),
-    jEe = fe('https'),
+    $Ee = fe('https'),
     OR = fe('stream').Writable,
     RR = fe('assert'),
-    l2 = c2();
+    l$ = c$();
   (function () {
     var e = typeof process < 'u',
       r = typeof window < 'u' && typeof document < 'u',
@@ -4969,7 +4969,7 @@ var f2 = D((EZe, NR) => {
   } catch (t) {
     PR = t.code === 'ERR_INVALID_URL';
   }
-  var $Ee = ['Authorization', 'Proxy-Authorization', 'Cookie'],
+  var jEe = ['Authorization', 'Proxy-Authorization', 'Cookie'],
     VEe = [
       'auth',
       'host',
@@ -4993,9 +4993,9 @@ var f2 = D((EZe, NR) => {
   var _R = ih('ERR_INVALID_URL', 'Invalid URL', TypeError),
     AR = ih('ERR_FR_REDIRECTION_FAILURE', 'Redirected request failed'),
     zEe = ih('ERR_FR_TOO_MANY_REDIRECTS', 'Maximum number of redirects exceeded', AR),
-    qEe = ih('ERR_FR_MAX_BODY_LENGTH_EXCEEDED', 'Request body larger than maxBodyLength limit'),
-    HEe = ih('ERR_STREAM_WRITE_AFTER_END', 'write after end'),
-    GEe = OR.prototype.destroy || d2;
+    HEe = ih('ERR_FR_MAX_BODY_LENGTH_EXCEEDED', 'Request body larger than maxBodyLength limit'),
+    qEe = ih('ERR_STREAM_WRITE_AFTER_END', 'write after end'),
+    GEe = OR.prototype.destroy || d$;
   function vs(t, e) {
     (OR.call(this),
       this._sanitizeOptions(t),
@@ -5016,7 +5016,7 @@ var f2 = D((EZe, NR) => {
       }
     }),
       (this._headerFilter = new RegExp(
-        '^(?:' + $Ee.concat(t.sensitiveHeaders).map(QEe).join('|') + ')$',
+        '^(?:' + jEe.concat(t.sensitiveHeaders).map(QEe).join('|') + ')$',
         'i',
       )),
       this._performRequest());
@@ -5029,7 +5029,7 @@ var f2 = D((EZe, NR) => {
     return (kR(this._currentRequest, t), GEe.call(this, t), this);
   };
   vs.prototype.write = function (t, e, r) {
-    if (this._ending) throw new HEe();
+    if (this._ending) throw new qEe();
     if (!Ll(t) && !YEe(t)) throw new TypeError('data should be a string, Buffer or Uint8Array');
     if ((Ul(e) && ((r = e), (e = null)), t.length === 0)) {
       r && r();
@@ -5039,7 +5039,7 @@ var f2 = D((EZe, NR) => {
       ? ((this._requestBodyLength += t.length),
         this._requestBodyBuffers.push({ data: t, encoding: e }),
         this._currentRequest.write(t, e, r))
-      : (this.emit('error', new qEe()), this.abort());
+      : (this.emit('error', new HEe()), this.abort());
   };
   vs.prototype.end = function (t, e, r) {
     if ((Ul(t) ? ((r = t), (t = e = null)) : Ul(e) && ((r = e), (e = null)), !t))
@@ -5182,7 +5182,7 @@ var f2 = D((EZe, NR) => {
       l = /^\w+:/.test(r) ? this._currentUrl : oh.format(Object.assign(a, { host: c })),
       u = WEe(r, l);
     if (
-      (l2('redirecting to', u.href),
+      (l$('redirecting to', u.href),
       (this._isRedirect = !0),
       wR(u, this._options),
       ((u.protocol !== a.protocol && u.protocol !== 'https:') ||
@@ -5196,7 +5196,7 @@ var f2 = D((EZe, NR) => {
     }
     this._performRequest();
   };
-  function u2(t) {
+  function u$(t) {
     var e = { maxRedirects: 21, maxBodyLength: 10485760 },
       r = {};
     return (
@@ -5210,7 +5210,7 @@ var f2 = D((EZe, NR) => {
               ? (l = wR(l))
               : Ll(l)
                 ? (l = wR(IR(l)))
-                : ((d = u), (u = p2(l)), (l = { protocol: s })),
+                : ((d = u), (u = p$(l)), (l = { protocol: s })),
             Ul(u) && ((d = u), (u = null)),
             (u = Object.assign(
               { maxRedirects: e.maxRedirects, maxBodyLength: e.maxBodyLength },
@@ -5220,7 +5220,7 @@ var f2 = D((EZe, NR) => {
             (u.nativeProtocols = r),
             !Ll(u.host) && !Ll(u.hostname) && (u.hostname = '::1'),
             RR.equal(u.protocol, s, 'protocol mismatch'),
-            l2('options', u),
+            l$('options', u),
             new vs(u, d)
           );
         }
@@ -5236,17 +5236,17 @@ var f2 = D((EZe, NR) => {
       e
     );
   }
-  function d2() {}
+  function d$() {}
   function IR(t) {
     var e;
     if (PR) e = new sh(t);
-    else if (((e = p2(oh.parse(t))), !Ll(e.protocol))) throw new _R({ input: t });
+    else if (((e = p$(oh.parse(t))), !Ll(e.protocol))) throw new _R({ input: t });
     return e;
   }
   function WEe(t, e) {
     return PR ? new sh(t, e) : IR(oh.resolve(e, t));
   }
-  function p2(t) {
+  function p$(t) {
     if (/^\[/.test(t.hostname) && !/^\[[:0-9a-f]+\]$/i.test(t.hostname))
       throw new _R({ input: t.href || t });
     if (/^\[/.test(t.host) && !/^\[[:0-9a-f]+\](:\d+)?$/i.test(t.host))
@@ -5286,7 +5286,7 @@ var f2 = D((EZe, NR) => {
   }
   function kR(t, e) {
     for (var r of CR) t.removeListener(r, TR[r]);
-    (t.on('error', d2), t.destroy(e));
+    (t.on('error', d$), t.destroy(e));
   }
   function KEe(t, e) {
     RR(Ll(t) && Ll(e));
@@ -5308,21 +5308,21 @@ var f2 = D((EZe, NR) => {
   function QEe(t) {
     return t.replace(/[\^$\\.*+?()[\]{}|]/g, '\\$&');
   }
-  NR.exports = u2({ http: FEe, https: jEe });
-  NR.exports.wrap = u2;
+  NR.exports = u$({ http: FEe, https: $Ee });
+  NR.exports.wrap = u$;
 });
 var Cr = D((_Ze, oV) => {
   'use strict';
-  var l$ = qj(),
+  var lj = H2(),
     JEe = fe('crypto'),
-    u$ = fe('url'),
-    d$ = i2(),
+    uj = fe('url'),
+    dj = i$(),
     oP = fe('http'),
     wS = fe('https'),
-    p$ = fe('http2'),
+    pj = fe('http2'),
     iP = fe('util'),
     pS = fe('path'),
-    ZEe = f2(),
+    ZEe = f$(),
     oo = fe('zlib'),
     os = fe('stream'),
     e_e = fe('events');
@@ -5333,13 +5333,13 @@ var Cr = D((_Ze, oV) => {
   }
   var { toString: t_e } = Object.prototype,
     { getPrototypeOf: Na } = Object,
-    { iterator: yh, toStringTag: f$ } = Symbol,
+    { iterator: yh, toStringTag: fj } = Symbol,
     Ba = (
       ({ hasOwnProperty: t }) =>
       (e, r) =>
         t.call(e, r)
     )(Object.prototype),
-    h$ = (t) =>
+    hj = (t) =>
       typeof t == 'string' && (t === '__proto__' || t === 'constructor' || t === 'prototype'),
     OS = (t, e, r) => t === Object.prototype || (!r && e === null),
     r_e = (t) => {
@@ -5348,7 +5348,7 @@ var Cr = D((_Ze, oV) => {
       return (
         Object.getOwnPropertySymbols && e.push(...Object.getOwnPropertySymbols(t)),
         e.every((r) => {
-          if (h$(r)) return !1;
+          if (hj(r)) return !1;
           let n = Object.getOwnPropertyDescriptor(t, r);
           return !!n && n.configurable && n.writable === !0;
         })
@@ -5382,7 +5382,7 @@ var Cr = D((_Ze, oV) => {
         if (OS(o, i, o === t)) break;
         let a = Object.getOwnPropertyNames(o);
         Object.getOwnPropertySymbols && a.push(...Object.getOwnPropertySymbols(o));
-        for (let c of a) h$(c) || Ba(n, c) || ((r[c] = t[c]), (n[c] = !0));
+        for (let c of a) hj(c) || Ba(n, c) || ((r[c] = t[c]), (n[c] = !0));
         o = i;
       }
       return r;
@@ -5393,7 +5393,7 @@ var Cr = D((_Ze, oV) => {
     })(Object.create(null)),
     io = (t) => ((t = t.toLowerCase()), (e) => lP(e) === t),
     RS = (t) => (e) => typeof e === t,
-    { isArray: $l } = Array,
+    { isArray: jl } = Array,
     Vl = RS('undefined');
   function ud(t) {
     return (
@@ -5405,13 +5405,13 @@ var Cr = D((_Ze, oV) => {
       t.constructor.isBuffer(t)
     );
   }
-  var m$ = io('ArrayBuffer');
+  var mj = io('ArrayBuffer');
   function o_e(t) {
     let e;
     return (
       typeof ArrayBuffer < 'u' && ArrayBuffer.isView
         ? (e = ArrayBuffer.isView(t))
-        : (e = t && t.buffer && m$(t.buffer)),
+        : (e = t && t.buffer && mj(t.buffer)),
       e
     );
   }
@@ -5425,7 +5425,7 @@ var Cr = D((_Ze, oV) => {
       let e = Na(t);
       return (
         (e === null || e === Object.prototype || Na(e) === null) &&
-        (OS(t, e, !0) || (!Ba(t, f$) && !Ba(t, yh)))
+        (OS(t, e, !0) || (!Ba(t, fj) && !Ba(t, yh)))
       );
     },
     l_e = (t) => {
@@ -5455,11 +5455,11 @@ var Cr = D((_Ze, oV) => {
             ? global
             : {};
   }
-  var h2 = S_e(),
-    m2 = typeof h2.FormData < 'u' ? h2.FormData : void 0,
+  var h$ = S_e(),
+    m$ = typeof h$.FormData < 'u' ? h$.FormData : void 0,
     b_e = (t) => {
       if (!t) return !1;
-      if (m2 && t instanceof m2) return !0;
+      if (m$ && t instanceof m$) return !0;
       let e = Na(t);
       if (!e || e === Object.prototype || !is(t.append)) return !1;
       let r = lP(t);
@@ -5474,7 +5474,7 @@ var Cr = D((_Ze, oV) => {
   function Sh(t, e, { allOwnKeys: r = !1 } = {}) {
     if (t === null || typeof t > 'u') return;
     let n, s;
-    if ((typeof t != 'object' && (t = [t]), $l(t)))
+    if ((typeof t != 'object' && (t = [t]), jl(t)))
       for (n = 0, s = t.length; n < s; n++) e.call(null, t[n], n, t);
     else {
       if (ud(t)) return;
@@ -5501,9 +5501,9 @@ var Cr = D((_Ze, oV) => {
           : typeof window < 'u'
             ? window
             : global,
-    g$ = (t) => !Vl(t) && t !== Fl;
+    gj = (t) => !Vl(t) && t !== Fl;
   function WR(...t) {
-    let { caseless: e, skipUndefined: r } = (g$(this) && this) || {},
+    let { caseless: e, skipUndefined: r } = (gj(this) && this) || {},
       n = {},
       s = e ? Object.create(null) : null,
       o = (i, a) => {
@@ -5519,14 +5519,14 @@ var Cr = D((_Ze, oV) => {
           ? (n[c] = WR(l, i))
           : fS(i)
             ? (n[c] = WR({}, i))
-            : $l(i)
+            : jl(i)
               ? (n[c] = i.slice())
               : (!r || !Vl(i)) && (n[c] = i);
       };
     for (let i = 0, a = t.length; i < a; i++) {
       let c = t[i];
       if (!c || ud(c)) continue;
-      if (typeof c != 'object' || $l(c)) {
+      if (typeof c != 'object' || jl(c)) {
         Sh(c, o);
         continue;
       }
@@ -5598,7 +5598,7 @@ var Cr = D((_Ze, oV) => {
     },
     k_e = (t) => {
       if (!t) return null;
-      if ($l(t)) return t;
+      if (jl(t)) return t;
       let e = t.length;
       if (!Number.isSafeInteger(e) || e < 0 || e > 4294967295) return null;
       let r = new Set(),
@@ -5645,7 +5645,7 @@ var Cr = D((_Ze, oV) => {
       }),
     { propertyIsEnumerable: U_e } = Object.prototype,
     F_e = io('RegExp'),
-    y$ = (t, e) => {
+    yj = (t, e) => {
       let r = Object.getOwnPropertyDescriptors(t),
         n = {};
       (Sh(r, (s, o) => {
@@ -5654,8 +5654,8 @@ var Cr = D((_Ze, oV) => {
       }),
         Object.defineProperties(t, n));
     },
-    j_e = (t) => {
-      y$(t, (e, r) => {
+    $_e = (t) => {
+      yj(t, (e, r) => {
         if (is(t) && ['arguments', 'caller', 'callee'].includes(r)) return !1;
         let n = t[r];
         if (is(n)) {
@@ -5670,21 +5670,21 @@ var Cr = D((_Ze, oV) => {
         }
       });
     },
-    $_e = (t, e) => {
+    j_e = (t, e) => {
       let r = {},
         n = (s) => {
           s.forEach((o) => {
             r[o] = !0;
           });
         };
-      return ($l(t) ? n(t) : n(String(t).split(e)), r);
+      return (jl(t) ? n(t) : n(String(t).split(e)), r);
     },
     V_e = () => {},
     z_e = (t, e) => (t != null && Number.isFinite((t = +t)) ? t : e);
-  function q_e(t) {
-    return !!(t && is(t.append) && t[f$] === 'FormData' && t[yh]);
+  function H_e(t) {
+    return !!(t && is(t.append) && t[fj] === 'FormData' && t[yh]);
   }
-  var H_e = (t, e) => {
+  var q_e = (t, e) => {
       let r = new WeakSet(),
         n = is(e) ? e : null,
         s = (o) => {
@@ -5701,7 +5701,7 @@ var Cr = D((_Ze, oV) => {
                   !Vl(c) && i.push(c);
                 }
               } else
-                ((i = $l(o) ? [] : {}),
+                ((i = jl(o) ? [] : {}),
                   Sh(o, (a, c) => {
                     let l = s(n ? n(a, c) : a);
                     !Vl(l) && (i[c] = l);
@@ -5715,7 +5715,7 @@ var Cr = D((_Ze, oV) => {
     },
     G_e = io('AsyncFunction'),
     W_e = (t) => t && (dd(t) || is(t)) && is(t.then) && is(t.catch),
-    S$ = ((t, e) =>
+    Sj = ((t, e) =>
       t
         ? setImmediate
         : e
@@ -5735,12 +5735,12 @@ var Cr = D((_Ze, oV) => {
     K_e =
       typeof queueMicrotask < 'u'
         ? queueMicrotask.bind(Fl)
-        : (typeof process < 'u' && process.nextTick) || S$,
-    b$ = (t) => t != null && is(t[yh]),
-    Y_e = (t) => t != null && cP(t, yh) && b$(t),
+        : (typeof process < 'u' && process.nextTick) || Sj,
+    bj = (t) => t != null && is(t[yh]),
+    Y_e = (t) => t != null && cP(t, yh) && bj(t),
     T = {
-      isArray: $l,
-      isArrayBuffer: m$,
+      isArray: jl,
+      isArrayBuffer: mj,
       isBuffer: ud,
       isFormData: b_e,
       isArrayBufferView: o_e,
@@ -5785,22 +5785,22 @@ var Cr = D((_Ze, oV) => {
       hasOwnInPrototypeChain: cP,
       getSafeProp: n_e,
       toSafeFlatObject: s_e,
-      reduceDescriptors: y$,
-      freezeMethods: j_e,
-      toObjectSet: $_e,
+      reduceDescriptors: yj,
+      freezeMethods: $_e,
+      toObjectSet: j_e,
       toCamelCase: L_e,
       noop: V_e,
       toFiniteNumber: z_e,
       findKey: O_e,
       global: Fl,
-      isContextDefined: g$,
-      isSpecCompliantForm: q_e,
-      toJSONObject: H_e,
+      isContextDefined: gj,
+      isSpecCompliantForm: H_e,
+      toJSONObject: q_e,
       isAsyncFn: G_e,
       isThenable: W_e,
-      setImmediate: S$,
+      setImmediate: Sj,
       asap: K_e,
-      isIterable: b$,
+      isIterable: bj,
       isSafeIterable: Y_e,
     },
     X_e = T.toObjectSet([
@@ -5876,7 +5876,7 @@ var Cr = D((_Ze, oV) => {
       e
     );
   }
-  var g2 = Symbol('internals');
+  var g$ = Symbol('internals');
   function ah(t) {
     return t && String(t).trim().toLowerCase();
   }
@@ -5950,7 +5950,7 @@ var Cr = D((_Ze, oV) => {
   }
   var aAe = (t) => /^[-_a-zA-Z0-9^`|~,!#$%&'*+.]+$/.test(t.trim()),
     cAe = '__Proto__',
-    y2 = (t) => (t === '__proto__' ? cAe : t);
+    y$ = (t) => (t === '__proto__' ? cAe : t);
   function DR(t, e, r, n, s) {
     if (T.isFunction(n)) return n.call(t, e, r);
     if ((s && (e = r), !!T.isString(e))) {
@@ -5987,7 +5987,7 @@ var Cr = D((_Ze, oV) => {
         if (!u) return;
         let d = T.findKey(s, u);
         (!d || s[d] === void 0 || l === !0 || (l === void 0 && s[d] !== !1)) &&
-          (s[y2(d || c)] = hS(a));
+          (s[y$(d || c)] = hS(a));
       }
       let i = (a, c) => T.forEach(a, (l, u) => o(l, u, c));
       if (T.isPlainObject(e) || e instanceof this.constructor) i(e, r);
@@ -6058,7 +6058,7 @@ var Cr = D((_Ze, oV) => {
             ((r[i] = hS(s)), delete r[o]);
             return;
           }
-          let a = y2(e ? lAe(o) : String(o).trim());
+          let a = y$(e ? lAe(o) : String(o).trim());
           (a !== o && delete r[o], (r[a] = hS(s)), (n[a] = !0));
         }),
         this
@@ -6102,7 +6102,7 @@ var Cr = D((_Ze, oV) => {
       return (r.forEach((s) => n.set(s)), n);
     }
     static accessor(e) {
-      let n = (this[g2] = this[g2] = { accessors: {} }).accessors,
+      let n = (this[g$] = this[g$] = { accessors: {} }).accessors,
         s = this.prototype;
       function o(i) {
         let a = ah(i);
@@ -6131,7 +6131,7 @@ var Cr = D((_Ze, oV) => {
   });
   T.freezeMethods(rr);
   var Ia = '[REDACTED ****]',
-    S2 = ['httpAgent', 'httpsAgent'],
+    S$ = ['httpAgent', 'httpsAgent'],
     dAe = 100;
   function PS(t) {
     if (T.hasOwnProp(t, 'toJSON')) return !0;
@@ -6143,7 +6143,7 @@ var Cr = D((_Ze, oV) => {
     }
     return !1;
   }
-  function b2(t) {
+  function b$(t) {
     if (!T.isObject(t)) return !1;
     try {
       return !(
@@ -6195,17 +6195,17 @@ var Cr = D((_Ze, oV) => {
   function hAe(t) {
     let e = new Set();
     if (T.isObject(t))
-      for (let r of S2) {
+      for (let r of S$) {
         let n;
         try {
           n = Object.getOwnPropertyDescriptor(t, r);
         } catch {
           continue;
         }
-        n && 'value' in n && b2(n.value) && e.add(n.value);
+        n && 'value' in n && b$(n.value) && e.add(n.value);
       }
     return (r, n) =>
-      T.isObject(r) && (e.has(r) || (S2.includes(n) && b2(r)) || pAe(r)) ? fAe(r) : r;
+      T.isObject(r) && (e.has(r) || (S$.includes(n) && b$(r)) || pAe(r)) ? fAe(r) : r;
   }
   function mAe(t, e, r) {
     let n = new Set(e.map((i) => String(i).toLowerCase())),
@@ -6247,11 +6247,11 @@ var Cr = D((_Ze, oV) => {
   function bAe(t) {
     return T.isArrayBuffer(t) || T.isArrayBufferView(t) || T.isBlob(t) || T.isFile(t);
   }
-  function x2(t) {
+  function x$(t) {
     let e = new Array(t);
     return (Object.defineProperty(e, 'toJSON', { __proto__: null, value: void 0 }), e);
   }
-  function v2(t, e, r) {
+  function v$(t, e, r) {
     Object.defineProperty(t, e, {
       __proto__: null,
       value: r,
@@ -6260,15 +6260,15 @@ var Cr = D((_Ze, oV) => {
       configurable: !0,
     });
   }
-  var E2 = typeof Set < 'u' ? Set.prototype.values : null,
-    x$ = {
+  var E$ = typeof Set < 'u' ? Set.prototype.values : null,
+    xj = {
       '[object Number]': Number.prototype.valueOf,
       '[object String]': String.prototype.valueOf,
       '[object Boolean]': Boolean.prototype.valueOf,
     };
-  T.isFunction(T.global.BigInt) && (x$['[object BigInt]'] = T.global.BigInt.prototype.valueOf);
+  T.isFunction(T.global.BigInt) && (xj['[object BigInt]'] = T.global.BigInt.prototype.valueOf);
   function xAe(t) {
-    let e = x$[Object.prototype.toString.call(t)];
+    let e = xj[Object.prototype.toString.call(t)];
     if (e)
       try {
         return { value: e.call(t) };
@@ -6276,7 +6276,7 @@ var Cr = D((_Ze, oV) => {
         return;
       }
   }
-  function _2(t, e, r) {
+  function _$(t, e, r) {
     let n = new Set((r || []).map((i) => String(i).toLowerCase())),
       s = new Set(),
       o = (i, a, c, l) => {
@@ -6308,9 +6308,9 @@ var Cr = D((_Ze, oV) => {
         let d = xAe(i);
         if (d) return o(d.value, a, c, !0);
         let p;
-        if (E2 && (i instanceof Set || Object.prototype.toString.call(i) === '[object Set]'))
+        if (E$ && (i instanceof Set || Object.prototype.toString.call(i) === '[object Set]'))
           try {
-            p = E2.call(i);
+            p = E$.call(i);
           } catch {}
         s.add(i);
         let f = (y, S) => {
@@ -6321,11 +6321,11 @@ var Cr = D((_Ze, oV) => {
           },
           g;
         if (p) {
-          g = x2(0);
-          for (let y of p) v2(g, g.length, f(y, g.length));
+          g = x$(0);
+          for (let y of p) v$(g, g.length, f(y, g.length));
         } else if (T.isArray(i)) {
-          g = x2(i.length);
-          for (let y = 0; y < g.length; y++) v2(g, y, T.hasOwnProp(i, y) ? f(i[y], y) : null);
+          g = x$(i.length);
+          for (let y = 0; y < g.length; y++) v$(g, y, T.hasOwnProp(i, y) ? f(i[y], y) : null);
         } else {
           g = Object.create(null);
           for (let [y, S] of Object.entries(i)) {
@@ -6354,18 +6354,18 @@ var Cr = D((_Ze, oV) => {
     )
       if (n.has('headers')) s.headers = Ia;
       else {
-        let o = _2(t.headers, 'headers', r);
+        let o = _$(t.headers, 'headers', r);
         T.isUndefined(o) || (s.headers = o);
       }
     if (T.hasOwnProp(t, 'data'))
       if (n.has('data')) s.data = Ia;
       else {
-        let o = _2(t.data, 'data', r);
+        let o = _$(t.data, 'data', r);
         T.isUndefined(o) || (s.data = o);
       }
     return s;
   }
-  function A2(t) {
+  function A$(t) {
     try {
       return String(t);
     } catch {
@@ -6377,7 +6377,7 @@ var Cr = D((_Ze, oV) => {
       t.errors
         .map((r) => {
           try {
-            return r && r.message ? A2(r.message) : A2(r);
+            return r && r.message ? A$(r.message) : A$(r);
           } catch {
             return '';
           }
@@ -6494,11 +6494,11 @@ var Cr = D((_Ze, oV) => {
         return Buffer.from(t);
       },
     },
-    v$ = 100;
+    vj = 100;
   function YR(t) {
     return T.isPlainObject(t) || T.isArray(t);
   }
-  function E$(t) {
+  function Ej(t) {
     return T.endsWith(t, '[]') ? t.slice(0, -2) : t;
   }
   function LR(t, e, r) {
@@ -6506,7 +6506,7 @@ var Cr = D((_Ze, oV) => {
       ? t
           .concat(e)
           .map(function (s, o) {
-            return ((s = E$(s)), !r && o ? '[' + s + ']' : s);
+            return ((s = Ej(s)), !r && o ? '[' + s + ']' : s);
           })
           .join(r ? '.' : '')
       : e;
@@ -6519,7 +6519,7 @@ var Cr = D((_Ze, oV) => {
   });
   function CS(t, e, r) {
     if (!T.isObject(t)) throw new TypeError('target must be an object');
-    e = e || new (l$ || FormData)();
+    e = e || new (lj || FormData)();
     let n = (E, w) => {
         let R = T.getSafeProp(r, E);
         return T.isUndefined(R) ? w : R;
@@ -6529,7 +6529,7 @@ var Cr = D((_Ze, oV) => {
       i = n('dots', !1),
       a = n('indexes', !1),
       c = n('Blob') || (typeof Blob < 'u' && Blob),
-      l = n('maxDepth', v$),
+      l = n('maxDepth', vj),
       u = c && T.isSpecCompliantForm(e),
       d = [];
     if (!T.isFunction(o)) throw new TypeError('visitor must be a function');
@@ -6571,7 +6571,7 @@ var Cr = D((_Ze, oV) => {
           ((T.isFileList(E) || T.endsWith(w, '[]')) && (O = T.toArray(E)))
         )
           return (
-            (w = E$(w)),
+            (w = Ej(w)),
             O.forEach(function (F, z) {
               !(T.isUndefined(F) || F === null) &&
                 e.append(a === !0 ? LR([w], z, i) : a === null ? w : w + '[]', p(F));
@@ -6598,21 +6598,21 @@ var Cr = D((_Ze, oV) => {
     if (!T.isObject(t)) throw new TypeError('data must be an object');
     return (x(t), e);
   }
-  function w2(t) {
+  function w$(t) {
     let e = { '!': '%21', "'": '%27', '(': '%28', ')': '%29', '~': '%7E', '%20': '+' };
     return encodeURIComponent(t).replace(/[!'()~]|%20/g, function (n) {
       return e[n];
     });
   }
-  function _$(t, e) {
+  function _j(t, e) {
     ((this._pairs = []), t && CS(t, this, e));
   }
-  var A$ = _$.prototype;
-  A$.append = function (e, r) {
+  var Aj = _j.prototype;
+  Aj.append = function (e, r) {
     this._pairs.push([e, r]);
   };
-  A$.toString = function (e) {
-    let r = e ? (n) => e.call(this, n, w2) : w2;
+  Aj.toString = function (e) {
+    let r = e ? (n) => e.call(this, n, w$) : w$;
     return this._pairs
       .map(function (s) {
         return r(s[0]) + '=' + r(s[1]);
@@ -6634,7 +6634,7 @@ var Cr = D((_Ze, oV) => {
       o = T.getSafeProp(n, 'serialize'),
       i;
     if (
-      (o ? (i = o(e, n)) : (i = T.isURLSearchParams(e) ? e.toString() : new _$(e, n).toString(s)),
+      (o ? (i = o(e, n)) : (i = T.isURLSearchParams(e) ? e.toString() : new _j(e, n).toString(s)),
       i)
     ) {
       let a = t.indexOf('#');
@@ -6643,10 +6643,10 @@ var Cr = D((_Ze, oV) => {
     return t;
   }
   var ch = Symbol('internals');
-  function w$(t) {
+  function wj(t) {
     return t ? t.length : 0;
   }
-  function O2(t) {
+  function O$(t) {
     if (t) for (; t.length && t[t.length - 1] === null;) t.pop();
   }
   function CAe(t) {
@@ -6654,7 +6654,7 @@ var Cr = D((_Ze, oV) => {
   }
   function lh(t, e) {
     let r = t.handlers,
-      n = w$(r);
+      n = wj(r);
     (r !== e.handlersRef
       ? ((e.handlersRef = r), e.handlerEntries.clear())
       : n !== e.handlersLength &&
@@ -6701,7 +6701,7 @@ var Cr = D((_Ze, oV) => {
         if (s) {
           if ((r.handlerEntries.delete(n), this.handlers[s.index] !== s.handler)) return;
           ((this.handlers[s.index] = null),
-            r.iterationDepth || (O2(this.handlers), (r.handlersLength = this.handlers.length)));
+            r.iterationDepth || (O$(this.handlers), (r.handlersLength = this.handlers.length)));
         }
       }
       clear() {
@@ -6716,7 +6716,7 @@ var Cr = D((_Ze, oV) => {
           });
         } finally {
           --r.iterationDepth ||
-            (lh(this, r), O2(this.handlers), (r.handlersLength = w$(this.handlers)));
+            (lh(this, r), O$(this.handlers), (r.handlersLength = wj(this.handlers)));
         }
       }
     },
@@ -6729,11 +6729,11 @@ var Cr = D((_Ze, oV) => {
       validateStatusUndefinedResolves: !0,
       encodeBasicAuthUsername: !1,
     },
-    TAe = u$.URLSearchParams,
+    TAe = uj.URLSearchParams,
     UR = 'abcdefghijklmnopqrstuvwxyz',
-    R2 = '0123456789',
-    O$ = { DIGIT: R2, ALPHA: UR, ALPHA_DIGIT: UR + UR.toUpperCase() + R2 },
-    IAe = (t = 16, e = O$.ALPHA_DIGIT) => {
+    R$ = '0123456789',
+    Oj = { DIGIT: R$, ALPHA: UR, ALPHA_DIGIT: UR + UR.toUpperCase() + R$ },
+    IAe = (t = 16, e = Oj.ALPHA_DIGIT) => {
       let r = '',
         { length: n } = e,
         s = new Uint32Array(t);
@@ -6743,8 +6743,8 @@ var Cr = D((_Ze, oV) => {
     },
     kAe = {
       isNode: !0,
-      classes: { URLSearchParams: TAe, FormData: l$, Blob: (typeof Blob < 'u' && Blob) || null },
-      ALPHABET: O$,
+      classes: { URLSearchParams: TAe, FormData: lj, Blob: (typeof Blob < 'u' && Blob) || null },
+      ALPHABET: Oj,
       generateString: IAe,
       protocols: ['http', 'https', 'file', 'data'],
     },
@@ -6775,11 +6775,11 @@ var Cr = D((_Ze, oV) => {
       ...e,
     });
   }
-  var P2 = v$;
-  function R$(t) {
-    if (t > P2)
+  var P$ = vj;
+  function Rj(t) {
+    if (t > P$)
       throw new K(
-        'FormData field is too deeply nested (' + t + ' levels). Max depth: ' + P2,
+        'FormData field is too deeply nested (' + t + ' levels). Max depth: ' + P$,
         K.ERR_FORM_DATA_DEPTH_EXCEEDED,
       );
   }
@@ -6787,10 +6787,10 @@ var Cr = D((_Ze, oV) => {
     let e = [],
       r = /[^.[\]]+|\[([^.[\]]*)]/g,
       n;
-    for (; (n = r.exec(t)) !== null;) (R$(e.length), e.push(n[0] === '[]' ? '' : n[1] || n[0]));
+    for (; (n = r.exec(t)) !== null;) (Rj(e.length), e.push(n[0] === '[]' ? '' : n[1] || n[0]));
     return e;
   }
-  function P$(t) {
+  function Pj(t) {
     let e = {},
       r = Object.keys(t),
       n,
@@ -6799,25 +6799,25 @@ var Cr = D((_Ze, oV) => {
     for (n = 0; n < s; n++) ((o = r[n]), (e[o] = t[o]));
     return e;
   }
-  function C$(t) {
+  function Cj(t) {
     if (!T.isArray(t)) return t;
     let e = Object.keys(t);
-    return e.length !== t.length || e.some((r, n) => r !== String(n)) ? P$(t) : t;
+    return e.length !== t.length || e.some((r, n) => r !== String(n)) ? Pj(t) : t;
   }
   function FAe(t) {
     let e = [t];
     for (; e.length;) {
       let r = e.pop();
       Object.keys(r).forEach((n) => {
-        let s = (r[n] = C$(r[n]));
+        let s = (r[n] = Cj(r[n]));
         (T.isArray(s) || T.isPlainObject(s)) && e.push(s);
       });
     }
     return t;
   }
-  function T$(t) {
+  function Tj(t) {
     function e(r, n, s, o) {
-      R$(o);
+      Rj(o);
       let i = r[o++];
       if (i === '__proto__') return !0;
       let a = Number.isFinite(+i),
@@ -6826,11 +6826,11 @@ var Cr = D((_Ze, oV) => {
         (i = !i && T.isArray(s) ? s.length : i),
         c
           ? (T.hasOwnProp(s, i)
-              ? ((s[i] = C$(s[i])), (s[i] = T.isArray(s[i]) ? s[i].concat(n) : [s[i], n]))
+              ? ((s[i] = Cj(s[i])), (s[i] = T.isArray(s[i]) ? s[i].concat(n) : [s[i], n]))
               : (s[i] = n),
             !a)
           : ((!T.hasOwnProp(s, i) || !T.isObject(s[i])) && (s[i] = []),
-            e(r, n, s[i], o) && T.isArray(s[i]) && (s[i] = P$(s[i])),
+            e(r, n, s[i], o) && T.isArray(s[i]) && (s[i] = Pj(s[i])),
             !a)
       );
     }
@@ -6845,7 +6845,7 @@ var Cr = D((_Ze, oV) => {
     }
     return null;
   }
-  var I$ = Object.freeze([
+  var Ij = Object.freeze([
       'get',
       'delete',
       'head',
@@ -6859,7 +6859,7 @@ var Cr = D((_Ze, oV) => {
       'query',
     ]),
     od = (t, e) => (t != null && T.hasOwnProp(t, e) ? t[e] : void 0);
-  function jAe(t, e, r) {
+  function $Ae(t, e, r) {
     if (T.isString(t))
       try {
         return ((e || JSON.parse)(t), T.trim(t));
@@ -6877,7 +6877,7 @@ var Cr = D((_Ze, oV) => {
           s = n.indexOf('application/json') > -1,
           o = T.isObject(e);
         if ((o && T.isHTMLForm(e) && (e = new FormData(e)), T.isFormData(e)))
-          return s ? JSON.stringify(T$(e)) : e;
+          return s ? JSON.stringify(Tj(e)) : e;
         if (
           T.isArrayBuffer(e) ||
           T.isBuffer(e) ||
@@ -6903,7 +6903,7 @@ var Cr = D((_Ze, oV) => {
             return CS(a ? { 'files[]': e } : e, u && new u(), c);
           }
         }
-        return o || s ? (r.setContentType('application/json', !1), jAe(e)) : e;
+        return o || s ? (r.setContentType('application/json', !1), $Ae(e)) : e;
       },
     ],
     transformResponse: [
@@ -6938,7 +6938,7 @@ var Cr = D((_Ze, oV) => {
     },
     headers: { common: { Accept: 'application/json, text/plain, */*', 'Content-Type': void 0 } },
   };
-  T.forEach(I$, (t) => {
+  T.forEach(Ij, (t) => {
     pd.headers[t] = {};
   });
   function FR(t, e) {
@@ -6954,7 +6954,7 @@ var Cr = D((_Ze, oV) => {
       o
     );
   }
-  function k$(t) {
+  function kj(t) {
     return !!(t && t.__CANCEL__);
   }
   var Da = class extends K {
@@ -6978,7 +6978,7 @@ var Cr = D((_Ze, oV) => {
           ),
         );
   }
-  function $Ae(t) {
+  function jAe(t) {
     return typeof t != 'string' ? !1 : /^([a-z][a-z\d+\-.]*:)?\/\//i.test(t);
   }
   function VAe(t, e) {
@@ -6990,14 +6990,14 @@ var Cr = D((_Ze, oV) => {
       : t.slice(0, r) + '/' + e.replace(/^\/+/, '');
   }
   var zAe = /[\t\n\r]/g;
-  function N$(t) {
+  function Nj(t) {
     if (typeof t != 'string') return t;
     let e = 0;
     for (; e < t.length && t.charCodeAt(e) <= 32;) e++;
     return t.slice(e).replace(zAe, '');
   }
-  var qAe = /^https?:(?!\/\/)/i;
-  function HAe(t) {
+  var HAe = /^https?:(?!\/\/)/i;
+  function qAe(t) {
     return (
       t && t.replace(/(^|&)([^=&]*=)?[^&]+/g, (e, r, n = '') => ''.concat(r).concat(n).concat(Ia))
     );
@@ -7006,12 +7006,12 @@ var Cr = D((_Ze, oV) => {
     let e = t.replace(/^(https?:\/{0,2})[^/?#]*@/i, '$1'.concat(Ia, '@')),
       r = e.indexOf('#'),
       s = (r === -1 ? e : e.slice(0, r)).replace(/([?&][^=&#]*=)[^&#]*/g, '$1'.concat(Ia));
-    return r === -1 ? s : ''.concat(s, '#').concat(HAe(e.slice(r + 1)));
+    return r === -1 ? s : ''.concat(s, '#').concat(qAe(e.slice(r + 1)));
   }
-  function C2(t, e) {
+  function C$(t, e) {
     if (typeof t == 'string') {
-      let r = N$(t);
-      if (qAe.test(r))
+      let r = Nj(t);
+      if (HAe.test(r))
         throw new K(
           'Invalid URL '.concat(JSON.stringify(GAe(r)), ': missing "//" after protocol'),
           K.ERR_INVALID_URL,
@@ -7020,9 +7020,9 @@ var Cr = D((_Ze, oV) => {
     }
   }
   function hP(t, e, r, n) {
-    C2(e, n);
-    let s = !$Ae(e);
-    return t && (s || r === !1) ? (C2(t, n), VAe(t, e)) : e;
+    C$(e, n);
+    let s = !jAe(e);
+    return t && (s || r === !1) ? (C$(t, n), VAe(t, e)) : e;
   }
   var WAe = Object.prototype.hasOwnProperty,
     KAe = { ftp: 21, gopher: 70, http: 80, https: 443, ws: 80, wss: 443 };
@@ -7033,12 +7033,12 @@ var Cr = D((_Ze, oV) => {
       return null;
     }
   }
-  function T2(t) {
+  function T$(t) {
     let e = process.env;
     if (!(t in Object.prototype && !WAe.call(e, t))) return e[t];
   }
   function bS(t) {
-    return T2(t.toLowerCase()) || T2(t.toUpperCase()) || '';
+    return T$(t.toLowerCase()) || T$(t.toUpperCase()) || '';
   }
   function XAe(t, e) {
     let r = bS('no_proxy').toLowerCase();
@@ -7111,7 +7111,7 @@ var Cr = D((_Ze, oV) => {
     throw new K('Unsupported protocol ' + s, K.ERR_NOT_SUPPORT);
   }
   var ewe = ['content-type', 'content-length'];
-  function B$(t, e, r) {
+  function Bj(t, e, r) {
     if (r !== 'content-only') {
       t.set(e);
       return;
@@ -7120,7 +7120,7 @@ var Cr = D((_Ze, oV) => {
       ewe.includes(n.toLowerCase()) && t.set(n, s);
     });
   }
-  var jR = Symbol('internals'),
+  var $R = Symbol('internals'),
     xS = class extends os.Transform {
       constructor(e) {
         ((e = T.toFlatObject(
@@ -7137,7 +7137,7 @@ var Cr = D((_Ze, oV) => {
           (n, s) => !T.isUndefined(s[n]),
         )),
           super({ readableHighWaterMark: e.chunkSize }));
-        let r = (this[jR] = {
+        let r = (this[$R] = {
           timeWindow: e.timeWindow,
           chunkSize: e.chunkSize,
           maxRate: e.maxRate,
@@ -7154,11 +7154,11 @@ var Cr = D((_Ze, oV) => {
         });
       }
       _read(e) {
-        let r = this[jR];
+        let r = this[$R];
         return (r.onReadCallback && r.onReadCallback(), super._read(e));
       }
       _transform(e, r, n) {
-        let s = this[jR],
+        let s = this[$R],
           o = s.maxRate,
           i = this.readableHighWaterMark,
           a = s.timeWindow,
@@ -7213,20 +7213,20 @@ var Cr = D((_Ze, oV) => {
         });
       }
     },
-    { asyncIterator: I2 } = Symbol,
-    D$ = async function* (t) {
+    { asyncIterator: I$ } = Symbol,
+    Dj = async function* (t) {
       t.stream
         ? yield* t.stream()
         : t.arrayBuffer
           ? yield await t.arrayBuffer()
-          : t[I2]
-            ? yield* t[I2]()
+          : t[I$]
+            ? yield* t[I$]()
             : yield t;
     },
     twe = Bt.ALPHABET.ALPHA_DIGIT + '-_',
     hh = typeof TextEncoder == 'function' ? new TextEncoder() : new iP.TextEncoder(),
-    jl = '\r\n',
-    rwe = hh.encode(jl),
+    $l = '\r\n',
+    rwe = hh.encode($l),
     nwe = 2,
     QR = class {
       constructor(e, r) {
@@ -7235,13 +7235,13 @@ var Cr = D((_Ze, oV) => {
           o = 'Content-Disposition: form-data; name="'
             .concat(n(e), '"')
             .concat(!s && r.name ? '; filename="'.concat(n(r.name), '"') : '')
-            .concat(jl);
-        if (s) r = hh.encode(String(r).replace(/\r?\n|\r\n?/g, jl));
+            .concat($l);
+        if (s) r = hh.encode(String(r).replace(/\r?\n|\r\n?/g, $l));
         else {
           let i = String(r.type || 'application/octet-stream').replace(/[\r\n]/g, '');
-          o += 'Content-Type: '.concat(i).concat(jl);
+          o += 'Content-Type: '.concat(i).concat($l);
         }
-        ((this.headers = hh.encode(o + jl)),
+        ((this.headers = hh.encode(o + $l)),
           (this.contentLength = s ? r.byteLength : r.size),
           (this.size = this.headers.byteLength + this.contentLength + nwe),
           (this.name = e),
@@ -7250,7 +7250,7 @@ var Cr = D((_Ze, oV) => {
       async *encode() {
         yield this.headers;
         let { value: e } = this;
-        (T.isTypedArray(e) ? yield e : yield* D$(e), yield rwe);
+        (T.isTypedArray(e) ? yield e : yield* Dj(e), yield rwe);
       }
       static escapeName(e) {
         return String(e).replace(/[\r\n"]/g, (r) => ({ '\r': '%0D', '\n': '%0A', '"': '%22' })[r]);
@@ -7264,8 +7264,8 @@ var Cr = D((_Ze, oV) => {
       } = r || {};
       if (!T.isFormData(t)) throw new TypeError('FormData instance required');
       if (o.length < 1 || o.length > 70) throw new Error('boundary must be 1-70 characters long');
-      let i = hh.encode('--' + o + jl),
-        a = hh.encode('--' + o + '--' + jl),
+      let i = hh.encode('--' + o + $l),
+        a = hh.encode('--' + o + '--' + $l),
         c = a.byteLength,
         l = Array.from(t.entries()).map(([d, p]) => {
           let f = new QR(d, p);
@@ -7310,7 +7310,7 @@ var Cr = D((_Ze, oV) => {
             if (!f.destroyed && !f.closed && iP.isDeepStrictEqual(g, r)) return f;
           }
         }
-        let s = p$.connect(e, r),
+        let s = pj.connect(e, r),
           o,
           i,
           a = () => {
@@ -7369,13 +7369,13 @@ var Cr = D((_Ze, oV) => {
       for (; e && t.charCodeAt(e - 1) === 46;) e--;
       return e === t.length ? t : t.slice(0, e);
     },
-    M$ = (t) => {
+    Mj = (t) => {
       let e = t.split('.');
       return e.length !== 4 || e[0] !== '127'
         ? !1
         : e.every((r) => /^\d+$/.test(r) && Number(r) >= 0 && Number(r) <= 255);
     },
-    $R = (t) => {
+    jR = (t) => {
       if (/^0[xX][0-9a-fA-F]+$/.test(t)) {
         let e = parseInt(t.slice(2), 16);
         return Number.isFinite(e) ? e : null;
@@ -7391,7 +7391,7 @@ var Cr = D((_Ze, oV) => {
       }
       return null;
     },
-    L$ = (t) => {
+    Lj = (t) => {
       if (typeof t != 'string' || !t || t.indexOf(':') !== -1) return t;
       let e = t;
       if (
@@ -7403,20 +7403,20 @@ var Cr = D((_Ze, oV) => {
       let r = e.split('.');
       if (r.some((u) => u === '')) return t;
       if (r.length === 4) {
-        let u = r.map($R);
+        let u = r.map(jR);
         return u.some((d) => d === null || d < 0 || d > 255) ? t : u.join('.');
       }
       if (r.length > 4 || r.length === 1) return t;
       let n = r.slice(0, -1),
         s = r[r.length - 1],
         o = 4 - n.length,
-        i = $R(s);
+        i = jR(s);
       if (i === null) return t;
       let a = (1 << (8 * o)) - 1;
       if (i < 0 || i > a) return t;
       let c = new Array(o).fill(0);
       for (let u = o - 1, d = i; u >= 0; u--, d >>= 8) c[u] = d & 255;
-      let l = n.map($R);
+      let l = n.map(jR);
       return l.some((u) => u === null || u < 0 || u > 255) ? t : [...l, ...c].join('.');
     },
     VR = (t) => /^0{1,4}$/.test(t),
@@ -7437,7 +7437,7 @@ var Cr = D((_Ze, oV) => {
     cwe = (t) => {
       if (t === '::1') return !0;
       let e = t.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
-      if (e) return M$(e[1]);
+      if (e) return Mj(e[1]);
       let r = t.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
       if (r) {
         let s = parseInt(r[1], 16);
@@ -7450,7 +7450,7 @@ var Cr = D((_Ze, oV) => {
       }
       return !1;
     },
-    k2 = (t) => (t ? (iwe.has(t) || M$(t) || awe(t) ? !0 : cwe(t)) : !1),
+    k$ = (t) => (t ? (iwe.has(t) || Mj(t) || awe(t) ? !0 : cwe(t)) : !1),
     lwe = { http: 80, https: 443, ws: 80, wss: 443, ftp: 21 },
     uwe = (t) => {
       let e = t,
@@ -7480,7 +7480,7 @@ var Cr = D((_Ze, oV) => {
     },
     dwe = /^(?:::|(?:0{1,4}:){1,4}:|(?:0{1,4}:){5})ffff:(\d+\.\d+\.\d+\.\d+)$/i,
     pwe = /^(?:::|(?:0{1,4}:){1,4}:|(?:0{1,4}:){5})ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i,
-    U$ = (t) => {
+    Uj = (t) => {
       if (typeof t != 'string' || t.indexOf(':') === -1) return t;
       let e = t.match(dwe);
       if (e) return e[1];
@@ -7497,7 +7497,7 @@ var Cr = D((_Ze, oV) => {
       return t;
     },
     fwe = /^(?:0|[1-9]\d{0,2})$/,
-    F$ = (t) => {
+    Fj = (t) => {
       let e = t.split('.');
       return e.length === 4 && e.every((r) => fwe.test(r) && Number(r) <= 255)
         ? e.map(Number)
@@ -7521,8 +7521,8 @@ var Cr = D((_Ze, oV) => {
             return [(s >> 8) & 255, s & 255];
           });
     },
-    j$ = (t) => (typeof t != 'string' || !t ? null : t.indexOf(':') !== -1 ? mwe(t) : F$(t)),
-    N2 = (t) => {
+    $j = (t) => (typeof t != 'string' || !t ? null : t.indexOf(':') !== -1 ? mwe(t) : Fj(t)),
+    N$ = (t) => {
       if (!t) return t;
       t.charAt(0) === '[' && t.charAt(t.length - 1) === ']' && (t = t.slice(1, -1));
       let e = eP(t);
@@ -7535,12 +7535,12 @@ var Cr = D((_Ze, oV) => {
       else if (/[\u0080-\uffff]/.test(e)) {
         let n = /^[*.]+/.exec(e),
           s = n ? n[0] : '',
-          o = u$.domainToASCII(e.slice(s.length));
+          o = uj.domainToASCII(e.slice(s.length));
         if (!o) return '';
         e = s + eP(o);
       }
-      let r = L$(e);
-      return r !== e ? r : U$(e);
+      let r = Lj(e);
+      return r !== e ? r : Uj(e);
     },
     gwe = (t) => {
       let e = t,
@@ -7563,8 +7563,8 @@ var Cr = D((_Ze, oV) => {
         } catch {
           return null;
         }
-      else if (((e = L$(e)), !F$(e))) return null;
-      return { normalized: U$(e), wasIPv6: o };
+      else if (((e = Lj(e)), !Fj(e))) return null;
+      return { normalized: Uj(e), wasIPv6: o };
     },
     ywe = /^(.+)\/(0|[1-9]\d{0,2})$/,
     Swe = (t) => {
@@ -7579,7 +7579,7 @@ var Cr = D((_Ze, oV) => {
         if (r < 96) return null;
         r -= 96;
       }
-      let i = j$(s);
+      let i = $j(s);
       return !i || r > i.length * 8 ? null : { bytes: i, prefix: r };
     },
     bwe = (t, e, r) => {
@@ -7603,8 +7603,8 @@ var Cr = D((_Ze, oV) => {
     if (!r) return !1;
     if (r === '*') return !0;
     let n = Number.parseInt(e.port, 10) || lwe[e.protocol.split(':', 1)[0]] || 0,
-      s = N2(e.hostname.toLowerCase()),
-      o = j$(s);
+      s = N$(e.hostname.toLowerCase()),
+      o = $j(s);
     return r.split(/[\s,]+/).some((i) => {
       if (!i) return !1;
       if (i === '*') return !0;
@@ -7613,11 +7613,11 @@ var Cr = D((_Ze, oV) => {
         return a !== null && !!o && o.length === a.bytes.length && bwe(o, a.bytes, a.prefix);
       let [c, l] = uwe(i);
       return (
-        (c = N2(c)),
+        (c = N$(c)),
         !c || (l && l !== n)
           ? !1
           : (c.charAt(0) === '*' && (c = c.slice(1)),
-            c.charAt(0) === '.' ? s.endsWith(c) : s === c || (k2(s) && k2(c)))
+            c.charAt(0) === '.' ? s.endsWith(c) : s === c || (k$(s) && k$(c)))
       );
     });
   }
@@ -7700,8 +7700,8 @@ var Cr = D((_Ze, oV) => {
       (t, e = T.asap) =>
       (...r) =>
         e(() => t(...r)),
-    B2 = (t) => (t >= 48 && t <= 57) || (t >= 65 && t <= 70) || (t >= 97 && t <= 102),
-    mP = (t, e, r) => e + 2 < r && B2(t.charCodeAt(e + 1)) && B2(t.charCodeAt(e + 2)),
+    B$ = (t) => (t >= 48 && t <= 57) || (t >= 65 && t <= 70) || (t >= 97 && t <= 102),
+    mP = (t, e, r) => e + 2 < r && B$(t.charCodeAt(e + 1)) && B$(t.charCodeAt(e + 2)),
     _S = (t) => (t <= 57 ? t - 48 : (t & 223) - 55),
     _we = (t) =>
       (t >= 65 && t <= 90) ||
@@ -7717,7 +7717,7 @@ var Cr = D((_Ze, oV) => {
         r = t % 4;
       return e * 3 + (r === 2 ? 1 : r === 3 ? 2 : 0);
     },
-    $$ = (t) => {
+    jj = (t) => {
       let e = t.length,
         r = 0;
       return (
@@ -7726,7 +7726,7 @@ var Cr = D((_Ze, oV) => {
       );
     },
     Owe = (t) => {
-      if (t.indexOf('%') === -1) return $$(t);
+      if (t.indexOf('%') === -1) return jj(t);
       let e = 0,
         r = 0,
         n = 0;
@@ -7765,9 +7765,9 @@ var Cr = D((_Ze, oV) => {
           r++;
         }
       }
-      return s || n > 2 || (n > 0 && (r + n) % 4 !== 0) || r % 4 === 1 ? $$(t) : wwe(r);
+      return s || n > 2 || (n > 0 && (r + n) % 4 !== 0) || r % 4 === 1 ? jj(t) : wwe(r);
     },
-    V$ = (t, e, r) => {
+    Vj = (t, e, r) => {
       if (!t || typeof t != 'string' || !/^data:/i.test(t)) return 0;
       let n = t.indexOf(',');
       if (n < 0) return 0;
@@ -7789,25 +7789,25 @@ var Cr = D((_Ze, oV) => {
     };
   function Pwe(t) {
     let e = typeof t == 'string' ? t.indexOf('#') : -1;
-    return V$(e === -1 ? t : t.slice(0, e), Rwe, /; *base64[\t\n\f\r ]*$/i);
+    return Vj(e === -1 ? t : t.slice(0, e), Rwe, /; *base64[\t\n\f\r ]*$/i);
   }
   function Cwe(t) {
-    return V$(t, Owe, /;base64$/i);
+    return Vj(t, Owe, /;base64$/i);
   }
-  var D2 = { flush: oo.constants.Z_SYNC_FLUSH, finishFlush: oo.constants.Z_SYNC_FLUSH },
+  var D$ = { flush: oo.constants.Z_SYNC_FLUSH, finishFlush: oo.constants.Z_SYNC_FLUSH },
     Twe = {
       flush: oo.constants.BROTLI_OPERATION_FLUSH,
       finishFlush: oo.constants.BROTLI_OPERATION_FLUSH,
     },
     Iwe = { flush: oo.constants.ZSTD_e_flush, finishFlush: oo.constants.ZSTD_e_flush },
-    z$ = T.isFunction(oo.createBrotliDecompress),
-    q$ = T.isFunction(oo.createZstdDecompress),
-    H$ = 'gzip, compress, deflate' + (z$ ? ', br' : ''),
-    kwe = H$ + (q$ ? ', zstd' : ''),
-    M2 = typeof process < 'u' && process.nextTick ? process.nextTick.bind(process) : T.asap,
+    zj = T.isFunction(oo.createBrotliDecompress),
+    Hj = T.isFunction(oo.createZstdDecompress),
+    qj = 'gzip, compress, deflate' + (zj ? ', br' : ''),
+    kwe = qj + (Hj ? ', zstd' : ''),
+    M$ = typeof process < 'u' && process.nextTick ? process.nextTick.bind(process) : T.asap,
     { http: Nwe, https: Bwe } = ZEe,
     IS = /https:?/,
-    L2 = Symbol('axios.http.socketListener'),
+    L$ = Symbol('axios.http.socketListener'),
     ph = Symbol('axios.http.currentReq'),
     uh = Symbol('axios.http.destroyCleanup');
   function Dwe() {
@@ -7819,8 +7819,8 @@ var Cr = D((_Ze, oV) => {
   }
   var tP = Symbol('axios.http.installedTunnel'),
     Lwe = new Map(),
-    U2 = new WeakMap(),
-    F2 = new WeakMap(),
+    U$ = new WeakMap(),
+    F$ = new WeakMap(),
     Uwe = ['createConnection', 'getName'],
     Fwe = [
       'addRequest',
@@ -7832,22 +7832,22 @@ var Cr = D((_Ze, oV) => {
       '_cacheSession',
       '_evictSession',
     ],
-    j2 = { 22: 21, 24: 5 };
-  function jwe(t = process.versions && process.versions.node) {
+    $$ = { 22: 21, 24: 5 };
+  function $we(t = process.versions && process.versions.node) {
     if (!t) return !1;
     let [e, r] = t.split('.').map((n) => Number(n));
     return !Number.isInteger(e) || !Number.isInteger(r)
       ? !1
       : e > 24
         ? !0
-        : j2[e] != null && r >= j2[e];
+        : $$[e] != null && r >= $$[e];
   }
-  function $2(t, e = process.versions && process.versions.node) {
-    if (!jwe(e)) return !1;
+  function j$(t, e = process.versions && process.versions.node) {
+    if (!$we(e)) return !1;
     let r = t && t.options;
     return !!(r && T.hasOwnProp(r, 'proxyEnv') && r.proxyEnv != null);
   }
-  function $we(t, e, r) {
+  function jwe(t, e, r) {
     return IS.test(t.protocol) ? r || wS.globalAgent : e || oP.globalAgent;
   }
   function Vwe(t, e) {
@@ -7875,7 +7875,7 @@ var Cr = D((_Ze, oV) => {
             '; use an agent constructed without proxyEnv',
           K.ERR_BAD_OPTION_VALUE,
         );
-    let s = F2.get(r);
+    let s = F$.get(r);
     if (!s) {
       s = new e.Agent({ ...n, proxyEnv: void 0 });
       let o = r.destroy;
@@ -7886,37 +7886,37 @@ var Cr = D((_Ze, oV) => {
           s.destroy();
         }
       }),
-        F2.set(r, s));
+        F$.set(r, s));
     }
     for (let o of Uwe) s[o] = r[o] === e.Agent.prototype[o] ? e.Agent.prototype[o] : aP(r[o], r);
     return s;
   }
-  function G$(t) {
+  function Gj(t) {
     return /^\\\\[.?]\\pipe\\/i.test(t) || t.charAt(0) === '\0';
   }
-  function V2(t) {
-    return G$(t) ? t : pS.resolve(t);
+  function V$(t) {
+    return Gj(t) ? t : pS.resolve(t);
   }
   var zwe = 103;
-  function qwe(t) {
-    if (G$(t)) return t;
+  function Hwe(t) {
+    if (Gj(t)) return t;
     let e = pS.resolve(t);
     if (pS.isAbsolute(t) || Buffer.byteLength(e) <= zwe) return e;
     let r = pS.relative(process.cwd(), e) || '.';
     return Buffer.byteLength(r) < Buffer.byteLength(e) ? r : e;
   }
-  function z2(t, e, r) {
+  function z$(t, e, r) {
     let n = IS.test(t.protocol),
       s = Vwe(n ? r : e, n ? wS : oP);
     ((t.agent = s), t.agents && (t.agents[n ? 'https' : 'http'] = s));
   }
-  function Hwe(t, e) {
+  function qwe(t, e) {
     let r = t.protocol + '//' + t.hostname + ':' + (t.port || '') + '#' + (t.auth || ''),
-      n = e ? U2.get(e) || U2.set(e, new Map()).get(e) : Lwe,
+      n = e ? U$.get(e) || U$.set(e, new Map()).get(e) : Lwe,
       s = n.get(r);
     if (s) return s;
     let o = e && e.options ? { ...e.options, ...t } : t;
-    s = new d$(o);
+    s = new dj(o);
     let i = s.callback;
     return (
       (s.callback = function (c, l) {
@@ -7929,8 +7929,8 @@ var Cr = D((_Ze, oV) => {
       s
     );
   }
-  var q2 = Bt.protocols.map((t) => t + ':'),
-    H2 = (t) => {
+  var H$ = Bt.protocols.map((t) => t + ':'),
+    q$ = (t) => {
       if (!T.isString(t)) return t;
       try {
         return decodeURIComponent(t);
@@ -7938,7 +7938,7 @@ var Cr = D((_Ze, oV) => {
         return t;
       }
     },
-    G2 = (t, [e, r]) => (t.on('end', r).on('error', r), e),
+    G$ = (t, [e, r]) => (t.on('end', r).on('error', r), e),
     Gwe = new ZR(),
     Wwe = [
       'host',
@@ -7962,7 +7962,7 @@ var Cr = D((_Ze, oV) => {
   function Ywe(t, e, r) {
     ((t.auth = void 0),
       (t.query = void 0),
-      K$(t, r) || W$(t.headers, new Set(['authorization', 'cookie'])),
+      Kj(t, r) || Wj(t.headers, new Set(['authorization', 'cookie'])),
       t.beforeRedirects.proxy && t.beforeRedirects.proxy(t),
       t.beforeRedirects.auth && t.beforeRedirects.auth(t),
       t.beforeRedirects.sensitiveHeaders && t.beforeRedirects.sensitiveHeaders(t, r),
@@ -7972,13 +7972,13 @@ var Cr = D((_Ze, oV) => {
       (t.host = void 0),
       rP(t));
   }
-  function W$(t, e) {
+  function Wj(t, e) {
     t &&
       Object.keys(t).forEach((r) => {
         e.has(r.toLowerCase()) && delete t[r];
       });
   }
-  function K$(t, e) {
+  function Kj(t, e) {
     if (!e) return !1;
     try {
       return new URL(e.url).origin === new URL(t.href).origin;
@@ -7986,10 +7986,10 @@ var Cr = D((_Ze, oV) => {
       return !1;
     }
   }
-  function Y$(t, e, r, n, s, o, i = !0) {
+  function Yj(t, e, r, n, s, o, i = !0) {
     let a = e,
-      c = $we(t, o, s);
-    if (!a && a !== !1 && i && !$2(c)) {
+      c = jwe(t, o, s);
+    if (!a && a !== !1 && i && !j$(c)) {
       let l = QAe(r);
       l && (xwe(r) || (a = new URL(l)));
     }
@@ -8014,7 +8014,7 @@ var Cr = D((_Ze, oV) => {
         else if (y) throw new K('Invalid proxy authorization', K.ERR_BAD_OPTION, { proxy: a });
       }
       if (IS.test(t.protocol)) {
-        if (!(s instanceof d$)) {
+        if (!(s instanceof dj)) {
           let y = u('hostname') || u('host'),
             S = u('port'),
             x = u('protocol'),
@@ -8033,7 +8033,7 @@ var Cr = D((_Ze, oV) => {
               auth: f && typeof f == 'string' ? f : void 0,
             };
           R.protocol === 'https:' && (O.ALPNProtocols = ['http/1.1']);
-          let k = Hwe(O, s);
+          let k = qwe(O, s);
           ((t.agent = k), t.agents && (t.agents.https = k));
         }
       } else {
@@ -8056,9 +8056,9 @@ var Cr = D((_Ze, oV) => {
     }
     return (
       (t.beforeRedirects.proxy = function (u) {
-        Y$(u, e, u.href, !0, s, o, i);
+        Yj(u, e, u.href, !0, s, o, i);
       }),
-      !!(a || (e !== !1 && i && $2(c)))
+      !!(a || (e !== !1 && i && j$(c)))
     );
   }
   var Xwe = typeof process < 'u' && T.kindOf(process) === 'process',
@@ -8081,10 +8081,10 @@ var Cr = D((_Ze, oV) => {
       if (!T.isString(t)) throw new K('address must be a string', K.ERR_BAD_OPTION_VALUE);
       return { address: t, family: e || (t.indexOf('.') < 0 ? 6 : 4) };
     },
-    W2 = (t, e) => Jwe(T.isObject(t) ? t : { address: t, family: e }),
-    K2 = new WeakMap(),
+    W$ = (t, e) => Jwe(T.isObject(t) ? t : { address: t, family: e }),
+    K$ = new WeakMap(),
     Zwe = (t) => {
-      let e = K2.get(t);
+      let e = K$.get(t);
       if (e) return e;
       let r = owe(t, (n) => (T.isArray(n) ? n : [n]));
       return (
@@ -8093,14 +8093,14 @@ var Cr = D((_Ze, oV) => {
             if (i) return o(i);
             let l;
             try {
-              l = T.isArray(a) ? a.map((u) => W2(u)) : [W2(a, c)];
+              l = T.isArray(a) ? a.map((u) => W$(u)) : [W$(a, c)];
             } catch (u) {
               return o(u);
             }
             s.all ? o(i, l) : o(i, l[0].address, l[0].family);
           });
         }),
-        K2.set(t, e),
+        K$.set(t, e),
         e
       );
     },
@@ -8115,7 +8115,7 @@ var Cr = D((_Ze, oV) => {
             HTTP2_HEADER_METHOD: a,
             HTTP2_HEADER_PATH: c,
             HTTP2_HEADER_STATUS: l,
-          } = p$.constants,
+          } = pj.constants,
           u = { [i]: t.protocol.replace(':', ''), [a]: t.method, [c]: t.path };
         T.forEach(s, (p, f) => {
           f.charAt(0) !== ':' && (u[f] = p);
@@ -8156,7 +8156,7 @@ var Cr = D((_Ze, oV) => {
             k = i('maxBodyLength'),
             F = i('maxContentLength'),
             z = i('decompress'),
-            j,
+            $,
             M = !1,
             V,
             Q;
@@ -8188,11 +8188,11 @@ var Cr = D((_Ze, oV) => {
           function U() {
             Q && (clearTimeout(Q), (Q = null));
           }
-          function $(ce = i('timeout')) {
+          function j(ce = i('timeout')) {
             let he = ce ? 'timeout of ' + ce + 'ms exceeded' : 'timeout exceeded',
-              He = i('timeoutErrorMessage');
+              qe = i('timeoutErrorMessage');
             return (
-              He && (he = He),
+              qe && (he = qe),
               new K(he, a.clarifyTimeoutError ? K.ETIMEDOUT : K.ECONNABORTED, e, V)
             );
           }
@@ -8207,13 +8207,13 @@ var Cr = D((_Ze, oV) => {
             (e.cancelToken && e.cancelToken.subscribe(C),
             e.signal && (e.signal.aborted ? C() : e.signal.addEventListener('abort', C))),
             o((ce, he) => {
-              if (((j = !0), U(), he)) {
+              if ((($ = !0), U(), he)) {
                 ((M = !0), te());
                 return;
               }
-              let { data: He } = ce;
-              if (He instanceof os.Readable || He instanceof os.Duplex) {
-                let mt = os.finished(He, () => {
+              let { data: qe } = ce;
+              if (qe instanceof os.Readable || qe instanceof os.Duplex) {
+                let mt = os.finished(qe, () => {
                   (mt(), te());
                 });
               } else te();
@@ -8221,7 +8221,7 @@ var Cr = D((_Ze, oV) => {
           let X = hP(i('baseURL'), i('url'), i('allowAbsoluteUrls'), e),
             se = w ? 'http://localhost' : Bt.hasBrowserEnv ? Bt.origin : void 0,
             ue = new URL(X, se),
-            Ue = ue.protocol || q2[0];
+            Ue = ue.protocol || H$[0];
           if (Ue === 'data:') {
             if (F > -1) {
               let he = String(i('url') || X || '');
@@ -8256,7 +8256,7 @@ var Cr = D((_Ze, oV) => {
                   config: e,
                 }));
           }
-          if (q2.indexOf(Ue) === -1)
+          if (H$.indexOf(Ue) === -1)
             return s(new K('Unsupported protocol ' + Ue, K.ERR_BAD_REQUEST, e));
           let ye = rr.from(e.headers).normalize();
           ye.set('User-Agent', 'axios/' + fh, !1);
@@ -8278,7 +8278,7 @@ var Cr = D((_Ze, oV) => {
             T.isFunction(c.getHeaders) &&
             c.getHeaders !== Object.prototype.getHeaders
           ) {
-            if ((B$(ye, c.getHeaders(), i('formDataHeaderPolicy')), !ye.hasContentLength()))
+            if ((Bj(ye, c.getHeaders(), i('formDataHeaderPolicy')), !ye.hasContentLength()))
               try {
                 let ce = await iP.promisify(c.getLength).call(c);
                 Number.isFinite(ce) && ce >= 0 && ye.setContentLength(ce);
@@ -8286,7 +8286,7 @@ var Cr = D((_Ze, oV) => {
           } else if (T.isBlob(c) || T.isFile(c))
             (c.size && ye.setContentType(c.type || 'application/octet-stream'),
               ye.setContentLength(c.size || 0),
-              (c = os.Readable.from(D$(c))));
+              (c = os.Readable.from(Dj(c))));
           else if (c && !T.isStream(c)) {
             if (!Buffer.isBuffer(c))
               if (T.isArrayBuffer(c)) c = Buffer.from(new Uint8Array(c));
@@ -8305,15 +8305,15 @@ var Cr = D((_Ze, oV) => {
           let B = T.toFiniteNumber(ye.getContentLength());
           T.isArray(Ft) ? ((Lr = Ft[0]), (pe = Ft[1])) : (Lr = pe = Ft);
           let L,
-            q = i('auth');
-          if (q) {
-            let ce = T.getSafeProp(q, 'username') || '',
-              he = T.getSafeProp(q, 'password') || '';
+            H = i('auth');
+          if (H) {
+            let ce = T.getSafeProp(H, 'username') || '',
+              he = T.getSafeProp(H, 'password') || '';
             L = ce + ':' + he;
           }
           if (!L && (ue.username || ue.password)) {
-            let ce = H2(ue.username),
-              he = H2(ue.password);
+            let ce = q$(ue.username),
+              he = q$(ue.password);
             L = ce + ':' + he;
           }
           L && ye.delete('authorization');
@@ -8327,7 +8327,7 @@ var Cr = D((_Ze, oV) => {
             'Accept-Encoding',
             T.hasOwnProp(a, 'advertiseZstdAcceptEncoding') && a.advertiseZstdAcceptEncoding === !0
               ? kwe
-              : H$,
+              : qj,
             !1,
           ),
             A && l && (f = Object.assign(Object.create(null), f, { lookup: l })));
@@ -8352,10 +8352,10 @@ var Cr = D((_Ze, oV) => {
             let ce = w,
               he = i('allowedSocketPaths');
             if (he != null) {
-              let He = Array.isArray(he) ? he : [he];
-              ce = qwe(w);
-              let mt = V2(ce);
-              if (!He.some((vr) => typeof vr == 'string' && V2(vr) === mt))
+              let qe = Array.isArray(he) ? he : [he];
+              ce = Hwe(w);
+              let mt = V$(ce);
+              if (!qe.some((vr) => typeof vr == 'string' && V$(vr) === mt))
                 return s(
                   new K(
                     'socketPath "'.concat(w, '" is not permitted by allowedSocketPaths'),
@@ -8369,7 +8369,7 @@ var Cr = D((_Ze, oV) => {
             ('socketPath' in Object.prototype && (Z.socketPath = void 0),
               (Z.hostname = ue.hostname.startsWith('[') ? ue.hostname.slice(1, -1) : ue.hostname),
               (Z.port = ue.port),
-              (me = Y$(
+              (me = Yj(
                 Z,
                 g,
                 Ue + '//' + ue.hostname + (ue.port ? ':' + ue.port : '') + Z.path,
@@ -8384,9 +8384,9 @@ var Cr = D((_Ze, oV) => {
             Xe = IS.test(Z.protocol);
           if (
             (!A && g === !1
-              ? (z2(Z, y, S),
+              ? (z$(Z, y, S),
                 (Z.beforeRedirects.direct = (ce) => {
-                  z2(ce, y, S);
+                  z$(ce, y, S);
                 }))
               : Z.agent == null && (Z.agent = Xe ? S : y),
             A)
@@ -8405,16 +8405,16 @@ var Cr = D((_Ze, oV) => {
               let he = i('beforeRedirect');
               if ((he && (Z.beforeRedirects.config = he), L)) {
                 let mt = ue.origin,
-                  jt = L;
+                  $t = L;
                 Z.beforeRedirects.auth = function (Or) {
                   try {
-                    new URL(Or.href).origin === mt && (Or.auth = jt);
+                    new URL(Or.href).origin === mt && (Or.auth = $t);
                   } catch {}
                 };
               }
-              let He = i('sensitiveHeaders');
-              if (He != null) {
-                if (!T.isArray(He))
+              let qe = i('sensitiveHeaders');
+              if (qe != null) {
+                if (!T.isArray(qe))
                   return s(
                     new K(
                       'sensitiveHeaders must be an array of strings',
@@ -8423,8 +8423,8 @@ var Cr = D((_Ze, oV) => {
                     ),
                   );
                 let mt = new Set();
-                for (let jt of He) {
-                  if (!T.isString(jt))
+                for (let $t of qe) {
+                  if (!T.isString($t))
                     return s(
                       new K(
                         'sensitiveHeaders must be an array of strings',
@@ -8432,12 +8432,12 @@ var Cr = D((_Ze, oV) => {
                         e,
                       ),
                     );
-                  mt.add(jt.toLowerCase());
+                  mt.add($t.toLowerCase());
                 }
                 mt.size &&
                   ((Z.sensitiveHeaders = Array.from(mt)),
                   (Z.beforeRedirects.sensitiveHeaders = function (vr, Or) {
-                    K$(vr, Or) || W$(vr.headers, mt);
+                    Kj(vr, Or) || Wj(vr.headers, mt);
                   }));
               }
               (rP(Z), (Se = Xe ? Bwe : Nwe), (ze = !0));
@@ -8449,19 +8449,19 @@ var Cr = D((_Ze, oV) => {
             ht,
             ys;
           if (At && ((ht = ''.concat(At)), (ys = parseInt(ht, 10)), parseFloat(ht) < 0 || ys < 0))
-            return s($(ht));
+            return s(j(ht));
           (c &&
             (ke || Lr) &&
             (T.isStream(c) || (c = os.Readable.from(c, { objectMode: !1 })),
             (c = os.pipeline([c, new xS({ maxRate: T.toFiniteNumber(Lr) })], T.noop)),
-            ke && c.on('progress', G2(c, vS(B, ld(ES(ke, M2), !1, 3))))),
+            ke && c.on('progress', G$(c, vS(B, ld(ES(ke, M$), !1, 3))))),
             (V = Se.request(Z, function (he) {
               if ((U(), V.destroyed)) return;
-              let He = [he];
+              let qe = [he];
               if (ze && At && he.socket) {
                 let Rr = he.socket,
                   kl = function () {
-                    he.complete || C($(ht));
+                    he.complete || C(j(ht));
                   };
                 Rr.once('timeout', kl);
                 let Nl = os.finished(he, () => {
@@ -8471,9 +8471,9 @@ var Cr = D((_Ze, oV) => {
               let mt = T.toFiniteNumber(he.headers['content-length']);
               if (ge || pe) {
                 let Rr = new xS({ maxRate: T.toFiniteNumber(pe) });
-                (ge && Rr.on('progress', G2(Rr, vS(mt, ld(ES(ge, M2), !0, 3)))), He.push(Rr));
+                (ge && Rr.on('progress', G$(Rr, vS(mt, ld(ES(ge, M$), !0, 3)))), qe.push(Rr));
               }
-              let jt = he,
+              let $t = he,
                 vr = he.req || V;
               if (z !== !1 && he.headers['content-encoding'])
                 switch (
@@ -8484,25 +8484,25 @@ var Cr = D((_Ze, oV) => {
                   case 'x-gzip':
                   case 'compress':
                   case 'x-compress':
-                    (He.push(oo.createUnzip(D2)), delete he.headers['content-encoding']);
+                    (qe.push(oo.createUnzip(D$)), delete he.headers['content-encoding']);
                     break;
                   case 'deflate':
-                    (He.push(new JR()),
-                      He.push(oo.createUnzip(D2)),
+                    (qe.push(new JR()),
+                      qe.push(oo.createUnzip(D$)),
                       delete he.headers['content-encoding']);
                     break;
                   case 'br':
-                    z$ &&
-                      (He.push(oo.createBrotliDecompress(Twe)),
+                    zj &&
+                      (qe.push(oo.createBrotliDecompress(Twe)),
                       delete he.headers['content-encoding']);
                     break;
                   case 'zstd':
-                    q$ &&
-                      (He.push(oo.createZstdDecompress(Iwe)),
+                    Hj &&
+                      (qe.push(oo.createZstdDecompress(Iwe)),
                       delete he.headers['content-encoding']);
                     break;
                 }
-              jt = He.length > 1 ? os.pipeline(He, T.noop) : He[0];
+              $t = qe.length > 1 ? os.pipeline(qe, T.noop) : qe[0];
               let Or = {
                 status: he.statusCode,
                 statusText: he.statusMessage,
@@ -8513,7 +8513,7 @@ var Cr = D((_Ze, oV) => {
               if (x === 'stream') {
                 if (F > -1) {
                   let Rr = F,
-                    kl = jt;
+                    kl = $t;
                   async function* Nl() {
                     let Fr = 0;
                     for await (let NU of kl) {
@@ -8527,19 +8527,19 @@ var Cr = D((_Ze, oV) => {
                       yield NU;
                     }
                   }
-                  jt = os.Readable.from(Nl(), { objectMode: !1 });
+                  $t = os.Readable.from(Nl(), { objectMode: !1 });
                 }
-                ((Or.data = jt), id(n, s, Or));
+                ((Or.data = $t), id(n, s, Or));
               } else {
                 let Rr = [],
                   kl = 0;
-                (jt.on('data', function (Fr) {
+                ($t.on('data', function (Fr) {
                   (Rr.push(Fr),
                     (kl += Fr.length),
                     F > -1 &&
                       kl > F &&
                       ((M = !0),
-                      jt.destroy(),
+                      $t.destroy(),
                       C(
                         new K(
                           'maxContentLength size of ' + F + ' exceeded',
@@ -8549,15 +8549,15 @@ var Cr = D((_Ze, oV) => {
                         ),
                       )));
                 }),
-                  jt.on('aborted', function () {
+                  $t.on('aborted', function () {
                     if (M) return;
                     let Fr = new K('stream has been aborted', K.ERR_BAD_RESPONSE, e, vr, Or);
-                    (jt.destroy(Fr), s(Fr));
+                    ($t.destroy(Fr), s(Fr));
                   }),
-                  jt.on('error', function (Fr) {
+                  $t.on('error', function (Fr) {
                     M || s(K.from(Fr, null, e, vr, Or));
                   }),
-                  jt.on('end', function () {
+                  $t.on('end', function () {
                     try {
                       let Fr = Rr.length === 1 ? Rr[0] : Buffer.concat(Rr);
                       (x !== 'arraybuffer' &&
@@ -8570,7 +8570,7 @@ var Cr = D((_Ze, oV) => {
                   }));
               }
               _.once('abort', (Rr) => {
-                jt.destroyed || (jt.emit('error', Rr), jt.destroy());
+                $t.destroyed || ($t.emit('error', Rr), $t.destroy());
               });
             })),
             _.once('abort', (ce) => {
@@ -8586,17 +8586,17 @@ var Cr = D((_Ze, oV) => {
               if (
                 (typeof he.setKeepAlive == 'function' && he.setKeepAlive(!0, 1e3 * 60), !Oe && !A)
               ) {
-                let He = he.listeners('timeout').filter((mt) => mt === he.destroy).length;
+                let qe = he.listeners('timeout').filter((mt) => mt === he.destroy).length;
                 (he[uh] && he.removeListener('free', he[uh]),
                   (he[uh] = function () {
-                    (this.listeners('timeout').filter((vr) => vr === this.destroy).length > He &&
+                    (this.listeners('timeout').filter((vr) => vr === this.destroy).length > qe &&
                       this.removeListener('timeout', this.destroy),
                       delete this[uh]);
                   }),
                   he.once('free', he[uh]));
               }
               (ze && !Ss && typeof he.setTimeout == 'function' && he.setTimeout(0),
-                he[L2] || (he.on('error', Mwe), he.on('free', Dwe), (he[L2] = !0)),
+                he[L$] || (he.on('error', Mwe), he.on('free', Dwe), (he[L$] = !0)),
                 (he[ph] = V),
                 Ur.add(he));
             }),
@@ -8620,7 +8620,7 @@ var Cr = D((_Ze, oV) => {
               return;
             }
             let he = function () {
-              j || C($(ht));
+              $ || C(j(ht));
             };
             (Oe && ce > 0 && (Q = setTimeout(he, ce)), V.setTimeout(ce, he));
           } else ze || V.setTimeout(0);
@@ -8636,16 +8636,16 @@ var Cr = D((_Ze, oV) => {
               c.on('close', () => {
                 !ce && !he && C(new Da('Request stream has been aborted', e, V));
               }));
-            let He = c;
+            let qe = c;
             if (k > -1) {
               let mt = k,
-                jt = 0;
-              ((He = os.pipeline(
+                $t = 0;
+              ((qe = os.pipeline(
                 [
                   c,
                   new os.Transform({
                     transform(vr, Or, Rr) {
-                      if (((jt += vr.length), jt > mt))
+                      if ((($t += vr.length), $t > mt))
                         return Rr(
                           new K(
                             'Request body larger than maxBodyLength limit',
@@ -8660,22 +8660,22 @@ var Cr = D((_Ze, oV) => {
                 ],
                 T.noop,
               )),
-                He.on('error', (vr) => {
+                qe.on('error', (vr) => {
                   V.destroyed || V.destroy(vr);
                 }));
             }
-            He.pipe(V);
+            qe.pipe(V);
           } else (c && V.write(c), V.end());
         });
       },
-    Y2 = (t) => {
+    Y$ = (t) => {
       try {
         return decodeURIComponent(t);
       } catch {
         return t;
       }
     },
-    X$ = Bt.hasStandardBrowserEnv
+    Xj = Bt.hasStandardBrowserEnv
       ? {
           write(t, e, r, n, s, o, i) {
             if (typeof document > 'u') return;
@@ -8695,7 +8695,7 @@ var Cr = D((_Ze, oV) => {
             for (let n = 0; n < r.length; n++) {
               let s = r[n].replace(/^\s+/, ''),
                 o = s.indexOf('=');
-              if (o !== -1 && s.slice(0, o) === t) return Y2(s.slice(o + 1));
+              if (o !== -1 && s.slice(0, o) === t) return Y$(s.slice(o + 1));
             }
             return null;
           },
@@ -8704,7 +8704,7 @@ var Cr = D((_Ze, oV) => {
               let e = typeof window < 'u' && window.cookieStore;
               if (e && T.isFunction(e.get)) {
                 let r = await e.get(t);
-                return r ? Y2(r.value) : null;
+                return r ? Y$(r.value) : null;
               }
             } catch {}
             return this.read(t);
@@ -8759,7 +8759,7 @@ var Cr = D((_Ze, oV) => {
     }
   }
   var { propertyIsEnumerable: sOe } = Object.prototype,
-    X2 = (t) => (t instanceof rr ? { ...t } : t),
+    X$ = (t) => (t instanceof rr ? { ...t } : t),
     AS = (t) =>
       Object.getOwnPropertySymbols && Object.getOwnPropertyDescriptor
         ? Object.keys(t).concat(
@@ -8812,7 +8812,7 @@ var Cr = D((_Ze, oV) => {
           ? e.slice()
           : e;
   }
-  function Q$(t, e, r, n) {
+  function Qj(t, e, r, n) {
     if (T.isUndefined(e)) {
       if (!T.isUndefined(t)) return Ac(void 0, t, r, n);
     } else return Ac(t, e, r, n);
@@ -8839,7 +8839,7 @@ var Cr = D((_Ze, oV) => {
     if (T.hasOwnProp(n, r)) return Ac(void 0, t);
   }
   function cOe(t, e, r) {
-    return Q$(X2(t), X2(e), r, !0);
+    return Qj(X$(t), X$(e), r, !0);
   }
   var lOe = Object.freeze({
       __proto__: null,
@@ -8848,7 +8848,7 @@ var Cr = D((_Ze, oV) => {
       writable: !0,
       configurable: !0,
     }),
-    Q2 = {
+    Q$ = {
       url: zR,
       method: zR,
       data: zR,
@@ -8882,13 +8882,13 @@ var Cr = D((_Ze, oV) => {
       headers: cOe,
     };
   function zl(t, e) {
-    return J$(t, e, !1);
+    return Jj(t, e, !1);
   }
   function uOe(t, e, r) {
-    let n = J$(t, e, !0);
+    let n = Jj(t, e, !0);
     return ((n.url = r), n);
   }
-  function J$(t, e, r) {
+  function Jj(t, e, r) {
     ((t = t || {}), (e = e || {}));
     let n = Object.create(null);
     Object.defineProperty(n, 'hasOwnProperty', lOe);
@@ -8897,7 +8897,7 @@ var Cr = D((_Ze, oV) => {
       let a = s[o];
       if (a === '__proto__' || a === 'constructor' || a === 'prototype' || (r && a === 'url'))
         continue;
-      let c = T.hasOwnProp(Q2, a) ? Q2[a] : Q$,
+      let c = T.hasOwnProp(Q$, a) ? Q$[a] : Qj,
         l = T.hasOwnProp(t, a) ? t[a] : void 0,
         u = T.hasOwnProp(e, a) ? e[a] : void 0,
         d = c === nP ? c(l, u, a, t, e) : c(l, u, a);
@@ -8913,12 +8913,12 @@ var Cr = D((_Ze, oV) => {
       n
     );
   }
-  var J2 = (t) =>
+  var J$ = (t) =>
       encodeURIComponent(t).replace(/%([0-9A-F]{2})/gi, (e, r) =>
         String.fromCharCode(parseInt(r, 16)),
       ),
-    dOe = (t) => X$.read(t);
-  function Z$(t, e = dOe) {
+    dOe = (t) => Xj.read(t);
+  function Zj(t, e = dOe) {
     let r = zl({}, t),
       n = (f) => (T.hasOwnProp(r, f) ? r[f] : void 0),
       s = n('data'),
@@ -8940,7 +8940,7 @@ var Cr = D((_Ze, oV) => {
         y = n('transitional'),
         S = y && T.hasOwnProp(y, 'encodeBasicAuthUsername') && y.encodeBasicAuthUsername === !0;
       try {
-        c.set('Authorization', 'Basic ' + btoa((S ? J2(f) : f) + ':' + (g ? J2(g) : '')));
+        c.set('Authorization', 'Basic ' + btoa((S ? J$(f) : f) + ':' + (g ? J$(g) : '')));
       } catch (x) {
         throw K.from(x, K.ERR_BAD_OPTION_VALUE, t);
       }
@@ -8949,7 +8949,7 @@ var Cr = D((_Ze, oV) => {
       let f = T.getSafeProp(s, 'getHeaders');
       Bt.hasStandardBrowserEnv || Bt.hasStandardBrowserWebWorkerEnv || T.isReactNative(s)
         ? c.setContentType(void 0)
-        : T.isFunction(f) && B$(c, f.call(s), n('formDataHeaderPolicy'));
+        : T.isFunction(f) && Bj(c, f.call(s), n('formDataHeaderPolicy'));
     }
     if (
       Bt.hasStandardBrowserEnv &&
@@ -8971,7 +8971,7 @@ var Cr = D((_Ze, oV) => {
             s = z && T.isFunction(z.get);
           } catch {}
           let o,
-            i = Z$(t, s ? (z) => ((o = z), null) : void 0),
+            i = Zj(t, s ? (z) => ((o = z), null) : void 0),
             a = i.data,
             c = rr.from(i.headers).normalize(),
             { responseType: l, onUploadProgress: u, onDownloadProgress: d } = i,
@@ -9012,7 +9012,7 @@ var Cr = D((_Ze, oV) => {
             if (!R) return;
             if (
               R.status === 0 &&
-              (mS(N$(i.url)) || mS(Bt.origin)) !== 'file' &&
+              (mS(Nj(i.url)) || mS(Bt.origin)) !== 'file' &&
               !(R.responseURL && R.responseURL.startsWith('file:'))
             ) {
               (n(new K('Request aborted', K.ECONNABORTED, t, R)), w(), (R = null));
@@ -9026,12 +9026,12 @@ var Cr = D((_Ze, oV) => {
               });
             }
             if (!R) return;
-            let j = rr.from('getAllResponseHeaders' in R && R.getAllResponseHeaders()),
+            let $ = rr.from('getAllResponseHeaders' in R && R.getAllResponseHeaders()),
               V = {
                 data: !l || l === 'text' || l === 'json' ? R.responseText : R.response,
                 status: R.status,
                 statusText: R.statusText,
-                headers: j,
+                headers: $,
                 config: t,
                 request: R,
               };
@@ -9058,17 +9058,17 @@ var Cr = D((_Ze, oV) => {
             (R.onabort = function () {
               R && (n(new K('Request aborted', K.ECONNABORTED, t, R)), w(), (R = null));
             }),
-            (R.onerror = function (j) {
-              let M = j && j.message ? j.message : 'Network Error',
+            (R.onerror = function ($) {
+              let M = $ && $.message ? $.message : 'Network Error',
                 V = new K(M, K.ERR_NETWORK, t, R);
-              ((V.event = j || null), n(V), w(), (R = null));
+              ((V.event = $ || null), n(V), w(), (R = null));
             }),
             (R.ontimeout = function () {
               if (!R) return;
-              let j = i.timeout ? 'timeout of ' + i.timeout + 'ms exceeded' : 'timeout exceeded',
+              let $ = i.timeout ? 'timeout of ' + i.timeout + 'ms exceeded' : 'timeout exceeded',
                 M = i.transitional || TS;
-              (i.timeoutErrorMessage && (j = i.timeoutErrorMessage),
-                n(new K(j, M.clarifyTimeoutError ? K.ETIMEDOUT : K.ECONNABORTED, t, R)),
+              (i.timeoutErrorMessage && ($ = i.timeoutErrorMessage),
+                n(new K($, M.clarifyTimeoutError ? K.ETIMEDOUT : K.ECONNABORTED, t, R)),
                 w(),
                 (R = null));
             }),
@@ -9087,8 +9087,8 @@ var Cr = D((_Ze, oV) => {
               ((p = (z) => {
                 if (!R) return;
                 n(!z || z.type ? new Da(null, t, R) : z);
-                let j = R;
-                (w(), (R = null), j.abort());
+                let $ = R;
+                (w(), (R = null), $.abort());
               }),
               i.cancelToken && i.cancelToken.subscribe(p),
               !R)
@@ -9105,8 +9105,8 @@ var Cr = D((_Ze, oV) => {
           let F = () => {
             R &&
               ('setRequestHeader' in R &&
-                T.forEach(dP(c), function (j, M) {
-                  R.setRequestHeader(M, j);
+                T.forEach(dP(c), function ($, M) {
+                  R.setRequestHeader(M, $);
                 }),
               R.send(a || null));
           };
@@ -9115,23 +9115,23 @@ var Cr = D((_Ze, oV) => {
                 typeof performance < 'u' && T.isFunction(performance.now)
                   ? () => performance.now()
                   : Date.now,
-              j = R.timeout > 0 ? z() + Number(R.timeout) : void 0,
+              $ = R.timeout > 0 ? z() + Number(R.timeout) : void 0,
               M = () => {
                 if (!R) return;
                 let V = R;
                 (V.ontimeout(), V.abort());
               };
-            if (j !== void 0) {
+            if ($ !== void 0) {
               let V = () => {
-                let Q = j - z();
+                let Q = $ - z();
                 Q > 0 ? (f = setTimeout(V, Math.min(Q, 2147483647))) : M();
               };
               V();
             }
-            X$.readAsync(o)
+            Xj.readAsync(o)
               .then((V) => {
                 if (R) {
-                  if (j !== void 0 && z() >= j) {
+                  if ($ !== void 0 && z() >= $) {
                     M();
                     return;
                   }
@@ -9215,7 +9215,7 @@ var Cr = D((_Ze, oV) => {
         await e.cancel();
       }
     },
-    Z2 = (t, e, r, n) => {
+    Z$ = (t, e, r, n) => {
       let s = gOe(t, e),
         o = 0,
         i,
@@ -9249,8 +9249,8 @@ var Cr = D((_Ze, oV) => {
       );
     },
     _c = '\r\n',
-    e$ = (t) => String(t).replace(/\r\n|\r|\n/g, _c),
-    t$ = (t) =>
+    ej = (t) => String(t).replace(/\r\n|\r|\n/g, _c),
+    tj = (t) =>
       String(t).replace(/[\r\n"]/g, (e) => (e === '\r' ? '%0D' : e === '\n' ? '%0A' : '%22')),
     dh = (t, e) => {
       let r = 0;
@@ -9292,11 +9292,11 @@ var Cr = D((_Ze, oV) => {
         f = p ? dh(d, !0) : d.size;
       if (!Number.isFinite(f) || f < 0) throw new cd('Unsupported FormData part size', 'part');
       c(f + dh(u, !0) + (!p && d.name ? dh(d.name, !1) : 0) + (!p && d.type ? dh(d.type, !1) : 0));
-      let g = '--' + s + _c + 'Content-Disposition: form-data; name="' + t$(e$(u)) + '"';
+      let g = '--' + s + _c + 'Content-Disposition: form-data; name="' + tj(ej(u)) + '"';
       (p ||
         (g +=
           '; filename="' +
-          t$(T.isString(d.name) ? d.name : 'blob') +
+          tj(T.isString(d.name) ? d.name : 'blob') +
           '"' +
           _c +
           'Content-Type: ' +
@@ -9306,7 +9306,7 @@ var Cr = D((_Ze, oV) => {
       (c(y), (i += y), a.push({ header: g, value: d, isString: p }));
     }
     let l = [];
-    for (let u of a) l.push(u.header, u.isString ? e$(u.value) : u.value, _c);
+    for (let u of a) l.push(u.header, u.isString ? ej(u.value) : u.value, _c);
     return (l.push(o), new e(l, { type: 'multipart/form-data; boundary=' + s }));
   }
   function bOe(t, e, r, n, s) {
@@ -9331,8 +9331,8 @@ var Cr = D((_Ze, oV) => {
       throw o;
     }
   }
-  var r$ = 64 * 1024,
-    n$ = {
+  var rj = 64 * 1024,
+    nj = {
       cache: 'default',
       redirect: 'follow',
       referrer: 'about:client',
@@ -9348,7 +9348,7 @@ var Cr = D((_Ze, oV) => {
       encodeURIComponent(t).replace(/%([0-9A-F]{2})/gi, (e, r) =>
         String.fromCharCode(parseInt(r, 16)),
       ),
-    s$ = (t) => {
+    sj = (t) => {
       if (!T.isString(t)) return t;
       try {
         return decodeURIComponent(t);
@@ -9363,7 +9363,7 @@ var Cr = D((_Ze, oV) => {
         return !1;
       }
     },
-    o$ = (t) => {
+    oj = (t) => {
       if (!T.isString(t) || !/^multipart\/form-data(?:\s*;|$)/i.test(t.trim())) return;
       let e = rr.parseParameters(t);
       return T.hasOwnProp(e, 'boundary') && e.boundary !== '' ? e.boundary : void 0;
@@ -9437,10 +9437,10 @@ var Cr = D((_Ze, oV) => {
               vOe(w);
             }
           }),
-        y = Object.assign(Object.create(null), n$);
+        y = Object.assign(Object.create(null), nj);
       l &&
         !dS(() => new o(Bt.origin, y)) &&
-        (delete y.cache, dS(() => new o(Bt.origin, y)) || (y.cache = n$.cache));
+        (delete y.cache, dS(() => new o(Bt.origin, y)) || (y.cache = nj.cache));
       let S = { stream: g && ((w) => w.body) };
       c &&
         ['text', 'arrayBuffer', 'blob', 'formData', 'stream'].forEach((w) => {
@@ -9469,7 +9469,7 @@ var Cr = D((_Ze, oV) => {
             data: k,
             signal: F,
             cancelToken: z,
-            timeout: j,
+            timeout: $,
             onDownloadProgress: M,
             onUploadProgress: V,
             responseType: Q,
@@ -9477,15 +9477,15 @@ var Cr = D((_Ze, oV) => {
             withCredentials: _ = 'same-origin',
             fetchOptions: C,
             maxContentLength: U,
-            maxBodyLength: $,
+            maxBodyLength: j,
             maxRedirects: te,
-          } = Z$(w),
+          } = Zj(w),
           X = T.isNumber(U) && U > -1,
-          se = T.isNumber($) && $ > -1,
+          se = T.isNumber(j) && j > -1,
           ue = (L) => (T.hasOwnProp(w, L) ? w[L] : void 0),
           Ue = s || fetch;
         Q = Q ? (Q + '').toLowerCase() : 'text';
-        let ye = hOe([F, z && z.toAbortSignal()], j),
+        let ye = hOe([F, z && z.toAbortSignal()], $),
           ke = null,
           ge =
             ye &&
@@ -9499,17 +9499,17 @@ var Cr = D((_Ze, oV) => {
           B = () => new K('Request body larger than maxBodyLength limit', K.ERR_BAD_REQUEST, w, ke);
         try {
           let L,
-            q = ue('auth');
-          if (q) {
-            let ce = T.getSafeProp(q, 'username') || '',
-              he = T.getSafeProp(q, 'password') || '';
+            H = ue('auth');
+          if (H) {
+            let ce = T.getSafeProp(H, 'username') || '',
+              he = T.getSafeProp(H, 'password') || '';
             L = { username: ce, password: he };
           }
           let J;
           if (EOe(R)) {
             if (((J = new URL(R, Bt.origin)), !L && (J.username || J.password))) {
-              let ce = s$(J.username),
-                he = s$(J.password);
+              let ce = sj(J.username),
+                he = sj(J.password);
               L = { username: ce, password: he };
             }
             (J.username || J.password) && ((J.username = ''), (J.password = ''), (R = J.href));
@@ -9525,30 +9525,30 @@ var Cr = D((_Ze, oV) => {
           )
             throw new K('maxContentLength size of ' + U + ' exceeded', K.ERR_BAD_RESPONSE, w, ke);
           let Z = T.isSpecCompliantForm(k) && rr.from(ue('headers')).getContentType(),
-            me = o$(Z);
+            me = oj(Z);
           if (
             (T.isSpecCompliantForm(k) &&
               O !== 'get' &&
               O !== 'head' &&
               (se || (V && f) || me !== void 0) &&
-              ((k = bOe(k, a, se ? $ : 1 / 0, B, me)),
+              ((k = bOe(k, a, se ? j : 1 / 0, B, me)),
               A.setContentType(me === void 0 ? k.type : Z),
               (Ft = k.size)),
             se && O !== 'get' && O !== 'head')
           ) {
             let ce = await x(k);
-            if (typeof ce == 'number' && isFinite(ce) && ((Ft = ce), ce > $)) throw B();
+            if (typeof ce == 'number' && isFinite(ce) && ((Ft = ce), ce > j)) throw B();
           }
           let Se = se && (T.isReadableStream(k) || T.isStream(k)),
-            Oe = (ce, he, He) =>
-              Z2(
+            Oe = (ce, he, qe) =>
+              Z$(
                 ce,
-                r$,
+                rj,
                 (mt) => {
-                  if (se && mt > $) throw (Lr = B());
+                  if (se && mt > j) throw (Lr = B());
                   he && he(mt);
                 },
-                He,
+                qe,
               );
           if (f && O !== 'get' && O !== 'head' && (V || Se)) {
             if (((Ft = Ft ?? (await E(A, k))), Ft !== 0 || Se)) {
@@ -9558,8 +9558,8 @@ var Cr = D((_Ze, oV) => {
                 (T.isFormData(k) && (he = ce.headers.get('content-type')) && A.setContentType(he),
                 ce.body)
               ) {
-                let [He, mt] = (V && vS(Ft, ld(ES(V)))) || [];
-                k = Oe(ce.body, He, mt);
+                let [qe, mt] = (V && vS(Ft, ld(ES(V)))) || [];
+                k = Oe(ce.body, qe, mt);
               }
             }
           } else if (Se && !l && d && O !== 'get' && O !== 'head') k = Oe(k);
@@ -9572,7 +9572,7 @@ var Cr = D((_Ze, oV) => {
             );
           T.isString(_) || (_ = _ ? 'include' : 'omit');
           let ze = l && 'credentials' in o.prototype;
-          (T.isFormData(k) && o$(A.getContentType()) === void 0 && A.delete('content-type'),
+          (T.isFormData(k) && oj(A.getContentType()) === void 0 && A.delete('content-type'),
             !Bt.hasStandardBrowserEnv &&
               !Bt.hasStandardBrowserWebWorkerEnv &&
               A.set('User-Agent', 'axios/' + fh, !1));
@@ -9614,20 +9614,20 @@ var Cr = D((_Ze, oV) => {
               ce[Or] = ht[Or];
             });
             let he = T.toFiniteNumber(ys.getContentLength()),
-              [He, mt] = (M && vS(he, ld(ES(M), !0))) || [],
-              jt = 0,
+              [qe, mt] = (M && vS(he, ld(ES(M), !0))) || [],
+              $t = 0,
               vr = (Or) => {
-                if (X && ((jt = Or), jt > U))
+                if (X && (($t = Or), $t > U))
                   throw (pe = new K(
                     'maxContentLength size of ' + U + ' exceeded',
                     K.ERR_BAD_RESPONSE,
                     w,
                     ke,
                   ));
-                He && He(Or);
+                qe && qe(Or);
               };
             ht = new i(
-              Z2(ht.body, r$, vr, () => {
+              Z$(ht.body, rj, vr, () => {
                 (mt && mt(), ge && ge());
               }),
               ce,
@@ -9664,35 +9664,35 @@ var Cr = D((_Ze, oV) => {
           );
         } catch (L) {
           if ((ge && ge(), ye && ye.aborted && ye.reason instanceof K)) {
-            let q = ye.reason;
+            let H = ye.reason;
             throw (
-              (q.config = w),
-              ke && (q.request = ke),
-              L !== q &&
-                Object.defineProperty(q, 'cause', {
+              (H.config = w),
+              ke && (H.request = ke),
+              L !== H &&
+                Object.defineProperty(H, 'cause', {
                   __proto__: null,
                   value: L,
                   writable: !0,
                   enumerable: !1,
                   configurable: !0,
                 }),
-              q
+              H
             );
           }
           if (Lr) throw (ke && !Lr.request && (Lr.request = ke), Lr);
           if (pe) throw pe;
           if (L instanceof K) throw (ke && !L.request && (L.request = ke), L);
           if (L && L.name === 'TypeError' && /Load failed|fetch/i.test(L.message)) {
-            let q = new K('Network Error', K.ERR_NETWORK, w, ke, L && L.response);
+            let H = new K('Network Error', K.ERR_NETWORK, w, ke, L && L.response);
             throw (
-              Object.defineProperty(q, 'cause', {
+              Object.defineProperty(H, 'cause', {
                 __proto__: null,
                 value: L.cause || L,
                 writable: !0,
                 enumerable: !1,
                 configurable: !0,
               }),
-              q
+              H
             );
           }
           throw K.from(L, L && L.code, w, ke, L && L.response);
@@ -9736,7 +9736,7 @@ var Cr = D((_Ze, oV) => {
       Object.defineProperty(t, 'adapterName', { __proto__: null, value: e });
     }
   });
-  var i$ = (t) => '- '.concat(t),
+  var ij = (t) => '- '.concat(t),
     ROe = (t) => T.isFunction(t) || t === null || t === !1;
   function POe(t, e) {
     t = T.isArray(t) ? t : [t];
@@ -9760,8 +9760,8 @@ var Cr = D((_Ze, oV) => {
         ),
         a = r
           ? i.length > 1
-            ? 'since :\n' + i.map(i$).join('\n')
-            : ' ' + i$(i[0])
+            ? 'since :\n' + i.map(ij).join('\n')
+            : ' ' + ij(i[0])
           : 'as no adapter specified';
       throw new K('There is no suitable adapter to dispatch the request ' + a, K.ERR_NOT_SUPPORT);
     }
@@ -9786,7 +9786,7 @@ var Cr = D((_Ze, oV) => {
         t,
       );
   }
-  function qR(t) {
+  function HR(t) {
     if ((t.cancelToken && t.cancelToken.throwIfRequested(), t.signal && t.signal.aborted))
       throw new Da(null, t);
   }
@@ -9795,13 +9795,13 @@ var Cr = D((_Ze, oV) => {
       ? () => performance.now()
       : Date.now;
   }
-  function a$(t, e) {
+  function aj(t, e) {
     return Math.max(0, Math.round(t() - e));
   }
-  function HR(t) {
+  function qR(t) {
     let e = T.toSafeFlatObject(t);
     if (
-      (qR(e),
+      (HR(e),
       (e.headers = rr.from(T.getSafeProp(e, 'headers'))),
       (e.data = FR.call(e, e.transformRequest)),
       ['post', 'put', 'patch'].indexOf(e.method) !== -1)
@@ -9820,7 +9820,7 @@ var Cr = D((_Ze, oV) => {
       s = n();
     return r(e).then(
       function (i) {
-        (qR(e), (i.duration = a$(n, s)), (e.response = i));
+        (HR(e), (i.duration = aj(n, s)), (e.response = i));
         try {
           i.data = FR.call(e, e.transformResponse, i);
         } finally {
@@ -9829,8 +9829,8 @@ var Cr = D((_Ze, oV) => {
         return ((i.headers = rr.from(i.headers)), i);
       },
       function (i) {
-        if (!k$(i) && (qR(e), i && i.response)) {
-          ((i.response.duration = a$(n, s)), (e.response = i.response));
+        if (!kj(i) && (HR(e), i && i.response)) {
+          ((i.response.duration = aj(n, s)), (e.response = i.response));
           try {
             i.response.data = FR.call(e, e.transformResponse, i.response);
           } finally {
@@ -9848,7 +9848,7 @@ var Cr = D((_Ze, oV) => {
       return typeof n === t || 'a' + (e < 1 ? 'n ' : ' ') + t;
     };
   });
-  var c$ = {};
+  var cj = {};
   kS.transitional = function (e, r, n) {
     function s(o, i) {
       return '[Axios v' + fh + "] Transitional option '" + o + "'" + i + (n ? '. ' + n : '');
@@ -9858,8 +9858,8 @@ var Cr = D((_Ze, oV) => {
         throw new K(s(i, ' has been removed' + (r ? ' in ' + r : '')), K.ERR_DEPRECATED);
       return (
         r &&
-          !c$[i] &&
-          ((c$[i] = !0),
+          !cj[i] &&
+          ((cj[i] = !0),
           console.warn(
             s(i, ' has been deprecated since v' + r + ' and will be removed in the near future'),
           )),
@@ -9888,7 +9888,7 @@ var Cr = D((_Ze, oV) => {
     }
   }
   var gS = { assertOptions: IOe, validators: kS },
-    jr = gS.validators,
+    $r = gS.validators,
     GR = (t) => {
       if (t == null || T.isPlainObject(t) || t instanceof rr) return !0;
       try {
@@ -9955,20 +9955,20 @@ var Cr = D((_Ze, oV) => {
           gS.assertOptions(
             n,
             {
-              silentJSONParsing: jr.transitional(jr.boolean),
-              forcedJSONParsing: jr.transitional(jr.boolean),
-              clarifyTimeoutError: jr.transitional(jr.boolean),
-              legacyInterceptorReqResOrdering: jr.transitional(jr.boolean),
-              advertiseZstdAcceptEncoding: jr.transitional(jr.boolean),
-              validateStatusUndefinedResolves: jr.transitional(jr.boolean),
-              encodeBasicAuthUsername: jr.transitional(jr.boolean),
+              silentJSONParsing: $r.transitional($r.boolean),
+              forcedJSONParsing: $r.transitional($r.boolean),
+              clarifyTimeoutError: $r.transitional($r.boolean),
+              legacyInterceptorReqResOrdering: $r.transitional($r.boolean),
+              advertiseZstdAcceptEncoding: $r.transitional($r.boolean),
+              validateStatusUndefinedResolves: $r.transitional($r.boolean),
+              encodeBasicAuthUsername: $r.transitional($r.boolean),
             },
             !1,
           ),
           s != null &&
             (T.isFunction(s)
               ? (r.paramsSerializer = { serialize: s })
-              : gS.assertOptions(s, { encode: jr.function, serialize: jr.function }, !0)),
+              : gS.assertOptions(s, { encode: $r.function, serialize: $r.function }, !0)),
           r.allowAbsoluteUrls !== void 0 ||
             (T.hasOwnProp(this.defaults, 'allowAbsoluteUrls') &&
             this.defaults.allowAbsoluteUrls !== void 0
@@ -9977,9 +9977,9 @@ var Cr = D((_Ze, oV) => {
           gS.assertOptions(
             r,
             {
-              baseUrl: jr.spelling('baseURL'),
-              withXsrfToken: jr.spelling('withXSRFToken'),
-              serializeErrorResponse: jr.boolean,
+              baseUrl: $r.spelling('baseURL'),
+              withXsrfToken: $r.spelling('withXSRFToken'),
+              serializeErrorResponse: $r.boolean,
             },
             !0,
           ),
@@ -9992,7 +9992,7 @@ var Cr = D((_Ze, oV) => {
           a = T.getSafeProp(o, r.method),
           c = o && T.merge(GR(i) ? i : void 0, GR(a) ? a : void 0);
         (o &&
-          T.forEach(I$.concat('common'), (S) => {
+          T.forEach(Ij.concat('common'), (S) => {
             GR(T.getSafeProp(o, S)) && delete o[S];
           }),
           (r.headers = rr.concat(c, o)));
@@ -10014,7 +10014,7 @@ var Cr = D((_Ze, oV) => {
           f = 0,
           g;
         if (!u) {
-          let S = [HR.bind(this), void 0];
+          let S = [qR.bind(this), void 0];
           for (S.unshift(...l), S.push(...d), g = S.length, p = Promise.resolve(r); f < g;)
             p = p.then(S[f++], S[f++]);
           return p;
@@ -10033,7 +10033,7 @@ var Cr = D((_Ze, oV) => {
             }
             try {
               let w = x.call(this, E);
-              T.isThenable(w) && (p = Promise.resolve(w).then(() => HR.call(this, y)));
+              T.isThenable(w) && (p = Promise.resolve(w).then(() => qR.call(this, y)));
             } catch (w) {
               p = Promise.reject(w);
             }
@@ -10042,7 +10042,7 @@ var Cr = D((_Ze, oV) => {
         }
         if (!p)
           try {
-            p = HR.call(this, y);
+            p = qR.call(this, y);
           } catch (S) {
             p = Promise.reject(S);
           }
@@ -10240,7 +10240,7 @@ var Cr = D((_Ze, oV) => {
   Pr.Axios = ka;
   Pr.CanceledError = Da;
   Pr.CancelToken = sP;
-  Pr.isCancel = k$;
+  Pr.isCancel = kj;
   Pr.VERSION = fh;
   Pr.toFormData = CS;
   Pr.AxiosError = K;
@@ -10252,7 +10252,7 @@ var Cr = D((_Ze, oV) => {
   Pr.isAxiosError = NOe;
   Pr.mergeConfig = zl;
   Pr.AxiosHeaders = rr;
-  Pr.formToJSON = (t) => T$(T.isHTMLForm(t) ? new FormData(t) : t);
+  Pr.formToJSON = (t) => Tj(T.isHTMLForm(t) ? new FormData(t) : t);
   Pr.getAdapter = gh.getAdapter;
   Pr.HttpStatusCode = yS;
   Pr.default = Pr;
@@ -10290,7 +10290,7 @@ var Tr = D((Fs) => {
   Fs.RequiredError = yP;
   Fs.operationServerMap = {};
 });
-var $r = D((Qt) => {
+var jr = D((Qt) => {
   'use strict';
   Object.defineProperty(Qt, '__esModule', { value: !0 });
   Qt.createRequestFunction =
@@ -10333,13 +10333,13 @@ var $r = D((Qt) => {
     }
   };
   Qt.setBearerAuthToObject = FOe;
-  var jOe = async function (t, e, r, n) {
+  var $Oe = async function (t, e, r, n) {
     if (n && n.accessToken) {
       let s = typeof n.accessToken == 'function' ? await n.accessToken(e, r) : await n.accessToken;
       t.Authorization = 'Bearer ' + s;
     }
   };
-  Qt.setOAuthToObject = jOe;
+  Qt.setOAuthToObject = $Oe;
   function SP(t, e, r = '') {
     e != null &&
       (typeof e == 'object'
@@ -10359,11 +10359,11 @@ var $r = D((Qt) => {
           ? t.append(r, e)
           : t.set(r, e));
   }
-  var $Oe = function (t, ...e) {
+  var jOe = function (t, ...e) {
     let r = new URLSearchParams(t.search);
     (SP(r, e), (t.search = r.toString()));
   };
-  Qt.setSearchParams = $Oe;
+  Qt.setSearchParams = jOe;
   var VOe = function (t, e) {
     return e instanceof Set ? Array.from(e) : e;
   };
@@ -10375,17 +10375,17 @@ var $r = D((Qt) => {
       : t || '';
   };
   Qt.serializeDataIfNeeded = zOe;
-  var qOe = function (t) {
+  var HOe = function (t) {
     return t.pathname + t.search + t.hash;
   };
-  Qt.toPathString = qOe;
-  var HOe = function (t, e, r, n) {
+  Qt.toPathString = HOe;
+  var qOe = function (t, e, r, n) {
     return (s = e, o = r) => {
       let i = { ...t.options, url: (s.defaults.baseURL ? '' : (n?.basePath ?? o)) + t.url };
       return s.request(i);
     };
   };
-  Qt.createRequestFunction = HOe;
+  Qt.createRequestFunction = qOe;
 });
 var xP = D((nr) => {
   'use strict';
@@ -10398,7 +10398,7 @@ var xP = D((nr) => {
     nr.SnapshotsApiAxiosParamCreator =
       void 0;
   var wc = Cr(),
-    Fe = $r(),
+    Fe = jr(),
     An = Tr(),
     GOe = function (t) {
       return {
@@ -10698,16 +10698,16 @@ var xP = D((nr) => {
   };
   nr.GetAllSnapshotsOrderEnum = { ASC: 'asc', DESC: 'desc', UNKNOWN_DEFAULT_OPEN_API: '11184809' };
 });
-var _P = D((js) => {
+var _P = D(($s) => {
   'use strict';
-  Object.defineProperty(js, '__esModule', { value: !0 });
-  js.ObjectStorageApi =
-    js.ObjectStorageApiFactory =
-    js.ObjectStorageApiFp =
-    js.ObjectStorageApiAxiosParamCreator =
+  Object.defineProperty($s, '__esModule', { value: !0 });
+  $s.ObjectStorageApi =
+    $s.ObjectStorageApiFactory =
+    $s.ObjectStorageApiFp =
+    $s.ObjectStorageApiAxiosParamCreator =
       void 0;
   var YOe = Cr(),
-    bh = $r(),
+    bh = jr(),
     vP = Tr(),
     XOe = function (t) {
       return {
@@ -10731,9 +10731,9 @@ var _P = D((js) => {
         },
       };
     };
-  js.ObjectStorageApiAxiosParamCreator = XOe;
+  $s.ObjectStorageApiAxiosParamCreator = XOe;
   var QOe = function (t) {
-    let e = (0, js.ObjectStorageApiAxiosParamCreator)(t);
+    let e = (0, $s.ObjectStorageApiAxiosParamCreator)(t);
     return {
       async getPushAccess(r, n) {
         let s = await e.getPushAccess(r, n),
@@ -10743,24 +10743,24 @@ var _P = D((js) => {
       },
     };
   };
-  js.ObjectStorageApiFp = QOe;
+  $s.ObjectStorageApiFp = QOe;
   var JOe = function (t, e, r) {
-    let n = (0, js.ObjectStorageApiFp)(t);
+    let n = (0, $s.ObjectStorageApiFp)(t);
     return {
       getPushAccess(s, o) {
         return n.getPushAccess(s, o).then((i) => i(r, e));
       },
     };
   };
-  js.ObjectStorageApiFactory = JOe;
+  $s.ObjectStorageApiFactory = JOe;
   var EP = class extends vP.BaseAPI {
     getPushAccess(e, r) {
-      return (0, js.ObjectStorageApiFp)(this.configuration)
+      return (0, $s.ObjectStorageApiFp)(this.configuration)
         .getPushAccess(e, r)
         .then((n) => n(this.axios, this.basePath));
     }
   };
-  js.ObjectStorageApi = EP;
+  $s.ObjectStorageApi = EP;
 });
 function NS(t = '') {
   return t && t.replace(/\\/g, '/').replace(ZOe, (e) => e.toUpperCase());
@@ -10816,7 +10816,7 @@ var ZOe,
   AP,
   Do,
   ao,
-  $s,
+  js,
   Vs,
   Ma,
   Ti,
@@ -10858,7 +10858,7 @@ var ZOe,
             } else e += r;
         return Do(e);
       }));
-    $s = function (...t) {
+    js = function (...t) {
       t = t.map((n) => NS(n));
       let e = '',
         r = !1;
@@ -10872,8 +10872,8 @@ var ZOe,
       return tRe.test(t);
     }),
       (Ma = function (t, e) {
-        let r = $s(t).replace(iV, '$1').split('/'),
-          n = $s(e).replace(iV, '$1').split('/');
+        let r = js(t).replace(iV, '$1').split('/'),
+          n = js(e).replace(iV, '$1').split('/');
         if (n[0][1] === ':' && r[0][1] === ':' && r[0] !== n[0]) return n.join('/');
         let s = [...r];
         for (let o of s) {
@@ -11183,8 +11183,8 @@ var xV = D((MZe, bV) => {
                   var z = w();
                   if (!s || BP.test(z)) k(z);
                   else
-                    for (var j = 0; j < z.length; j += 1) {
-                      var M = z.charAt(j);
+                    for (var $ = 0; $ < z.length; $ += 1) {
+                      var M = z.charAt($);
                       s.indexOf(M) < 0
                         ? (O(), (p += M))
                         : y === null
@@ -11223,7 +11223,7 @@ function yRe(t) {
   return t === void 0 ? Dt : gRe[t] || Dt;
 }
 var Dt,
-  ql,
+  Hl,
   fd,
   hd,
   Vr,
@@ -11244,12 +11244,12 @@ var Dt,
   LP,
   UP,
   FP,
-  jP,
   $P,
+  jP,
   VP,
   zP,
-  qP,
   HP,
+  qP,
   GP,
   WP,
   KP,
@@ -11285,7 +11285,7 @@ var Dt,
         return this.code;
       }
     }),
-      (ql = class extends Dt {}),
+      (Hl = class extends Dt {}),
       (fd = class extends Dt {}),
       (hd = class extends Dt {}),
       (Vr = class extends Dt {}),
@@ -11304,7 +11304,7 @@ var Dt,
       (_h = class extends Dt {}),
       (Ah = class extends Dt {}),
       (gd = class extends Dt {}),
-      (wh = class extends ql {}),
+      (wh = class extends Hl {}),
       (LS = class extends hd {}),
       (dr = class extends wh {}),
       (Mo = class extends Dt {}),
@@ -11313,18 +11313,18 @@ var Dt,
       (LP = class extends Dt {}),
       (UP = class extends fd {}),
       (FP = class extends Vr {}),
-      (jP = class extends Vr {}),
-      ($P = class extends Ii {}),
+      ($P = class extends Vr {}),
+      (jP = class extends Ii {}),
       (VP = class extends Ii {}),
       (zP = class extends Ii {}),
-      (qP = class extends Ii {}),
-      (HP = class extends Ah {}),
+      (HP = class extends Ii {}),
+      (qP = class extends Ah {}),
       (GP = class extends Eh {}),
       (WP = class extends Vr {}),
       (KP = class extends hd {}),
-      (YP = class extends ql {}),
+      (YP = class extends Hl {}),
       (XP = class extends _h {}),
-      (QP = class extends ql {}),
+      (QP = class extends Hl {}),
       (JP = class extends La {}),
       (ZP = class extends Vr {}),
       (eC = class extends md {}),
@@ -11334,7 +11334,7 @@ var Dt,
       (sC = class extends gd {}));
     for (let [t, e] of [
       ['DaytonaError', Dt],
-      ['DaytonaBadRequestError', ql],
+      ['DaytonaBadRequestError', Hl],
       ['DaytonaAuthenticationError', fd],
       ['DaytonaForbiddenError', hd],
       ['DaytonaNotFoundError', Vr],
@@ -11355,12 +11355,12 @@ var Dt,
       ['DaytonaSpotEvictedError', LP],
       ['DaytonaGitAuthFailedError', UP],
       ['DaytonaGitRepoNotFoundError', FP],
-      ['DaytonaGitBranchNotFoundError', jP],
-      ['DaytonaGitBranchExistsError', $P],
+      ['DaytonaGitBranchNotFoundError', $P],
+      ['DaytonaGitBranchExistsError', jP],
       ['DaytonaGitPushRejectedError', VP],
       ['DaytonaGitDirtyWorktreeError', zP],
-      ['DaytonaGitMergeConflictError', qP],
-      ['DaytonaGitTransportFailedError', HP],
+      ['DaytonaGitMergeConflictError', HP],
+      ['DaytonaGitTransportFailedError', qP],
       ['DaytonaGitRemoteRejectedError', GP],
       ['DaytonaFileNotFoundError', WP],
       ['DaytonaFileAccessDeniedError', KP],
@@ -11412,7 +11412,7 @@ var _V = D((FZe, EV) => {
     };
   }
 });
-var wV = D((jZe, AV) => {
+var wV = D(($Ze, AV) => {
   'use strict';
   var bRe = fe('fs'),
     xRe = _V();
@@ -11447,7 +11447,7 @@ var wV = D((jZe, AV) => {
   }
   AV.exports = vRe;
 });
-var RV = D(($Ze, oC) => {
+var RV = D((jZe, oC) => {
   'use strict';
   var OV = fe('os');
   typeof OV.homedir < 'u' ? (oC.exports = OV.homedir) : (oC.exports = wV());
@@ -11644,28 +11644,28 @@ var Rh = D((Es) => {
     return n === '' ? r[r.length - 2] : n;
   };
 });
-var zV = D((HZe, VV) => {
+var zV = D((qZe, VV) => {
   'use strict';
   var MV = Rh(),
     {
       CHAR_ASTERISK: cC,
-      CHAR_AT: jRe,
+      CHAR_AT: $Re,
       CHAR_BACKWARD_SLASH: yd,
-      CHAR_COMMA: $Re,
+      CHAR_COMMA: jRe,
       CHAR_DOT: lC,
       CHAR_EXCLAMATION_MARK: uC,
-      CHAR_FORWARD_SLASH: $V,
+      CHAR_FORWARD_SLASH: jV,
       CHAR_LEFT_CURLY_BRACE: dC,
       CHAR_LEFT_PARENTHESES: FS,
       CHAR_LEFT_SQUARE_BRACKET: VRe,
       CHAR_PLUS: zRe,
       CHAR_QUESTION_MARK: LV,
-      CHAR_RIGHT_CURLY_BRACE: qRe,
+      CHAR_RIGHT_CURLY_BRACE: HRe,
       CHAR_RIGHT_PARENTHESES: UV,
-      CHAR_RIGHT_SQUARE_BRACKET: HRe,
+      CHAR_RIGHT_SQUARE_BRACKET: qRe,
     } = Oh(),
-    FV = (t) => t === $V || t === yd,
-    jV = (t) => {
+    FV = (t) => t === jV || t === yd,
+    $V = (t) => {
       t.isPrefix !== !0 && (t.depth = t.isGlobstar ? 1 / 0 : 1);
     },
     GRe = (t, e) => {
@@ -11692,21 +11692,21 @@ var zV = D((HZe, VV) => {
         k = 0,
         F,
         z,
-        j = { value: '', depth: 0, isGlob: !1 },
+        $ = { value: '', depth: 0, isGlob: !1 },
         M = () => l >= n,
         V = () => c.charCodeAt(l + 1),
         Q = () => ((F = z), c.charCodeAt(++l));
       for (; l < n;) {
         z = Q();
-        let $;
+        let j;
         if (z === yd) {
-          ((E = j.backslashes = !0), (z = Q()), z === dC && (x = !0));
+          ((E = $.backslashes = !0), (z = Q()), z === dC && (x = !0));
           continue;
         }
         if (x === !0 || z === dC) {
           for (k++; M() !== !0 && (z = Q());) {
             if (z === yd) {
-              ((E = j.backslashes = !0), Q());
+              ((E = $.backslashes = !0), Q());
               continue;
             }
             if (z === dC) {
@@ -11714,23 +11714,23 @@ var zV = D((HZe, VV) => {
               continue;
             }
             if (x !== !0 && z === lC && (z = Q()) === lC) {
-              if (((p = j.isBrace = !0), (g = j.isGlob = !0), (O = !0), s === !0)) continue;
+              if (((p = $.isBrace = !0), (g = $.isGlob = !0), (O = !0), s === !0)) continue;
               break;
             }
-            if (x !== !0 && z === $Re) {
-              if (((p = j.isBrace = !0), (g = j.isGlob = !0), (O = !0), s === !0)) continue;
+            if (x !== !0 && z === jRe) {
+              if (((p = $.isBrace = !0), (g = $.isGlob = !0), (O = !0), s === !0)) continue;
               break;
             }
-            if (z === qRe && (k--, k === 0)) {
-              ((x = !1), (p = j.isBrace = !0), (O = !0));
+            if (z === HRe && (k--, k === 0)) {
+              ((x = !1), (p = $.isBrace = !0), (O = !0));
               break;
             }
           }
           if (s === !0) continue;
           break;
         }
-        if (z === $V) {
-          if ((o.push(l), i.push(j), (j = { value: '', depth: 0, isGlob: !1 }), O === !0)) continue;
+        if (z === jV) {
+          if ((o.push(l), i.push($), ($ = { value: '', depth: 0, isGlob: !1 }), O === !0)) continue;
           if (F === lC && l === u + 1) {
             u += 2;
             continue;
@@ -11740,12 +11740,12 @@ var zV = D((HZe, VV) => {
         }
         if (
           r.noext !== !0 &&
-          (z === zRe || z === jRe || z === cC || z === LV || z === uC) === !0 &&
+          (z === zRe || z === $Re || z === cC || z === LV || z === uC) === !0 &&
           V() === FS
         ) {
           if (
-            ((g = j.isGlob = !0),
-            (y = j.isExtglob = !0),
+            ((g = $.isGlob = !0),
+            (y = $.isExtglob = !0),
             (O = !0),
             z === uC && l === u && (R = !0),
             s === !0)
@@ -11753,7 +11753,7 @@ var zV = D((HZe, VV) => {
             let X = 0;
             for (; M() !== !0 && (z = Q());) {
               if (z === yd) {
-                ((E = j.backslashes = !0), Q());
+                ((E = $.backslashes = !0), Q());
                 continue;
               }
               if (z === FS) {
@@ -11770,22 +11770,22 @@ var zV = D((HZe, VV) => {
           break;
         }
         if (z === cC) {
-          if ((F === cC && (S = j.isGlobstar = !0), (g = j.isGlob = !0), (O = !0), s === !0))
+          if ((F === cC && (S = $.isGlobstar = !0), (g = $.isGlob = !0), (O = !0), s === !0))
             continue;
           break;
         }
         if (z === LV) {
-          if (((g = j.isGlob = !0), (O = !0), s === !0)) continue;
+          if (((g = $.isGlob = !0), (O = !0), s === !0)) continue;
           break;
         }
         if (z === VRe) {
-          for (; M() !== !0 && ($ = Q());) {
-            if ($ === yd) {
-              ((E = j.backslashes = !0), Q());
+          for (; M() !== !0 && (j = Q());) {
+            if (j === yd) {
+              ((E = $.backslashes = !0), Q());
               continue;
             }
-            if ($ === HRe) {
-              ((f = j.isBracket = !0), (g = j.isGlob = !0), (O = !0));
+            if (j === qRe) {
+              ((f = $.isBracket = !0), (g = $.isGlob = !0), (O = !0));
               break;
             }
           }
@@ -11793,15 +11793,15 @@ var zV = D((HZe, VV) => {
           break;
         }
         if (r.nonegate !== !0 && z === uC && l === u) {
-          ((w = j.negated = !0), u++);
+          ((w = $.negated = !0), u++);
           continue;
         }
         if (r.noparen !== !0 && z === FS) {
-          if (((g = j.isGlob = !0), s === !0)) {
+          if (((g = $.isGlob = !0), s === !0)) {
             let te = 1;
             for (; M() !== !0 && (z = Q());) {
               if (z === yd) {
-                ((E = j.backslashes = !0), Q());
+                ((E = $.backslashes = !0), Q());
                 continue;
               }
               if (z === FS) {
@@ -11855,28 +11855,28 @@ var zV = D((HZe, VV) => {
         negatedExtglob: R,
       };
       if (
-        (r.tokens === !0 && ((U.maxDepth = 0), FV(z) || i.push(j), (U.tokens = i)),
+        (r.tokens === !0 && ((U.maxDepth = 0), FV(z) || i.push($), (U.tokens = i)),
         r.parts === !0 || r.tokens === !0)
       ) {
-        let $;
+        let j;
         for (let se = 0; se < o.length; se++) {
-          let ue = $ !== void 0 ? $ + 1 : u,
+          let ue = j !== void 0 ? j + 1 : u,
             Ue = o[se],
             ye = t.slice(ue, Ue);
           (r.tokens &&
             (se === 0 && u !== 0 ? ((i[se].isPrefix = !0), (i[se].value = _)) : (i[se].value = ye),
-            jV(i[se]),
+            $V(i[se]),
             (U.maxDepth += i[se].depth)),
-            Ue >= u && (a.push(ye), ($ = Ue)));
+            Ue >= u && (a.push(ye), (j = Ue)));
         }
-        let te = $ !== void 0 ? $ + 1 : u,
+        let te = j !== void 0 ? j + 1 : u,
           X = t.slice(te);
         (a.push(X),
           r.tokens &&
-            $ &&
-            $ + 1 < t.length &&
+            j &&
+            j + 1 < t.length &&
             ((i[i.length - 1].value = X),
-            jV(i[i.length - 1]),
+            $V(i[i.length - 1]),
             (U.maxDepth += i[i.length - 1].depth)),
           (U.slashes = o),
           (U.parts = a));
@@ -11890,11 +11890,11 @@ var WV = D((GZe, GV) => {
   var Ph = Oh(),
     zs = Rh(),
     {
-      MAX_LENGTH: jS,
+      MAX_LENGTH: $S,
       POSIX_REGEX_SOURCE: WRe,
       REGEX_NON_SPECIAL_CHARS: KRe,
       REGEX_SPECIAL_CHARS_BACKREF: YRe,
-      REPLACEMENTS: qV,
+      REPLACEMENTS: HV,
     } = Ph,
     XRe = (t, e) => {
       if (typeof e.expandRange == 'function') return e.expandRange(...t, e);
@@ -11912,7 +11912,7 @@ var WV = D((GZe, GV) => {
         .concat(t, ': "')
         .concat(e, '" - use "\\\\')
         .concat(e, '" to match literal characters'),
-    HV = (t) => {
+    qV = (t) => {
       let e = [],
         r = 0,
         n = 0,
@@ -12040,7 +12040,7 @@ var WV = D((GZe, GV) => {
       for (; e < t.length;) {
         let n = pC(t.slice(e), !1);
         if (!n || n.type !== '*') return;
-        let s = HV(n.body).map((i) => i.trim());
+        let s = qV(n.body).map((i) => i.trim());
         if (s.length !== 1) return;
         let o = fC(s[0]);
         if (!o || o.length !== 1) return;
@@ -12061,7 +12061,7 @@ var WV = D((GZe, GV) => {
           typeof e.maxExtglobRecursion == 'number'
             ? e.maxExtglobRecursion
             : Ph.DEFAULT_MAX_EXTGLOB_RECURSION,
-        n = HV(t).map((a) => a.trim());
+        n = qV(t).map((a) => a.trim());
       if (n.length > 1 && (n.some((a) => a === '') || n.some((a) => /^[*?]+$/.test(a)) || JRe(n)))
         return { risky: !0 };
       let s = [],
@@ -12088,9 +12088,9 @@ var WV = D((GZe, GV) => {
     },
     hC = (t, e) => {
       if (typeof t != 'string') throw new TypeError('Expected a string');
-      t = qV[t] || t;
+      t = HV[t] || t;
       let r = { ...e },
-        n = typeof r.maxLength == 'number' ? Math.min(jS, r.maxLength) : jS,
+        n = typeof r.maxLength == 'number' ? Math.min($S, r.maxLength) : $S,
         s = t.length;
       if (s > n)
         throw new SyntaxError(
@@ -12122,8 +12122,8 @@ var WV = D((GZe, GV) => {
             .concat(pe.dot ? g : u, ').)*?)'),
         F = r.dot ? '' : y,
         z = r.dot ? E : w,
-        j = r.bash === !0 ? k(r) : R;
-      (r.capture && (j = '('.concat(j, ')')),
+        $ = r.bash === !0 ? k(r) : R;
+      (r.capture && ($ = '('.concat($, ')')),
         typeof r.noext == 'boolean' && (r.noextglob = r.noext));
       let M = {
         input: t,
@@ -12149,7 +12149,7 @@ var WV = D((GZe, GV) => {
         _ = o,
         C,
         U = () => M.index === s - 1,
-        $ = (M.peek = (pe = 1) => t[M.index + pe]),
+        j = (M.peek = (pe = 1) => t[M.index + pe]),
         te = (M.advance = () => t[++M.index] || ''),
         X = () => t.slice(M.index + 1),
         se = (pe = '', B = 0) => {
@@ -12160,7 +12160,7 @@ var WV = D((GZe, GV) => {
         },
         Ue = () => {
           let pe = 1;
-          for (; $() === '!' && ($(2) !== '(' || $(3) === '?');) (te(), M.start++, pe++);
+          for (; j() === '!' && (j(2) !== '(' || j(3) === '?');) (te(), M.start++, pe++);
           return pe % 2 === 0 ? !1 : ((M.negated = !0), M.start++, !0);
         },
         ye = (pe) => {
@@ -12180,7 +12180,7 @@ var WV = D((GZe, GV) => {
               ((M.output = M.output.slice(0, -_.output.length)),
               (_.type = 'star'),
               (_.value = '*'),
-              (_.output = j),
+              (_.output = $),
               (M.output += _.output));
           }
           if (
@@ -12200,19 +12200,19 @@ var WV = D((GZe, GV) => {
             (L.output = M.output),
             (L.startIndex = M.index),
             (L.tokensIndex = i.length));
-          let q = (r.capture ? '(' : '') + L.open;
+          let H = (r.capture ? '(' : '') + L.open;
           (ye('parens'),
             ge({ type: pe, value: B, output: M.output ? '' : f }),
-            ge({ type: 'paren', extglob: !0, value: te(), output: q }),
+            ge({ type: 'paren', extglob: !0, value: te(), output: H }),
             V.push(L));
         },
         Lr = (pe) => {
           let B = t.slice(pe.startIndex, M.index + 1),
             L = t.slice(pe.startIndex + 2, M.index),
-            q = rPe(L, r);
-          if ((pe.type === 'plus' || pe.type === 'star') && q.risky) {
-            let me = q.safeOutput
-                ? (pe.output ? '' : f) + (r.capture ? '('.concat(q.safeOutput, ')') : q.safeOutput)
+            H = rPe(L, r);
+          if ((pe.type === 'plus' || pe.type === 'star') && H.risky) {
+            let me = H.safeOutput
+                ? (pe.output ? '' : f) + (r.capture ? '('.concat(H.safeOutput, ')') : H.safeOutput)
                 : void 0,
               Se = i[pe.tokensIndex];
             ((Se.type = 'text'), (Se.value = B), (Se.output = me || zs.escapeRegex(B)));
@@ -12227,10 +12227,10 @@ var WV = D((GZe, GV) => {
           let J = pe.close + (r.capture ? ')' : ''),
             Z;
           if (pe.type === 'negate') {
-            let me = j;
+            let me = $;
             if (
               (pe.inner && pe.inner.length > 1 && pe.inner.includes('/') && (me = k(r)),
-              (me !== j || U() || /^\)+$/.test(X())) && (J = pe.close = ')$))'.concat(me)),
+              (me !== $ || U() || /^\)+$/.test(X())) && (J = pe.close = ')$))'.concat(me)),
               pe.inner.includes('*') && (Z = X()) && /^\.[^\\/.]+$/.test(Z))
             ) {
               let Se = hC(Z, { ...e, fastpaths: !1 }).output;
@@ -12242,22 +12242,22 @@ var WV = D((GZe, GV) => {
         };
       if (r.fastpaths !== !1 && !/(^[*!]|[/()[\]{}"])/.test(t)) {
         let pe = !1,
-          B = t.replace(YRe, (L, q, J, Z, me, Se) =>
+          B = t.replace(YRe, (L, H, J, Z, me, Se) =>
             Z === '\\'
               ? ((pe = !0), L)
               : Z === '?'
-                ? q
-                  ? q + Z + (me ? E.repeat(me.length) : '')
+                ? H
+                  ? H + Z + (me ? E.repeat(me.length) : '')
                   : Se === 0
                     ? z + (me ? E.repeat(me.length) : '')
                     : E.repeat(J.length)
                 : Z === '.'
                   ? u.repeat(J.length)
                   : Z === '*'
-                    ? q
-                      ? q + Z + (me ? j : '')
-                      : j
-                    : q
+                    ? H
+                      ? H + Z + (me ? $ : '')
+                      : $
+                    : H
                       ? L
                       : '\\'.concat(L),
           );
@@ -12274,18 +12274,18 @@ var WV = D((GZe, GV) => {
       for (; !U();) {
         if (((C = te()), C === '\0')) continue;
         if (C === '\\') {
-          let L = $();
+          let L = j();
           if ((L === '/' && r.bash !== !0) || L === '.' || L === ';') continue;
           if (!L) {
             ((C += '\\'), ge({ type: 'text', value: C }));
             continue;
           }
-          let q = /^\\+/.exec(X()),
+          let H = /^\\+/.exec(X()),
             J = 0;
           if (
-            (q &&
-              q[0].length > 2 &&
-              ((J = q[0].length), (M.index += J), J % 2 !== 0 && (C += '\\')),
+            (H &&
+              H[0].length > 2 &&
+              ((J = H[0].length), (M.index += J), J % 2 !== 0 && (C += '\\')),
             r.unescape === !0 ? (C = te()) : (C += te()),
             M.brackets === 0)
           ) {
@@ -12297,9 +12297,9 @@ var WV = D((GZe, GV) => {
           if (r.posix !== !1 && C === ':') {
             let L = _.value.slice(1);
             if (L.includes('[') && ((_.posix = !0), L.includes(':'))) {
-              let q = _.value.lastIndexOf('['),
-                J = _.value.slice(0, q),
-                Z = _.value.slice(q + 2),
+              let H = _.value.lastIndexOf('['),
+                J = _.value.slice(0, H),
+                Z = _.value.slice(H + 2),
                 me = WRe[Z];
               if (me) {
                 ((_.value = J + me),
@@ -12310,7 +12310,7 @@ var WV = D((GZe, GV) => {
               }
             }
           }
-          (((C === '[' && $() !== ':') || (C === '-' && $() === ']')) && (C = '\\'.concat(C)),
+          (((C === '[' && j() !== ':') || (C === '-' && j() === ']')) && (C = '\\'.concat(C)),
             C === ']' && (_.value === '[' || _.value === '[^') && (C = '\\'.concat(C)),
             r.posix === !0 && C === '!' && _.value === '[' && (C = '^'),
             (_.value += C),
@@ -12368,12 +12368,12 @@ var WV = D((GZe, GV) => {
             r.literalBrackets === !1 || zs.hasRegexChars(L))
           )
             continue;
-          let q = zs.escapeRegex(_.value);
+          let H = zs.escapeRegex(_.value);
           if (((M.output = M.output.slice(0, -_.value.length)), r.literalBrackets === !0)) {
-            ((M.output += q), (_.value = q));
+            ((M.output += H), (_.value = H));
             continue;
           }
-          ((_.value = '('.concat(a).concat(q, '|').concat(_.value, ')')), (M.output += _.value));
+          ((_.value = '('.concat(a).concat(H, '|').concat(_.value, ')')), (M.output += _.value));
           continue;
         }
         if (C === '{' && r.nobrace !== !0) {
@@ -12394,21 +12394,21 @@ var WV = D((GZe, GV) => {
             ge({ type: 'text', value: C, output: C });
             continue;
           }
-          let q = ')';
+          let H = ')';
           if (L.dots === !0) {
             let J = i.slice(),
               Z = [];
             for (let me = J.length - 1; me >= 0 && (i.pop(), J[me].type !== 'brace'); me--)
               J[me].type !== 'dots' && Z.unshift(J[me].value);
-            ((q = XRe(Z, r)), (M.backtrack = !0));
+            ((H = XRe(Z, r)), (M.backtrack = !0));
           }
           if (L.comma !== !0 && L.dots !== !0) {
             let J = M.output.slice(0, L.outputIndex),
               Z = M.tokens.slice(L.tokensIndex);
-            ((L.value = L.output = '\\{'), (C = q = '\\}'), (M.output = J));
+            ((L.value = L.output = '\\{'), (C = H = '\\}'), (M.output = J));
             for (let me of Z) M.output += me.output || me.value;
           }
-          (ge({ type: 'brace', value: C, output: q }), ke('braces'), Q.pop());
+          (ge({ type: 'brace', value: C, output: H }), ke('braces'), Q.pop());
           continue;
         }
         if (C === '|') {
@@ -12417,8 +12417,8 @@ var WV = D((GZe, GV) => {
         }
         if (C === ',') {
           let L = C,
-            q = Q[Q.length - 1];
-          (q && A[A.length - 1] === 'braces' && ((q.comma = !0), (L = '|')),
+            H = Q[Q.length - 1];
+          (H && A[A.length - 1] === 'braces' && ((H.comma = !0), (L = '|')),
             ge({ type: 'comma', value: C, output: L }));
           continue;
         }
@@ -12445,14 +12445,14 @@ var WV = D((GZe, GV) => {
           continue;
         }
         if (C === '?') {
-          if (!(_ && _.value === '(') && r.noextglob !== !0 && $() === '(' && $(2) !== '?') {
+          if (!(_ && _.value === '(') && r.noextglob !== !0 && j() === '(' && j(2) !== '?') {
             Ft('qmark', C);
             continue;
           }
           if (_ && _.type === 'paren') {
-            let q = $(),
+            let H = j(),
               J = C;
-            (((_.value === '(' && !/[!=<:]/.test(q)) || (q === '<' && !/<([!=]|\w+>)/.test(X()))) &&
+            (((_.value === '(' && !/[!=<:]/.test(H)) || (H === '<' && !/<([!=]|\w+>)/.test(X()))) &&
               (J = '\\'.concat(C)),
               ge({ type: 'text', value: C, output: J }));
             continue;
@@ -12465,7 +12465,7 @@ var WV = D((GZe, GV) => {
           continue;
         }
         if (C === '!') {
-          if (r.noextglob !== !0 && $() === '(' && ($(2) !== '?' || !/[!=<:]/.test($(3)))) {
+          if (r.noextglob !== !0 && j() === '(' && (j(2) !== '?' || !/[!=<:]/.test(j(3)))) {
             Ft('negate', C);
             continue;
           }
@@ -12475,7 +12475,7 @@ var WV = D((GZe, GV) => {
           }
         }
         if (C === '+') {
-          if (r.noextglob !== !0 && $() === '(' && $(2) !== '?') {
+          if (r.noextglob !== !0 && j() === '(' && j(2) !== '?') {
             Ft('plus', C);
             continue;
           }
@@ -12494,7 +12494,7 @@ var WV = D((GZe, GV) => {
           continue;
         }
         if (C === '@') {
-          if (r.noextglob !== !0 && $() === '(' && $(2) !== '?') {
+          if (r.noextglob !== !0 && j() === '(' && j(2) !== '?') {
             ge({ type: 'at', extglob: !0, value: C, output: '' });
             continue;
           }
@@ -12511,7 +12511,7 @@ var WV = D((GZe, GV) => {
           ((_.type = 'star'),
             (_.star = !0),
             (_.value += C),
-            (_.output = j),
+            (_.output = $),
             (M.backtrack = !0),
             (M.globstar = !0),
             se(C));
@@ -12528,9 +12528,9 @@ var WV = D((GZe, GV) => {
             continue;
           }
           let L = _.prev,
-            q = L.prev,
+            H = L.prev,
             J = L.type === 'slash' || L.type === 'bos',
-            Z = q && (q.type === 'star' || q.type === 'globstar');
+            Z = H && (H.type === 'star' || H.type === 'globstar');
           if (r.bash === !0 && (!J || (pe[0] && pe[0] !== '/'))) {
             ge({ type: 'star', value: C, output: '' });
             continue;
@@ -12601,7 +12601,7 @@ var WV = D((GZe, GV) => {
             se(C));
           continue;
         }
-        let B = { type: 'star', value: C, output: j };
+        let B = { type: 'star', value: C, output: $ };
         if (r.bash === !0) {
           ((B.output = '.*?'),
             (_.type === 'bos' || _.type === 'slash') && (B.output = F + B.output),
@@ -12618,7 +12618,7 @@ var WV = D((GZe, GV) => {
             : r.dot === !0
               ? ((M.output += x), (_.output += x))
               : ((M.output += F), (_.output += F)),
-          $() !== '*' && ((M.output += f), (_.output += f))),
+          j() !== '*' && ((M.output += f), (_.output += f))),
           ge(B));
       }
       for (; M.brackets > 0;) {
@@ -12648,13 +12648,13 @@ var WV = D((GZe, GV) => {
     };
   hC.fastpaths = (t, e) => {
     let r = { ...e },
-      n = typeof r.maxLength == 'number' ? Math.min(jS, r.maxLength) : jS,
+      n = typeof r.maxLength == 'number' ? Math.min($S, r.maxLength) : $S,
       s = t.length;
     if (s > n)
       throw new SyntaxError(
         'Input length: '.concat(s, ', exceeds maximum allowed length: ').concat(n),
       );
-    t = qV[t] || t;
+    t = HV[t] || t;
     let {
         DOT_LITERAL: o,
         SLASH_LITERAL: i,
@@ -12708,8 +12708,8 @@ var WV = D((GZe, GV) => {
           default: {
             let z = /^(.*?)\.(\w+)$/.exec(F);
             if (!z) return;
-            let j = R(z[1]);
-            return j ? j + o + z[2] : void 0;
+            let $ = R(z[1]);
+            return $ ? $ + o + z[2] : void 0;
           }
         }
       },
@@ -12946,7 +12946,7 @@ var d3 = D((u3) => {
   function FPe(t) {
     return t.group ? LPe : UPe;
   }
-  var jPe = function (t, e, r) {
+  var $Pe = function (t, e, r) {
       let {
         queue: n,
         fs: s,
@@ -12962,7 +12962,7 @@ var d3 = D((u3) => {
           });
         }));
     },
-    $Pe = function (t, e, r) {
+    jPe = function (t, e, r) {
       let {
         queue: n,
         fs: s,
@@ -12979,7 +12979,7 @@ var d3 = D((u3) => {
       }
     };
   function VPe(t, e) {
-    return !t.resolveSymlinks || t.excludeSymlinks ? null : e ? $Pe : jPe;
+    return !t.resolveSymlinks || t.excludeSymlinks ? null : e ? jPe : $Pe;
   }
   function o3(t, e, r) {
     if (r.options.useRealPaths) return zPe(e, r);
@@ -12994,23 +12994,23 @@ var d3 = D((u3) => {
   function zPe(t, e) {
     return e.visited.includes(t + e.options.pathSeparator);
   }
-  var qPe = (t) => t.counts,
-    HPe = (t) => t.groups,
+  var HPe = (t) => t.counts,
+    qPe = (t) => t.groups,
     GPe = (t) => t.paths,
     WPe = (t) => t.paths.slice(0, t.options.maxFiles),
-    KPe = (t, e, r) => ($S(e, r, t.counts, t.options.suppressErrors), null),
-    YPe = (t, e, r) => ($S(e, r, t.paths, t.options.suppressErrors), null),
+    KPe = (t, e, r) => (jS(e, r, t.counts, t.options.suppressErrors), null),
+    YPe = (t, e, r) => (jS(e, r, t.paths, t.options.suppressErrors), null),
     XPe = (t, e, r) => (
-      $S(e, r, t.paths.slice(0, t.options.maxFiles), t.options.suppressErrors),
+      jS(e, r, t.paths.slice(0, t.options.maxFiles), t.options.suppressErrors),
       null
     ),
-    QPe = (t, e, r) => ($S(e, r, t.groups, t.options.suppressErrors), null);
-  function $S(t, e, r, n) {
+    QPe = (t, e, r) => (jS(e, r, t.groups, t.options.suppressErrors), null);
+  function jS(t, e, r, n) {
     e(t && !n ? t : null, r);
   }
   function JPe(t, e) {
     let { onlyCounts: r, group: n, maxFiles: s } = t;
-    return r ? (e ? qPe : KPe) : n ? (e ? HPe : QPe) : s ? (e ? WPe : XPe) : e ? GPe : YPe;
+    return r ? (e ? HPe : KPe) : n ? (e ? qPe : QPe) : s ? (e ? WPe : XPe) : e ? GPe : YPe;
   }
   var i3 = { withFileTypes: !0 },
     ZPe = (t, e, r, n, s) => {
@@ -13313,8 +13313,8 @@ var w3 = D((Gl) => {
     Fa = fe('path'),
     mCe = fe('url'),
     gCe = d3(),
-    Hl = gC();
-  Hl = hCe(Hl, 1);
+    ql = gC();
+  ql = hCe(ql, 1);
   var yCe = Array.isArray,
     g3 = /\\/g,
     SCe = /^[A-Za-z]:$/,
@@ -13331,7 +13331,7 @@ var w3 = D((Gl) => {
       n[o] = a;
       let c = a.length,
         l = Array(c);
-      for (i = 0; i < c; i++) l[i] = (0, Hl.default)(a[i], e);
+      for (i = 0; i < c; i++) l[i] = (0, ql.default)(a[i], e);
       s[o] = l;
     }
     return (a) => {
@@ -13391,7 +13391,7 @@ var w3 = D((Gl) => {
   var ACe = { parts: !0 };
   function y3(t) {
     var e;
-    let r = Hl.default.scan(t, ACe);
+    let r = ql.default.scan(t, ACe);
     return !((e = r.parts) === null || e === void 0) && e.length ? r.parts : [t];
   }
   var wCe = /\\(?![()[\]{}!+@])/g;
@@ -13409,7 +13409,7 @@ var w3 = D((Gl) => {
     x3 = bC ? b3 : S3;
   function v3(t, e) {
     if (e?.caseSensitiveMatch === !1) return !0;
-    let r = Hl.default.scan(t);
+    let r = ql.default.scan(t);
     return r.isGlob || r.negated;
   }
   function Ch(...t) {
@@ -13493,8 +13493,8 @@ var w3 = D((Gl) => {
         noglobstar: t.globstar === !1,
         posix: !0,
       },
-      f = (0, Hl.default)(s.match, p),
-      g = (0, Hl.default)(s.ignore, p),
+      f = (0, ql.default)(s.match, p),
+      g = (0, ql.default)(s.ignore, p),
       y = xCe(s.match, p),
       S = p3(r, d, o),
       x = o ? S : p3(r, d, !0),
@@ -13596,7 +13596,7 @@ var w3 = D((Gl) => {
   Gl.globSync = LCe;
   Gl.isDynamicPattern = v3;
 });
-var $3 = D((Ee) => {
+var j3 = D((Ee) => {
   'use strict';
   var et = (t, e) => () => (
       e || (t((e = { exports: {} }).exports, e, e.exports), (t = null)),
@@ -13797,15 +13797,15 @@ var $3 = D((Ee) => {
           (Object.create
             ? function (A, _, C, U) {
                 U === void 0 && (U = C);
-                var $ = Object.getOwnPropertyDescriptor(_, C);
-                ((!$ || ('get' in $ ? !_.__esModule : $.writable || $.configurable)) &&
-                  ($ = {
+                var j = Object.getOwnPropertyDescriptor(_, C);
+                ((!j || ('get' in j ? !_.__esModule : j.writable || j.configurable)) &&
+                  (j = {
                     enumerable: !0,
                     get: function () {
                       return _[C];
                     },
                   }),
-                  Object.defineProperty(A, U, $));
+                  Object.defineProperty(A, U, j));
               }
             : function (A, _, C, U) {
                 (U === void 0 && (U = C), (A[U] = _[C]));
@@ -13828,8 +13828,8 @@ var $3 = D((Ee) => {
                   Object.getOwnPropertyNames ||
                   function (C) {
                     var U = [];
-                    for (var $ in C)
-                      Object.prototype.hasOwnProperty.call(C, $) && (U[U.length] = $);
+                    for (var j in C)
+                      Object.prototype.hasOwnProperty.call(C, j) && (U[U.length] = j);
                     return U;
                   }),
                 A(_)
@@ -13839,7 +13839,7 @@ var $3 = D((Ee) => {
               if (_ && _.__esModule) return _;
               var C = {};
               if (_ != null)
-                for (var U = A(_), $ = 0; $ < U.length; $++) U[$] !== 'default' && n(C, _, U[$]);
+                for (var U = A(_), j = 0; j < U.length; j++) U[j] !== 'default' && n(C, _, U[j]);
               return (s(C, _), C);
             };
           })();
@@ -13877,8 +13877,8 @@ var $3 = D((Ee) => {
         }
         decode(A, _, C, U) {
           if (((_ ||= 0), !A || !(A.length >= _ + 512))) throw Error('need 512 bytes for header');
-          let $ = p(A, _ + 156, 1),
-            te = /^[xgXLK]$/.test($),
+          let j = p(A, _ + 156, 1),
+            te = /^[xgXLK]$/.test(j),
             X = te ? void 0 : C,
             se = te ? void 0 : U;
           if (
@@ -13891,7 +13891,7 @@ var $3 = D((Ee) => {
             (this.cksum = E(A, _ + 148)),
             se && this.#t(se, !0),
             X && this.#t(X),
-            l.isCode($) && (this.#e = $ || '0'),
+            l.isCode(j) && (this.#e = j || '0'),
             this.#e === '5' && (this.size = 0),
             this.#e === '0' && this.path.slice(-1) === '/' && (this.#e = '5'),
             (this.linkpath = p(A, _ + 157, 100)),
@@ -13945,10 +13945,10 @@ var $3 = D((Ee) => {
             throw Error('need 512 bytes for header');
           let C = this.ctime || this.atime ? 130 : 155,
             U = d(this.path || '', C),
-            $ = U[0],
+            j = U[0],
             te = U[1];
           ((this.needPax = !!U[2]),
-            (this.needPax = Q(A, _, 100, $) || this.needPax),
+            (this.needPax = Q(A, _, 100, j) || this.needPax),
             (this.needPax = F(A, _ + 100, 8, this.mode) || this.needPax),
             (this.needPax = F(A, _ + 108, 8, this.uid) || this.needPax),
             (this.needPax = F(A, _ + 116, 8, this.gid) || this.needPax),
@@ -13994,7 +13994,7 @@ var $3 = D((Ee) => {
           if ((0, i.utf8Length)(A) < 100) return [A, '', !1];
           let C = A.charAt(0) === '/' ? '/' : '.',
             U = (0, c.dirname)(A),
-            $ = (0, c.basename)(A),
+            j = (0, c.basename)(A),
             te = !0;
           do {
             if (U.length <= _ && (0, i.utf8Length)(U) <= _) {
@@ -14003,9 +14003,9 @@ var $3 = D((Ee) => {
                   se = A.length;
                 for (; A.charCodeAt(X) === 47;) X++;
                 for (; se > X && A.charCodeAt(se - 1) === 47;) se--;
-                $ = (0, c.normalize)(A.slice(X, se));
+                j = (0, c.normalize)(A.slice(X, se));
               }
-              return (0, i.utf8Length)($) <= 100 ? [$, U, !1] : [$.slice(0, 99), U, !0];
+              return (0, i.utf8Length)(j) <= 100 ? [j, U, !1] : [j.slice(0, 99), U, !0];
             }
             ((U = (0, c.dirname)(U)), (te = !1));
           } while (U !== C);
@@ -14013,8 +14013,8 @@ var $3 = D((Ee) => {
         },
         p = (A, _, C) => {
           let U = _,
-            $ = Math.min(_ + C, A.length);
-          for (; U < $ && A[U] !== 0;) U++;
+            j = Math.min(_ + C, A.length);
+          for (; U < j && A[U] !== 0;) U++;
           return (0, i.decodeUtf8)(A, _, U);
         },
         f = (A, _, C) => g(y(A, _, C)),
@@ -14030,32 +14030,32 @@ var $3 = D((Ee) => {
           let C = Math.min(_ + 12, A.length),
             U = _;
           for (; U < C && A[U] === 32;) U++;
-          let $ = 0,
+          let j = 0,
             te = 0;
-          for (; U < C && (te = A[U] - 48) >= 0 && te < 8;) (($ = $ * 8 + te), U++);
+          for (; U < C && (te = A[U] - 48) >= 0 && te < 8;) ((j = j * 8 + te), U++);
           for (; U < C && A[U] === 32;) U++;
           for (; U < C;) if (A[U++] !== 0) return;
-          return $;
+          return j;
         },
         E = (A, _) => {
           let C = Math.min(_ + 8, A.length),
             U = _;
           for (; U < C && w(A[U]);) U++;
-          let $ = U,
+          let j = U,
             te = 0,
             X = 0;
           for (; U < C && (X = A[U] - 48) >= 0 && X < 8;) ((te = te * 8 + X), U++);
-          if (U !== $) return U === C || A[U] === 0 || w(A[U]) ? te : void 0;
+          if (U !== j) return U === C || A[U] === 0 || w(A[U]) ? te : void 0;
         },
         w = (A) => A === 32 || (A >= 9 && A <= 13),
         R = (A) => (isNaN(A) ? void 0 : A),
         O = (A, _, C) => {
           let U = Number(A[_]) - 48;
           if (!(U >= 0 && U < 8)) return R(parseInt(p(A, _, C).trim(), 8));
-          let $ = Math.min(_ + C, A.length),
+          let j = Math.min(_ + C, A.length),
             te = 0,
             X = _;
-          for (; X < $ && (U = A[X] - 48) >= 0 && U < 8;) ((te = te * 8 + U), X++);
+          for (; X < j && (U = A[X] - 48) >= 0 && U < 8;) ((te = te * 8 + U), X++);
           return te;
         },
         k = { 12: 8589934591, 8: 2097151 },
@@ -14065,8 +14065,8 @@ var $3 = D((Ee) => {
             : U > k[C] || U < 0
               ? (a.encode(U, A.subarray(_, _ + C)), !0)
               : (z(A, _, C, U), !1),
-        z = (A, _, C, U) => (0, i.writeAscii)(j(U, C), A, _),
-        j = (A, _) => M(Math.floor(A).toString(8), _),
+        z = (A, _, C, U) => (0, i.writeAscii)($(U, C), A, _),
+        $ = (A, _) => M(Math.floor(A).toString(8), _),
         M = (A, _) => (A.length === _ - 1 ? A : '0'.repeat(_ - A.length - 2) + A + ' ') + '\0',
         V = (A, _, C, U) => U !== void 0 && F(A, _, C, Math.floor(U.getTime() / 1e3)),
         Q = (A, _, C, U) =>
@@ -14727,9 +14727,9 @@ var $3 = D((Ee) => {
           ((this.offset += 512), this.#S === void 0 && (this.#S = !1));
           let y = this.#v;
           if (y) {
-            let j = this.#d;
-            if (!f[g + 504]) return ((this.#v = void 0), this.#C(j, y.ex));
-            d(f, g, 21) || this.#l('GNU sparse extension block with an unused extent', j);
+            let $ = this.#d;
+            if (!f[g + 504]) return ((this.#v = void 0), this.#C($, y.ex));
+            d(f, g, 21) || this.#l('GNU sparse extension block with an unused extent', $);
             return;
           }
           let S = this.#h,
@@ -14769,12 +14769,12 @@ var $3 = D((Ee) => {
               this.#l('entry with a body and a directory name', w));
           let z = !1;
           if (f[g + 482]) {
-            let j = k === 'ustar  \0';
+            let $ = k === 'ustar  \0';
             R === 'SparseFile'
-              ? ((j && d(f, g + 386, 4)) ||
+              ? (($ && d(f, g + 386, 4)) ||
                   this.#l('GNU sparse extension without the GNU magic and 4 extents', w),
                 (z = !0))
-              : j && f[g + 386] && this.#l('GNU sparse extension in a '.concat(R, ' header'), w);
+              : $ && f[g + 386] && this.#l('GNU sparse extension in a '.concat(R, ' header'), w);
           }
           if (!w.path && !O)
             (z && this.#l('path is required', w), this.#R(w, 'path is required', !0));
@@ -14961,7 +14961,7 @@ var $3 = D((Ee) => {
       };
       t.findCodec = (O, k, F = '') =>
         O.find((z) => z.detect(k)) ??
-        (d(k) ? void 0 : O.find((z) => z.extensions?.some((j) => F.endsWith(j))));
+        (d(k) ? void 0 : O.find((z) => z.extensions?.some(($) => F.endsWith($))));
       let p = (O) => (typeof O.maxDecompressionRatio == 'number' ? O.maxDecompressionRatio : 1e3),
         f = (O, k) => (0, l.tarError)(O, 'TAR_ABORT', k, { recoverable: !1 }),
         g = (O, k, F) =>
@@ -15014,7 +15014,7 @@ var $3 = D((Ee) => {
         constructor(O, k = {}) {
           k = (0, o.ownOptions)(k);
           let F = k.platform === 'win32';
-          ((this.parser = new i.Parser(k, (z, j, M) => new a.ReadEntry(z, j, M, F, this))),
+          ((this.parser = new i.Parser(k, (z, $, M) => new a.ReadEntry(z, $, M, F, this))),
             (this.#e = new S(this.parser)),
             (this.#t = k),
             (this.#r = E(O)));
@@ -15043,31 +15043,31 @@ var $3 = D((Ee) => {
           let k = this.#t,
             F = [...(k.codecs ?? []), n.gzip],
             z = (0, t.headLength)(F),
-            j;
-          for (; !j || j.length < z;) {
+            $;
+          for (; !$ || $.length < z;) {
             let X = await O.next();
             if (X.done) break;
-            j = j ? (0, s.concat)([j, X.value]) : X.value;
+            $ = $ ? (0, s.concat)([$, X.value]) : X.value;
           }
-          let M = j && (0, t.findCodec)(F, j, k.file);
-          if (!M) return ((this.#o = j), O);
+          let M = $ && (0, t.findCodec)(F, $, k.file);
+          if (!M) return ((this.#o = $), O);
           let V = 0,
             Q = 0,
             { readable: A, writable: _ } = M.decompress(),
             C = _.getWriter(),
             U = A.getReader(),
-            $ = !1;
+            j = !1;
           (async () => {
             try {
               for (;;) {
-                if ((await C.ready, $)) return;
-                let X = j ? { value: j, done: !1 } : await O.next();
-                if (((j = void 0), $)) return;
+                if ((await C.ready, j)) return;
+                let X = $ ? { value: $, done: !1 } : await O.next();
+                if ((($ = void 0), j)) return;
                 if (X.done) return await C.close();
                 ((V += X.value.length), await C.write(X.value));
               }
             } catch (X) {
-              $ || (await C.abort(X).catch(u));
+              j || (await C.abort(X).catch(u));
             }
           })();
           let te = p(k);
@@ -15084,7 +15084,7 @@ var $3 = D((Ee) => {
               return X;
             },
             return: async () => (
-              ($ = !0),
+              (j = !0),
               await U.cancel().catch(u),
               await C.abort().catch(u),
               await O.return?.(),
@@ -15128,7 +15128,7 @@ var $3 = D((Ee) => {
         constructor(O, k = {}) {
           k = (0, o.ownOptions)(k);
           let F = k.platform === 'win32';
-          ((this.parser = new i.Parser(k, (z, j, M) => new a.ReadEntrySync(z, j, M, F, this))),
+          ((this.parser = new i.Parser(k, (z, $, M) => new a.ReadEntrySync(z, $, M, F, this))),
             (this.#e = new S(this.parser)),
             (this.#t = k),
             (this.#r = (0, e.isUint8Array)(O)
@@ -15155,15 +15155,15 @@ var $3 = D((Ee) => {
           let k = this.#t,
             F = [...(k.codecs ?? []), n.gzip],
             z = (0, t.headLength)(F),
-            j,
+            $,
             M;
-          for (; (!j || j.length < z) && !(M = O.next()).done;)
-            j = j ? (0, s.concat)([j, M.value]) : M.value;
-          let V = j && (0, t.findCodec)(F, j, k.file);
-          if (!j || !V) return ((this.#o = j), O);
+          for (; (!$ || $.length < z) && !(M = O.next()).done;)
+            $ = $ ? (0, s.concat)([$, M.value]) : M.value;
+          let V = $ && (0, t.findCodec)(F, $, k.file);
+          if (!$ || !V) return ((this.#o = $), O);
           let { decompressSync: Q } = V;
           if (!Q) throw f(k, Error('the '.concat(V.name, ' codec has no decompressSync function')));
-          let A = [j];
+          let A = [$];
           for (; !(M = O.next()).done;) A.push(M.value);
           let _ = (0, s.concat)(A),
             C = p(k),
@@ -15173,8 +15173,8 @@ var $3 = D((Ee) => {
           } catch (te) {
             throw f(k, te);
           }
-          let $ = U.length / _.length;
-          if ($ > C) throw g(k, $, C);
+          let j = U.length / _.length;
+          if (j > C) throw g(k, j, C);
           return [U].values();
         }
         next() {
@@ -15405,20 +15405,20 @@ var $3 = D((Ee) => {
       var n =
           (r && r.__createBinding) ||
           (Object.create
-            ? function (B, L, q, J) {
-                J === void 0 && (J = q);
-                var Z = Object.getOwnPropertyDescriptor(L, q);
+            ? function (B, L, H, J) {
+                J === void 0 && (J = H);
+                var Z = Object.getOwnPropertyDescriptor(L, H);
                 ((!Z || ('get' in Z ? !L.__esModule : Z.writable || Z.configurable)) &&
                   (Z = {
                     enumerable: !0,
                     get: function () {
-                      return L[q];
+                      return L[H];
                     },
                   }),
                   Object.defineProperty(B, J, Z));
               }
-            : function (B, L, q, J) {
-                (J === void 0 && (J = q), (B[J] = L[q]));
+            : function (B, L, H, J) {
+                (J === void 0 && (J = H), (B[J] = L[H]));
               }),
         s =
           (r && r.__setModuleDefault) ||
@@ -15436,10 +15436,10 @@ var $3 = D((Ee) => {
               return (
                 (B =
                   Object.getOwnPropertyNames ||
-                  function (q) {
+                  function (H) {
                     var J = [];
-                    for (var Z in q)
-                      Object.prototype.hasOwnProperty.call(q, Z) && (J[J.length] = Z);
+                    for (var Z in H)
+                      Object.prototype.hasOwnProperty.call(H, Z) && (J[J.length] = Z);
                     return J;
                   }),
                 B(L)
@@ -15447,10 +15447,10 @@ var $3 = D((Ee) => {
             };
             return function (L) {
               if (L && L.__esModule) return L;
-              var q = {};
+              var H = {};
               if (L != null)
-                for (var J = B(L), Z = 0; Z < J.length; Z++) J[Z] !== 'default' && n(q, L, J[Z]);
-              return (s(q, L), q);
+                for (var J = B(L), Z = 0; Z < J.length; Z++) J[Z] !== 'default' && n(H, L, J[Z]);
+              return (s(H, L), H);
             };
           })();
       (Object.defineProperty(t, '__esModule', { value: !0 }),
@@ -15475,7 +15475,7 @@ var $3 = D((Ee) => {
         F = ({ dev: B, ino: L }) =>
           typeof L == 'number' && !(Number.isSafeInteger(B) && Number.isSafeInteger(L)),
         z = (B, L) => (typeof B == typeof L ? B === L : Number(B) === Number(L)),
-        j = (B, L) => z(B.dev, L.dev) && z(B.ino, L.ino),
+        $ = (B, L) => z(B.dev, L.dev) && z(B.ino, L.ino),
         M = (B) =>
           typeof B.size == 'number'
             ? B
@@ -15515,7 +15515,7 @@ var $3 = D((Ee) => {
           ),
         C = (B) => B.absolute ?? B.path,
         U = (B) => Object.assign(Error('writing more data than expected'), { path: C(B) }),
-        $ = (B) => Symbol.asyncIterator in B || Symbol.iterator in B,
+        j = (B) => Symbol.asyncIterator in B || Symbol.iterator in B,
         te = (B) => typeof B.encode == 'function';
       var X = class {
         path;
@@ -15549,8 +15549,8 @@ var $3 = D((Ee) => {
             (this.win32 = B.platform === 'win32'),
             (B.bigint ?? this.win32) && (this.big = k),
             (this.maxReadSize = (0, d.countOption)('maxReadSize', B.maxReadSize, 16777216)));
-          let { prefix: q, noPax: J } = B;
-          this.header = { prefix: q && this.win32 ? R(q) : q, noPax: J };
+          let { prefix: H, noPax: J } = B;
+          this.header = { prefix: H && this.win32 ? R(H) : H, noPax: J };
           let Z = B.cwd && (this.win32 ? R(B.cwd) : B.cwd);
           if (Z && !(this.win32 ? S.win32IsAbsolute : p.isAbsolute)(Z))
             throw TypeError('cwd must be an absolute path');
@@ -15606,12 +15606,12 @@ var $3 = D((Ee) => {
         needsExact(B) {
           return F(B) && (B.isDirectory() ? !!this.opt.follow : B.isFile() && B.nlink > 1);
         }
-        plan(B, L, q) {
+        plan(B, L, H) {
           let { filter: J } = this.opt;
           if (!J || J(B.path, M(L))) {
             if (L.isDirectory()) {
               for (let Z = B.up; Z; Z = Z.up)
-                if (Z.key === O(q)) {
+                if (Z.key === O(H)) {
                   (0, y.warn)(this.opt, 'TAR_ENTRY_ERROR', 'directory is its own ancestor', {
                     path: B.path,
                     absolute: B.absolute,
@@ -15628,7 +15628,7 @@ var $3 = D((Ee) => {
               });
             else {
               if (L.nlink > 1) {
-                let Z = O(q),
+                let Z = O(H),
                   me = this.#e.get(Z),
                   Se = this.cwd;
                 if (me !== B.absolute && me?.startsWith(Se.endsWith('/') ? Se : Se + '/'))
@@ -15639,10 +15639,10 @@ var $3 = D((Ee) => {
             }
           }
         }
-        children(B, L, q) {
+        children(B, L, H) {
           let J = B.path === './' ? '' : B.path.replace(/\/*$/, '/'),
             Z = B.absolute.endsWith('/') ? B.absolute : B.absolute + '/',
-            me = this.opt.follow ? { key: O(q), up: B.up } : void 0;
+            me = this.opt.follow ? { key: O(H), up: B.up } : void 0;
           return [...L].sort().map((Se) => {
             let Oe = new X(J + Se, Z + Se);
             return ((Oe.up = me), Oe);
@@ -15662,18 +15662,18 @@ var $3 = D((Ee) => {
             { path: B.path, absolute: B.absolute },
           );
         }
-        pathEntry(B, L, q, J, Z) {
+        pathEntry(B, L, H, J, Z) {
           let { processUid: me, processUname: Se = '' } = this.opt,
             Oe = Number(L.uid),
             ze = new x.WriteEntry(
               {
                 path: B.path,
-                type: q,
+                type: H,
                 mode: Number(L.mode),
                 uid: Oe,
                 gid: Number(L.gid),
                 uname: Oe === me ? Se : '',
-                size: q === 'File' ? Number(L.size) : 0,
+                size: H === 'File' ? Number(L.size) : 0,
                 mtime: L.mtime,
                 atime: L.atime,
                 ctime: L.ctime,
@@ -15697,43 +15697,43 @@ var $3 = D((Ee) => {
             else return this.#r(new x.WriteEntry(B, B.body), !1);
         }
         #r(B, L) {
-          let { opt: q, win32: J } = this,
+          let { opt: H, win32: J } = this,
             Z = B.type === 'Directory';
           (J && !L && ((B.path = R(B.path)), (B.linkpath &&= R(B.linkpath))),
             L && J && (B.path = c.decode(B.path)));
-          let [me, Se] = q.preservePaths ? ['', B.path] : (0, f.stripAbsolutePath)(B.path);
+          let [me, Se] = H.preservePaths ? ['', B.path] : (0, f.stripAbsolutePath)(B.path);
           return (
             (B.path = Se),
             L && B.path === '' && (B.path = './'),
             me &&
-              (0, y.warn)(q, 'TAR_ENTRY_INFO', 'stripping '.concat(me, ' from absolute path'), {
+              (0, y.warn)(H, 'TAR_ENTRY_INFO', 'stripping '.concat(me, ' from absolute path'), {
                 entry: B,
                 path: me + B.path,
               }),
             L && Z && !B.path.endsWith('/') && (B.path += '/'),
-            q.portable &&
+            H.portable &&
               ((B.uid = B.gid = B.dev = B.ino = B.nlink = void 0),
               (B.uname = B.gname = void 0),
               (B.atime = B.ctime = void 0)),
-            B.mode !== void 0 && (B.mode = (0, a.modeFix)(B.mode, Z, !!q.portable)),
-            (B.mtime = q.noMtime || (q.portable && Z) ? void 0 : q.mtime || B.mtime),
+            B.mode !== void 0 && (B.mode = (0, a.modeFix)(B.mode, Z, !!H.portable)),
+            (B.mtime = H.noMtime || (H.portable && Z) ? void 0 : H.mtime || B.mtime),
             B
           );
         }
       };
       t.PackBase = se;
-      let ue = async (B, L, q, J, Z, me) => {
-          for (; q < L.length && J < Z;) {
-            let { bytesRead: Se } = await B.read(L, q, L.length - q, J);
+      let ue = async (B, L, H, J, Z, me) => {
+          for (; H < L.length && J < Z;) {
+            let { bytesRead: Se } = await B.read(L, H, L.length - H, J);
             if (Se <= 0) throw A(me, Z);
             if (Se > Z - J) throw _(me, Z);
-            ((q += Se), (J += Se));
+            ((H += Se), (J += Se));
           }
           return J;
         },
-        Ue = (B, L, q, J, Z, me, Se) => {
-          for (; J < q.length && Z < me;) {
-            let Oe = B.readSync(L, q, J, q.length - J, Z);
+        Ue = (B, L, H, J, Z, me, Se) => {
+          for (; J < H.length && Z < me;) {
+            let Oe = B.readSync(L, H, J, H.length - J, Z);
             if (Oe <= 0) throw A(Se, me);
             if (Oe > me - Z) throw _(Se, me);
             ((J += Oe), (Z += Oe));
@@ -15746,9 +15746,9 @@ var $3 = D((Ee) => {
           let L = ((0, i.isBlob)(B) ? B.stream() : B).getReader();
           try {
             for (;;) {
-              let q = await L.read();
-              if (q.done) break;
-              yield q.value;
+              let H = await L.read();
+              if (H.done) break;
+              yield H.value;
             }
           } finally {
             await L.cancel().catch(E);
@@ -15761,9 +15761,9 @@ var $3 = D((Ee) => {
         else if (B)
           throw TypeError('PackSync needs a body that is a string, a Uint8Array, or an iterable');
       }
-      let ge = (B, L, q) => {
-          if (q.length > L) throw U(B);
-          return L - q.length;
+      let ge = (B, L, H) => {
+          if (H.length > L) throw U(B);
+          return L - H.length;
         },
         Ft = (B, L) => {
           if (L) throw Q('encountered unexpected EOF', C(B));
@@ -15773,15 +15773,15 @@ var $3 = D((Ee) => {
         if (!B.size) return;
         let L = B.size;
         for await (let J of ye(B.body)) ((L = ge(B, L, J)), yield J);
-        let q = Ft(B, L);
-        q.length && (yield q);
+        let H = Ft(B, L);
+        H.length && (yield H);
       }
       function* pe(B) {
         if (!B.size) return;
         let L = B.size;
         for (let J of ke(B.body)) ((L = ge(B, L, J)), yield J);
-        let q = Ft(B, L);
-        q.length && (yield q);
+        let H = Ft(B, L);
+        H.length && (yield H);
       }
       ((t.Pack = class extends se {
         jobs;
@@ -15806,11 +15806,11 @@ var $3 = D((Ee) => {
         }
         async *#n(B) {
           let L = this.#o(),
-            q,
+            H,
             J = (0, g.toStream)({
               next: () =>
                 L.next().catch((Z) => {
-                  throw ((q = { er: Z }), J.cancel().catch(E), Z);
+                  throw ((H = { er: Z }), J.cancel().catch(E), Z);
                 }),
             })
               .pipeThrough(B)
@@ -15818,7 +15818,7 @@ var $3 = D((Ee) => {
           try {
             for (;;) {
               let Z = await J.read();
-              if (q) throw q.er;
+              if (H) throw H.er;
               if (Z.done) break;
               yield Z.value;
             }
@@ -15832,14 +15832,14 @@ var $3 = D((Ee) => {
               let B = this.head;
               if (!B) {
                 if (this.ended) break;
-                await new Promise((q) => (this.wake = q));
+                await new Promise((H) => (this.wake = H));
                 continue;
               }
               this.#s();
               let { item: L } = B;
               if (L instanceof X) yield* this.#c(L);
-              else if (!$(L)) yield* this.#d(L);
-              else for await (let q of L) yield* this.#d(q);
+              else if (!j(L)) yield* this.#d(L);
+              else for await (let H of L) yield* this.#d(H);
               this.shift();
             }
             yield new Uint8Array(1024);
@@ -15854,7 +15854,7 @@ var $3 = D((Ee) => {
         #s() {
           let B = this.fs,
             L = this.head;
-          for (let q = 0; L && q < this.jobs; q++, L = L.next) {
+          for (let H = 0; L && H < this.jobs; H++, L = L.next) {
             let J = L.item;
             if (!(J instanceof X)) break;
             if (J.ready) continue;
@@ -15873,29 +15873,29 @@ var $3 = D((Ee) => {
           }
         }
         async #a(B, L) {
-          let { follow: q } = this.opt,
+          let { follow: H } = this.opt,
             { big: J } = this,
-            Z = await (q ? B.stat(L, J) : B.lstat(L, J));
-          return [Z, this.needsExact(Z) ? await (q ? B.stat(L, k) : B.lstat(L, k)) : Z];
+            Z = await (H ? B.stat(L, J) : B.lstat(L, J));
+          return [Z, this.needsExact(Z) ? await (H ? B.stat(L, k) : B.lstat(L, k)) : Z];
         }
-        async #i(B, L, q, J, Z) {
+        async #i(B, L, H, J, Z) {
           let { absolute: me } = L,
             { follow: Se, noDirRecurse: Oe } = this.opt,
-            ze = { stat: q, id: J, type: Z };
+            ze = { stat: H, id: J, type: Z };
           if (Z === 'SymbolicLink') ze.linkpath = await B.readlink(me);
           else if (Z === 'Directory' && !Oe) {
             if (((ze.names = await B.readdir(me)), !Se)) {
               let Xe = await B.lstat(me, this.big);
-              ze.changed = !Xe.isDirectory() || !j(q, Xe);
+              ze.changed = !Xe.isDirectory() || !$(H, Xe);
             }
-          } else if (Z === 'File' && q.size) {
+          } else if (Z === 'File' && H.size) {
             let Xe = await B.open(me, 'r');
             try {
-              let At = Number(q.size),
+              let At = Number(H.size),
                 ht = w(At);
               !Se &&
-              (!j(q, await Xe.stat(this.big)) ||
-                (F(q) && V(await Xe.stat(k), J === q ? await B.lstat(me, k) : J)))
+              (!$(H, await Xe.stat(this.big)) ||
+                (F(H) && V(await Xe.stat(k), J === H ? await B.lstat(me, k) : J)))
                 ? (ze.changed = !0)
                 : ht > this.maxReadSize
                   ? (ze.handle = Xe)
@@ -15910,13 +15910,13 @@ var $3 = D((Ee) => {
         async *#c(B) {
           let L = await B.ready;
           if (!L) return;
-          let { stat: q, id: J, type: Z, names: me, buf: Se, handle: Oe } = L;
+          let { stat: H, id: J, type: Z, names: me, buf: Se, handle: Oe } = L;
           if (L.changed) return this.changed(B, Z);
-          let ze = Number(q.size),
+          let ze = Number(H.size),
             Xe = !1;
           try {
             let At = Se ? Se.subarray(512, 512 + ze) : Oe && this.#u(Oe, ze, B.absolute),
-              ht = this.pathEntry(B, q, Z, L.linkpath ?? B.linkpath, At);
+              ht = this.pathEntry(B, H, Z, L.linkpath ?? B.linkpath, At);
             if (me) for (let Ur of this.children(B, me, J)) this.push(Ur);
             await this.opt.onWriteEntry?.(ht);
             let ys = Se && ht.body === At && ht.size === ze;
@@ -15929,11 +15929,11 @@ var $3 = D((Ee) => {
             }
           }
         }
-        async *#u(B, L, q) {
+        async *#u(B, L, H) {
           let J = w(L);
           for (let Z = 0; Z < L;) {
             let me = new Uint8Array(Math.min(J - Z, this.maxReadSize)),
-              Se = await ue(B, me, 0, Z, L, q);
+              Se = await ue(B, me, 0, Z, L, H);
             (yield me.subarray(0, Se - Z), (Z = Se));
           }
         }
@@ -15966,25 +15966,25 @@ var $3 = D((Ee) => {
             for (let B; (B = this.head); this.shift()) {
               let { item: L } = B;
               if (L instanceof X) {
-                let q = [L];
-                for (let J of q) yield* this.#n(J, q);
-              } else if (!$(L)) yield* this.#s(L);
-              else for (let q of L) yield* this.#s(q);
+                let H = [L];
+                for (let J of H) yield* this.#n(J, H);
+              } else if (!j(L)) yield* this.#s(L);
+              else for (let H of L) yield* this.#s(H);
             }
             ((this.ended = !0), yield new Uint8Array(1024));
           }
           *#n(B, L) {
-            let q = this.fs,
+            let H = this.fs,
               { absolute: J } = B,
               { follow: Z, noDirRecurse: me } = this.opt,
               { big: Se } = this,
               Oe;
             try {
-              Oe = Z ? q.statSync(J, Se) : q.lstatSync(J, Se);
+              Oe = Z ? H.statSync(J, Se) : H.lstatSync(J, Se);
             } catch (ce) {
               return this.missing(B, ce);
             }
-            let ze = this.needsExact(Oe) ? (Z ? q.statSync(J, k) : q.lstatSync(J, k)) : Oe,
+            let ze = this.needsExact(Oe) ? (Z ? H.statSync(J, k) : H.lstatSync(J, k)) : Oe,
               Xe = this.plan(B, Oe, ze);
             if (!Xe) return;
             let { linkpath: At } = B,
@@ -15993,29 +15993,29 @@ var $3 = D((Ee) => {
               Ur,
               Ss = !1;
             try {
-              if (Xe === 'SymbolicLink') At = q.readlinkSync(J);
+              if (Xe === 'SymbolicLink') At = H.readlinkSync(J);
               else if (Xe === 'Directory' && !me) {
-                let He = q.readdirSync(J);
+                let qe = H.readdirSync(J);
                 if (!Z) {
-                  let mt = q.lstatSync(J, Se);
-                  if (!mt.isDirectory() || !j(Oe, mt)) return this.changed(B, Xe);
+                  let mt = H.lstatSync(J, Se);
+                  if (!mt.isDirectory() || !$(Oe, mt)) return this.changed(B, Xe);
                 }
-                L.push(...this.children(B, He, ze));
+                L.push(...this.children(B, qe, ze));
               } else if (Xe === 'File' && Oe.size) {
-                let He = Number(Oe.size),
-                  mt = w(He);
+                let qe = Number(Oe.size),
+                  mt = w(qe);
                 if (
-                  ((Ur = q.openSync(J, 'r')),
+                  ((Ur = H.openSync(J, 'r')),
                   !Z &&
-                    (!j(Oe, q.fstatSync(Ur, Se)) ||
-                      (F(Oe) && V(q.fstatSync(Ur, k), ze === Oe ? q.lstatSync(J, k) : ze))))
+                    (!$(Oe, H.fstatSync(Ur, Se)) ||
+                      (F(Oe) && V(H.fstatSync(Ur, k), ze === Oe ? H.lstatSync(J, k) : ze))))
                 )
                   return this.changed(B, Xe);
                 mt > this.maxReadSize
-                  ? (ys = this.#o(q, Ur, He, J))
+                  ? (ys = this.#o(H, Ur, qe, J))
                   : ((ht = new Uint8Array(512 + mt)),
-                    Ue(q, Ur, ht, 512, 0, He, J),
-                    (ys = ht.subarray(512, 512 + He)));
+                    Ue(H, Ur, ht, 512, 0, qe, J),
+                    (ys = ht.subarray(512, 512 + qe)));
               }
               let ce = this.pathEntry(B, Oe, Xe, At, ys);
               this.opt.onWriteEntry?.(ce);
@@ -16024,16 +16024,16 @@ var $3 = D((Ee) => {
             } finally {
               if (Ur !== void 0 && !Ss)
                 try {
-                  q.closeSync(Ur);
+                  H.closeSync(Ur);
                 } catch {}
             }
-            Ur !== void 0 && q.closeSync(Ur);
+            Ur !== void 0 && H.closeSync(Ur);
           }
-          *#o(B, L, q, J) {
-            let Z = w(q);
-            for (let me = 0; me < q;) {
+          *#o(B, L, H, J) {
+            let Z = w(H);
+            for (let me = 0; me < H;) {
               let Se = new Uint8Array(Math.min(Z - me, this.maxReadSize)),
-                Oe = Ue(B, L, Se, 0, me, q, J);
+                Oe = Ue(B, L, Se, 0, me, H, J);
               (yield Se.subarray(0, Oe - me), (me = Oe));
             }
           }
@@ -16043,7 +16043,7 @@ var $3 = D((Ee) => {
           }
         }));
     }),
-    qS = et((t) => {
+    HS = et((t) => {
       (Object.defineProperty(t, '__esModule', { value: !0 }),
         (t.packFilesSync = t.packFiles = t.writeChunksSync = t.writeChunks = void 0),
         (t.create = function (f, g) {
@@ -16172,7 +16172,7 @@ var $3 = D((Ee) => {
         (t.stripDotSlash = (e) =>
           e.length > 2 && e.startsWith('./') && e.charAt(2) !== '/' ? e.slice(2) : e));
     }),
-    HS = et((t) => {
+    qS = et((t) => {
       (Object.defineProperty(t, '__esModule', { value: !0 }),
         (t.listSync = t.list = t.filesFilter = void 0));
       let e = k3(),
@@ -16246,10 +16246,10 @@ var $3 = D((Ee) => {
     N3 = et((t) => {
       (Object.defineProperty(t, '__esModule', { value: !0 }), (t.delete = t.deleteSync = void 0));
       let e = Ih(),
-        r = qS(),
+        r = HS(),
         n = Kl(),
         s = Yl(),
-        o = HS(),
+        o = qS(),
         i = Nh(),
         a = () => {},
         c = (u, d) => {
@@ -16281,14 +16281,14 @@ var $3 = D((Ee) => {
           await F.close();
         }
         let z = (await S.stat(x)).mode & 511,
-          j = l(x);
-        await (await S.open(j, 'wx', (z || 438) | 128)).close();
+          $ = l(x);
+        await (await S.open($, 'wx', (z || 438) | 128)).close();
         try {
           (await (0, r.create)(
             {
               ...R,
               fs: S,
-              file: j,
+              file: $,
               mode: z,
               compress: (0, s.findCodec)(f, O.subarray(0, k), x),
               preservePaths: !0,
@@ -16296,11 +16296,11 @@ var $3 = D((Ee) => {
             },
             [new s.TarReader((0, i.readFile)(S, x, w), { ...R, file: x })],
           ),
-            await S.chmod?.(j, z),
+            await S.chmod?.($, z),
             y?.(p),
-            await S.rename(j, x));
+            await S.rename($, x));
         } catch (M) {
-          throw (await S.unlink(j).catch(a), M);
+          throw (await S.unlink($).catch(a), M);
         }
       }),
         (t.deleteSync = (u, d) => {
@@ -16316,14 +16316,14 @@ var $3 = D((Ee) => {
             S.closeSync(F);
           }
           let z = S.statSync(x).mode & 511,
-            j = l(x);
-          S.closeSync(S.openSync(j, 'wx', (z || 438) | 128));
+            $ = l(x);
+          S.closeSync(S.openSync($, 'wx', (z || 438) | 128));
           try {
             ((0, r.createSync)(
               {
                 ...R,
                 fs: S,
-                file: j,
+                file: $,
                 mode: z,
                 compress: (0, s.findCodec)(f, O.subarray(0, k), x),
                 preservePaths: !0,
@@ -16331,12 +16331,12 @@ var $3 = D((Ee) => {
               },
               [new s.TarReaderSync((0, i.readFileSync)(S, x, w), { ...R, file: x })],
             ),
-              S.chmodSync?.(j, z),
+              S.chmodSync?.($, z),
               y?.(p),
-              S.renameSync(j, x));
+              S.renameSync($, x));
           } catch (M) {
             try {
-              S.unlinkSync(j);
+              S.unlinkSync($);
             } catch {}
             throw M;
           }
@@ -16377,7 +16377,7 @@ var $3 = D((Ee) => {
           }
         }));
     }),
-    jCe = et((t) => {
+    $Ce = et((t) => {
       (Object.defineProperty(t, '__esModule', { value: !0 }), (t.mkdirSync = t.mkdir = void 0));
       let e = B3(),
         r = RC(),
@@ -16500,7 +16500,7 @@ var $3 = D((Ee) => {
           d && a.chmodSync(c, u);
         }));
     }),
-    $Ce = et((t) => {
+    jCe = et((t) => {
       (Object.defineProperty(t, '__esModule', { value: !0 }), (t.normalizeUnicode = void 0));
       let e = Object.create(null),
         r = 1e4,
@@ -16522,7 +16522,7 @@ var $3 = D((Ee) => {
     }),
     D3 = et((t) => {
       (Object.defineProperty(t, '__esModule', { value: !0 }), (t.PathReservations = void 0));
-      let e = $Ce(),
+      let e = jCe(),
         r = wC(),
         n = Wl();
       t.PathReservations = class {
@@ -16634,15 +16634,15 @@ var $3 = D((Ee) => {
           (Object.create
             ? function (A, _, C, U) {
                 U === void 0 && (U = C);
-                var $ = Object.getOwnPropertyDescriptor(_, C);
-                ((!$ || ('get' in $ ? !_.__esModule : $.writable || $.configurable)) &&
-                  ($ = {
+                var j = Object.getOwnPropertyDescriptor(_, C);
+                ((!j || ('get' in j ? !_.__esModule : j.writable || j.configurable)) &&
+                  (j = {
                     enumerable: !0,
                     get: function () {
                       return _[C];
                     },
                   }),
-                  Object.defineProperty(A, U, $));
+                  Object.defineProperty(A, U, j));
               }
             : function (A, _, C, U) {
                 (U === void 0 && (U = C), (A[U] = _[C]));
@@ -16665,8 +16665,8 @@ var $3 = D((Ee) => {
                   Object.getOwnPropertyNames ||
                   function (C) {
                     var U = [];
-                    for (var $ in C)
-                      Object.prototype.hasOwnProperty.call(C, $) && (U[U.length] = $);
+                    for (var j in C)
+                      Object.prototype.hasOwnProperty.call(C, j) && (U[U.length] = j);
                     return U;
                   }),
                 A(_)
@@ -16676,7 +16676,7 @@ var $3 = D((Ee) => {
               if (_ && _.__esModule) return _;
               var C = {};
               if (_ != null)
-                for (var U = A(_), $ = 0; $ < U.length; $++) U[$] !== 'default' && n(C, _, U[$]);
+                for (var U = A(_), j = 0; j < U.length; j++) U[j] !== 'default' && n(C, _, U[j]);
               return (s(C, _), C);
             };
           })();
@@ -16685,7 +16685,7 @@ var $3 = D((Ee) => {
       let i = RC(),
         a = o(P3()),
         c = Yl(),
-        l = jCe(),
+        l = $Ce(),
         u = vd(),
         d = D3(),
         p = Wl(),
@@ -16798,8 +16798,8 @@ var $3 = D((Ee) => {
         #e(A, _) {
           let C = A[_];
           if (!C || this.preservePaths) return !0;
-          let [U, $] = (0, f.stripAbsolutePath)(C),
-            te = $.replaceAll('\\', '/').split('/');
+          let [U, j] = (0, f.stripAbsolutePath)(C),
+            te = j.replaceAll('\\', '/').split('/');
           if (te.includes('..')) {
             if (_ === 'path' || A.type === 'Link')
               return (
@@ -16810,7 +16810,7 @@ var $3 = D((Ee) => {
               let ye = Ue.findIndex((ke) => ke !== '..' && ke !== '.' && ke !== '');
               return ye !== -1 && Ue.includes('..', ye);
             };
-            if (X(te) || X($.split('/')))
+            if (X(te) || X(j.split('/')))
               return (
                 this.warn('TAR_ENTRY_ERROR', ''.concat(_, " contains '..' after a path portion"), {
                   entry: A,
@@ -16831,7 +16831,7 @@ var $3 = D((Ee) => {
           }
           return (
             U &&
-              ((A[_] = $),
+              ((A[_] = j),
               this.warn('TAR_ENTRY_INFO', 'stripping '.concat(U, ' from absolute ').concat(_), {
                 entry: A,
                 [_]: C,
@@ -16863,13 +16863,13 @@ var $3 = D((Ee) => {
               }),
               !1
             );
-          let { linkpath: $ } = A;
-          if ($ && isFinite(U) && $.split('/').length > U)
+          let { linkpath: j } = A;
+          if (j && isFinite(U) && j.split('/').length > U)
             return (
               this.warn('TAR_ENTRY_ERROR', 'linkpath excessively deep', {
                 entry: A,
                 path: _,
-                linkpath: $,
+                linkpath: j,
                 maxDepth: U,
               }),
               !1
@@ -16922,8 +16922,8 @@ var $3 = D((Ee) => {
         reservedPaths(A) {
           let { path: _, linkpath: C } = A,
             { cwd: U } = this,
-            $ = this.resolve(U, _);
-          return C ? [$, this.resolve(A.type === 'SymbolicLink' ? this.dirname($) : U, C)] : [$];
+            j = this.resolve(U, _);
+          return C ? [j, this.resolve(A.type === 'SymbolicLink' ? this.dirname(j) : U, C)] : [j];
         }
         mkdirOptions(A) {
           return {
@@ -17003,18 +17003,18 @@ var $3 = D((Ee) => {
             U = !!this.opt.transform;
           try {
             for (; !this.fatal;) {
-              let $ = _.poll();
-              if ($ === null) break;
-              if ($ === void 0) {
+              let j = _.poll();
+              if (j === null) break;
+              if (j === void 0) {
                 await _.fill();
                 continue;
               }
-              if ((C && (await C($)), $.bodyUsed || !this.check($))) continue;
+              if ((C && (await C(j)), j.bodyUsed || !this.check(j))) continue;
               let te = [],
                 X = !U;
-              if (X && E.has($.type))
+              if (X && E.has(j.type))
                 for (;;) {
-                  let ue = _.readBody($);
+                  let ue = _.readBody(j);
                   if (ue === null) break;
                   if (ue === void 0) {
                     X = !1;
@@ -17022,18 +17022,18 @@ var $3 = D((Ee) => {
                   }
                   te.push(ue);
                 }
-              let se = this.#c($, te, X ? void 0 : _);
+              let se = this.#c(j, te, X ? void 0 : _);
               for (X || (await se); this.#n >= this.#r;) await this.#i();
             }
-          } catch ($) {
-            this.fail($);
+          } catch (j) {
+            this.fail(j);
           }
-          for (await _.return().catch(($) => this.fail($)); this.#n > 0;) await this.#i();
+          for (await _.return().catch((j) => this.fail(j)); this.#n > 0;) await this.#i();
           if (this.fatal) {
-            let { error: $ } = this.fatal;
+            let { error: j } = this.fatal;
             throw (
-              $ && typeof $ == 'object' && 'tarCode' in $ && Object.assign($, { cwd: this.cwd }),
-              $
+              j && typeof j == 'object' && 'tarCode' in j && Object.assign(j, { cwd: this.cwd }),
+              j
             );
           }
         }
@@ -17051,8 +17051,8 @@ var $3 = D((Ee) => {
               } catch (U) {
                 try {
                   this.entryError(U, A);
-                } catch ($) {
-                  this.fail($);
+                } catch (j) {
+                  this.fail(j);
                 }
               }
               (this.#n--, this.#o?.());
@@ -17074,35 +17074,35 @@ var $3 = D((Ee) => {
         }
         async #y(A, _, C) {
           let U = this.#e,
-            $ = A.absolute,
+            j = A.absolute,
             { cwd: te } = this;
-          if ((this.#s || (await this.#d()), $ !== te)) {
-            let se = this.dirname($);
+          if ((this.#s || (await this.#d()), j !== te)) {
+            let se = this.dirname(j);
             se !== te && (await this.#u(se, this.dmode));
           }
           if (E.has(A.type)) {
             let se = this.newFileFlag(A.size),
-              ue = se === void 0 ? void 0 : await U.open($, se, A.mode ?? this.fmode).catch(k);
-            if (ue) return this.#h(A, $, _, C, ue);
+              ue = se === void 0 ? void 0 : await U.open(j, se, A.mode ?? this.fmode).catch(k);
+            if (ue) return this.#h(A, j, _, C, ue);
           }
-          let X = await U.lstat($).catch(() => {});
+          let X = await U.lstat(j).catch(() => {});
           if (!(X && this.skip(A, X))) {
             if (
               (X &&
                 !this.isReusable(A, X) &&
                 (X.isDirectory() && w.has(A.type)
-                  ? this.chmod && A.mode && (X.mode & 4095) !== A.mode && (await U.chmod($, A.mode))
-                  : $ !== te && (await (X.isDirectory() ? U.rmdir($) : this.#b($)))),
+                  ? this.chmod && A.mode && (X.mode & 4095) !== A.mode && (await U.chmod(j, A.mode))
+                  : j !== te && (await (X.isDirectory() ? U.rmdir(j) : this.#b(j)))),
               E.has(A.type))
             )
-              return this.#h(A, $, _, C);
-            if (w.has(A.type)) await this.#p(A, $);
+              return this.#h(A, j, _, C);
+            if (w.has(A.type)) await this.#p(A, j);
             else {
-              await this.#f(this.linkParts(A, $));
+              await this.#f(this.linkParts(A, j));
               let se = String(A.linkpath);
-              await (A.type === 'Link' ? U.link(this.resolve(te, se), $) : U.symlink(se, $));
+              await (A.type === 'Link' ? U.link(this.resolve(te, se), j) : U.symlink(se, j));
             }
-            await this.#f(this.parentParts($));
+            await this.#f(this.parentParts(j));
           }
         }
         async #b(A) {
@@ -17126,12 +17126,12 @@ var $3 = D((Ee) => {
           await this.#u(_, A.mode ?? this.dmode);
           let U = this.times(A);
           U && (await C.lutimes(_, U.atime, U.mtime).catch(() => {}));
-          let $ = this.owner(A);
-          $ && (await C.lchown(_, $.uid, $.gid).catch(() => {}));
+          let j = this.owner(A);
+          j && (await C.lchown(_, j.uid, j.gid).catch(() => {}));
         }
-        async #h(A, _, C, U, $) {
+        async #h(A, _, C, U, j) {
           let te = this.#e,
-            X = $ ?? (await te.open(_, this.writeFlag(A.size), A.mode ?? this.fmode));
+            X = j ?? (await te.open(_, this.writeFlag(A.size), A.mode ?? this.fmode));
           try {
             if ((await this.#f(this.parentParts(_)), U)) await this.#g(A, C, U, X);
             else for (let Ue of C) await Q(X, Ue);
@@ -17159,9 +17159,9 @@ var $3 = D((Ee) => {
           await X.close();
         }
         async #g(A, _, C, U) {
-          let $ = 0,
+          let j = 0,
             te = async () => {
-              if ($ < _.length) return _[$++];
+              if (j < _.length) return _[j++];
               try {
                 for (;;) {
                   let ge = C.readBody(A);
@@ -17180,15 +17180,15 @@ var $3 = D((Ee) => {
               pe = [],
               B = 0;
             for (;;) {
-              let L = await te().catch((q) => ((Lr = { error: q }), null));
+              let L = await te().catch((H) => ((Lr = { error: H }), null));
               if (!(L && (pe.push(L), (B += L.length) < 262144 && pe.length < 64))) {
                 if (
                   (await ge,
                   Ft ||
                     ((ge = V(U, pe).then(
                       () => {},
-                      (q) => {
-                        Ft = { error: q };
+                      (H) => {
+                        Ft = { error: H };
                       },
                     )),
                     !L))
@@ -17229,7 +17229,7 @@ var $3 = D((Ee) => {
           if ((await ke, Ue)) throw Ue.error;
         }
       };
-      let j = (A, _) => {
+      let $ = (A, _) => {
           if (typeof A != 'number' || A >= _.length) return _.length;
           if (A > 0) return A;
           throw M();
@@ -17247,7 +17247,7 @@ var $3 = D((Ee) => {
         Q = async (A, _) => {
           for (;;) {
             let C = await A.write(_),
-              U = j(C?.bytesWritten, _);
+              U = $(C?.bytesWritten, _);
             if (U === _.length) return;
             _ = _.subarray(U);
           }
@@ -17266,8 +17266,8 @@ var $3 = D((Ee) => {
               if ((C?.(U), !U.bodyUsed && this.check(U)))
                 try {
                   this.#n(U, _);
-                } catch ($) {
-                  this.entryError($, U);
+                } catch (j) {
+                  this.entryError(j, U);
                 }
           } catch (U) {
             throw (
@@ -17282,11 +17282,11 @@ var $3 = D((Ee) => {
         #n(A, _) {
           let C = this.#e,
             U = A.absolute,
-            { cwd: $ } = this,
+            { cwd: j } = this,
             te;
-          if (((this.#t ||= (this.#r($, this.dmode), !0)), U !== $)) {
+          if (((this.#t ||= (this.#r(j, this.dmode), !0)), U !== j)) {
             let X = this.dirname(U);
-            X !== $ && this.#r(X, this.dmode);
+            X !== j && this.#r(X, this.dmode);
           }
           if (E.has(A.type)) {
             let X = this.newFileFlag(A.size),
@@ -17308,7 +17308,7 @@ var $3 = D((Ee) => {
                 !this.isReusable(A, te) &&
                 (te.isDirectory() && w.has(A.type)
                   ? this.chmod && A.mode && (te.mode & 4095) !== A.mode && C.chmodSync(U, A.mode)
-                  : U !== $ && (te.isDirectory() ? C.rmdirSync(U) : this.#o(U))),
+                  : U !== j && (te.isDirectory() ? C.rmdirSync(U) : this.#o(U))),
               E.has(A.type))
             )
               return this.#i(A, U, _);
@@ -17316,7 +17316,7 @@ var $3 = D((Ee) => {
             else {
               this.#s(this.linkParts(A, U));
               let X = String(A.linkpath);
-              A.type === 'Link' ? C.linkSync(this.resolve($, X), U) : C.symlinkSync(X, U);
+              A.type === 'Link' ? C.linkSync(this.resolve(j, X), U) : C.symlinkSync(X, U);
             }
             this.#s(this.parentParts(U));
           }
@@ -17349,15 +17349,15 @@ var $3 = D((Ee) => {
             try {
               C.lutimesSync(_, U.atime, U.mtime);
             } catch {}
-          let $ = this.owner(A);
-          if ($)
+          let j = this.owner(A);
+          if (j)
             try {
-              C.lchownSync(_, $.uid, $.gid);
+              C.lchownSync(_, j.uid, j.gid);
             } catch {}
         }
         #i(A, _, C, U) {
-          let $ = this.#e,
-            te = U ?? $.openSync(_, this.writeFlag(A.size), A.mode ?? this.fmode);
+          let j = this.#e,
+            te = U ?? j.openSync(_, this.writeFlag(A.size), A.mode ?? this.fmode);
           try {
             this.#s(this.parentParts(_));
             let X = this.opt.transform?.(A);
@@ -17371,7 +17371,7 @@ var $3 = D((Ee) => {
               if (!Ue) break;
               let ye = X ? X(Ue) : Ue;
               for (;;) {
-                let ke = j($.writeSync(te, ye), ye);
+                let ke = $(j.writeSync(te, ye), ye);
                 if (ke === ye.length) break;
                 ye = ye.subarray(ke);
               }
@@ -17380,10 +17380,10 @@ var $3 = D((Ee) => {
             if (se) {
               let { atime: Ue, mtime: ye } = se;
               try {
-                $.futimesSync(te, Ue, ye);
+                j.futimesSync(te, Ue, ye);
               } catch (ke) {
                 try {
-                  $.utimesSync(_, Ue, ye);
+                  j.utimesSync(_, Ue, ye);
                 } catch {
                   throw ke;
                 }
@@ -17393,10 +17393,10 @@ var $3 = D((Ee) => {
             if (ue) {
               let { uid: Ue, gid: ye } = ue;
               try {
-                $.fchownSync(te, Ue, ye);
+                j.fchownSync(te, Ue, ye);
               } catch (ke) {
                 try {
-                  $.chownSync(_, Ue, ye);
+                  j.chownSync(_, Ue, ye);
                 } catch {
                   throw ke;
                 }
@@ -17404,18 +17404,18 @@ var $3 = D((Ee) => {
             }
           } catch (X) {
             try {
-              $.closeSync(te);
+              j.closeSync(te);
             } catch {}
             throw X;
           }
-          $.closeSync(te);
+          j.closeSync(te);
         }
       };
     }),
     M3 = et((t) => {
       (Object.defineProperty(t, '__esModule', { value: !0 }), (t.extractSync = t.extract = void 0));
       let e = Kl(),
-        r = HS(),
+        r = qS(),
         n = Nh(),
         s = PC(),
         o = () => TypeError('extract needs input or file');
@@ -17439,7 +17439,7 @@ var $3 = D((Ee) => {
         (t.replaceSync = t.replace = t.AppendScan = void 0));
       let e = Ih(),
         r = Kl(),
-        n = qS(),
+        n = HS(),
         s = _C(),
         o = 65536,
         i = {},
@@ -17582,7 +17582,7 @@ var $3 = D((Ee) => {
       var n =
           (r && r.__createBinding) ||
           (Object.create
-            ? function (j, M, V, Q) {
+            ? function ($, M, V, Q) {
                 Q === void 0 && (Q = V);
                 var A = Object.getOwnPropertyDescriptor(M, V);
                 ((!A || ('get' in A ? !M.__esModule : A.writable || A.configurable)) &&
@@ -17592,26 +17592,26 @@ var $3 = D((Ee) => {
                       return M[V];
                     },
                   }),
-                  Object.defineProperty(j, Q, A));
+                  Object.defineProperty($, Q, A));
               }
-            : function (j, M, V, Q) {
-                (Q === void 0 && (Q = V), (j[Q] = M[V]));
+            : function ($, M, V, Q) {
+                (Q === void 0 && (Q = V), ($[Q] = M[V]));
               }),
         s =
           (r && r.__setModuleDefault) ||
           (Object.create
-            ? function (j, M) {
-                Object.defineProperty(j, 'default', { enumerable: !0, value: M });
+            ? function ($, M) {
+                Object.defineProperty($, 'default', { enumerable: !0, value: M });
               }
-            : function (j, M) {
-                j.default = M;
+            : function ($, M) {
+                $.default = M;
               }),
         o =
           (r && r.__importStar) ||
           (function () {
-            var j = function (M) {
+            var $ = function (M) {
               return (
-                (j =
+                ($ =
                   Object.getOwnPropertyNames ||
                   function (V) {
                     var Q = [];
@@ -17619,14 +17619,14 @@ var $3 = D((Ee) => {
                       Object.prototype.hasOwnProperty.call(V, A) && (Q[Q.length] = A);
                     return Q;
                   }),
-                j(M)
+                $(M)
               );
             };
             return function (M) {
               if (M && M.__esModule) return M;
               var V = {};
               if (M != null)
-                for (var Q = j(M), A = 0; A < Q.length; A++) Q[A] !== 'default' && n(V, M, Q[A]);
+                for (var Q = $(M), A = 0; A < Q.length; A++) Q[A] !== 'default' && n(V, M, Q[A]);
               return (s(V, M), V);
             };
           })();
@@ -17686,7 +17686,7 @@ var $3 = D((Ee) => {
           return c.gzip;
         },
       });
-      var l = qS();
+      var l = HS();
       (Object.defineProperty(t, 'create', {
         enumerable: !0,
         get: function () {
@@ -17752,7 +17752,7 @@ var $3 = D((Ee) => {
             return g.extract;
           },
         }));
-      var y = HS();
+      var y = qS();
       (Object.defineProperty(t, 'list', {
         enumerable: !0,
         get: function () {
@@ -17944,11 +17944,11 @@ var $3 = D((Ee) => {
           z = async (V) => {
             (k && (await F(V.subarray(0, k))), (k = 0));
           },
-          j = () => {
+          $ = () => {
             ((E = !0), w?.(), R?.());
           },
           M = () => {
-            (j(), p.destroy());
+            ($(), p.destroy());
           };
         return (
           p.pause(),
@@ -17959,9 +17959,9 @@ var $3 = D((Ee) => {
             E || y.close();
           }),
           p.on('error', (V) => {
-            (y.error(V), S.error(V), j());
+            (y.error(V), S.error(V), $());
           }),
-          p.on('close', j),
+          p.on('close', $),
           {
             readable: new ReadableStream(
               {
@@ -18050,8 +18050,8 @@ var $3 = D((Ee) => {
               compress: ({ portable: k, ...F } = {}) =>
                 (0, t.codecStream)(p.createGzip(F), !0, k ? d : void 0),
               compressSync: (k, { portable: F, ...z } = {}) => {
-                let j = p.gzipSync(k, z);
-                return (F && d(j), j);
+                let $ = p.gzipSync(k, z);
+                return (F && d($), $);
               },
             },
           ];
@@ -18095,7 +18095,7 @@ var $3 = D((Ee) => {
         );
       };
     }),
-    j3 =
+    $3 =
       (Ee && Ee.__createBinding) ||
       (Object.create
         ? function (t, e, r, n) {
@@ -18141,15 +18141,15 @@ var $3 = D((Ee) => {
           if (e && e.__esModule) return e;
           var r = {};
           if (e != null)
-            for (var n = t(e), s = 0; s < n.length; s++) n[s] !== 'default' && j3(r, e, n[s]);
+            for (var n = t(e), s = 0; s < n.length; s++) n[s] !== 'default' && $3(r, e, n[s]);
           return (zCe(r, e), r);
         };
       })(),
-    qCe =
+    HCe =
       (Ee && Ee.__exportStar) ||
       function (t, e) {
         for (var r in t)
-          r !== 'default' && !Object.prototype.hasOwnProperty.call(e, r) && j3(e, t, r);
+          r !== 'default' && !Object.prototype.hasOwnProperty.call(e, r) && $3(e, t, r);
       };
   (Object.defineProperty(Ee, '__esModule', { value: !0 }),
     (Ee.u =
@@ -18182,20 +18182,20 @@ var $3 = D((Ee) => {
     }),
     (Ee.create = VS),
     (Ee.c = VS));
-  var HCe = TC(fe('node:fs')),
+  var qCe = TC(fe('node:fs')),
     GCe = TC(fe('node:fs/promises')),
     WCe = fe('node:path'),
     Xl = TC(U3()),
-    KCe = qS(),
+    KCe = HS(),
     YCe = N3(),
     XCe = Kl(),
     QCe = Yl(),
     JCe = M3(),
-    ZCe = HS(),
+    ZCe = qS(),
     eTe = CC(),
     tTe = L3(),
     rTe = F3();
-  qCe(U3(), Ee);
+  HCe(U3(), Ee);
   var nTe = Yl();
   Object.defineProperty(Ee, 'TarReaderSync', {
     enumerable: !0,
@@ -18238,7 +18238,7 @@ var $3 = D((Ee) => {
       },
     }));
   var Ql = GCe,
-    Jl = HCe,
+    Jl = qCe,
     aTe = process.platform === 'win32' ? 'win32' : 'posix',
     cTe = (0, rTe.zlibCodecs)(),
     _s = (t, e, r) => {
@@ -18286,7 +18286,7 @@ var $3 = D((Ee) => {
 });
 var As,
   Ed,
-  ja,
+  $a,
   _d,
   pt,
   GS,
@@ -18294,7 +18294,7 @@ var As,
   co = b(() => {
     ((As = { WHEN_SUPPORTED: 'WHEN_SUPPORTED', WHEN_REQUIRED: 'WHEN_REQUIRED' }),
       (Ed = As.WHEN_SUPPORTED),
-      (ja = { WHEN_SUPPORTED: 'WHEN_SUPPORTED', WHEN_REQUIRED: 'WHEN_REQUIRED' }),
+      ($a = { WHEN_SUPPORTED: 'WHEN_SUPPORTED', WHEN_REQUIRED: 'WHEN_REQUIRED' }),
       (_d = As.WHEN_SUPPORTED));
     (function (t) {
       ((t.MD5 = 'MD5'),
@@ -18345,15 +18345,15 @@ var kC,
   });
 var BC,
   DC,
-  q3,
-  H3 = b(() => {
+  H3,
+  q3 = b(() => {
     co();
     IC();
     ((BC = 'AWS_RESPONSE_CHECKSUM_VALIDATION'),
       (DC = 'response_checksum_validation'),
-      (q3 = {
-        environmentVariableSelector: (t) => Ad(t, BC, ja, Rc.ENV),
-        configFileSelector: (t) => Ad(t, DC, ja, Rc.CONFIG),
+      (H3 = {
+        environmentVariableSelector: (t) => Ad(t, BC, $a, Rc.ENV),
+        configFileSelector: (t) => Ad(t, DC, $a, Rc.CONFIG),
         default: _d,
       }));
   });
@@ -18629,21 +18629,21 @@ var lo = D((Lo) => {
     ((t[(t.HEADER = 0)] = 'HEADER'), (t[(t.TRAILER = 1)] = 'TRAILER'));
   })(FC || (FC = {}));
   var wTe = '__smithy_context',
-    jC;
+    $C;
   (function (t) {
     ((t.PROFILE = 'profile'), (t.SSO_SESSION = 'sso-session'), (t.SERVICES = 'services'));
-  })(jC || (jC = {}));
-  var $C;
+  })($C || ($C = {}));
+  var jC;
   (function (t) {
     ((t.HTTP_0_9 = 'http/0.9'), (t.HTTP_1_0 = 'http/1.0'), (t.TDS_8_0 = 'tds/8.0'));
-  })($C || ($C = {}));
+  })(jC || (jC = {}));
   Lo.AlgorithmId = Bh;
   Lo.EndpointURLScheme = UC;
   Lo.FieldPosition = FC;
   Lo.HttpApiKeyAuthLocation = LC;
   Lo.HttpAuthLocation = MC;
-  Lo.IniSectionType = jC;
-  Lo.RequestHandlerProtocol = $C;
+  Lo.IniSectionType = $C;
+  Lo.RequestHandlerProtocol = jC;
   Lo.SMITHY_CONTEXT_KEY = wTe;
   Lo.getDefaultClientConfiguration = _Te;
   Lo.resolveDefaultRuntimeConfig = ATe;
@@ -18771,10 +18771,10 @@ function Mh(t) {
     }
   return e;
 }
-var qC = b(() => {});
+var HC = b(() => {});
 var wn,
-  HC = b(() => {
-    qC();
+  qC = b(() => {
+    HC();
     wn = (t) => {
       if (typeof t == 'string') return wn(new URL(t));
       let { hostname: e, pathname: r, port: n, protocol: s, search: o } = t,
@@ -18788,7 +18788,7 @@ var wn,
 var as,
   rz = b(() => {
     zC();
-    HC();
+    qC();
     as = (t) => {
       if (typeof t == 'object') {
         if ('url' in t) {
@@ -18813,8 +18813,8 @@ var We = b(() => {
   Z3();
   ez();
   tz();
-  qC();
   HC();
+  qC();
   rz();
 });
 var nz,
@@ -18845,7 +18845,7 @@ var az,
     az = (t) => new Promise((e) => setTimeout(e, t * 1e3));
   });
 var KS,
-  qs,
+  Hs,
   lz,
   YS = b(() => {
     GC();
@@ -18856,17 +18856,17 @@ var KS,
         (t.SUCCESS = 'SUCCESS'),
         (t.RETRY = 'RETRY'),
         (t.TIMEOUT = 'TIMEOUT'));
-    })(qs || (qs = {}));
+    })(Hs || (Hs = {}));
     lz = (t) => {
-      if (t.state === qs.ABORTED) {
+      if (t.state === Hs.ABORTED) {
         let e = new Error(''.concat(JSON.stringify({ ...t, reason: 'Request was aborted' }, wd())));
         throw ((e.name = 'AbortError'), e);
-      } else if (t.state === qs.TIMEOUT) {
+      } else if (t.state === Hs.TIMEOUT) {
         let e = new Error(
           ''.concat(JSON.stringify({ ...t, reason: 'Waiter has timed out' }, wd())),
         );
         throw ((e.name = 'TimeoutError'), e);
-      } else if (t.state !== qs.SUCCESS) throw new Error(''.concat(JSON.stringify(t, wd())));
+      } else if (t.state !== Hs.SUCCESS) throw new Error(''.concat(JSON.stringify(t, wd())));
       return t;
     };
   });
@@ -18895,9 +18895,9 @@ var uz,
           let x = TTe(l, u, d, p);
           if (n?.signal?.aborted || o?.aborted) {
             let E = 'AbortController signal aborted.';
-            return ((c[E] |= 0), (c[E] += 1), { state: qs.ABORTED, observedResponses: c });
+            return ((c[E] |= 0), (c[E] += 1), { state: Hs.ABORTED, observedResponses: c });
           }
-          if (Date.now() + x > p) return { state: qs.TIMEOUT, observedResponses: c };
+          if (Date.now() + x > p) return { state: Hs.TIMEOUT, observedResponses: c };
           await az(x / 1e3);
         }
         let { state: y, reason: S } = await a(s, i);
@@ -18905,7 +18905,7 @@ var uz,
           let x = CTe(S);
           ((c[x] |= 0), (c[x] += 1));
         }
-        if (y !== qs.RETRY) return { state: y, reason: S, final: S, observedResponses: c };
+        if (y !== Hs.RETRY) return { state: y, reason: S, final: S, observedResponses: c };
         ((d += 1), !g && Date.now() >= f && (PTe(c, s), (g = !0)));
       }
     }),
@@ -18981,7 +18981,7 @@ var hz,
     ((hz = (t) => {
       let e,
         r = new Promise((n) => {
-          ((e = () => n({ state: qs.ABORTED })),
+          ((e = () => n({ state: Hs.ABORTED })),
             typeof t.addEventListener == 'function'
               ? t.addEventListener('abort', e)
               : (t.onabort = e));
@@ -19012,10 +19012,10 @@ var hz,
         });
       }));
   });
-var qn,
+var Hn,
   yz = b(() => {
     WS();
-    qn = class {
+    Hn = class {
       config;
       middlewareStack = Cc();
       initConfig;
@@ -19233,18 +19233,18 @@ var tu,
       (Cz = (t, e, r, n, s) =>
         mr.assign(new tu(), { name: e, namespace: t, traits: r, memberNames: n, memberList: s })));
   });
-var jh,
+var $h,
   Tz,
   Iz = b(() => {
     Tc();
     JC();
-    ((jh = class t extends tu {
+    (($h = class t extends tu {
       static symbol = Symbol.for('@smithy/err');
       ctor;
       symbol = t.symbol;
     }),
       (Tz = (t, e, r, n, s, o) =>
-        mr.assign(new jh(), {
+        mr.assign(new $h(), {
           name: e,
           namespace: t,
           traits: r,
@@ -19253,9 +19253,9 @@ var jh,
           ctor: null,
         })));
   });
-function $a(t) {
+function ja(t) {
   if (typeof t == 'object') return t;
-  if (((t = t | 0), $h[t])) return $h[t];
+  if (((t = t | 0), jh[t])) return jh[t];
   let e = {},
     r = 0;
   for (let n of [
@@ -19268,11 +19268,11 @@ function $a(t) {
     'httpQueryParams',
   ])
     ((t >> r++) & 1) === 1 && (e[n] = 1);
-  return ($h[t] = e);
+  return (jh[t] = e);
 }
-var $h,
+var jh,
   ZC = b(() => {
-    $h = [];
+    jh = [];
   });
 function Vh(t, e) {
   if (t instanceof Ae) return Object.assign(t, { memberName: e, _isMemberSchema: !0 });
@@ -19281,7 +19281,7 @@ function Vh(t, e) {
 }
 var ru,
   zh,
-  qh,
+  Hh,
   Ae,
   eT,
   tT,
@@ -19294,7 +19294,7 @@ var ru,
       ms: Symbol.for('@smithy/nor-struct-ms'),
     }),
       (zh = []),
-      (qh = {}),
+      (Hh = {}),
       (Ae = class t {
         ref;
         memberName;
@@ -19317,7 +19317,7 @@ var ru,
             this.memberTraits = {};
             for (let i = n.length - 1; i >= 0; --i) {
               let a = n[i];
-              Object.assign(this.memberTraits, $a(a));
+              Object.assign(this.memberTraits, ja(a));
             }
           } else this.memberTraits = 0;
           if (o instanceof t) {
@@ -19357,13 +19357,13 @@ var ru,
           if (typeof e == 'number') {
             if (zh[e]) return zh[e];
           } else if (typeof e == 'string') {
-            if (qh[e]) return qh[e];
+            if (Hh[e]) return Hh[e];
           } else if (r && e[ru.ns]) return e[ru.ns];
           let n = ki(e);
           if (n instanceof t) return n;
           if (eT(n)) {
             let [o, i] = n;
-            if (o instanceof t) return (Object.assign(o.getMergedTraits(), $a(i)), o);
+            if (o instanceof t) return (Object.assign(o.getMergedTraits(), ja(i)), o);
             throw new Error(
               '@smithy/core/schema - may not init unwrapped member schema='.concat(
                 JSON.stringify(e, null, 2),
@@ -19375,7 +19375,7 @@ var ru,
           return r
             ? (e[ru.ns] = s)
             : typeof n == 'string'
-              ? (qh[n] = s)
+              ? (Hh[n] = s)
               : typeof n == 'number'
                 ? (zh[n] = s)
                 : s;
@@ -19455,10 +19455,10 @@ var ru,
           );
         }
         getMemberTraits() {
-          return $a(this.memberTraits);
+          return ja(this.memberTraits);
         }
         getOwnTraits() {
-          return $a(this.traits);
+          return ja(this.traits);
         }
         getKeySchema() {
           let [e, r] = [this.isDocumentSchema(), this.isMapSchema()];
@@ -19573,9 +19573,9 @@ var Mz,
       MAP_MODIFIER: 128,
     };
   });
-var qt,
+var Ht,
   Uz = b(() => {
-    qt = class t {
+    Ht = class t {
       namespace;
       schemas;
       exceptions;
@@ -19647,7 +19647,7 @@ var qt,
   });
 var Fz = {};
 ur(Fz, {
-  ErrorSchema: () => jh,
+  ErrorSchema: () => $h,
   ListSchema: () => Lh,
   MapSchema: () => Uh,
   NormalizedSchema: () => Ae,
@@ -19656,7 +19656,7 @@ ur(Fz, {
   Schema: () => mr,
   SimpleSchema: () => Od,
   StructureSchema: () => tu,
-  TypeRegistry: () => qt,
+  TypeRegistry: () => Ht,
   deref: () => ki,
   deserializerMiddlewareOption: () => XC,
   error: () => Tz,
@@ -19670,10 +19670,10 @@ ur(Fz, {
   sim: () => Nz,
   simAdapter: () => Bz,
   simpleSchemaCacheN: () => zh,
-  simpleSchemaCacheS: () => qh,
+  simpleSchemaCacheS: () => Hh,
   struct: () => Cz,
-  traitsCache: () => $h,
-  translateTraits: () => $a,
+  traitsCache: () => jh,
+  translateTraits: () => ja,
 });
 var bt = b(() => {
   WC();
@@ -19718,7 +19718,7 @@ var rT,
     rT = '***SensitiveInformation***';
   });
 var sT,
-  jz,
+  $z,
   cs,
   oT,
   iT = b(() => {
@@ -19726,7 +19726,7 @@ var sT,
     WS();
     nT();
     bt();
-    ((jz = Symbol.for('@smithy/op-event-stream')),
+    (($z = Symbol.for('@smithy/op-event-stream')),
       (cs = class {
         middlewareStack = Cc();
         schema;
@@ -19772,11 +19772,11 @@ var sT,
           x.metricsRecorder && ((x = { ...x }), delete x.metricsRecorder);
           let E,
             w = this.schema,
-            R = w?.[jz];
+            R = w?.[$z];
           if (R !== void 0) E = R;
           else if (w && Array.isArray(w) && w[0] === 9) {
             let [, , , , O, k] = w;
-            E = w[jz] = !!(Ae.of(O).getEventStreamMember() || Ae.of(k).getEventStreamMember());
+            E = w[$z] = !!(Ae.of(O).getEventStreamMember() || Ae.of(k).getEventStreamMember());
           }
           return (
             E && (x = { isEventStream: E, ...x }),
@@ -19861,9 +19861,9 @@ var sT,
         }
       }));
   });
-var $z,
+var jz,
   Vz = b(() => {
-    $z = '***SensitiveInformation***';
+    jz = '***SensitiveInformation***';
   });
 var Bi,
   zz = b(() => {
@@ -19968,9 +19968,9 @@ var uo,
       }));
   });
 var cT,
-  qz,
+  Hz,
   NTe,
-  Hz = b(() => {
+  qz = b(() => {
     aT();
     ((cT = ({ output: t, parsedBody: e, exceptionCtor: r, errorCode: n }) => {
       let s = NTe(t),
@@ -19982,7 +19982,7 @@ var cT,
         });
       throw nu(i, e);
     }),
-      (qz =
+      (Hz =
         (t) =>
         ({ output: e, parsedBody: r, errorCode: n }) => {
           cT({ output: e, parsedBody: r, exceptionCtor: t, errorCode: n });
@@ -20096,7 +20096,7 @@ var Jz,
     Jz = (t) => (Array.isArray(t) ? t : [t]);
   });
 var Rd,
-  eq = b(() => {
+  eH = b(() => {
     We();
     Rd = (t) => {
       let e = '#text';
@@ -20108,12 +20108,12 @@ var Rd,
       return t;
     };
   });
-var tq,
-  rq = b(() => {
-    tq = (t) => t != null;
+var tH,
+  rH = b(() => {
+    tH = (t) => t != null;
   });
 var ln,
-  nq = b(() => {
+  nH = b(() => {
     ln = class {
       trace() {}
       debug() {}
@@ -20135,26 +20135,26 @@ function dT(t, e, r) {
         n[i] = o[i];
         continue;
       }
-      iq(n, null, o, i);
+      iH(n, null, o, i);
     }
   return n;
 }
-var sq,
-  oq,
+var sH,
+  oH,
   BTe,
-  iq,
+  iH,
   DTe,
   MTe,
-  aq = b(() => {
+  aH = b(() => {
     We();
-    ((sq = (t) => {
+    ((sH = (t) => {
       let e = {};
       for (let [r, n] of Object.entries(t || {})) e[r] = [, n];
       return e;
     }),
-      (oq = (t, e) => {
+      (oH = (t, e) => {
         let r = {};
-        for (let n in e) ve(e, n) && iq(r, t, e, n);
+        for (let n in e) ve(e, n) && iH(r, t, e, n);
         return r;
       }),
       (BTe = (t, e, r) =>
@@ -20172,7 +20172,7 @@ var sq,
             {},
           ),
         )),
-      (iq = (t, e, r, n) => {
+      (iH = (t, e, r, n) => {
         if (e !== null) {
           let i = r[n];
           typeof i == 'function' && (i = [, i]);
@@ -20196,10 +20196,10 @@ var sq,
       (DTe = (t) => t != null),
       (MTe = (t) => t));
   });
-var cq,
-  lq,
-  uq = b(() => {
-    ((cq = (t) => {
+var cH,
+  lH,
+  uH = b(() => {
+    ((cH = (t) => {
       if (t !== t) return 'NaN';
       switch (t) {
         case 1 / 0:
@@ -20210,10 +20210,10 @@ var cq,
           return t;
       }
     }),
-      (lq = (t) => t.toISOString().replace('.000Z', 'Z')));
+      (lH = (t) => t.toISOString().replace('.000Z', 'Z')));
   });
 var sb,
-  dq = b(() => {
+  dH = b(() => {
     We();
     sb = (t) => {
       if (t == null) return {};
@@ -20242,22 +20242,22 @@ function Ui(t, e, r, n) {
       .build();
   };
 }
-var pq = b(() => {
+var pH = b(() => {
   iT();
 });
 var ob = {};
 ur(ob, {
   AlgorithmId: () => su.AlgorithmId,
-  Client: () => qn,
+  Client: () => Hn,
   Command: () => cs,
   NoOpLogger: () => ln,
-  SENSITIVE_STRING: () => $z,
+  SENSITIVE_STRING: () => jz,
   ServiceException: () => uo,
-  WaiterState: () => qs,
+  WaiterState: () => Hs,
   _json: () => sb,
   checkExceptions: () => lz,
   constructStack: () => Cc,
-  convertMap: () => sq,
+  convertMap: () => sH,
   createAggregatedClient: () => Bi,
   createWaiter: () => mz,
   decorateServiceException: () => nu,
@@ -20271,7 +20271,7 @@ ur(ob, {
   getValueFromTextNode: () => Rd,
   invalidFunction: () => nz,
   invalidProvider: () => oz,
-  isSerializableHeaderValue: () => tq,
+  isSerializableHeaderValue: () => tH,
   loadConfigsForDefaultMode: () => Di,
   makeBuilder: () => Ui,
   map: () => dT,
@@ -20280,12 +20280,12 @@ ur(ob, {
   resolveDefaultRuntimeConfig: () => Li,
   resolveRetryRuntimeConfig: () => nb,
   schemaLogFilter: () => Ic,
-  serializeDateTime: () => lq,
-  serializeFloat: () => cq,
-  take: () => oq,
+  serializeDateTime: () => lH,
+  serializeFloat: () => cH,
+  take: () => oH,
   throwDefaultError: () => cT,
   waiterServiceDefaults: () => KS,
-  withBaseException: () => qz,
+  withBaseException: () => Hz,
 });
 var Me = b(() => {
   WS();
@@ -20299,7 +20299,7 @@ var Me = b(() => {
   iT();
   Vz();
   zz();
-  Hz();
+  qz();
   Gz();
   Kz();
   aT();
@@ -20307,21 +20307,21 @@ var Me = b(() => {
   lT();
   uT();
   Zz();
-  eq();
-  rq();
-  nq();
-  aq();
+  eH();
+  rH();
+  nH();
+  aH();
   nT();
-  uq();
-  dq();
-  pq();
+  uH();
+  dH();
+  pH();
 });
-var fq,
+var fH,
   pT,
-  hq,
+  hH,
   fT = b(() => {
     Me();
-    ((fq = (t) => () => (e, r) => async (n) => {
+    ((fH = (t) => () => (e, r) => async (n) => {
       let { clientName: s, commandName: o, logger: i } = r,
         a = i && !(i instanceof ln);
       try {
@@ -20368,26 +20368,26 @@ var fq,
       }
     }),
       (pT = { name: 'loggerMiddleware', tags: ['LOGGER'], step: 'initialize', override: !0 }),
-      (hq = (t) => (e) => ({
+      (hH = (t) => (e) => ({
         applyToStack: (r) => {
           r.add(t(), pT);
         },
       })));
   });
-var Hh,
+var qh,
   Fi,
-  mq = b(() => {
-    ((Hh = { warningEmitted: !1 }),
+  mH = b(() => {
+    ((qh = { warningEmitted: !1 }),
       (Fi = (t) => {
-        if (t && !Hh.warningEmitted) {
+        if (t && !qh.warningEmitted) {
           if (process.env.AWS_SDK_JS_NODE_VERSION_SUPPORT_WARNING_DISABLED === 'true') {
-            Hh.warningEmitted = !0;
+            qh.warningEmitted = !0;
             return;
           }
           let e = parseInt(t.substring(1, t.indexOf('.'))),
             r = 22;
           e < r &&
-            ((Hh.warningEmitted = !0),
+            ((qh.warningEmitted = !0),
             process.emitWarning(
               'NodeVersionSupportWarning: The AWS SDK for JavaScript (v3)\nversions published after the first week of January 2027\nwill require node >='
                 .concat(r, '. You are running node ')
@@ -20402,11 +20402,11 @@ var Hh,
   });
 var LTe,
   UTe,
-  gq,
-  yq = b(() => {
+  gH,
+  yH = b(() => {
     ((LTe = () => (t, e) => async (r) => ((e.__retryLongPoll = !0), t(r))),
       (UTe = { name: 'longPollMiddleware', tags: ['RETRY'], step: 'initialize', override: !0 }),
-      (gq = (t) => ({
+      (gH = (t) => ({
         applyToStack: (e) => {
           e.add(LTe(), UTe);
         },
@@ -20415,42 +20415,42 @@ var LTe,
 function kc(t, e, r) {
   return (t.$source || (t.$source = {}), (t.$source[e] = r), t);
 }
-var Sq = b(() => {});
-function $t(t, e, r) {
+var SH = b(() => {});
+function jt(t, e, r) {
   (t.__aws_sdk_context
     ? t.__aws_sdk_context.features || (t.__aws_sdk_context.features = {})
     : (t.__aws_sdk_context = { features: {} }),
     (t.__aws_sdk_context.features[e] = r));
 }
 var hT = b(() => {});
-function bq(t, e, r) {
+function bH(t, e, r) {
   return (t.$source || (t.$source = {}), (t.$source[e] = r), t);
 }
-var xq = b(() => {});
+var xH = b(() => {});
 var FTe,
-  ji,
-  vq = b(() => {
+  $i,
+  vH = b(() => {
     ((FTe = () =>
       typeof process == 'object' &&
       process?.env?.AWS_ENABLE_DEFAULT_SOCKET_TIMEOUT_2026 === 'true'),
-      (ji = (t, e) => {
+      ($i = (t, e) => {
         if (FTe() && typeof t?.handle != 'function') return e;
       }));
   });
 var Gh,
-  Eq = b(() => {
+  EH = b(() => {
     Gh = () =>
       typeof AbortSignal < 'u' && typeof AbortSignal.timeout == 'function'
         ? { abortSignal: AbortSignal.timeout(6e4) }
         : void 0;
   });
-var $i,
-  _q = b(() => {
-    $i = (t) => async () => ({ ...(await t()), requestTimeout: 6e4, throwOnRequestTimeout: !0 });
+var ji,
+  _H = b(() => {
+    ji = (t) => async () => ({ ...(await t()), requestTimeout: 6e4, throwOnRequestTimeout: !0 });
   });
-var Hs,
+var qs,
   Wh = b(() => {
-    Hs = class t extends Error {
+    qs = class t extends Error {
       name = 'ProviderError';
       tryNextLink;
       constructor(e, r = !0) {
@@ -20472,7 +20472,7 @@ var Hs,
 var Vi,
   ib = b(() => {
     Wh();
-    Vi = class t extends Hs {
+    Vi = class t extends qs {
       name = 'CredentialsProviderError';
       constructor(e, r = !0) {
         (super(e, r), Object.setPrototypeOf(this, t.prototype));
@@ -20480,9 +20480,9 @@ var Vi,
     };
   });
 var ab,
-  Aq = b(() => {
+  AH = b(() => {
     Wh();
-    ab = class t extends Hs {
+    ab = class t extends qs {
       name = 'TokenProviderError';
       constructor(e, r = !0) {
         (super(e, r), Object.setPrototypeOf(this, t.prototype));
@@ -20495,7 +20495,7 @@ var cb,
     cb =
       (...t) =>
       async () => {
-        if (t.length === 0) throw new Hs('No providers in chain');
+        if (t.length === 0) throw new qs('No providers in chain');
         let e;
         for (let r of t)
           try {
@@ -20550,9 +20550,9 @@ var Vt,
       }
     };
   });
-var wq,
-  Oq = b(() => {
-    wq = (t, e, r) => {
+var wH,
+  OH = b(() => {
+    wH = (t, e, r) => {
       if (!(e in t)) return;
       let n = parseInt(t[e], 10);
       if (Number.isNaN(n))
@@ -20568,8 +20568,8 @@ var kt,
       ((t.ENV = 'env'), (t.CONFIG = 'shared config entry'));
     })(kt || (kt = {}));
   });
-import { homedir as jTe } from 'node:os';
-import { sep as $Te } from 'node:path';
+import { homedir as $Te } from 'node:os';
+import { sep as jTe } from 'node:path';
 var yT,
   VTe,
   zi,
@@ -20577,12 +20577,12 @@ var yT,
     ((yT = {}),
       (VTe = () => (process && process.geteuid ? ''.concat(process.geteuid()) : 'DEFAULT')),
       (zi = () => {
-        let { HOME: t, USERPROFILE: e, HOMEPATH: r, HOMEDRIVE: n = 'C:'.concat($Te) } = process.env;
+        let { HOME: t, USERPROFILE: e, HOMEPATH: r, HOMEDRIVE: n = 'C:'.concat(jTe) } = process.env;
         if (t) return t;
         if (e) return e;
         if (r) return ''.concat(n).concat(r);
         let s = VTe();
-        return (yT[s] || (yT[s] = jTe()), yT[s]);
+        return (yT[s] || (yT[s] = $Te()), yT[s]);
       }));
   });
 var ST,
@@ -20592,37 +20592,37 @@ var ST,
     ((ST = 'AWS_PROFILE'), (bT = 'default'), (fb = (t) => t.profile || process.env[ST] || bT));
   });
 import { createHash as zTe } from 'node:crypto';
-import { join as qTe } from 'node:path';
+import { join as HTe } from 'node:path';
 var hb,
   vT = b(() => {
     Cd();
     hb = (t) => {
       let r = zTe('sha1').update(t).digest('hex');
-      return qTe(zi(), '.aws', 'sso', 'cache', ''.concat(r, '.json'));
+      return HTe(zi(), '.aws', 'sso', 'cache', ''.concat(r, '.json'));
     };
   });
-import { readFile as HTe } from 'node:fs/promises';
+import { readFile as qTe } from 'node:fs/promises';
 var Kh,
-  Rq,
+  RH,
   ET = b(() => {
     vT();
     ((Kh = {}),
-      (Rq = async (t) => {
+      (RH = async (t) => {
         if (Kh[t]) return Kh[t];
         let e = hb(t),
-          r = await HTe(e, 'utf8');
+          r = await qTe(e, 'utf8');
         return JSON.parse(r);
       }));
   });
-var qi,
-  Pq = b(() => {
-    qi = '.';
+var Hi,
+  PH = b(() => {
+    Hi = '.';
   });
 var _T,
-  Cq,
-  Tq = b(() => {
+  CH,
+  TH = b(() => {
     ((_T = Ct(lo())),
-      (Cq = (t) =>
+      (CH = (t) =>
         Object.entries(t)
           .filter(([e]) => {
             let r = e.indexOf('.');
@@ -20646,18 +20646,18 @@ var WTe,
   });
 import { join as KTe } from 'node:path';
 var YTe,
-  Iq,
-  kq = b(() => {
+  IH,
+  kH = b(() => {
     Cd();
     ((YTe = 'AWS_SHARED_CREDENTIALS_FILE'),
-      (Iq = () => process.env[YTe] || KTe(zi(), '.aws', 'credentials')));
+      (IH = () => process.env[YTe] || KTe(zi(), '.aws', 'credentials')));
   });
-var Nq,
+var NH,
   XTe,
   QTe,
   Yh,
   wT = b(() => {
-    ((Nq = Ct(lo())),
+    ((NH = Ct(lo())),
       (XTe = /^([\w-]+)\s(["'])?([\w-@+.%:/]+)\2$/),
       (QTe = ['__proto__', 'profile __proto__']),
       (Yh = (t) => {
@@ -20672,7 +20672,7 @@ var Nq,
               c = XTe.exec(a);
             if (c) {
               let [, l, , u] = c;
-              Object.values(Nq.IniSectionType).includes(l) && (r = [l, u].join('.'));
+              Object.values(NH.IniSectionType).includes(l) && (r = [l, u].join('.'));
             } else r = a;
             if (QTe.includes(a)) throw new Error('Found invalid profile name "'.concat(a, '"'));
           } else if (r) {
@@ -20703,78 +20703,78 @@ var OT,
           ? Xh[t]
           : ((!OT[t] || e?.ignoreCache) && (OT[t] = JTe(t, 'utf8')), OT[t])));
   });
-import { join as Bq } from 'node:path';
-var Dq,
+import { join as BH } from 'node:path';
+var DH,
   Td,
   gb = b(() => {
-    Tq();
+    TH();
     AT();
-    kq();
+    kH();
     Cd();
     wT();
     Qh();
-    ((Dq = () => ({})),
+    ((DH = () => ({})),
       (Td = async (t = {}) => {
-        let { filepath: e = Iq(), configFilepath: r = mb() } = t,
+        let { filepath: e = IH(), configFilepath: r = mb() } = t,
           n = zi(),
           s = '~/',
           o = e;
-        e.startsWith(s) && (o = Bq(n, e.slice(2)));
+        e.startsWith(s) && (o = BH(n, e.slice(2)));
         let i = r;
-        r.startsWith(s) && (i = Bq(n, r.slice(2)));
+        r.startsWith(s) && (i = BH(n, r.slice(2)));
         let a = await Promise.all([
-          ou(i, { ignoreCache: t.ignoreCache }).then(Yh).then(Cq).catch(Dq),
-          ou(o, { ignoreCache: t.ignoreCache }).then(Yh).catch(Dq),
+          ou(i, { ignoreCache: t.ignoreCache }).then(Yh).then(CH).catch(DH),
+          ou(o, { ignoreCache: t.ignoreCache }).then(Yh).catch(DH),
         ]);
         return { configFile: a[0], credentialsFile: a[1] };
       }));
   });
-var Mq,
-  Lq,
-  Uq = b(() => {
-    ((Mq = Ct(lo())),
-      (Lq = (t) =>
+var MH,
+  LH,
+  UH = b(() => {
+    ((MH = Ct(lo())),
+      (LH = (t) =>
         Object.entries(t)
-          .filter(([e]) => e.startsWith(Mq.IniSectionType.SSO_SESSION + '.'))
+          .filter(([e]) => e.startsWith(MH.IniSectionType.SSO_SESSION + '.'))
           .reduce((e, [r, n]) => ({ ...e, [r.substring(r.indexOf('.') + 1)]: n }), {})));
   });
 var ZTe,
-  Fq,
-  jq = b(() => {
+  FH,
+  $H = b(() => {
     AT();
-    Uq();
+    UH();
     wT();
     Qh();
     ((ZTe = () => ({})),
-      (Fq = async (t = {}) =>
+      (FH = async (t = {}) =>
         ou(t.configFilepath ?? mb())
           .then(Yh)
-          .then(Lq)
+          .then(LH)
           .catch(ZTe)));
   });
-var $q,
-  Vq = b(() => {
-    $q = (...t) => {
+var jH,
+  VH = b(() => {
+    jH = (...t) => {
       let e = {};
       for (let r of t)
         for (let [n, s] of Object.entries(r)) e[n] !== void 0 ? Object.assign(e[n], s) : (e[n] = s);
       return e;
     };
   });
-var zq,
-  qq = b(() => {
+var zH,
+  HH = b(() => {
     gb();
-    Vq();
-    zq = async (t) => {
+    VH();
+    zH = async (t) => {
       let e = await Td(t);
-      return $q(e.configFile, e.credentialsFile);
+      return jH(e.configFile, e.credentialsFile);
     };
   });
-var Hq,
-  Gq = b(() => {
+var qH,
+  GH = b(() => {
     ET();
     Qh();
-    Hq = {
+    qH = {
       getFileRecord() {
         return Xh;
       },
@@ -20803,11 +20803,11 @@ function yb(t) {
   }
 }
 var RT = b(() => {});
-var Wq,
-  Kq = b(() => {
+var WH,
+  KH = b(() => {
     ib();
     RT();
-    Wq = (t, e) => async () => {
+    WH = (t, e) => async () => {
       try {
         let r = t(process.env, e);
         if (r === void 0) throw new Error();
@@ -20819,13 +20819,13 @@ var Wq,
       }
     };
   });
-var Yq,
-  Xq = b(() => {
+var YH,
+  XH = b(() => {
     ib();
     xT();
     gb();
     RT();
-    Yq =
+    YH =
       (t, { preferredFile: e = 'config', ...r } = {}) =>
       async () => {
         let n = fb(r),
@@ -20852,35 +20852,35 @@ var eIe,
     gT();
     ((eIe = (t) => typeof t == 'function'), (Sb = (t) => (eIe(t) ? async () => await t() : lb(t))));
   });
-var qe,
+var He,
   CT = b(() => {
     mT();
     ub();
-    Kq();
-    Xq();
+    KH();
+    XH();
     PT();
-    qe = ({ environmentVariableSelector: t, configFileSelector: e, default: r }, n = {}) => {
+    He = ({ environmentVariableSelector: t, configFileSelector: e, default: r }, n = {}) => {
       let { signingName: s, logger: o } = n;
-      return Pd(cb(Wq(t, { signingName: s, logger: o }), Yq(e, n), Sb(r)));
+      return Pd(cb(WH(t, { signingName: s, logger: o }), YH(e, n), Sb(r)));
     };
   });
 var bb,
   xb,
-  Qq,
-  Hi,
-  Jq,
-  Zq = b(() => {
+  QH,
+  qi,
+  JH,
+  ZH = b(() => {
     db();
     pb();
     ((bb = 'AWS_USE_DUALSTACK_ENDPOINT'),
       (xb = 'use_dualstack_endpoint'),
-      (Qq = !1),
-      (Hi = {
+      (QH = !1),
+      (qi = {
         environmentVariableSelector: (t) => Vt(t, bb, kt.ENV),
         configFileSelector: (t) => Vt(t, xb, kt.CONFIG),
         default: !1,
       }),
-      (Jq = {
+      (JH = {
         environmentVariableSelector: (t) => Vt(t, bb, kt.ENV),
         configFileSelector: (t) => Vt(t, xb, kt.CONFIG),
         default: void 0,
@@ -20888,30 +20888,30 @@ var bb,
   });
 var vb,
   Eb,
-  eH,
+  eq,
   Gi,
-  tH,
-  rH = b(() => {
+  tq,
+  rq = b(() => {
     db();
     pb();
     ((vb = 'AWS_USE_FIPS_ENDPOINT'),
       (Eb = 'use_fips_endpoint'),
-      (eH = !1),
+      (eq = !1),
       (Gi = {
         environmentVariableSelector: (t) => Vt(t, vb, kt.ENV),
         configFileSelector: (t) => Vt(t, Eb, kt.CONFIG),
         default: !1,
       }),
-      (tH = {
+      (tq = {
         environmentVariableSelector: (t) => Vt(t, vb, kt.ENV),
         configFileSelector: (t) => Vt(t, Eb, kt.CONFIG),
         default: void 0,
       }));
   });
-var nH,
-  sH = b(() => {
+var nq,
+  sq = b(() => {
     Me();
-    nH = (t) => {
+    nq = (t) => {
       let { tls: e, endpoint: r, urlParser: n, useDualstackEndpoint: s } = t;
       return Object.assign(t, {
         tls: e ?? !0,
@@ -20921,9 +20921,9 @@ var nH,
       });
     };
   });
-var oH,
-  iH = b(() => {
-    oH = async (t) => {
+var oq,
+  iq = b(() => {
+    oq = async (t) => {
       let { tls: e = !0 } = t,
         r = await t.region();
       if (!new RegExp(/^([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9])$/).test(r))
@@ -20936,73 +20936,73 @@ var oH,
       return t.urlParser(''.concat(e ? 'https:' : 'http:', '//').concat(i));
     };
   });
-var aH,
-  cH = b(() => {
+var aq,
+  cq = b(() => {
     Me();
-    iH();
-    aH = (t) => {
+    iq();
+    aq = (t) => {
       let e = wt(t.useDualstackEndpoint ?? !1),
         { endpoint: r, useFipsEndpoint: n, urlParser: s, tls: o } = t;
       return Object.assign(t, {
         tls: o ?? !0,
         endpoint: r
           ? wt(typeof r == 'string' ? s(r) : r)
-          : () => oH({ ...t, useDualstackEndpoint: e, useFipsEndpoint: n }),
+          : () => oq({ ...t, useDualstackEndpoint: e, useFipsEndpoint: n }),
         isCustomEndpoint: !!r,
         useDualstackEndpoint: e,
       });
     };
   });
-var lH,
+var lq,
   TT,
   IT,
-  uH,
-  dH,
-  pH,
-  fH,
-  hH,
-  mH,
+  uq,
+  dq,
+  pq,
+  fq,
+  hq,
+  mq,
   kT = b(() => {
-    ((lH = 'AWS_EXECUTION_ENV'),
+    ((lq = 'AWS_EXECUTION_ENV'),
       (TT = 'AWS_REGION'),
       (IT = 'AWS_DEFAULT_REGION'),
-      (uH = 'AWS_EC2_METADATA_DISABLED'),
-      (dH = ['in-region', 'cross-region', 'mobile', 'standard', 'legacy']),
-      (pH = '/latest/meta-data/placement/region'),
-      (fH = '/latest/api/token'),
-      (hH = 'x-aws-ec2-metadata-token'),
-      (mH = 'x-aws-ec2-metadata-token-ttl-seconds'));
+      (uq = 'AWS_EC2_METADATA_DISABLED'),
+      (dq = ['in-region', 'cross-region', 'mobile', 'standard', 'legacy']),
+      (pq = '/latest/meta-data/placement/region'),
+      (fq = '/latest/api/token'),
+      (hq = 'x-aws-ec2-metadata-token'),
+      (mq = 'x-aws-ec2-metadata-token-ttl-seconds'));
   });
-var gH,
+var gq,
   tIe,
-  bH,
+  bq,
   _b,
-  yH,
+  yq,
   rIe,
-  SH,
+  Sq,
   NT = b(() => {
     kT();
-    ((gH = 1e3),
+    ((gq = 1e3),
       (tIe = 6e4),
-      (bH = 0),
+      (bq = 0),
       (_b = async () => {
-        if (!process.env[uH] && !(Date.now() < bH))
+        if (!process.env[uq] && !(Date.now() < bq))
           try {
             let t = rIe(),
               e = (
-                await SH({ ...t, path: fH, method: 'PUT', headers: { [mH]: '21600' } })
+                await Sq({ ...t, path: fq, method: 'PUT', headers: { [mq]: '21600' } })
               ).toString();
             return (
-              (await SH({ ...t, path: pH, method: 'GET', headers: { [hH]: e } }))
+              (await Sq({ ...t, path: pq, method: 'GET', headers: { [hq]: e } }))
                 .toString()
-                .trim() || yH()
+                .trim() || yq()
             );
           } catch {
-            return yH();
+            return yq();
           }
       }),
-      (yH = () => {
-        bH = Date.now() + tIe;
+      (yq = () => {
+        bq = Date.now() + tIe;
       }),
       (rIe = () => {
         let t = process.env.AWS_EC2_METADATA_SERVICE_ENDPOINT;
@@ -21017,7 +21017,7 @@ var gH,
           ? { hostname: 'fd00:ec2::254' }
           : { hostname: '169.254.169.254' };
       }),
-      (SH = async (t) => {
+      (Sq = async (t) => {
         let { request: e } = await import('node:http');
         return new Promise((r, n) => {
           let s = e({
@@ -21026,8 +21026,8 @@ var gH,
             path: t.path,
             method: t.method,
             headers: t.headers,
-            timeout: gH,
-            signal: AbortSignal.timeout(gH),
+            timeout: gq,
+            signal: AbortSignal.timeout(gq),
           });
           (s.on('error', (o) => {
             (n(o), s.destroy());
@@ -21076,13 +21076,13 @@ var Id,
       }),
       (ls = { preferredFile: 'credentials' }));
   });
-var xH,
-  vH,
-  EH = b(() => {
+var xq,
+  vq,
+  Eq = b(() => {
     We();
-    ((xH = new Set()),
-      (vH = (t, e = Uo) => {
-        if (!xH.has(t) && !e(t))
+    ((xq = new Set()),
+      (vq = (t, e = Uo) => {
+        if (!xq.has(t) && !e(t))
           if (t === '*')
             console.warn(
               '@smithy/config-resolver WARN - Please use the caller region instead of "*". See "sigv4a" in https://github.com/aws/aws-sdk-js-v3/blob/main/supplemental-docs/CLIENTS.md.',
@@ -21091,17 +21091,17 @@ var xH,
             throw new Error(
               'Region not accepted: region="'.concat(t, '" is not a valid hostname component.'),
             );
-        else xH.add(t);
+        else xq.add(t);
       }));
   });
 var Ab,
   DT = b(() => {
     Ab = (t) => typeof t == 'string' && (t.startsWith('fips-') || t.endsWith('-fips'));
   });
-var _H,
-  AH = b(() => {
+var _q,
+  Aq = b(() => {
     DT();
-    _H = (t) =>
+    _q = (t) =>
       Ab(t)
         ? ['fips-aws-global', 'aws-fips'].includes(t)
           ? 'us-east-1'
@@ -21109,9 +21109,9 @@ var _H,
         : t;
   });
 var Gs,
-  wH = b(() => {
-    EH();
-    AH();
+  wq = b(() => {
+    Eq();
+    Aq();
     DT();
     Gs = (t) => {
       let { region: e, useFipsEndpoint: r } = t;
@@ -21119,8 +21119,8 @@ var Gs,
       return Object.assign(t, {
         region: async () => {
           let n = typeof e == 'function' ? await e() : e,
-            s = _H(n);
-          return (vH(s), s);
+            s = _q(n);
+          return (vq(s), s);
         },
         useFipsEndpoint: async () => {
           let n = typeof e == 'string' ? e : await e();
@@ -21130,23 +21130,23 @@ var Gs,
     };
   });
 var MT,
-  OH = b(() => {
+  Oq = b(() => {
     MT = (t = [], { useFipsEndpoint: e, useDualstackEndpoint: r }) =>
       t.find(({ tags: n }) => e === n.includes('fips') && r === n.includes('dualstack'))?.hostname;
   });
-var RH,
-  PH = b(() => {
-    RH = (t, { regionHostname: e, partitionHostname: r }) =>
+var Rq,
+  Pq = b(() => {
+    Rq = (t, { regionHostname: e, partitionHostname: r }) =>
       e || (r ? r.replace('{region}', t) : void 0);
   });
-var CH,
-  TH = b(() => {
-    CH = (t, { partitionHash: e }) =>
+var Cq,
+  Tq = b(() => {
+    Cq = (t, { partitionHash: e }) =>
       Object.keys(e || {}).find((r) => e[r].regions.includes(t)) ?? 'aws';
   });
-var IH,
-  kH = b(() => {
-    IH = (t, { signingRegion: e, regionRegex: r, useFipsEndpoint: n }) => {
+var Iq,
+  kq = b(() => {
+    Iq = (t, { signingRegion: e, regionRegex: r, useFipsEndpoint: n }) => {
       if (e) return e;
       if (n) {
         let s = r.replace('\\\\', '\\').replace(/^\^/g, '\\.').replace(/\$$/g, '\\.'),
@@ -21155,13 +21155,13 @@ var IH,
       }
     };
   });
-var NH,
-  BH = b(() => {
-    OH();
-    PH();
-    TH();
-    kH();
-    NH = (
+var Nq,
+  Bq = b(() => {
+    Oq();
+    Pq();
+    Tq();
+    kq();
+    Nq = (
       t,
       {
         useFipsEndpoint: e = !1,
@@ -21171,12 +21171,12 @@ var NH,
         partitionHash: o,
       },
     ) => {
-      let i = CH(t, { partitionHash: o }),
+      let i = Cq(t, { partitionHash: o }),
         a = t in s ? t : (o[i]?.endpoint ?? t),
         c = { useFipsEndpoint: e, useDualstackEndpoint: r },
         l = MT(s[a]?.variants, c),
         u = MT(o[i]?.variants, c),
-        d = RH(a, { regionHostname: l, partitionHostname: u });
+        d = Rq(a, { regionHostname: l, partitionHostname: u });
       if (d === void 0)
         throw new Error(
           'Endpoint resolution failed for: '.concat({
@@ -21185,7 +21185,7 @@ var NH,
             useDualstackEndpoint: r,
           }),
         );
-      let p = IH(d, {
+      let p = Iq(d, {
         signingRegion: s[a]?.signingRegion,
         regionRegex: o[i].regionRegex,
         useFipsEndpoint: e,
@@ -21201,11 +21201,11 @@ var NH,
   });
 var nIe,
   sIe,
-  DH,
-  MH = b(() => {
+  Dq,
+  Mq = b(() => {
     ((nIe = 'AWS_DEFAULTS_MODE'),
       (sIe = 'defaults_mode'),
-      (DH = {
+      (Dq = {
         environmentVariableSelector: (t) => t[nIe],
         configFileSelector: (t) => t[sIe],
         default: 'legacy',
@@ -21214,14 +21214,14 @@ var nIe,
 var Wi,
   oIe,
   iIe,
-  LH = b(() => {
+  Lq = b(() => {
     BT();
     NT();
     CT();
     ub();
     kT();
-    MH();
-    ((Wi = ({ region: t = qe(On), defaultsMode: e = qe(DH) } = {}) =>
+    Mq();
+    ((Wi = ({ region: t = He(On), defaultsMode: e = He(Dq) } = {}) =>
       Pd(async () => {
         let r = typeof e == 'function' ? await e() : e;
         switch (r?.toLowerCase()) {
@@ -21238,7 +21238,7 @@ var Wi,
           default:
             throw new Error(
               'Invalid parameter for "defaultsMode", expect '
-                .concat(dH.join(', '), ', got ')
+                .concat(dq.join(', '), ', got ')
                 .concat(r),
             );
         }
@@ -21252,89 +21252,89 @@ var Wi,
         return 'standard';
       }),
       (iIe = async () =>
-        process.env[lH] && (process.env[TT] || process.env[IT])
+        process.env[lq] && (process.env[TT] || process.env[IT])
           ? (process.env[TT] ?? process.env[IT])
           : _b()));
   });
 var po = {};
 ur(po, {
-  CONFIG_PREFIX_SEPARATOR: () => qi,
+  CONFIG_PREFIX_SEPARATOR: () => Hi,
   CONFIG_USE_DUALSTACK_ENDPOINT: () => xb,
   CONFIG_USE_FIPS_ENDPOINT: () => Eb,
   CredentialsProviderError: () => Vi,
   DEFAULT_PROFILE: () => bT,
-  DEFAULT_USE_DUALSTACK_ENDPOINT: () => Qq,
-  DEFAULT_USE_FIPS_ENDPOINT: () => eH,
+  DEFAULT_USE_DUALSTACK_ENDPOINT: () => QH,
+  DEFAULT_USE_FIPS_ENDPOINT: () => eq,
   ENV_PROFILE: () => ST,
   ENV_USE_DUALSTACK_ENDPOINT: () => bb,
   ENV_USE_FIPS_ENDPOINT: () => vb,
   NODE_REGION_CONFIG_FILE_OPTIONS: () => ls,
   NODE_REGION_CONFIG_OPTIONS: () => On,
-  NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS: () => Hi,
+  NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS: () => qi,
   NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS: () => Gi,
-  ProviderError: () => Hs,
+  ProviderError: () => qs,
   REGION_ENV_NAME: () => Id,
   REGION_INI_NAME: () => kd,
   SelectorType: () => kt,
   TokenProviderError: () => ab,
   booleanSelector: () => Vt,
   chain: () => cb,
-  externalDataInterceptor: () => Hq,
+  externalDataInterceptor: () => qH,
   fromStatic: () => Sb,
   fromValue: () => lb,
   getHomeDir: () => zi,
   getProfileName: () => fb,
-  getRegionInfo: () => NH,
+  getRegionInfo: () => Nq,
   getSSOTokenFilepath: () => hb,
-  getSSOTokenFromFile: () => Rq,
-  loadConfig: () => qe,
+  getSSOTokenFromFile: () => RH,
+  loadConfig: () => He,
   loadSharedConfigFiles: () => Td,
-  loadSsoSessionData: () => Fq,
+  loadSsoSessionData: () => FH,
   memoize: () => Pd,
-  nodeDualstackConfigSelectors: () => Jq,
-  nodeFipsConfigSelectors: () => tH,
-  numberSelector: () => wq,
-  parseKnownFiles: () => zq,
+  nodeDualstackConfigSelectors: () => JH,
+  nodeFipsConfigSelectors: () => tq,
+  numberSelector: () => wH,
+  parseKnownFiles: () => zH,
   readFile: () => ou,
-  resolveCustomEndpointsConfig: () => nH,
+  resolveCustomEndpointsConfig: () => nq,
   resolveDefaultsModeConfig: () => Wi,
-  resolveEndpointsConfig: () => aH,
+  resolveEndpointsConfig: () => aq,
   resolveRegionConfig: () => Gs,
 });
 var xt = b(() => {
   Wh();
   ib();
-  Aq();
+  AH();
   mT();
   gT();
   ub();
   db();
-  Oq();
+  OH();
   pb();
   Cd();
   xT();
   vT();
   ET();
-  Pq();
+  PH();
   gb();
-  jq();
-  qq();
-  Gq();
+  $H();
+  HH();
+  GH();
   Qh();
   CT();
   PT();
-  Zq();
-  rH();
-  sH();
-  cH();
+  ZH();
+  rq();
+  sq();
+  cq();
   BT();
-  wH();
-  BH();
-  LH();
+  wq();
+  Bq();
+  Lq();
 });
-var UH,
-  FH = b(() => {
-    UH = (t, e, r) => {
+var Uq,
+  Fq = b(() => {
+    Uq = (t, e, r) => {
       if (!t) return 'none';
       let n = t.expiration?.getTime?.();
       if (n !== void 0) {
@@ -21348,16 +21348,16 @@ var UH,
   });
 var aIe,
   LT,
-  jH,
-  $H,
-  VH = b(() => {
+  $q,
+  jq,
+  Vq = b(() => {
     ((aIe = (t) => Math.max(9e4, Math.min(Math.max(t, 0) / 2, 6e5))),
       (LT = (t) => 6e4 + Math.floor(Math.random() * (aIe(t) - 6e4))),
-      (jH = () => 1e3 + Math.floor(Math.random() * 4e3)),
-      ($H = (t) => (t <= 12e5 ? 3e5 : t < 54e5 ? 9e5 : 36e5)));
+      ($q = () => 1e3 + Math.floor(Math.random() * 4e3)),
+      (jq = (t) => (t <= 12e5 ? 3e5 : t < 54e5 ? 9e5 : 36e5)));
   });
 var wb,
-  zH = b(() => {
+  zq = b(() => {
     wb = class {
       held;
       get isLocked() {
@@ -21377,13 +21377,13 @@ var wb,
       }
     };
   });
-var qH,
+var Hq,
   cIe,
   UT,
-  HH,
-  GH,
+  qq,
+  Gq,
   FT = b(() => {
-    ((qH = Symbol.for('unrecoverable')),
+    ((Hq = Symbol.for('unrecoverable')),
       (cIe = [
         'AccessDenied',
         'IDPRejectedClaim',
@@ -21393,21 +21393,21 @@ var qH,
         'RegionDisabledException',
       ]),
       (UT = (t) => (
-        t !== null && typeof t == 'object' && Object.isExtensible(t) && (t[qH] = !0),
+        t !== null && typeof t == 'object' && Object.isExtensible(t) && (t[Hq] = !0),
         t
       )),
-      (HH = (t) => t?.[qH] === !0),
-      (GH = (t) => {
+      (qq = (t) => t?.[Hq] === !0),
+      (Gq = (t) => {
         let e = t?.Code;
         return typeof e == 'string' && cIe.includes(e) ? UT(t) : t;
       }));
   });
 var Ob,
-  WH = b(() => {
+  Wq = b(() => {
     xt();
-    FH();
-    VH();
-    zH();
+    Fq();
+    Vq();
+    zq();
     FT();
     Ob = class {
       cached;
@@ -21467,7 +21467,7 @@ var Ob,
         return this.cached !== void 0 && this.cached.expiration?.getTime?.() === void 0;
       }
       currentState() {
-        return UH(this.cached, Date.now(), {
+        return Uq(this.cached, Date.now(), {
           advisoryWindow: this.effectiveAdvisoryWindowMs,
           mandatoryWindow: 6e4,
         });
@@ -21493,7 +21493,7 @@ var Ob,
         ((this.cached = e), this.rejectedAccessKeyIds.clear(), this.generation++);
         let r = e.expiration?.getTime?.();
         ((this.obtainedWithoutExpiration = r === void 0),
-          (this.effectiveAdvisoryWindowMs = r === void 0 ? void 0 : $H(r - Date.now())),
+          (this.effectiveAdvisoryWindowMs = r === void 0 ? void 0 : jq(r - Date.now())),
           (this.nextRefreshAllowedAt = void 0),
           (this.cachedError = void 0),
           (this.cachedErrorExpiresAt = void 0),
@@ -21534,7 +21534,7 @@ var Ob,
       }
       cacheUnrecoverableError(e) {
         ((this.cachedError = e),
-          (this.cachedErrorExpiresAt = Date.now() + jH()),
+          (this.cachedErrorExpiresAt = Date.now() + $q()),
           (this.lastRefreshFailedUnrecoverably = !0));
       }
       async callSourceAndApply(e, r) {
@@ -21567,7 +21567,7 @@ var Ob,
           n !== void 0)
         )
           return (this.storeCredentials(n), n);
-        if (s !== void 0 && HH(s)) throw (this.cacheUnrecoverableError(s), s);
+        if (s !== void 0 && qq(s)) throw (this.cacheUnrecoverableError(s), s);
         if (!r)
           throw (
             s ??
@@ -21607,18 +21607,18 @@ var Ob,
     };
   });
 var Rb,
-  jT = b(() => {
-    WH();
+  $T = b(() => {
+    Wq();
     Rb = (t, e = {}) => {
       let r = new Ob({ source: t, logger: e.logger }),
         n = (s) => r.getCredentials(s);
       return ((n.invalidate = (s) => r.invalidate(s)), (n.memoized = !0), n);
     };
   });
-var KH,
-  YH = b(() => {
-    jT();
-    KH = (t, e, r = {}) => {
+var Kq,
+  Yq = b(() => {
+    $T();
+    Kq = (t, e, r = {}) => {
       let n = new Map(),
         s = (i) => {
           let a = n.get(i);
@@ -21634,9 +21634,9 @@ var KH,
       );
     };
   });
-var XH,
-  QH = b(() => {
-    XH = (t) => {
+var Xq,
+  Qq = b(() => {
+    Xq = (t) => {
       let e,
         r,
         n = async (s) => {
@@ -21658,16 +21658,16 @@ var XH,
     };
   });
 var Nc,
-  $T = b(() => {
+  jT = b(() => {
     Nc = (t) =>
       (typeof ArrayBuffer == 'function' && t instanceof ArrayBuffer) ||
       Object.prototype.toString.call(t) === '[object ArrayBuffer]';
   });
-var jo,
+var $o,
   Bc,
   Dc = b(() => {
-    $T();
-    ((jo = (t, e = 0, r = t.byteLength - e) => {
+    jT();
+    (($o = (t, e = 0, r = t.byteLength - e) => {
       if (!Nc(t))
         throw new TypeError(
           'The "input" argument must be ArrayBuffer. Received type '
@@ -21688,7 +21688,7 @@ var jo,
   });
 var dIe,
   Ir,
-  JH = b(() => {
+  Jq = b(() => {
     Dc();
     ((dIe = /^[A-Za-z0-9+/]*={0,2}$/),
       (Ir = (t) => {
@@ -21706,11 +21706,11 @@ var gr,
       return new Uint8Array(e.buffer, e.byteOffset, e.byteLength / Uint8Array.BYTES_PER_ELEMENT);
     };
   });
-var Ht,
+var qt,
   VT = b(() => {
     Dc();
     Pb();
-    Ht = (t) => {
+    qt = (t) => {
       let e;
       if (
         (typeof t == 'string' ? (e = gr(t)) : (e = t),
@@ -21719,10 +21719,10 @@ var Ht,
         throw new Error(
           '@smithy/util-base64: toBase64 encoder function only accepts string | Uint8Array.',
         );
-      return jo(e.buffer, e.byteOffset, e.byteLength).toString('base64');
+      return $o(e.buffer, e.byteOffset, e.byteLength).toString('base64');
     };
   });
-function ZH(t, e, r, n) {
+function Zq(t, e, r, n) {
   return class Cb extends Uint8Array {
     static fromString(o, i = 'utf-8') {
       if (typeof o == 'string') return i === 'base64' ? Cb.mutate(n(o)) : Cb.mutate(e(o));
@@ -21752,7 +21752,7 @@ var sr,
         throw new Error(
           '@smithy/util-utf8: toUtf8 encoder function only accepts string | Uint8Array.',
         );
-      return jo(t.buffer, t.byteOffset, t.byteLength).toString('utf8');
+      return $o(t.buffer, t.byteOffset, t.byteLength).toString('utf8');
     };
   });
 function r4(t) {
@@ -21764,32 +21764,32 @@ function r4(t) {
           t(e),
           (e[6] = (e[6] & 15) | 64),
           (e[8] = (e[8] & 63) | 128),
-          Hn[e[0]] +
-            Hn[e[1]] +
-            Hn[e[2]] +
-            Hn[e[3]] +
+          qn[e[0]] +
+            qn[e[1]] +
+            qn[e[2]] +
+            qn[e[3]] +
             '-' +
-            Hn[e[4]] +
-            Hn[e[5]] +
+            qn[e[4]] +
+            qn[e[5]] +
             '-' +
-            Hn[e[6]] +
-            Hn[e[7]] +
+            qn[e[6]] +
+            qn[e[7]] +
             '-' +
-            Hn[e[8]] +
-            Hn[e[9]] +
+            qn[e[8]] +
+            qn[e[9]] +
             '-' +
-            Hn[e[10]] +
-            Hn[e[11]] +
-            Hn[e[12]] +
-            Hn[e[13]] +
-            Hn[e[14]] +
-            Hn[e[15]]
+            qn[e[10]] +
+            qn[e[11]] +
+            qn[e[12]] +
+            qn[e[13]] +
+            qn[e[14]] +
+            qn[e[15]]
         );
       };
 }
-var Hn,
+var qn,
   n4 = b(() => {
-    Hn = Array.from({ length: 256 }, (t, e) => e.toString(16).padStart(2, '0'));
+    qn = Array.from({ length: 256 }, (t, e) => e.toString(16).padStart(2, '0'));
   });
 var s4,
   o4 = b(() => {
@@ -21808,7 +21808,7 @@ var i4,
   zT,
   fIe,
   l4,
-  qT,
+  HT,
   u4,
   d4,
   Zh,
@@ -21821,7 +21821,7 @@ var i4,
   h4,
   m4,
   g4,
-  HT,
+  qT,
   y4,
   S4,
   Mc,
@@ -21920,7 +21920,7 @@ var i4,
             : new TypeError('Expected a non-null value');
         return t;
       }),
-      (qT = (t) => {
+      (HT = (t) => {
         if (t == null) return;
         if (typeof t == 'object' && !Array.isArray(t)) return t;
         let e = Array.isArray(t) ? 'array' : typeof t;
@@ -21939,7 +21939,7 @@ var i4,
       }),
       (d4 = (t) => {
         if (t == null) return;
-        let e = qT(t),
+        let e = HT(t),
           r = [];
         for (let n in e) ve(e, n) && e[n] != null && r.push(n);
         if (r.length === 0)
@@ -21976,8 +21976,8 @@ var i4,
             throw new Error('Unable to parse float value: '.concat(t));
         }
       }),
-      (HT = (t) => Bd(typeof t == 'string' ? Md(t) : t)),
-      (y4 = HT),
+      (qT = (t) => Bd(typeof t == 'string' ? Md(t) : t)),
+      (y4 = qT),
       (S4 = (t) => Tb(typeof t == 'string' ? Md(t) : t)),
       (Mc = (t) => Ib(typeof t == 'string' ? Md(t) : t)),
       (Mb = (t) => kb(typeof t == 'string' ? Md(t) : t)),
@@ -22248,7 +22248,7 @@ var YT,
   BIe,
   Ub,
   Fb,
-  jb,
+  $b,
   w4 = b(() => {
     ((YT = '(?:(?:Mon|Fri|Sun)(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Sat(?:urday)?)'),
       (XT = '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)'),
@@ -22308,7 +22308,7 @@ var YT,
         }
         return u;
       }),
-      (jb = (t) => {
+      ($b = (t) => {
         if (t == null) return;
         if (typeof t != 'string') throw new TypeError('RFC7231 timestamps must be strings.');
         if (TIe.test(t)) return new Date(t);
@@ -22336,7 +22336,7 @@ var YT,
         throw new TypeError('Invalid RFC7231 date-time value '.concat(t, '.'));
       }));
   });
-function $b(t, e, r) {
+function jb(t, e, r) {
   if (r <= 0 || !Number.isInteger(r))
     throw new Error('Invalid number of delimiters (' + r + ') for splitEvery.');
   let n = t.split(e);
@@ -22348,9 +22348,9 @@ function $b(t, e, r) {
   return (o !== '' && s.push(o), s);
 }
 var O4 = b(() => {});
-var jd,
+var $d,
   R4 = b(() => {
-    jd = (t) => {
+    $d = (t) => {
       let e = t.length,
         r = [],
         n = !1,
@@ -22578,40 +22578,40 @@ var rm,
     M4();
     U4();
     rm = async (t) => {
-      if (!(await qe(L4)())) return qe(D4(t ?? ''))();
+      if (!(await He(L4)())) return He(D4(t ?? ''))();
     };
   });
-var qb,
+var Hb,
   nI = b(() => {
-    qb = Symbol.for('@smithy/core/endpoints/keyHint');
+    Hb = Symbol.for('@smithy/core/endpoints/keyHint');
   });
-function jIe(t) {
-  let e = Hb.get(t);
+function $Ie(t) {
+  let e = qb.get(t);
   return (
     e ||
       ((e = {
         encoded: t.replace(/#/g, encodeURIComponent('#')).replace(/\?/g, encodeURIComponent('?')),
-        isArn: $4(t),
-        isDnsCompatible: j4(t),
+        isArn: j4(t),
+        isDnsCompatible: $4(t),
         hasDot: t.indexOf('.') !== -1,
         hasUpperCase: t.toLowerCase() !== t,
       }),
-      Hb.size >= 200 && Hb.clear(),
-      Hb.set(t, e)),
+      qb.size >= 200 && qb.clear(),
+      qb.set(t, e)),
     e
   );
 }
 var sI,
-  Hb,
-  $Ie,
+  qb,
+  jIe,
   VIe,
   zIe,
-  j4,
   $4,
+  j4,
   V4 = b(() => {
     ((sI = async (t) => {
       let e = t?.Bucket || '',
-        r = jIe(e);
+        r = $Ie(e);
       if ((typeof t.Bucket == 'string' && (t.Bucket = r.encoded), r.isArn)) {
         if (t.ForcePathStyle === !0)
           throw new Error('Path-style addressing cannot be used with ARN buckets');
@@ -22627,12 +22627,12 @@ var sI,
         t
       );
     }),
-      (Hb = new Map()));
-    (($Ie = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
+      (qb = new Map()));
+    ((jIe = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
       (VIe = /(\d+\.){3}\d+/),
       (zIe = /\.\./),
-      (j4 = (t) => $Ie.test(t) && !VIe.test(t) && !zIe.test(t)),
-      ($4 = (t) => {
+      ($4 = (t) => jIe.test(t) && !VIe.test(t) && !zIe.test(t)),
+      (j4 = (t) => {
         let [e, r, n, , , s] = t.split(':'),
           o = e === 'arn' && t.split(':').length >= 6,
           i = !!(o && r && n && s);
@@ -22643,9 +22643,9 @@ var sI,
 var z4 = b(() => {
   V4();
 });
-var q4,
-  H4 = b(() => {
-    q4 = (t, e, r, n = !1) => {
+var H4,
+  q4 = b(() => {
+    H4 = (t, e, r, n = !1) => {
       let s = async () => {
         let o;
         return (
@@ -22740,7 +22740,7 @@ async function GIe(t, e, r, n) {
       case 'clientContextParams':
       case 'builtInParams': {
         let f = await Y4(d, p, r);
-        ((s[d] = f), qIe.has(d) || HIe.has(p.name) ? i.push([d, p]) : (o[d] = f));
+        ((s[d] = f), HIe.has(d) || qIe.has(p.name) ? i.push([d, p]) : (o[d] = f));
         break;
       }
       case 'operationContextParams':
@@ -22773,7 +22773,7 @@ async function GIe(t, e, r, n) {
   return u;
 }
 function Y4(t, e, r) {
-  return q4(e.name, t, r, e.type !== 'builtInParams')();
+  return H4(e.name, t, r, e.type !== 'builtInParams')();
 }
 async function WIe(t) {
   let e = t.cacheEndpoints === !0,
@@ -22787,12 +22787,12 @@ var nm,
   G4,
   K4,
   W4,
-  qIe,
   HIe,
+  qIe,
   Kb = b(() => {
     nI();
     z4();
-    H4();
+    q4();
     Gb();
     ((nm = async (t, e, r, n) => {
       let s = e?.getEndpointParameterInstructions?.() || {},
@@ -22816,7 +22816,7 @@ var nm,
           u = new Array(l.length);
         for (let p = 0; p < l.length; ++p) u[p] = i[l[p]];
         let d = { prefix: a.hintPrefix, names: l, values: u };
-        i[qb] = d;
+        i[Hb] = d;
       }
       return (String(r.serviceId).toLowerCase() === 's3' && (await sI(i)), i);
     }),
@@ -22824,8 +22824,8 @@ var nm,
       (G4 = new WeakMap()),
       (K4 = new WeakSet()),
       (W4 = new WeakMap()),
-      (qIe = new Set(['Region', 'AccountId', 'CredentialScope'])),
-      (HIe = new Set(['region', 'accountId', 'credentialScope'])));
+      (HIe = new Set(['Region', 'AccountId', 'CredentialScope'])),
+      (qIe = new Set(['region', 'accountId', 'credentialScope'])));
   });
 function KIe(t, e, r) {
   (t.__smithy_context
@@ -22977,7 +22977,7 @@ var go,
         return e;
       }
       getHinted(e, r) {
-        let n = e[qb];
+        let n = e[Hb];
         if (n === void 0 || this.parameters.length === 0) return;
         let s = this.selections.get(n.names);
         if (!s) {
@@ -23273,16 +23273,16 @@ var bG,
   xG = b(() => {
     bG = ({ ref: t }, e) => e.referenceRecord[t] ?? e.endpointParams[t];
   });
-var qa,
+var Ha,
   Jb,
   vG,
-  $d = b(() => {
+  jd = b(() => {
     Ws();
     lI();
     SG();
     _I();
     xG();
-    ((qa = (t, e, r) => {
+    ((Ha = (t, e, r) => {
       if (typeof t == 'string') return Qb(t, r);
       if (t.fn) return vG.callFunction(t, r);
       if (t.ref) return bG(t, r);
@@ -23307,10 +23307,10 @@ var qa,
         if (typeof o == 'function') return o(...n);
         throw new Error('function '.concat(t, ' not loaded in endpointFunctions.'));
       }),
-      (vG = { evaluateExpression: qa, callFunction: Jb }));
+      (vG = { evaluateExpression: Ha, callFunction: Jb }));
   });
 var EG = b(() => {
-  $d();
+  jd();
 });
 var Zb,
   AI = b(() => {
@@ -23330,12 +23330,12 @@ var Zb,
 var ex,
   wI = b(() => {
     Ws();
-    $d();
+    jd();
     ex = (t, e) =>
       Object.entries(t ?? {}).reduce(
         (r, [n, s]) => (
           (r[n] = s.map((o) => {
-            let i = qa(o, 'Header value entry', e);
+            let i = Ha(o, 'Header value entry', e);
             if (typeof i != 'string')
               throw new ft("Header '".concat(n, "' value '").concat(i, "' is not a string"));
             return i;
@@ -23372,9 +23372,9 @@ var im,
 var tx,
   RI = b(() => {
     Ws();
-    $d();
+    jd();
     tx = (t, e) => {
-      let r = qa(t, 'Endpoint URL', e);
+      let r = Ha(t, 'Endpoint URL', e);
       if (typeof r == 'string')
         try {
           return new URL(r);
@@ -23389,7 +23389,7 @@ var PI,
   wG = b(() => {
     Ws();
     AI();
-    $d();
+    jd();
     wI();
     OI();
     RI();
@@ -23414,7 +23414,7 @@ var PI,
           let l = s[i - PI];
           if (l[0] === -1) {
             let [, f] = l;
-            throw new ft(qa(f, 'Error', c));
+            throw new ft(Ha(f, 'Error', c));
           }
           let [u, d, p] = l;
           return { url: tx(u, c), properties: im(d, c), headers: ex(p ?? {}, c) };
@@ -23464,13 +23464,13 @@ var PG,
   CG = b(() => {
     Ws();
     rx();
-    $d();
+    jd();
     PG = (t, e) => {
       let { conditions: r, error: n } = t,
         { result: s, referenceRecord: o } = Vd(r, e);
       if (!s) return;
       let i = o ? { ...e, referenceRecord: { ...e.referenceRecord, ...o } } : e;
-      throw new ft(qa(n, 'Error', i));
+      throw new ft(Ha(n, 'Error', i));
     };
   });
 var nx,
@@ -23559,13 +23559,13 @@ ur(MG, {
   isValidHostLabel: () => Uo,
   middlewareEndpointToEndpointV1: () => as,
   resolveEndpoint: () => am,
-  resolveEndpointConfig: () => Ha,
+  resolveEndpointConfig: () => qa,
   resolveEndpointRequiredConfig: () => BG,
   resolveParams: () => nm,
   toEndpointV1: () => as,
 });
 var TI,
-  Ha,
+  qa,
   QIe,
   Ga,
   Wt = b(() => {
@@ -23587,7 +23587,7 @@ var TI,
     Gb();
     cI();
     DG();
-    ((TI = Wb(rm)), (Ha = Q4(rm)), (QIe = Yb(rm)), (Ga = X4(rm)));
+    ((TI = Wb(rm)), (qa = Q4(rm)), (QIe = Yb(rm)), (Ga = X4(rm)));
   });
 var sx,
   II = b(() => {
@@ -23632,11 +23632,11 @@ function FG(t, e) {
     : typeof t == 'string'
       ? Bc(t, e)
       : ArrayBuffer.isView(t)
-        ? jo(t.buffer, t.byteOffset, t.byteLength)
-        : jo(t);
+        ? $o(t.buffer, t.byteOffset, t.byteLength)
+        : $o(t);
 }
 var ox,
-  jG = b(() => {
+  $G = b(() => {
     Dc();
     eI();
     ox = class {
@@ -23684,7 +23684,7 @@ var zd,
             ),
           );
         ((this.source = n),
-          (this.base64Encoder = o ?? Ht),
+          (this.base64Encoder = o ?? qt),
           (this.expectedChecksum = e),
           (this.checksum = r),
           (this.checksumSourceLocation = s),
@@ -23751,34 +23751,34 @@ var zd,
   });
 var zr,
   Lc,
-  $o = b(() => {
+  jo = b(() => {
     ((zr = (t) =>
       typeof ReadableStream == 'function' &&
       (t?.constructor?.name === ReadableStream.name || t instanceof ReadableStream)),
       (Lc = (t) =>
         typeof Blob == 'function' && (t?.constructor?.name === Blob.name || t instanceof Blob)));
   });
-var $G,
+var jG,
   VG = b(() => {
-    $G = (t) => new TextEncoder().encode(t);
+    jG = (t) => new TextEncoder().encode(t);
   });
 var zG,
   put,
-  qG,
+  HG,
   ix,
   DI,
-  HG,
+  qG,
   GG = b(() => {
     ((zG = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'),
       (put = Object.entries(zG).reduce((t, [e, r]) => ((t[r] = Number(e)), t), {})),
-      (qG = zG.split('')),
+      (HG = zG.split('')),
       (ix = 6),
       (DI = 8),
-      (HG = 63));
+      (qG = 63));
   });
 function ax(t) {
   let e;
-  typeof t == 'string' ? (e = $G(t)) : (e = t);
+  typeof t == 'string' ? (e = jG(t)) : (e = t);
   let r = typeof e == 'object' && typeof e.length == 'number',
     n = typeof e == 'object' && typeof e.byteOffset == 'number' && typeof e.byteLength == 'number';
   if (!r && !n)
@@ -23795,7 +23795,7 @@ function ax(t) {
     i <<= c * ix - a;
     for (let l = 1; l <= c; l++) {
       let u = (c - l) * ix;
-      s += qG[(i & (HG << u)) >> u];
+      s += HG[(i & (qG << u)) >> u];
     }
     s += '=='.slice(0, 4 - c);
   }
@@ -23814,7 +23814,7 @@ var tke,
 var KG,
   YG = b(() => {
     MI();
-    $o();
+    jo();
     WG();
     KG = ({
       expectedChecksum: t,
@@ -23861,7 +23861,7 @@ function lx(t) {
   return typeof ReadableStream == 'function' && zr(t.source) ? KG(t) : new zd(t);
 }
 var XG = b(() => {
-  $o();
+  jo();
   BI();
   YG();
 });
@@ -24016,7 +24016,7 @@ function ux(t, e, r) {
 var ZG = b(() => {
   LI();
   JG();
-  $o();
+  jo();
 });
 var nke,
   e6,
@@ -24116,7 +24116,7 @@ function r6(t, e) {
 }
 var n6 = b(() => {
   t6();
-  $o();
+  jo();
 });
 async function s6(t, e) {
   let r = 0,
@@ -24143,16 +24143,16 @@ async function s6(t, e) {
 var o6 = b(() => {});
 import { Writable as oke } from 'node:stream';
 var i6,
-  jI,
+  $I,
   a6 = b(() => {
     tm();
     o6();
-    $o();
+    jo();
     ((i6 = (t, e) =>
       zr(t)
         ? s6(t, e)
         : new Promise((r, n) => {
-            let s = new jI();
+            let s = new $I();
             ((s.limit = e),
               t.pipe(s),
               t.on('error', (o) => {
@@ -24164,7 +24164,7 @@ var i6,
                 r(o);
               }));
           })),
-      (jI = class extends oke {
+      ($I = class extends oke {
         buffers = [];
         limit = 1 / 0;
         bytesBuffered = 0;
@@ -24198,7 +24198,7 @@ var c6,
       return new TextDecoder('utf-8').decode(t);
     };
   });
-async function $I(t) {
+async function jI(t) {
   return t.arrayBuffer().then((e) => new Uint8Array(e));
 }
 async function VI(t) {
@@ -24214,8 +24214,8 @@ async function VI(t) {
 var u6,
   zI = b(() => {
     tm();
-    $o();
-    u6 = async (t) => (Lc(t) ? $I(t) : VI(t));
+    jo();
+    u6 = async (t) => (Lc(t) ? jI(t) : VI(t));
   });
 var d6,
   f6,
@@ -24225,7 +24225,7 @@ var d6,
     ZT();
     l6();
     zI();
-    $o();
+    jo();
     ((d6 = 'The stream has already been transformed.'),
       (f6 = (t) => {
         if (!p6(t) && !zr(t)) {
@@ -24268,13 +24268,13 @@ var d6,
   });
 import { Writable as ike } from 'node:stream';
 var dx,
-  qI,
-  HI = b(() => {
+  HI,
+  qI = b(() => {
     tm();
     zI();
-    $o();
+    jo();
     ((dx = (t) => {
-      if (Lc(t)) return $I(t);
+      if (Lc(t)) return jI(t);
       if (zr(t)) return VI(t);
       let e = t;
       return e.readableLength === 0 && e._readableState?.ended
@@ -24284,7 +24284,7 @@ var dx,
               (e.once('end', () => r(new Uint8Array())), e.once('error', n), e.resume());
             })
         : new Promise((r, n) => {
-            let s = new qI();
+            let s = new HI();
             (e.pipe(s),
               e.on('error', (o) => {
                 (s.end(), n(o));
@@ -24296,7 +24296,7 @@ var dx,
               }));
           });
     }),
-      (qI = class extends ike {
+      (HI = class extends ike {
         bufferedBytes = [];
         _write(e, r, n) {
           (this.bufferedBytes.push(e), n());
@@ -24309,7 +24309,7 @@ var m6,
   g6 = b(() => {
     Dc();
     h6();
-    HI();
+    qI();
     ((m6 = 'The stream has already been transformed.'),
       (px = (t) => {
         if (!(t instanceof GI))
@@ -24331,7 +24331,7 @@ var m6,
           transformToString: async (n) => {
             let s = await r();
             return n === void 0 || Buffer.isEncoding(n)
-              ? jo(s.buffer, s.byteOffset, s.byteLength).toString(n)
+              ? $o(s.buffer, s.byteOffset, s.byteLength).toString(n)
               : new TextDecoder(n).decode(s);
           },
           transformToWebStream: () => {
@@ -24360,7 +24360,7 @@ async function x6(t) {
 }
 var v6 = b(() => {
   S6();
-  $o();
+  jo();
 });
 function or(t) {
   Object.defineProperty(t, '__proto__', {
@@ -24371,8 +24371,8 @@ function or(t) {
   });
 }
 var E6 = b(() => {});
-var Hd = {};
-ur(Hd, {
+var qd = {};
+ur(qd, {
   ChecksumStream: () => zd,
   Hash: () => ox,
   LazyJsonString: () => kr,
@@ -24380,7 +24380,7 @@ ur(Hd, {
   Uint8ArrayBlobAdapter: () => cu,
   _parseEpochTimestamp: () => Ub,
   _parseRfc3339DateTimeWithOffset: () => Fb,
-  _parseRfc7231DateTime: () => jb,
+  _parseRfc7231DateTime: () => $b,
   calculateBodyLength: () => Xi,
   concatBytes: () => ws,
   copyDocumentWithTransform: () => s4,
@@ -24397,11 +24397,11 @@ ur(Hd, {
   expectLong: () => Bd,
   expectNonNull: () => l4,
   expectNumber: () => Nd,
-  expectObject: () => qT,
+  expectObject: () => HT,
   expectShort: () => Ib,
   expectString: () => u4,
   expectUnion: () => d4,
-  fromArrayBuffer: () => jo,
+  fromArrayBuffer: () => $o,
   fromBase64: () => Ir,
   fromHex: () => Vb,
   fromString: () => Bc,
@@ -24429,8 +24429,8 @@ ur(Hd, {
   sdkStreamMixin: () => px,
   serializerMiddleware: () => sx,
   serializerMiddlewareOption: () => NI,
-  splitEvery: () => $b,
-  splitHeader: () => jd,
+  splitEvery: () => jb,
+  splitHeader: () => $d,
   splitStream: () => x6,
   streamCollector: () => dx,
   strictParseByte: () => Mb,
@@ -24439,22 +24439,22 @@ ur(Hd, {
   strictParseFloat32: () => Bb,
   strictParseInt: () => y4,
   strictParseInt32: () => S4,
-  strictParseLong: () => HT,
+  strictParseLong: () => qT,
   strictParseShort: () => Mc,
-  toBase64: () => Ht,
+  toBase64: () => qt,
   toHex: () => ho,
   toUint8Array: () => Gt,
   toUtf8: () => sr,
-  v4: () => qd,
+  v4: () => Hd,
   writeKey: () => or,
 });
 import { getRandomValues as ake } from 'node:crypto';
 var cu,
   cke,
-  qd,
+  Hd,
   Vo,
   Pe = b(() => {
-    JH();
+    Jq();
     VT();
     e4();
     Pb();
@@ -24474,11 +24474,11 @@ var cu,
     eI();
     tm();
     Dc();
-    $T();
+    jT();
     rI();
     UG();
     II();
-    jG();
+    $G();
     BI();
     XG();
     ZG();
@@ -24486,11 +24486,11 @@ var cu,
     a6();
     g6();
     v6();
-    $o();
-    HI();
+    jo();
+    qI();
     We();
     E6();
-    ((cu = class extends ZH(sr, gr, Ht, Ir) {}), (cke = ake), (qd = r4(cke)), (Vo = qd));
+    ((cu = class extends Zq(sr, gr, qt, Ir) {}), (cke = ake), (Hd = r4(cke)), (Vo = Hd));
   });
 var Rn,
   Gd = b(() => {
@@ -24649,7 +24649,7 @@ var A6,
         return (e.length && r < t.length && e.push([t.slice(r), 0]), e.length ? e : void 0);
       }),
       (dke = (t) => {
-        let { http: e, endpoint: r } = $a(t.traits ?? {}),
+        let { http: e, endpoint: r } = ja(t.traits ?? {}),
           [n, s] = e?.[1].split('?') ?? [];
         return [e?.[0], n, s ? [...new URLSearchParams(s)] : [], n ? uke(n) : void 0, r?.[0]];
       }),
@@ -24933,7 +24933,7 @@ var B6,
 var Cn,
   M6,
   vke,
-  qo,
+  Ho,
   L6,
   Eke,
   gx = b(() => {
@@ -24941,7 +24941,7 @@ var Cn,
     ((Cn = 64),
       (M6 = 32),
       (vke = 2 ** 53 - 1),
-      (qo = class t {
+      (Ho = class t {
         digestLength = M6;
         state = Int32Array.from(L6);
         w;
@@ -25152,20 +25152,20 @@ var Ake,
         return !1;
       }
     })()),
-      (Ps = Ake ? wke() : qo));
+      (Ps = Ake ? wke() : Ho));
   });
 var Rke,
-  Ho,
+  qo,
   rk = b(() => {
     ((Rke = { maxPendingBytes: 8388608 }),
-      (Ho = (t = {}) => ({ maxPendingBytes: t.maxPendingBytes ?? Rke.maxPendingBytes })));
+      (qo = (t = {}) => ({ maxPendingBytes: t.maxPendingBytes ?? Rke.maxPendingBytes })));
   });
 var Pke,
   Cke,
   Tke,
   yx,
   Sx,
-  j6 = b(() => {
+  $6 = b(() => {
     Pe();
     rk();
     gx();
@@ -25183,7 +25183,7 @@ var Pke,
         finished = !1;
         options;
         static withOptions(e) {
-          let r = Ho(e);
+          let r = qo(e);
           return class extends this {
             constructor(n) {
               super(n, r);
@@ -25191,7 +25191,7 @@ var Pke,
           };
         }
         constructor(e, r) {
-          (e && (this.secret = Gt(e)), (this.options = Ho(r)));
+          (e && (this.secret = Gt(e)), (this.options = qo(r)));
         }
         update(e) {
           if (this.finished) throw new Error('Attempted to update an already finished HMAC.');
@@ -25224,7 +25224,7 @@ var Pke,
             let n = await yx.digest('SHA-256', e);
             return new Uint8Array(n);
           }
-          let r = new qo(this.secret);
+          let r = new Ho(this.secret);
           return (r.update(e), r.digest());
         }
         reset() {
@@ -25234,14 +25234,14 @@ var Pke,
             (this.finished = !1));
         }
         switchToFallback() {
-          let e = new qo(this.secret);
+          let e = new Ho(this.secret);
           for (let r of this.pending) e.update(r);
           ((this.fallback = e), (this.pending = []), (this.pendingBytes = 0));
         }
       }));
   });
-var $6 = {};
-ur($6, {
+var j6 = {};
+ur(j6, {
   Crc32: () => zo,
   Crc32Js: () => uu,
   Crc32Node: () => zo,
@@ -25249,14 +25249,14 @@ ur($6, {
   Md5Js: () => Yd,
   Md5Node: () => JI,
   Sha256: () => Ps,
-  Sha256Js: () => qo,
+  Sha256Js: () => Ho,
   Sha256Node: () => Ps,
   Sha256WebCrypto: () => Sx,
   blobHasher: () => w6,
   blobReader: () => mx,
   fileStreamHasher: () => R6,
   readableStreamHasher: () => C6,
-  resolveShaWebCryptoOptions: () => Ho,
+  resolveShaWebCryptoOptions: () => qo,
 });
 var So = b(() => {
   O6();
@@ -25268,7 +25268,7 @@ var So = b(() => {
   D6();
   gx();
   F6();
-  j6();
+  $6();
   rk();
   WI();
 });
@@ -25308,7 +25308,7 @@ var Go,
   });
 var Xd,
   z6,
-  q6,
+  H6,
   Ike,
   kke,
   Nke,
@@ -25407,10 +25407,10 @@ var Xd,
             i = this.toUtf8(s(o));
           switch (((n += o), e.getUint8(n++))) {
             case 0:
-              r[i] = { type: q6, value: !0 };
+              r[i] = { type: H6, value: !0 };
               break;
             case 1:
-              r[i] = { type: q6, value: !1 };
+              r[i] = { type: H6, value: !1 };
               break;
             case 2:
               r[i] = { type: Ike, value: e.getInt8(n++) };
@@ -25467,7 +25467,7 @@ var Xd,
         (t[(t.timestamp = 8)] = 'timestamp'),
         (t[(t.uuid = 9)] = 'uuid'));
     })(z6 || (z6 = {}));
-    ((q6 = 'boolean'),
+    ((H6 = 'boolean'),
       (Ike = 'byte'),
       (kke = 'short'),
       (Nke = 'integer'),
@@ -25480,12 +25480,12 @@ var Xd,
       (xx = 32767));
   });
 function G6({ byteLength: t, byteOffset: e, buffer: r }) {
-  if (t < jke)
+  if (t < $ke)
     throw new Error('Provided message too short to accommodate event stream message overhead');
   let n = new DataView(r, e, t),
     s = n.getUint32(0, !1);
   if (t !== s) throw new Error('Reported message length does not match received message length');
-  let o = n.getUint32(H6, !1),
+  let o = n.getUint32(q6, !1),
     i = n.getUint32(Fc, !1),
     a = n.getUint32(t - du, !1),
     c = new zo();
@@ -25506,13 +25506,13 @@ function G6({ byteLength: t, byteOffset: e, buffer: r }) {
     body: new Uint8Array(r, e + Fc + du + o, s - o - (Fc + du + du)),
   };
 }
-var H6,
+var q6,
   Fc,
   du,
-  jke,
+  $ke,
   W6 = b(() => {
     So();
-    ((H6 = 4), (Fc = H6 * 2), (du = 4), (jke = Fc + du * 2));
+    ((q6 = 4), (Fc = q6 * 2), (du = 4), ($ke = Fc + du * 2));
   });
 var Qd,
   sk = b(() => {
@@ -25760,7 +25760,7 @@ var pu,
     }),
       (Y6 = (t) => new pu(t)));
   });
-import { Readable as $ke } from 'node:stream';
+import { Readable as jke } from 'node:stream';
 async function* Vke(t) {
   let e = !1,
     r = !1,
@@ -25795,7 +25795,7 @@ var lm,
         return this.universalMarshaller.deserialize(n, r);
       }
       serialize(e, r) {
-        return $ke.from(this.universalMarshaller.serialize(e, r));
+        return jke.from(this.universalMarshaller.serialize(e, r));
       }
     }),
       (X6 = (t) => new lm(t)));
@@ -26007,7 +26007,7 @@ var Ex,
           i = e.getSchema();
         if (Array.isArray(i) && i[0] === -3) {
           let c = i[1],
-            l = qt.for(c);
+            l = Ht.for(c);
           (this.compositeErrorRegistry?.copyFrom(l),
             (o = (this.compositeErrorRegistry ?? l)?.getErrorCtor(i)));
         }
@@ -26121,17 +26121,17 @@ var fk = b(() => {
   r8();
   n8();
 });
-var jc,
+var $c,
   _x = b(() => {
     We();
     bt();
     Wd();
     lu();
-    jc = class extends yo {
+    $c = class extends yo {
       options;
       compositeErrorRegistry;
       constructor(e) {
-        (super(), (this.options = e), (this.compositeErrorRegistry = new qt(e.defaultNamespace)));
+        (super(), (this.options = e), (this.compositeErrorRegistry = new Ht(e.defaultNamespace)));
         for (let r of e.errorTypeRegistries ?? []) this.compositeErrorRegistry.copyFrom(r);
       }
       getRequestType() {
@@ -26284,7 +26284,7 @@ var jc,
       }
     };
   });
-var $c,
+var jc,
   s8 = b(() => {
     We();
     Pe();
@@ -26292,7 +26292,7 @@ var $c,
     _x();
     Gd();
     fx();
-    $c = class extends jc {
+    jc = class extends $c {
       async serializeRequest(e, r, n) {
         let s = r && typeof r == 'object' ? r : {},
           o = {},
@@ -26341,14 +26341,14 @@ var $c,
           let k = O[1],
             F = O[0],
             z = k[0],
-            j = k[1],
+            $ = k[1],
             M = k[2],
             V = O[2],
             Q = O[3],
             A = e[F];
-          if (!(A == null && !((j >> 10) & 1)))
+          if (!(A == null && !(($ >> 10) & 1)))
             if (V === 36) {
-              let _ = (j >> 11) & 3;
+              let _ = ($ >> 11) & 3;
               _
                 ? _ === 2
                   ? (p = A || void 0)
@@ -26490,9 +26490,9 @@ var $c,
           if (!w) continue;
           let [R, [O, k, F], , z] = w;
           if (F) {
-            let j = (k >> 16) & 1 ? $b(E, ',', 2) : jd(E),
+            let $ = (k >> 16) & 1 ? jb(E, ',', 2) : $d(E),
               M = [];
-            for (let V of j)
+            for (let V of $)
               M.push(
                 c
                   ? c.readHttpBinding(F, V.trim(), 38)
@@ -26522,7 +26522,7 @@ var Vc,
     We();
     _x();
     Gd();
-    Vc = class extends jc {
+    Vc = class extends $c {
       async serializeRequest(e, r, n) {
         let s = this.serializer,
           o = {},
@@ -26746,7 +26746,7 @@ var Zi,
         if ((i & 192) === 64)
           return (
             (n ??= e.getHttpBindingCollectionValue(o)),
-            jd(s).map((a) => this.readHttpBinding(n, a, o))
+            $d(s).map((a) => this.readHttpBinding(n, a, o))
           );
         switch (i) {
           case 21:
@@ -26767,7 +26767,7 @@ var Zi,
               case 5:
                 return Fb(s);
               case 6:
-                return jb(s);
+                return $b(s);
               case 7:
                 return Ub(s);
               default:
@@ -26908,7 +26908,7 @@ var np,
               return;
             }
             if ((i === 21 || i === 42) && 'byteLength' in s) {
-              this.stringBuffer = (this.serdeContext?.base64Encoder ?? Ht)(s);
+              this.stringBuffer = (this.serdeContext?.base64Encoder ?? qt)(s);
               return;
             }
             if ((i & 192) === 64 && Array.isArray(s)) {
@@ -26930,7 +26930,7 @@ var np,
             let a = (r >> 8) & 3,
               c = s;
             if ((a === 2 && (c = kr.from(c)), a && (o & 6) === 6)) {
-              this.stringBuffer = (this.serdeContext?.base64Encoder ?? Ht)(c.toString());
+              this.stringBuffer = (this.serdeContext?.base64Encoder ?? qt)(c.toString());
               return;
             }
             this.stringBuffer = s;
@@ -26945,11 +26945,11 @@ var np,
       }
     };
   });
-var qc,
+var Hc,
   c8 = b(() => {
     lu();
     Sk();
-    qc = class {
+    Hc = class {
       codecSerializer;
       stringSerializer;
       buffer;
@@ -27116,10 +27116,10 @@ var f8,
       })));
   });
 var Wo,
-  qke,
+  Hke,
   Px = b(() => {
-    ((Wo = (t) => encodeURIComponent(t).replace(/[!'()*]/g, qke)),
-      (qke = (t) => '%'.concat(t.charCodeAt(0).toString(16).toUpperCase())));
+    ((Wo = (t) => encodeURIComponent(t).replace(/[!'()*]/g, Hke)),
+      (Hke = (t) => '%'.concat(t.charCodeAt(0).toString(16).toUpperCase())));
   });
 var m8,
   g8 = b(() => {
@@ -27201,7 +27201,7 @@ function ip(t, e, r) {
         ? Gke(n, e)
           ? e
           : new gt(n, 'bigDecimal')
-        : Hke(n)
+        : qke(n)
           ? new gt(n, 'bigDecimal')
           : /[eE]/.test(n)
             ? Wke(n)
@@ -27209,7 +27209,7 @@ function ip(t, e, r) {
   }
   return e;
 }
-function Hke(t) {
+function qke(t) {
   let e = t.indexOf('.');
   if (e === -1) return !1;
   let r = t.search(/[eE]/);
@@ -27888,7 +27888,7 @@ var Mx,
         }
         if (typeof r == 'string') {
           if (s.isBlobSchema()) {
-            let i = (this.serdeContext?.base64Encoder ?? Ht)(r);
+            let i = (this.serdeContext?.base64Encoder ?? qt)(r);
             this.writeAsciiQuoted(i);
             return;
           }
@@ -28051,12 +28051,12 @@ var Mx,
       }
     };
   });
-var Hc,
+var qc,
   Ck = b(() => {
     fu();
     Ok();
     Pk();
-    Hc = class extends Cs {
+    qc = class extends Cs {
       settings;
       constructor(e) {
         (super(), (this.settings = e));
@@ -28078,7 +28078,7 @@ var Fx,
     Ck();
     pm();
     Fx = class extends rp {
-      codec = new Hc({
+      codec = new qc({
         timestampFormat: { useTrait: !1, default: 7 },
         jsonName: !1,
         bigNumberAsString: !0,
@@ -28103,14 +28103,14 @@ var Fx,
           c = this.options.defaultNamespace;
         i.includes('#') && ([c] = i.split('#'));
         let l = this.compositeErrorRegistry,
-          u = qt.for(c);
+          u = Ht.for(c);
         l.copyFrom(u);
         let d;
         try {
           d = l.getSchema(i);
         } catch {
           s.Message && (s.message = s.Message);
-          let w = qt.for('smithy.ts.sdk.synthetic.' + c);
+          let w = Ht.for('smithy.ts.sdk.synthetic.' + c);
           l.copyFrom(w);
           let R = l.getBaseException();
           if (R) {
@@ -28256,11 +28256,11 @@ var dp,
     };
   });
 var k8,
-  jx,
+  $x,
   N8 = b(() => {
     Pe();
     ((k8 = '\u039D'),
-      (jx = class {
+      ($x = class {
         values = new Map();
         counter = 0;
         stage = 0;
@@ -28323,7 +28323,7 @@ var pp,
           e?.isStructSchema() || e?.isDocumentSchema())
         ) {
           if (!r) return JSON.stringify(this.buffer);
-          let n = new jx();
+          let n = new $x();
           return n.replaceInJson(JSON.stringify(this.buffer, n.createReplacer(), 0));
         }
         return this.buffer;
@@ -28384,7 +28384,7 @@ var pp,
             return a;
           }
           if (r instanceof Uint8Array && o.isBlobSchema())
-            return o === this.rootSchema ? r : (this.serdeContext?.base64Encoder ?? Ht)(r);
+            return o === this.rootSchema ? r : (this.serdeContext?.base64Encoder ?? qt)(r);
           if (r instanceof Date && (o.isTimestampSchema() || o.isDocumentSchema()))
             switch (Gn(o, this.settings)) {
               case 5:
@@ -28411,10 +28411,10 @@ var pp,
           }
           if (typeof r == 'number') return Math.abs(r) === 1 / 0 || isNaN(r) ? String(r) : r;
           if (typeof r == 'string' && o.isBlobSchema())
-            return o === this.rootSchema ? r : (this.serdeContext?.base64Encoder ?? Ht)(r);
+            return o === this.rootSchema ? r : (this.serdeContext?.base64Encoder ?? qt)(r);
           if ((typeof r == 'bigint' && (this.useReplacer = !0), o.isDocumentSchema()))
             if (s) {
-              if (r instanceof Uint8Array) return (this.serdeContext?.base64Encoder ?? Ht)(r);
+              if (r instanceof Uint8Array) return (this.serdeContext?.base64Encoder ?? qt)(r);
               let i = Array.isArray(r) ? [] : {};
               for (let a in r) {
                 if (!ve(r, a)) continue;
@@ -28431,12 +28431,12 @@ var pp,
       }
     };
   });
-var $x,
+var jx,
   B8 = b(() => {
     fu();
     Tk();
     Ik();
-    $x = class extends Cs {
+    jx = class extends Cs {
       settings;
       constructor(e) {
         (super(), (this.settings = e));
@@ -28457,14 +28457,14 @@ ur(mu, {
   Field: () => Ox,
   Fields: () => Rx,
   FromStringShapeDeserializer: () => Zi,
-  HttpBindingProtocol: () => $c,
+  HttpBindingProtocol: () => jc,
   HttpInterceptingShapeDeserializer: () => zc,
-  HttpInterceptingShapeSerializer: () => qc,
-  HttpProtocol: () => jc,
+  HttpInterceptingShapeSerializer: () => Hc,
+  HttpProtocol: () => $c,
   HttpRequest: () => Re,
   HttpResponse: () => hr,
-  JsonCodec: () => $x,
-  JsonCodec2: () => Hc,
+  JsonCodec: () => jx,
+  JsonCodec2: () => qc,
   JsonShapeDeserializer: () => dp,
   JsonShapeDeserializer2: () => cp,
   JsonShapeSerializer: () => pp,
@@ -28706,8 +28706,8 @@ var Zke,
   Fk,
   L8,
   U8,
-  qx,
-  jk = b(() => {
+  Hx,
+  $k = b(() => {
     M8();
     Te();
     ((Zke = 'AWS_LAMBDA_FUNCTION_NAME'),
@@ -28716,7 +28716,7 @@ var Zke,
       (Fk = 'traceparent'),
       (L8 = 'tracestate'),
       (U8 = 'baggage'),
-      (qx = () => (t) => async (e) => {
+      (Hx = () => (t) => async (e) => {
         let { request: r } = e;
         if (!Re.isInstance(r)) return t(e);
         let n;
@@ -28748,16 +28748,16 @@ var Zke,
 var oa,
   F8 = b(() => {
     Bk();
-    jk();
+    $k();
     oa = (t) => ({
       applyToStack: (e) => {
-        e.add(qx(), Vx);
+        e.add(Hx(), Vx);
       },
     });
   });
-var j8,
-  $8 = b(() => {
-    j8 = (t, e) => {
+var $8,
+  j8 = b(() => {
+    $8 = (t, e) => {
       if (!e || e.length === 0) return t;
       let r = [];
       for (let n of e) for (let s of t) s.schemeId.split('#')[1] === n && r.push(s);
@@ -28771,13 +28771,13 @@ function r1e(t) {
   return e;
 }
 var gu,
-  Hx = b(() => {
+  qx = b(() => {
     We();
-    $8();
+    j8();
     gu = (t, e) => (r, n) => async (s) => {
       let o = t.httpAuthSchemeProvider(await e.httpAuthSchemeParametersProvider(t, n, s.input)),
         i = t.authSchemePreference ? await t.authSchemePreference() : [],
-        a = j8(o, i),
+        a = $8(o, i),
         c = r1e(t.httpAuthSchemes),
         l = Mt(n),
         u = [];
@@ -28812,7 +28812,7 @@ var gu,
 var Gx,
   Ko,
   V8 = b(() => {
-    Hx();
+    qx();
     ((Gx = {
       step: 'serialize',
       tags: ['HTTP_AUTH_SCHEME'],
@@ -28831,9 +28831,9 @@ var Gx,
       })));
   });
 var Wx,
-  $k,
+  jk,
   z8 = b(() => {
-    Hx();
+    qx();
     ((Wx = {
       step: 'serialize',
       tags: ['HTTP_AUTH_SCHEME'],
@@ -28842,7 +28842,7 @@ var Wx,
       relation: 'before',
       toMiddleware: 'serializerMiddleware',
     }),
-      ($k = (t, { httpAuthSchemeParametersProvider: e, identityProviderConfigProvider: r }) => ({
+      (jk = (t, { httpAuthSchemeParametersProvider: e, identityProviderConfigProvider: r }) => ({
         applyToStack: (n) => {
           n.addRelativeTo(
             gu(t, { httpAuthSchemeParametersProvider: e, identityProviderConfigProvider: r }),
@@ -28851,8 +28851,8 @@ var Wx,
         },
       })));
   });
-var q8 = b(() => {
-  Hx();
+var H8 = b(() => {
+  qx();
   V8();
   z8();
 });
@@ -28883,7 +28883,7 @@ var n1e,
   });
 var yu,
   Yo,
-  H8 = b(() => {
+  q8 = b(() => {
     Vk();
     ((yu = {
       step: 'finalizeRequest',
@@ -28902,7 +28902,7 @@ var yu,
   });
 var G8 = b(() => {
   Vk();
-  H8();
+  q8();
 });
 var bo,
   W8 = b(() => {
@@ -29048,7 +29048,7 @@ var n5 = b(() => {
   r5();
 });
 var Kx,
-  qk,
+  Hk,
   mm,
   gp,
   gm,
@@ -29057,7 +29057,7 @@ var Kx,
       function (r) {
         return gp(r) && r.expiration.getTime() - Date.now() < t;
       }),
-      (qk = 3e5),
+      (Hk = 3e5),
       (mm = Kx(3e5)),
       (gp = (t) => t.expiration !== void 0),
       (gm = (t, e, r) => {
@@ -29089,10 +29089,10 @@ var o5 = b(() => {
   n5();
   s5();
 });
-var Hk = {};
-ur(Hk, {
+var qk = {};
+ur(qk, {
   DefaultIdentityProviderConfig: () => Ys,
-  EXPIRATION_MS: () => qk,
+  EXPIRATION_MS: () => Hk,
   HttpApiKeyAuthSigner: () => hp,
   HttpBearerAuthSigner: () => mp,
   NoAuthSigner: () => Wn,
@@ -29100,7 +29100,7 @@ ur(Hk, {
   createPaginator: () => K8,
   doesIdentityRequireRefresh: () => gp,
   getHttpAuthSchemeEndpointRuleSetPlugin: () => Ko,
-  getHttpAuthSchemePlugin: () => $k,
+  getHttpAuthSchemePlugin: () => jk,
   getHttpSigningPlugin: () => Yo,
   getSmithyContext: () => Mt,
   httpAuthSchemeEndpointRuleSetMiddlewareOptions: () => Gx,
@@ -29116,7 +29116,7 @@ ur(Hk, {
 });
 var Kn = b(() => {
   We();
-  q8();
+  H8();
   G8();
   W8();
   X8();
@@ -29564,7 +29564,7 @@ function o1(t) {
         p = 0,
         { request: f } = s,
         g = Re.isInstance(f);
-      for (g && (f.headers[Kc] = qd()); ;)
+      for (g && (f.headers[Kc] = Hd()); ;)
         try {
           g && (f.headers[Yc] = 'attempt='.concat(d + 1, '; max=').concat(i));
           let { response: y, output: S } = await r(s);
@@ -30053,7 +30053,7 @@ var vp,
           i = 0,
           a = await this.getMaxAttempts(),
           { request: c } = r;
-        for (Re.isInstance(c) && (c.headers[Kc] = qd()); ;)
+        for (Re.isInstance(c) && (c.headers[Kc] = Hd()); ;)
           try {
             (Re.isInstance(c) && (c.headers[Yc] = 'attempt='.concat(o + 1, '; max=').concat(a)),
               n?.beforeRequest && (await n.beforeRequest()));
@@ -30271,42 +30271,42 @@ var h1e,
 async function N5(t, e, r) {
   if (
     (r.request?.headers?.['smithy-protocol'] === 'rpc-v2-cbor' &&
-      $t(t, 'PROTOCOL_RPC_V2_CBOR', 'M'),
+      jt(t, 'PROTOCOL_RPC_V2_CBOR', 'M'),
     typeof e.retryStrategy == 'function')
   ) {
     let o = await e.retryStrategy();
     if (typeof o.mode == 'string')
       switch (o.mode) {
         case un.ADAPTIVE:
-          $t(t, 'RETRY_MODE_ADAPTIVE', 'F');
+          jt(t, 'RETRY_MODE_ADAPTIVE', 'F');
           break;
         case un.STANDARD:
-          $t(t, 'RETRY_MODE_STANDARD', 'E');
+          jt(t, 'RETRY_MODE_STANDARD', 'E');
           break;
       }
   }
   if (typeof e.accountIdEndpointMode == 'function') {
     let o = t.endpointV2;
     switch (
-      (String(o?.url?.hostname).match(m1e) && $t(t, 'ACCOUNT_ID_ENDPOINT', 'O'),
+      (String(o?.url?.hostname).match(m1e) && jt(t, 'ACCOUNT_ID_ENDPOINT', 'O'),
       await e.accountIdEndpointMode?.())
     ) {
       case 'disabled':
-        $t(t, 'ACCOUNT_ID_MODE_DISABLED', 'Q');
+        jt(t, 'ACCOUNT_ID_MODE_DISABLED', 'Q');
         break;
       case 'preferred':
-        $t(t, 'ACCOUNT_ID_MODE_PREFERRED', 'P');
+        jt(t, 'ACCOUNT_ID_MODE_PREFERRED', 'P');
         break;
       case 'required':
-        $t(t, 'ACCOUNT_ID_MODE_REQUIRED', 'R');
+        jt(t, 'ACCOUNT_ID_MODE_REQUIRED', 'R');
         break;
     }
   }
   let s = t.__smithy_context?.selectedHttpAuthScheme?.identity;
   if (s?.$source) {
     let o = s;
-    o.accountId && $t(t, 'RESOLVED_ACCOUNT_ID', 'T');
-    for (let [i, a] of Object.entries(o.$source ?? {})) $t(t, i, a);
+    o.accountId && jt(t, 'RESOLVED_ACCOUNT_ID', 'T');
+    for (let [i, a] of Object.entries(o.$source ?? {})) jt(t, i, a);
   }
 }
 var m1e,
@@ -30424,9 +30424,9 @@ var S1,
       (V5 = Symbol.for('@aws-sdk/core/user-agent-escaped')));
   });
 import { versions as x1 } from 'node:process';
-var q5,
-  H5 = b(() => {
-    q5 = () => {
+var H5,
+  q5 = b(() => {
+    H5 = () => {
       let t = ['deno', 'bun', 'llrt'];
       for (let e of t) if (x1[e]) return ['md/'.concat(e), x1[e]];
       return ['md/nodejs', x1.node];
@@ -30446,11 +30446,11 @@ import { env as E1 } from 'node:process';
 var Zo,
   K5,
   Y5 = b(() => {
-    H5();
+    q5();
     W5();
     v1();
     ((Zo = ({ serviceId: t, clientVersion: e }) => {
-      let r = q5(),
+      let r = H5(),
         n;
       return async (s) => {
         let o = G5(),
@@ -30531,7 +30531,7 @@ var x1e,
   Be,
   In,
   ei,
-  H,
+  q,
   Ne,
   v1e,
   E1e,
@@ -30718,7 +30718,7 @@ var x1e,
         Trident: 'Trident',
         WebKit: 'WebKit',
       }),
-      (H = (function () {
+      (q = (function () {
         function t() {}
         return (
           (t.getFirstMatch = function (r, n) {
@@ -30915,7 +30915,7 @@ var x1e,
           test: [/gptbot/i],
           describe: function (e) {
             var r = { name: 'GPTBot' },
-              n = H.getFirstMatch(/gptbot\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/gptbot\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -30923,7 +30923,7 @@ var x1e,
           test: [/chatgpt-user/i],
           describe: function (e) {
             var r = { name: 'ChatGPT-User' },
-              n = H.getFirstMatch(/chatgpt-user\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/chatgpt-user\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -30931,7 +30931,7 @@ var x1e,
           test: [/oai-searchbot/i],
           describe: function (e) {
             var r = { name: 'OAI-SearchBot' },
-              n = H.getFirstMatch(/oai-searchbot\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/oai-searchbot\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -30940,10 +30940,10 @@ var x1e,
           describe: function (e) {
             var r = { name: 'ClaudeBot' },
               n =
-                H.getFirstMatch(
+                q.getFirstMatch(
                   /(?:claudebot|claude-web|claude-user|claude-searchbot)\/(\d+(\.\d+)+)/i,
                   e,
-                ) || H.getFirstMatch(Ne, e);
+                ) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -30952,8 +30952,8 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Omgilibot' },
               n =
-                H.getFirstMatch(/(?:omgilibot|webzio-extended)\/(\d+(\.\d+)+)/i, e) ||
-                H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/(?:omgilibot|webzio-extended)\/(\d+(\.\d+)+)/i, e) ||
+                q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -30961,7 +30961,7 @@ var x1e,
           test: [/diffbot/i],
           describe: function (e) {
             var r = { name: 'Diffbot' },
-              n = H.getFirstMatch(/diffbot\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/diffbot\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -30969,7 +30969,7 @@ var x1e,
           test: [/perplexitybot/i],
           describe: function (e) {
             var r = { name: 'PerplexityBot' },
-              n = H.getFirstMatch(/perplexitybot\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/perplexitybot\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -30977,7 +30977,7 @@ var x1e,
           test: [/perplexity-user/i],
           describe: function (e) {
             var r = { name: 'Perplexity-User' },
-              n = H.getFirstMatch(/perplexity-user\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/perplexity-user\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -30985,7 +30985,7 @@ var x1e,
           test: [/youbot/i],
           describe: function (e) {
             var r = { name: 'YouBot' },
-              n = H.getFirstMatch(/youbot\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/youbot\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -30993,7 +30993,7 @@ var x1e,
           test: [/meta-webindexer/i],
           describe: function (e) {
             var r = { name: 'Meta-WebIndexer' },
-              n = H.getFirstMatch(/meta-webindexer\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/meta-webindexer\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31001,7 +31001,7 @@ var x1e,
           test: [/meta-externalads/i],
           describe: function (e) {
             var r = { name: 'Meta-ExternalAds' },
-              n = H.getFirstMatch(/meta-externalads\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/meta-externalads\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31010,7 +31010,7 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Meta-ExternalAgent' },
               n =
-                H.getFirstMatch(/meta-externalagent\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/meta-externalagent\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31019,8 +31019,8 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Meta-ExternalFetcher' },
               n =
-                H.getFirstMatch(/meta-externalfetcher\/(\d+(\.\d+)+)/i, e) ||
-                H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/meta-externalfetcher\/(\d+(\.\d+)+)/i, e) ||
+                q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31028,7 +31028,7 @@ var x1e,
           test: [/googlebot/i],
           describe: function (e) {
             var r = { name: 'Googlebot' },
-              n = H.getFirstMatch(/googlebot\/(\d+(\.\d+))/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/googlebot\/(\d+(\.\d+))/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31037,8 +31037,8 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Linespider' },
               n =
-                H.getFirstMatch(/(?:linespider)(?:-[-\w]{1,64})?[\s/](\d+(\.\d+)+)/i, e) ||
-                H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/(?:linespider)(?:-[-\w]{1,64})?[\s/](\d+(\.\d+)+)/i, e) ||
+                q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31046,7 +31046,7 @@ var x1e,
           test: [/amazonbot/i],
           describe: function (e) {
             var r = { name: 'AmazonBot' },
-              n = H.getFirstMatch(/amazonbot\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/amazonbot\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31054,7 +31054,7 @@ var x1e,
           test: [/bingbot/i],
           describe: function (e) {
             var r = { name: 'BingCrawler' },
-              n = H.getFirstMatch(/bingbot\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/bingbot\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31062,7 +31062,7 @@ var x1e,
           test: [/baiduspider/i],
           describe: function (e) {
             var r = { name: 'BaiduSpider' },
-              n = H.getFirstMatch(/baiduspider\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/baiduspider\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31070,7 +31070,7 @@ var x1e,
           test: [/duckduckbot/i],
           describe: function (e) {
             var r = { name: 'DuckDuckBot' },
-              n = H.getFirstMatch(/duckduckbot\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/duckduckbot\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31078,7 +31078,7 @@ var x1e,
           test: [/ia_archiver/i],
           describe: function (e) {
             var r = { name: 'InternetArchiveCrawler' },
-              n = H.getFirstMatch(/ia_archiver\/(\d+(\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/ia_archiver\/(\d+(\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31093,10 +31093,10 @@ var x1e,
           describe: function (e) {
             var r = { name: 'SlackBot' },
               n =
-                H.getFirstMatch(
+                q.getFirstMatch(
                   /(?:slackbot|slack-imgproxy)(?:-[-\w]{1,64})?[\s/](\d+(\.\d+)+)/i,
                   e,
-                ) || H.getFirstMatch(Ne, e);
+                ) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31122,7 +31122,7 @@ var x1e,
           test: [/opera/i],
           describe: function (e) {
             var r = { name: 'Opera' },
-              n = H.getFirstMatch(Ne, e) || H.getFirstMatch(/(?:opera)[\s/](\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(Ne, e) || q.getFirstMatch(/(?:opera)[\s/](\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31131,7 +31131,7 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Opera' },
               n =
-                H.getFirstMatch(/(?:opr|opios)[\s/](\d+(?:\.\d+)*)/i, e) || H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/(?:opr|opios)[\s/](\d+(?:\.\d+)*)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31140,8 +31140,8 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Samsung Internet for Android' },
               n =
-                H.getFirstMatch(Ne, e) ||
-                H.getFirstMatch(/(?:SamsungBrowser)[\s/](\d+(\.?_?\d+)+)/i, e);
+                q.getFirstMatch(Ne, e) ||
+                q.getFirstMatch(/(?:SamsungBrowser)[\s/](\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31149,7 +31149,7 @@ var x1e,
           test: [/Whale/i],
           describe: function (e) {
             var r = { name: 'NAVER Whale Browser' },
-              n = H.getFirstMatch(Ne, e) || H.getFirstMatch(/(?:whale)[\s/](\d+(?:\.\d+)+)/i, e);
+              n = q.getFirstMatch(Ne, e) || q.getFirstMatch(/(?:whale)[\s/](\d+(?:\.\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31157,7 +31157,7 @@ var x1e,
           test: [/PaleMoon/i],
           describe: function (e) {
             var r = { name: 'Pale Moon' },
-              n = H.getFirstMatch(Ne, e) || H.getFirstMatch(/(?:PaleMoon)[\s/](\d+(?:\.\d+)+)/i, e);
+              n = q.getFirstMatch(Ne, e) || q.getFirstMatch(/(?:PaleMoon)[\s/](\d+(?:\.\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31166,8 +31166,8 @@ var x1e,
           describe: function (e) {
             var r = { name: 'HeyTap Browser' },
               n =
-                H.getFirstMatch(/(?:HeyTapBrowser)[\s/](\d+(?:\.\d+)*)/i, e) ||
-                H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/(?:HeyTapBrowser)[\s/](\d+(?:\.\d+)*)/i, e) ||
+                q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31176,8 +31176,8 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Vivo Browser' },
               n =
-                H.getFirstMatch(/(?:VivoBrowser)[\s/](\d+(?:\.\d+)*)/i, e) ||
-                H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/(?:VivoBrowser)[\s/](\d+(?:\.\d+)*)/i, e) ||
+                q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31186,7 +31186,7 @@ var x1e,
           describe: function (e) {
             var r = { name: 'MZ Browser' },
               n =
-                H.getFirstMatch(/(?:MZBrowser)[\s/](\d+(?:\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/(?:MZBrowser)[\s/](\d+(?:\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31194,7 +31194,7 @@ var x1e,
           test: [/focus/i],
           describe: function (e) {
             var r = { name: 'Focus' },
-              n = H.getFirstMatch(/(?:focus)[\s/](\d+(?:\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/(?:focus)[\s/](\d+(?:\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31202,7 +31202,7 @@ var x1e,
           test: [/swing/i],
           describe: function (e) {
             var r = { name: 'Swing' },
-              n = H.getFirstMatch(/(?:swing)[\s/](\d+(?:\.\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/(?:swing)[\s/](\d+(?:\.\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31210,7 +31210,7 @@ var x1e,
           test: [/coast/i],
           describe: function (e) {
             var r = { name: 'Opera Coast' },
-              n = H.getFirstMatch(Ne, e) || H.getFirstMatch(/(?:coast)[\s/](\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(Ne, e) || q.getFirstMatch(/(?:coast)[\s/](\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31218,7 +31218,7 @@ var x1e,
           test: [/opt\/\d+(?:.?_?\d+)+/i],
           describe: function (e) {
             var r = { name: 'Opera Touch' },
-              n = H.getFirstMatch(/(?:opt)[\s/](\d+(\.?_?\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/(?:opt)[\s/](\d+(\.?_?\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31226,7 +31226,7 @@ var x1e,
           test: [/\sbertina\//i],
           describe: function (e) {
             var r = { name: 'Bertina Browser' },
-              n = H.getFirstMatch(/(?:bertina)\/(\d+(\.?_?\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(/(?:bertina)\/(\d+(\.?_?\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31235,7 +31235,7 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Yandex Browser' },
               n =
-                H.getFirstMatch(/(?:yabrowser)[\s/](\d+(\.?_?\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/(?:yabrowser)[\s/](\d+(\.?_?\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31244,10 +31244,10 @@ var x1e,
           describe: function (e) {
             var r = { name: 'UC Browser' },
               n =
-                H.getFirstMatch(
+                q.getFirstMatch(
                   /(?:ucbrowser[\s/]?|ucmobile\/|\bucpc\/|\bubrowser\/)(\d+(\.?_?\d+)+)/i,
                   e,
-                ) || H.getFirstMatch(Ne, e);
+                ) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31256,8 +31256,8 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Maxthon' },
               n =
-                H.getFirstMatch(Ne, e) ||
-                H.getFirstMatch(/(?:Maxthon|mxios)[\s/](\d+(\.?_?\d+)+)/i, e);
+                q.getFirstMatch(Ne, e) ||
+                q.getFirstMatch(/(?:Maxthon|mxios)[\s/](\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31266,7 +31266,7 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Epiphany' },
               n =
-                H.getFirstMatch(Ne, e) || H.getFirstMatch(/(?:epiphany)[\s/](\d+(\.?_?\d+)+)/i, e);
+                q.getFirstMatch(Ne, e) || q.getFirstMatch(/(?:epiphany)[\s/](\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31274,7 +31274,7 @@ var x1e,
           test: [/puffin/i],
           describe: function (e) {
             var r = { name: 'Puffin' },
-              n = H.getFirstMatch(Ne, e) || H.getFirstMatch(/(?:puffin)[\s/](\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(Ne, e) || q.getFirstMatch(/(?:puffin)[\s/](\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31283,7 +31283,7 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Sleipnir' },
               n =
-                H.getFirstMatch(Ne, e) || H.getFirstMatch(/(?:sleipnir)[\s/](\d+(\.?_?\d+)+)/i, e);
+                q.getFirstMatch(Ne, e) || q.getFirstMatch(/(?:sleipnir)[\s/](\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31292,7 +31292,7 @@ var x1e,
           describe: function (e) {
             var r = { name: 'K-Meleon' },
               n =
-                H.getFirstMatch(Ne, e) || H.getFirstMatch(/(?:k-meleon)[\s/](\d+(\.?_?\d+)+)/i, e);
+                q.getFirstMatch(Ne, e) || q.getFirstMatch(/(?:k-meleon)[\s/](\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31301,8 +31301,8 @@ var x1e,
           describe: function (e) {
             var r = { name: 'WeChat' },
               n =
-                H.getFirstMatch(/(?:micromessenger)[\s/](\d+(\.?_?\d+)+)/i, e) ||
-                H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/(?:micromessenger)[\s/](\d+(\.?_?\d+)+)/i, e) ||
+                q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31311,8 +31311,8 @@ var x1e,
           describe: function (e) {
             var r = { name: /qqbrowserlite/i.test(e) ? 'QQ Browser Lite' : 'QQ Browser' },
               n =
-                H.getFirstMatch(/(?:qqbrowserlite|qqbrowser)[/](\d+(\.?_?\d+)+)/i, e) ||
-                H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/(?:qqbrowserlite|qqbrowser)[/](\d+(\.?_?\d+)+)/i, e) ||
+                q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31320,7 +31320,7 @@ var x1e,
           test: [/msie|trident/i],
           describe: function (e) {
             var r = { name: 'Internet Explorer' },
-              n = H.getFirstMatch(/(?:msie |rv:)(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/(?:msie |rv:)(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31328,7 +31328,7 @@ var x1e,
           test: [/\sedg\//i],
           describe: function (e) {
             var r = { name: 'Microsoft Edge' },
-              n = H.getFirstMatch(/\sedg\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/\sedg\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31336,7 +31336,7 @@ var x1e,
           test: [/edg([ea]|ios)\//i],
           describe: function (e) {
             var r = { name: 'Microsoft Edge' },
-              n = H.getSecondMatch(/edg([ea]|ios)\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getSecondMatch(/edg([ea]|ios)\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31350,7 +31350,7 @@ var x1e,
               var s = r.getBrandVersion('Vivaldi');
               if (s) return ((n.version = s), n);
             }
-            var o = H.getFirstMatch(/vivaldi\/(\d+(\.?_?\d+)+)/i, e);
+            var o = q.getFirstMatch(/vivaldi\/(\d+(\.?_?\d+)+)/i, e);
             return (o && (n.version = o), n);
           },
         },
@@ -31358,7 +31358,7 @@ var x1e,
           test: [/seamonkey/i],
           describe: function (e) {
             var r = { name: 'SeaMonkey' },
-              n = H.getFirstMatch(/seamonkey\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/seamonkey\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31366,7 +31366,7 @@ var x1e,
           test: [/sailfish/i],
           describe: function (e) {
             var r = { name: 'Sailfish' },
-              n = H.getFirstMatch(/sailfish\s?browser\/(\d+(\.\d+)?)/i, e);
+              n = q.getFirstMatch(/sailfish\s?browser\/(\d+(\.\d+)?)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31374,7 +31374,7 @@ var x1e,
           test: [/silk/i],
           describe: function (e) {
             var r = { name: 'Amazon Silk' },
-              n = H.getFirstMatch(/silk\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/silk\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31382,7 +31382,7 @@ var x1e,
           test: [/phantom/i],
           describe: function (e) {
             var r = { name: 'PhantomJS' },
-              n = H.getFirstMatch(/phantomjs\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/phantomjs\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31390,7 +31390,7 @@ var x1e,
           test: [/slimerjs/i],
           describe: function (e) {
             var r = { name: 'SlimerJS' },
-              n = H.getFirstMatch(/slimerjs\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/slimerjs\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31399,7 +31399,7 @@ var x1e,
           describe: function (e) {
             var r = { name: 'BlackBerry' },
               n =
-                H.getFirstMatch(Ne, e) || H.getFirstMatch(/blackberry[\d]+\/(\d+(\.?_?\d+)+)/i, e);
+                q.getFirstMatch(Ne, e) || q.getFirstMatch(/blackberry[\d]+\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31408,8 +31408,8 @@ var x1e,
           describe: function (e) {
             var r = { name: 'WebOS Browser' },
               n =
-                H.getFirstMatch(Ne, e) ||
-                H.getFirstMatch(/w(?:eb)?[o0]sbrowser\/(\d+(\.?_?\d+)+)/i, e);
+                q.getFirstMatch(Ne, e) ||
+                q.getFirstMatch(/w(?:eb)?[o0]sbrowser\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31417,7 +31417,7 @@ var x1e,
           test: [/bada/i],
           describe: function (e) {
             var r = { name: 'Bada' },
-              n = H.getFirstMatch(/dolfin\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/dolfin\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31426,8 +31426,8 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Tizen' },
               n =
-                H.getFirstMatch(/(?:tizen\s?)?browser\/(\d+(\.?_?\d+)+)/i, e) ||
-                H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/(?:tizen\s?)?browser\/(\d+(\.?_?\d+)+)/i, e) ||
+                q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31436,7 +31436,7 @@ var x1e,
           describe: function (e) {
             var r = { name: 'QupZilla' },
               n =
-                H.getFirstMatch(/(?:qupzilla)[\s/](\d+(\.?_?\d+)+)/i, e) || H.getFirstMatch(Ne, e);
+                q.getFirstMatch(/(?:qupzilla)[\s/](\d+(\.?_?\d+)+)/i, e) || q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31444,7 +31444,7 @@ var x1e,
           test: [/librewolf/i],
           describe: function (e) {
             var r = { name: 'LibreWolf' },
-              n = H.getFirstMatch(/(?:librewolf)[\s/](\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/(?:librewolf)[\s/](\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31452,7 +31452,7 @@ var x1e,
           test: [/firefox|iceweasel|fxios/i],
           describe: function (e) {
             var r = { name: 'Firefox' },
-              n = H.getFirstMatch(/(?:firefox|iceweasel|fxios)[\s/](\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/(?:firefox|iceweasel|fxios)[\s/](\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31460,7 +31460,7 @@ var x1e,
           test: [/electron/i],
           describe: function (e) {
             var r = { name: 'Electron' },
-              n = H.getFirstMatch(/(?:electron)\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/(?:electron)\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31468,9 +31468,9 @@ var x1e,
           test: [/sogoumobilebrowser/i, /metasr/i, /se 2\.[x]/i],
           describe: function (e) {
             var r = { name: 'Sogou Browser' },
-              n = H.getFirstMatch(/(?:sogoumobilebrowser)[\s/](\d+(\.?_?\d+)+)/i, e),
-              s = H.getFirstMatch(/(?:chrome|crios|crmo)\/(\d+(\.?_?\d+)+)/i, e),
-              o = H.getFirstMatch(/se ([\d.]+)x/i, e),
+              n = q.getFirstMatch(/(?:sogoumobilebrowser)[\s/](\d+(\.?_?\d+)+)/i, e),
+              s = q.getFirstMatch(/(?:chrome|crios|crmo)\/(\d+(\.?_?\d+)+)/i, e),
+              o = q.getFirstMatch(/se ([\d.]+)x/i, e),
               i = n || s || o;
             return (i && (r.version = i), r);
           },
@@ -31479,7 +31479,7 @@ var x1e,
           test: [/MiuiBrowser/i],
           describe: function (e) {
             var r = { name: 'Miui' },
-              n = H.getFirstMatch(/(?:MiuiBrowser)[\s/](\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/(?:MiuiBrowser)[\s/](\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31493,7 +31493,7 @@ var x1e,
               var s = r.getBrandVersion('DuckDuckGo');
               if (s) return ((n.version = s), n);
             }
-            var o = H.getFirstMatch(/\sDdg\/([\d.]+)$/i, e);
+            var o = q.getFirstMatch(/\sDdg\/([\d.]+)$/i, e);
             return (o && (n.version = o), n);
           },
         },
@@ -31515,9 +31515,9 @@ var x1e,
           describe: function (e) {
             var r = { name: 'Chromium' },
               n =
-                H.getFirstMatch(/(?:chromium)[\s/](\d+(\.?_?\d+)+)/i, e) ||
-                H.getFirstMatch(Ne, e) ||
-                H.getFirstMatch(/(?:chrome)\/(\d+(\.?_?\d+)+)/i, e);
+                q.getFirstMatch(/(?:chromium)[\s/](\d+(\.?_?\d+)+)/i, e) ||
+                q.getFirstMatch(Ne, e) ||
+                q.getFirstMatch(/(?:chrome)\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31525,7 +31525,7 @@ var x1e,
           test: [/ladybird/i],
           describe: function (e) {
             var r = { name: 'Ladybird' },
-              n = H.getFirstMatch(/ladybird\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/ladybird\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31533,7 +31533,7 @@ var x1e,
           test: [/chrome|crios|crmo/i],
           describe: function (e) {
             var r = { name: 'Chrome' },
-              n = H.getFirstMatch(/(?:chrome|crios|crmo)\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/(?:chrome|crios|crmo)\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31541,7 +31541,7 @@ var x1e,
           test: [/\bGSA\//i],
           describe: function (e) {
             var r = { name: 'Google Search' },
-              n = H.getFirstMatch(/(?:GSA)\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/(?:GSA)\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31553,7 +31553,7 @@ var x1e,
           },
           describe: function (e) {
             var r = { name: 'Android Browser' },
-              n = H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31561,7 +31561,7 @@ var x1e,
           test: [/playstation 4/i],
           describe: function (e) {
             var r = { name: 'PlayStation 4' },
-              n = H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31569,7 +31569,7 @@ var x1e,
           test: [/freebox/i],
           describe: function (e) {
             var r = { name: 'Freebox' },
-              n = H.getFirstMatch(/navigateur web\/(\d+(\.\d+)+)/i, e);
+              n = q.getFirstMatch(/navigateur web\/(\d+(\.\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31577,7 +31577,7 @@ var x1e,
           test: [/safari|applewebkit/i],
           describe: function (e) {
             var r = { name: 'Safari' },
-              n = H.getFirstMatch(Ne, e);
+              n = q.getFirstMatch(Ne, e);
             return (n && (r.version = n), r);
           },
         },
@@ -31585,7 +31585,7 @@ var x1e,
           test: [/.*/i],
           describe: function (e) {
             var r = e.search('\\(') !== -1 ? /^(.*)\/([^/]*)[ \t]\((.*)/ : /^(.*)\/([^/]*) /;
-            return { name: H.getFirstMatch(r, e), version: H.getSecondMatch(r, e) };
+            return { name: q.getFirstMatch(r, e), version: q.getSecondMatch(r, e) };
           },
         },
       ]),
@@ -31593,40 +31593,40 @@ var x1e,
         {
           test: [/Roku\/DVP/],
           describe: function (e) {
-            var r = H.getFirstMatch(/Roku\/DVP-(\d+\.\d+)/i, e);
+            var r = q.getFirstMatch(/Roku\/DVP-(\d+\.\d+)/i, e);
             return { name: In.Roku, version: r };
           },
         },
         {
           test: [/windows phone/i],
           describe: function (e) {
-            var r = H.getFirstMatch(/windows phone (?:os)?\s?(\d+(\.\d+)*)/i, e);
+            var r = q.getFirstMatch(/windows phone (?:os)?\s?(\d+(\.\d+)*)/i, e);
             return { name: In.WindowsPhone, version: r };
           },
         },
         {
           test: [/windows /i],
           describe: function (e) {
-            var r = H.getFirstMatch(/Windows ((NT|XP)( \d\d?.\d)?)/i, e),
-              n = H.getWindowsVersionName(r);
+            var r = q.getFirstMatch(/Windows ((NT|XP)( \d\d?.\d)?)/i, e),
+              n = q.getWindowsVersionName(r);
             return { name: In.Windows, version: r, versionName: n };
           },
         },
         {
           test: function (e) {
-            return H.isFirefoxOnIpad(e.getUA());
+            return q.isFirefoxOnIpad(e.getUA());
           },
           describe: function (e) {
             var r = { name: In.iOS },
-              n = H.getSecondMatch(/(Version\/)(\d[\d.]+)/, e);
+              n = q.getSecondMatch(/(Version\/)(\d[\d.]+)/, e);
             return (n && (r.version = n), r);
           },
         },
         {
           test: [/macintosh/i],
           describe: function (e) {
-            var r = H.getFirstMatch(/mac os x (\d+(\.?_?\d+)+)/i, e).replace(/[_\s]/g, '.'),
-              n = H.getMacOSVersionName(r),
+            var r = q.getFirstMatch(/mac os x (\d+(\.?_?\d+)+)/i, e).replace(/[_\s]/g, '.'),
+              n = q.getMacOSVersionName(r),
               s = { name: In.MacOS, version: r };
             return (n && (s.versionName = n), s);
           },
@@ -31634,8 +31634,8 @@ var x1e,
         {
           test: [/(ipod|iphone|ipad)/i],
           describe: function (e) {
-            var r = H.getFirstMatch(/os (\d+([_\s]\d+)*) like mac os x/i, e).replace(/[_\s]/g, '.'),
-              n = H.getFirstMatch(/version\/(\d+(\.\d+)*) mobile\/\w+ safari\//i, e);
+            var r = q.getFirstMatch(/os (\d+([_\s]\d+)*) like mac os x/i, e).replace(/[_\s]/g, '.'),
+              n = q.getFirstMatch(/version\/(\d+(\.\d+)*) mobile\/\w+ safari\//i, e);
             return (
               /^18(\.|$)/.test(r) && parseInt(n, 10) >= 26 && (r = n),
               { name: In.iOS, version: r }
@@ -31645,7 +31645,7 @@ var x1e,
         {
           test: [/OpenHarmony/i],
           describe: function (e) {
-            var r = H.getFirstMatch(/OpenHarmony\s+(\d+(\.\d+)*)/i, e);
+            var r = q.getFirstMatch(/OpenHarmony\s+(\d+(\.\d+)*)/i, e);
             return { name: In.HarmonyOS, version: r };
           },
         },
@@ -31656,8 +31656,8 @@ var x1e,
             return r && n;
           },
           describe: function (e) {
-            var r = H.getFirstMatch(/android[\s/-](\d+(\.\d+)*)/i, e),
-              n = H.getAndroidVersionName(r),
+            var r = q.getFirstMatch(/android[\s/-](\d+(\.\d+)*)/i, e),
+              n = q.getAndroidVersionName(r),
               s = { name: In.Android, version: r };
             return (n && (s.versionName = n), s);
           },
@@ -31665,7 +31665,7 @@ var x1e,
         {
           test: [/(web|hpw)[o0]s/i],
           describe: function (e) {
-            var r = H.getFirstMatch(/(?:web|hpw)[o0]s\/(\d+(\.\d+)*)/i, e),
+            var r = q.getFirstMatch(/(?:web|hpw)[o0]s\/(\d+(\.\d+)*)/i, e),
               n = { name: In.WebOS };
             return (r && r.length && (n.version = r), n);
           },
@@ -31674,23 +31674,23 @@ var x1e,
           test: [/blackberry|\bbb\d+/i, /rim\stablet/i],
           describe: function (e) {
             var r =
-              H.getFirstMatch(/rim\stablet\sos\s(\d+(\.\d+)*)/i, e) ||
-              H.getFirstMatch(/blackberry\d+\/(\d+([_\s]\d+)*)/i, e) ||
-              H.getFirstMatch(/\bbb(\d+)/i, e);
+              q.getFirstMatch(/rim\stablet\sos\s(\d+(\.\d+)*)/i, e) ||
+              q.getFirstMatch(/blackberry\d+\/(\d+([_\s]\d+)*)/i, e) ||
+              q.getFirstMatch(/\bbb(\d+)/i, e);
             return { name: In.BlackBerry, version: r };
           },
         },
         {
           test: [/bada/i],
           describe: function (e) {
-            var r = H.getFirstMatch(/bada\/(\d+(\.\d+)*)/i, e);
+            var r = q.getFirstMatch(/bada\/(\d+(\.\d+)*)/i, e);
             return { name: In.Bada, version: r };
           },
         },
         {
           test: [/tizen/i],
           describe: function (e) {
-            var r = H.getFirstMatch(/tizen[/\s](\d+(\.\d+)*)/i, e);
+            var r = q.getFirstMatch(/tizen[/\s](\d+(\.\d+)*)/i, e);
             return { name: In.Tizen, version: r };
           },
         },
@@ -31709,7 +31709,7 @@ var x1e,
         {
           test: [/PlayStation 4/],
           describe: function (e) {
-            var r = H.getFirstMatch(/PlayStation 4[/\s](\d+(\.\d+)*)/i, e);
+            var r = q.getFirstMatch(/PlayStation 4[/\s](\d+(\.\d+)*)/i, e);
             return { name: In.PlayStation4, version: r };
           },
         },
@@ -31868,7 +31868,7 @@ var x1e,
         {
           test: [/huawei/i],
           describe: function (e) {
-            var r = H.getFirstMatch(/(can-l01)/i, e) && 'Nova',
+            var r = q.getFirstMatch(/(can-l01)/i, e) && 'Nova',
               n = { type: Be.mobile, vendor: 'Huawei' };
             return (r && (n.model = r), n);
           },
@@ -31887,7 +31887,7 @@ var x1e,
         },
         {
           test: function (e) {
-            return H.isFirefoxOnIpad(e.getUA());
+            return q.isFirefoxOnIpad(e.getUA());
           },
           describe: function () {
             return { type: Be.tablet, vendor: 'Apple', model: 'iPad' };
@@ -31918,7 +31918,7 @@ var x1e,
             return r && !n;
           },
           describe: function (e) {
-            var r = H.getFirstMatch(/(ipod|iphone)/i, e);
+            var r = q.getFirstMatch(/(ipod|iphone)/i, e);
             return { type: Be.mobile, vendor: 'Apple', model: r };
           },
         },
@@ -31931,7 +31931,7 @@ var x1e,
         {
           test: [/Nokia/i],
           describe: function (e) {
-            var r = H.getFirstMatch(/Nokia\s+([0-9]+(\.[0-9]+)?)/i, e),
+            var r = q.getFirstMatch(/Nokia\s+([0-9]+(\.[0-9]+)?)/i, e),
               n = { type: Be.mobile, vendor: 'Nokia' };
             return (r && (n.model = r), n);
           },
@@ -32052,11 +32052,11 @@ var x1e,
           describe: function (e) {
             if (/\sedgios\//i.test(e)) {
               var r = { name: ei.WebKit },
-                n = H.getFirstMatch(/webkit\/(\d+(\.?_?\d+)+)/i, e);
+                n = q.getFirstMatch(/webkit\/(\d+(\.?_?\d+)+)/i, e);
               return (n && (r.version = n), r);
             }
             if (/\sedga?\//i.test(e)) return { name: ei.Blink };
-            var s = H.getFirstMatch(/edge\/(\d+(\.?_?\d+)+)/i, e);
+            var s = q.getFirstMatch(/edge\/(\d+(\.?_?\d+)+)/i, e);
             return { name: ei.EdgeHTML, version: s };
           },
         },
@@ -32072,7 +32072,7 @@ var x1e,
           test: [/trident/i],
           describe: function (e) {
             var r = { name: ei.Trident },
-              n = H.getFirstMatch(/trident\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/trident\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -32082,7 +32082,7 @@ var x1e,
           },
           describe: function (e) {
             var r = { name: ei.Presto },
-              n = H.getFirstMatch(/presto\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/presto\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -32094,7 +32094,7 @@ var x1e,
           },
           describe: function (e) {
             var r = { name: ei.Gecko },
-              n = H.getFirstMatch(/gecko\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/gecko\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -32108,7 +32108,7 @@ var x1e,
           test: [/(apple)?webkit/i],
           describe: function (e) {
             var r = { name: ei.WebKit },
-              n = H.getFirstMatch(/webkit\/(\d+(\.?_?\d+)+)/i, e);
+              n = q.getFirstMatch(/webkit\/(\d+(\.?_?\d+)+)/i, e);
             return (n && (r.version = n), r);
           },
         },
@@ -32142,7 +32142,7 @@ var x1e,
           (e.getBrandVersion = function (n) {
             if (!(!this._hints || !Array.isArray(this._hints.brands))) {
               var s = n.toLowerCase(),
-                o = H.find(this._hints.brands, function (i) {
+                o = q.find(this._hints.brands, function (i) {
                   return i.brand && i.brand.toLowerCase() === s;
                 });
               return o ? o.version : void 0;
@@ -32157,7 +32157,7 @@ var x1e,
           (e.parseBrowser = function () {
             var n = this;
             this.parsedResult.browser = {};
-            var s = H.find(v1e, function (o) {
+            var s = q.find(v1e, function (o) {
               if (typeof o.test == 'function') return o.test(n);
               if (Array.isArray(o.test))
                 return o.test.some(function (i) {
@@ -32187,7 +32187,7 @@ var x1e,
           (e.parseOS = function () {
             var n = this;
             this.parsedResult.os = {};
-            var s = H.find(E1e, function (o) {
+            var s = q.find(E1e, function (o) {
               if (typeof o.test == 'function') return o.test(n);
               if (Array.isArray(o.test))
                 return o.test.some(function (i) {
@@ -32215,7 +32215,7 @@ var x1e,
           (e.parsePlatform = function () {
             var n = this;
             this.parsedResult.platform = {};
-            var s = H.find(_1e, function (o) {
+            var s = q.find(_1e, function (o) {
               if (typeof o.test == 'function') return o.test(n);
               if (Array.isArray(o.test))
                 return o.test.some(function (i) {
@@ -32239,7 +32239,7 @@ var x1e,
           (e.parseEngine = function () {
             var n = this;
             this.parsedResult.engine = {};
-            var s = H.find(A1e, function (o) {
+            var s = q.find(A1e, function (o) {
               if (typeof o.test == 'function') return o.test(n);
               if (Array.isArray(o.test))
                 return o.test.some(function (i) {
@@ -32262,7 +32262,7 @@ var x1e,
             );
           }),
           (e.getResult = function () {
-            return H.assign({}, this.parsedResult);
+            return q.assign({}, this.parsedResult);
           }),
           (e.satisfies = function (n) {
             var s = this,
@@ -32280,14 +32280,14 @@ var x1e,
               i > 0)
             ) {
               var l = Object.keys(o),
-                u = H.find(l, function (S) {
+                u = q.find(l, function (S) {
                   return s.isOS(S);
                 });
               if (u) {
                 var d = this.satisfies(o[u]);
                 if (d !== void 0) return d;
               }
-              var p = H.find(l, function (S) {
+              var p = q.find(l, function (S) {
                 return s.isPlatform(S);
               });
               if (p) {
@@ -32297,7 +32297,7 @@ var x1e,
             }
             if (c > 0) {
               var g = Object.keys(a),
-                y = H.find(g, function (S) {
+                y = q.find(g, function (S) {
                   return s.isBrowser(S, !0);
                 });
               if (y !== void 0) return this.compareVersions(a[y]);
@@ -32307,7 +32307,7 @@ var x1e,
             s === void 0 && (s = !1);
             var o = this.getBrowserName().toLowerCase(),
               i = n.toLowerCase(),
-              a = H.getBrowserTypeByAlias(i);
+              a = q.getBrowserTypeByAlias(i);
             return (s && a && (i = a.toLowerCase()), i === o);
           }),
           (e.compareVersions = function (n) {
@@ -32332,7 +32332,7 @@ var x1e,
                   : n[0] === '='
                     ? (o = n.substr(1))
                     : n[0] === '~' && ((i = !0), (o = n.substr(1))),
-                s.indexOf(H.compareVersions(a, o, i)) > -1
+                s.indexOf(q.compareVersions(a, o, i)) > -1
               );
           }),
           (e.isOS = function (n) {
@@ -32531,7 +32531,7 @@ var uW = b(() => {
   xt();
 });
 function y0(t = {}) {
-  return qe(
+  return He(
     {
       ...On,
       async default() {
@@ -32579,7 +32579,7 @@ ur(ri, {
   awsEndpointFunctions: () => ti,
   createCredentialRefreshProvider: () => Rb,
   createDefaultUserAgentProvider: () => Zo,
-  createProfileKeyedRefreshProvider: () => KH,
+  createProfileKeyedRefreshProvider: () => Kq,
   createUserAgentStringParsingProvider: () => tW,
   crtAvailability: () => _m,
   defaultUserAgent: () => K5,
@@ -32587,10 +32587,10 @@ ur(ri, {
   fallback: () => nW,
   getAwsRegionExtensionConfiguration: () => fa,
   getCredentialRequestOptions: () => Gh,
-  getDefaultSocketTimeout: () => ji,
+  getDefaultSocketTimeout: () => $i,
   getHostHeaderPlugin: () => sa,
   getLoggerPlugin: () => Ya,
-  getLongPollPlugin: () => gq,
+  getLongPollPlugin: () => gH,
   getRecursionDetectionPlugin: () => oa,
   getUserAgentMiddlewareOptions: () => b1,
   getUserAgentPlugin: () => da,
@@ -32602,12 +32602,12 @@ ur(ri, {
   loggerMiddleware: () => fW,
   loggerMiddlewareOptions: () => pT,
   markUnrecoverable: () => UT,
-  markUnrecoverableStsError: () => GH,
-  memoizeFactory: () => XH,
-  ncDefaultConfigProvider: () => $i,
+  markUnrecoverableStsError: () => Gq,
+  memoizeFactory: () => Xq,
+  ncDefaultConfigProvider: () => ji,
   parseArn: () => g0,
   partition: () => Yx,
-  recursionDetectionMiddleware: () => qx,
+  recursionDetectionMiddleware: () => Hx,
   recursionDetectionMiddlewareOptions: () => Vx,
   resolveAwsRegionExtensionConfiguration: () => ha,
   resolveDefaultAwsRegionalEndpointsConfig: () => aW,
@@ -32616,10 +32616,10 @@ ur(ri, {
   resolveRegionConfig: () => Gs,
   resolveUserAgentConfig: () => ia,
   setCredentialFeature: () => kc,
-  setFeature: () => $t,
+  setFeature: () => jt,
   setPartitionInfo: () => Kk,
-  setTokenFeature: () => bq,
-  state: () => Hh,
+  setTokenFeature: () => bH,
+  state: () => qh,
   stsRegionDefaultResolver: () => y0,
   stsRegionWarning: () => I1,
   toEndpointV1: () => T1,
@@ -32631,23 +32631,23 @@ var fW,
   yt = b(() => {
     W3();
     fT();
-    mq();
-    yq();
-    Sq();
+    mH();
+    yH();
+    SH();
     hT();
-    xq();
-    vq();
-    Eq();
-    _q();
-    jT();
-    YH();
-    QH();
+    xH();
+    vH();
+    EH();
+    _H();
+    $T();
+    Yq();
+    Qq();
     FT();
     D8();
     fT();
     Bk();
     F8();
-    jk();
+    $k();
     Gk();
     z5();
     Y5();
@@ -32665,7 +32665,7 @@ var fW,
     uW();
     dW();
     pW();
-    ((fW = fq(G3)), (Ya = hq(fW)));
+    ((fW = fH(G3)), (Ya = hH(fW)));
   });
 var hW,
   mW = b(() => {
@@ -32752,7 +32752,7 @@ var T1e,
   L1,
   U1,
   F1,
-  j1,
+  $1,
   I1e,
   E0,
   wW = b(() => {
@@ -32771,7 +32771,7 @@ var T1e,
       return e;
     }),
       (I1e = () => {
-        N1 || ((N1 = T1e()), ([wm, B1, D1, M1, L1, U1, F1, j1] = N1));
+        N1 || ((N1 = T1e()), ([wm, B1, D1, M1, L1, U1, F1, $1] = N1));
       }),
       (E0 = class {
         c1 = 0;
@@ -32793,9 +32793,9 @@ var T1e,
               d = (((s >>> 8) ^ e[n++]) & 255) << 1,
               p = (((s >>> 16) ^ e[n++]) & 255) << 1,
               f = (((s >>> 24) ^ e[n++]) & 255) << 1;
-            ((s = j1[i] ^ F1[a] ^ U1[c] ^ L1[l] ^ M1[u] ^ D1[d] ^ B1[p] ^ wm[f]),
+            ((s = $1[i] ^ F1[a] ^ U1[c] ^ L1[l] ^ M1[u] ^ D1[d] ^ B1[p] ^ wm[f]),
               (o =
-                j1[i + 1] ^
+                $1[i + 1] ^
                 F1[a + 1] ^
                 U1[c + 1] ^
                 L1[l + 1] ^
@@ -32859,11 +32859,11 @@ var RW = b(() => {
   So();
 });
 var PW,
-  $1,
+  j1,
   V1 = b(() => {
     co();
     ((PW = [pt.CRC32, pt.CRC32C, pt.CRC64NVME, pt.SHA1, pt.SHA256]),
-      ($1 = [pt.SHA256, pt.SHA1, pt.CRC32, pt.CRC32C, pt.CRC64NVME]));
+      (j1 = [pt.SHA256, pt.SHA1, pt.CRC32, pt.CRC32C, pt.CRC64NVME]));
   });
 var _0,
   z1 = b(() => {
@@ -32896,7 +32896,7 @@ var _0,
     };
   });
 var A0,
-  q1 = b(() => {
+  H1 = b(() => {
     Pe();
     A0 = (t, e) => {
       let r = new t();
@@ -32905,7 +32905,7 @@ var A0,
   });
 var w0,
   O0,
-  H1 = b(() => {
+  q1 = b(() => {
     yt();
     Te();
     Pe();
@@ -32916,7 +32916,7 @@ var w0,
     bW();
     k1();
     z1();
-    q1();
+    H1();
     ((w0 = {
       name: 'flexibleChecksumsMiddleware',
       step: 'build',
@@ -32943,19 +32943,19 @@ var w0,
         if (S) {
           switch (S) {
             case pt.CRC32:
-              $t(n, 'FLEXIBLE_CHECKSUMS_REQ_CRC32', 'U');
+              jt(n, 'FLEXIBLE_CHECKSUMS_REQ_CRC32', 'U');
               break;
             case pt.CRC32C:
-              $t(n, 'FLEXIBLE_CHECKSUMS_REQ_CRC32C', 'V');
+              jt(n, 'FLEXIBLE_CHECKSUMS_REQ_CRC32C', 'V');
               break;
             case pt.CRC64NVME:
-              $t(n, 'FLEXIBLE_CHECKSUMS_REQ_CRC64', 'W');
+              jt(n, 'FLEXIBLE_CHECKSUMS_REQ_CRC64', 'W');
               break;
             case pt.SHA1:
-              $t(n, 'FLEXIBLE_CHECKSUMS_REQ_SHA1', 'X');
+              jt(n, 'FLEXIBLE_CHECKSUMS_REQ_SHA1', 'X');
               break;
             case pt.SHA256:
-              $t(n, 'FLEXIBLE_CHECKSUMS_REQ_SHA256', 'Y');
+              jt(n, 'FLEXIBLE_CHECKSUMS_REQ_SHA256', 'Y');
               break;
           }
           let w = bu(S),
@@ -33022,21 +33022,21 @@ var CW,
           c = await t.responseChecksumValidation();
         switch (a) {
           case As.WHEN_REQUIRED:
-            $t(n, 'FLEXIBLE_CHECKSUMS_REQ_WHEN_REQUIRED', 'a');
+            jt(n, 'FLEXIBLE_CHECKSUMS_REQ_WHEN_REQUIRED', 'a');
             break;
           case As.WHEN_SUPPORTED:
-            $t(n, 'FLEXIBLE_CHECKSUMS_REQ_WHEN_SUPPORTED', 'Z');
+            jt(n, 'FLEXIBLE_CHECKSUMS_REQ_WHEN_SUPPORTED', 'Z');
             break;
         }
         switch (c) {
-          case ja.WHEN_REQUIRED:
-            $t(n, 'FLEXIBLE_CHECKSUMS_RES_WHEN_REQUIRED', 'c');
+          case $a.WHEN_REQUIRED:
+            jt(n, 'FLEXIBLE_CHECKSUMS_RES_WHEN_REQUIRED', 'c');
             break;
-          case ja.WHEN_SUPPORTED:
-            $t(n, 'FLEXIBLE_CHECKSUMS_RES_WHEN_SUPPORTED', 'b');
+          case $a.WHEN_SUPPORTED:
+            jt(n, 'FLEXIBLE_CHECKSUMS_RES_WHEN_SUPPORTED', 'b');
             break;
         }
-        return (i && !o[i] && c === ja.WHEN_SUPPORTED && (o[i] = 'ENABLED'), r(s));
+        return (i && !o[i] && c === $a.WHEN_SUPPORTED && (o[i] = 'ENABLED'), r(s));
       }));
   });
 var R0,
@@ -33044,9 +33044,9 @@ var R0,
     V1();
     R0 = (t = []) => {
       let e = [],
-        r = $1.length;
+        r = j1.length;
       for (let n of t) {
-        let s = $1.indexOf(n);
+        let s = j1.indexOf(n);
         s !== -1 ? (e[s] = n) : (e[r++] = n);
       }
       return e.filter(Boolean);
@@ -33068,7 +33068,7 @@ var kW,
   });
 var BW,
   DW = b(() => {
-    q1();
+    H1();
     BW = async (t, { checksumAlgorithmFn: e, base64Encoder: r }) => r(await A0(e, t));
   });
 var MW,
@@ -33120,7 +33120,7 @@ var MW,
   });
 var UW,
   FW,
-  jW = b(() => {
+  $W = b(() => {
     Te();
     G1();
     S0();
@@ -33161,19 +33161,19 @@ var UW,
         return i;
       }));
   });
-var $W,
+var jW,
   VW = b(() => {
     IW();
-    H1();
-    jW();
-    $W = (t, e) => ({
+    q1();
+    $W();
+    jW = (t, e) => ({
       applyToStack: (r) => {
         (r.add(O0(t, e), w0), r.addRelativeTo(TW(t, e), CW), r.addRelativeTo(FW(t, e), UW));
       },
     });
   });
 var zW,
-  qW = b(() => {
+  HW = b(() => {
     Me();
     co();
     zW = (t) => {
@@ -33190,8 +33190,8 @@ var zW,
       });
     };
   });
-var HW = {};
-ur(HW, {
+var qW = {};
+ur(qW, {
   CONFIG_REQUEST_CHECKSUM_CALCULATION: () => NC,
   CONFIG_RESPONSE_CHECKSUM_VALIDATION: () => DC,
   ChecksumAlgorithm: () => pt,
@@ -33202,21 +33202,21 @@ ur(HW, {
   ENV_REQUEST_CHECKSUM_CALCULATION: () => kC,
   ENV_RESPONSE_CHECKSUM_VALIDATION: () => BC,
   NODE_REQUEST_CHECKSUM_CALCULATION_CONFIG_OPTIONS: () => V3,
-  NODE_RESPONSE_CHECKSUM_VALIDATION_CONFIG_OPTIONS: () => q3,
+  NODE_RESPONSE_CHECKSUM_VALIDATION_CONFIG_OPTIONS: () => H3,
   RequestChecksumCalculation: () => As,
-  ResponseChecksumValidation: () => ja,
+  ResponseChecksumValidation: () => $a,
   flexibleChecksumsMiddleware: () => O0,
   flexibleChecksumsMiddlewareOptions: () => w0,
-  getFlexibleChecksumsPlugin: () => $W,
+  getFlexibleChecksumsPlugin: () => jW,
   resolveFlexibleChecksumsConfig: () => zW,
 });
 var GW = b(() => {
   z3();
-  H3();
+  q3();
   co();
-  H1();
+  q1();
   VW();
-  qW();
+  HW();
 });
 function W1() {
   return (t, e) => async (r) => {
@@ -33301,7 +33301,7 @@ function X1(t) {
             let c = a;
             (r.logger?.debug('Redirecting from '.concat(await t.region(), ' to ').concat(c)),
               (r.__s3RegionRedirect = c),
-              $t(r, 'S3_REGION_REDIRECT', 'Ah'));
+              jt(r, 'S3_REGION_REDIRECT', 'Ah'));
           } catch (c) {
             throw new Error('Region redirect failed: ' + c);
           }
@@ -33552,7 +33552,7 @@ var Cm = D((Qe) => {
       writeKey: cK,
       toUint8Array: Pm,
       isArrayBuffer: D1e,
-    } = (Pe(), Ce(Hd)),
+    } = (Pe(), Ce(qd)),
     { normalizeProvider: sK } = (Me(), Ce(ob)),
     { escapeUri: I0, HttpRequest: lK } = (Te(), Ce(mu)),
     M0 = class {
@@ -33683,7 +33683,7 @@ var Cm = D((Qe) => {
     xK = /^sec-/,
     F1e = [/^proxy-/i, /^sec-/i],
     k0 = 'AWS4-HMAC-SHA256',
-    j1e = 'AWS4-ECDSA-P256-SHA256',
+    $1e = 'AWS4-ECDSA-P256-SHA256',
     vK = 'AWS4-HMAC-SHA256-PAYLOAD',
     EK = 'UNSIGNED-PAYLOAD',
     _K = 50,
@@ -33712,7 +33712,7 @@ var Cm = D((Qe) => {
         .filter((n) => n)
         .join('&');
     },
-    $1e = (t) =>
+    j1e = (t) =>
       V1e(t)
         .toISOString()
         .replace(/\.\d{3}Z$/, 'Z'),
@@ -33784,7 +33784,7 @@ var Cm = D((Qe) => {
           throw new Error('Resolved credential object is not valid');
       }
       formatDate(e) {
-        let r = $1e(e).replace(/[-:]/g, '');
+        let r = j1e(e).replace(/[-:]/g, '');
         return { longDate: r, shortDate: r.slice(0, 8) };
       }
       getCanonicalHeaderList(e) {
@@ -34034,9 +34034,9 @@ var Cm = D((Qe) => {
         return OK(this.sha256, e, n, r, s || this.service);
       }
     },
-    q1e = { SignatureV4a: null };
+    H1e = { SignatureV4a: null };
   Qe.ALGORITHM_IDENTIFIER = k0;
-  Qe.ALGORITHM_IDENTIFIER_V4A = j1e;
+  Qe.ALGORITHM_IDENTIFIER_V4A = $1e;
   Qe.ALGORITHM_QUERY_PARAM = uK;
   Qe.ALWAYS_UNSIGNABLE_HEADERS = SK;
   Qe.AMZ_DATE_HEADER = fN;
@@ -34074,11 +34074,11 @@ var Cm = D((Qe) => {
   Qe.hasHeader = RK;
   Qe.moveHeadersToQuery = PK;
   Qe.prepareRequest = aN;
-  Qe.signatureV4aContainer = q1e;
+  Qe.signatureV4aContainer = H1e;
 });
 var wp,
   Im,
-  H1e,
+  q1e,
   G1e,
   W1e,
   K1e,
@@ -34106,7 +34106,7 @@ var wp,
     Te();
     ((wp = Ct(Cm())),
       (Im = 'x-amz-content-sha256'),
-      (H1e = new Set([
+      (q1e = new Set([
         'authorization',
         'cache-control',
         'connection',
@@ -34173,7 +34173,7 @@ var wp,
             continue;
           }
           let y = s[f].toLowerCase();
-          ((H1e.has(y) || e?.has(y) || y.startsWith('proxy-') || y.startsWith('sec-')) &&
+          ((q1e.has(y) || e?.has(y) || y.startsWith('proxy-') || y.startsWith('sec-')) &&
             !r?.has(y)) ||
             (i.push(y), a.push(NK(g)), c.push(f));
         }
@@ -34303,7 +34303,7 @@ var UK,
   cNe,
   LK,
   Qc,
-  jK = b(() => {
+  $K = b(() => {
     Te();
     Pe();
     UK = Ct(Cm());
@@ -34637,12 +34637,12 @@ var UK,
   });
 import { createHash as lNe, createHmac as km, createSecretKey as uNe } from 'node:crypto';
 import * as VK from 'node:crypto';
-var $K,
+var jK,
   zK,
-  qK = b(() => {
-    (($K = VK.hash),
+  HK = b(() => {
+    ((jK = VK.hash),
       (zK = {
-        sha256Hex: (t) => ($K ? $K('sha256', t, 'hex') : lNe('sha256').update(t).digest('hex')),
+        sha256Hex: (t) => (jK ? jK('sha256', t, 'hex') : lNe('sha256').update(t).digest('hex')),
         deriveKey: (t, e, r, n) => {
           let s = km('sha256', 'AWS4'.concat(t)).update(e).digest();
           return (
@@ -34655,21 +34655,21 @@ var $K,
         hmacHex: (t, e) => km('sha256', t).update(e, 'utf8').digest('hex'),
       }));
   });
-var HK = {};
-ur(HK, { AwsSignatureV4: () => dNe });
+var qK = {};
+ur(qK, { AwsSignatureV4: () => dNe });
 var dNe,
   GK = b(() => {
-    jK();
-    qK();
+    $K();
+    HK();
     dNe = FK(zK);
   });
 var Bm = D((Op) => {
-  var { AwsSignatureV4: pNe } = (GK(), Ce(HK)),
+  var { AwsSignatureV4: pNe } = (GK(), Ce(qK)),
     { SignatureV4: fNe, signatureV4aContainer: vN } = Cm(),
     _u = { CrtSignerV4: null },
     Nm = 'X-Amz-S3session-Token',
     F0 = Nm.toLowerCase(),
-    j0 = class extends fNe {
+    $0 = class extends fNe {
       async signWithCredentials(e, r, n) {
         let s = WK(r);
         e.headers[F0] = r.sessionToken;
@@ -34711,7 +34711,7 @@ var Bm = D((Op) => {
           : 'none';
     }
     constructor(e) {
-      ((this.sigv4Signer = new j0(e)), (this.signerOptions = e));
+      ((this.sigv4Signer = new $0(e)), (this.signerOptions = e));
     }
     async sign(e, r = {}) {
       return Jc(r) ? this.getSigv4aSigner().sign(e, r) : this.sigv4Signer.sign(e, r);
@@ -34774,7 +34774,7 @@ var Bm = D((Op) => {
   function Jc(t = {}) {
     return t.signingAlgorithm === 'sigv4a' || t.signingRegion === '*';
   }
-  var $0 = class extends pNe {
+  var j0 = class extends pNe {
       sigv4aSigner;
       signerOptions;
       constructor(e) {
@@ -34826,7 +34826,7 @@ var Bm = D((Op) => {
         return this.sigv4aSigner;
       }
     },
-    _N = class extends $0 {
+    _N = class extends j0 {
       async signWithCredentials(e, r, n = {}) {
         return Jc(n)
           ? this.getCrtSigner('signWithCredentials').signWithCredentials(e, r, n)
@@ -34849,10 +34849,10 @@ var Bm = D((Op) => {
       secretAccessKey: t.secretAccessKey,
       expiration: t.expiration,
     });
-  Op.AwsSignatureV4MultiRegion = $0;
+  Op.AwsSignatureV4MultiRegion = j0;
   Op.AwsSignatureV4S3 = _N;
   Op.SignatureV4MultiRegion = EN;
-  Op.SignatureV4SignWithCredentials = j0;
+  Op.SignatureV4SignWithCredentials = $0;
   Op.signatureV4CrtContainer = _u;
 });
 var XK,
@@ -34896,7 +34896,7 @@ var wN,
           o = s.properties?.authSchemes?.[0]?.name === e9;
         if (
           ((s.properties?.backend === ZK || s.properties?.bucketType === JK) &&
-            ($t(r, 'S3_EXPRESS_BUCKET', 'J'), (r.isS3ExpressBucket = !0)),
+            (jt(r, 'S3_EXPRESS_BUCKET', 'J'), (r.isS3ExpressBucket = !0)),
           o)
         ) {
           let a = n.input.Bucket;
@@ -35130,8 +35130,8 @@ var Zc,
       compose(e, r, n) {
         let s = n;
         r.includes('#') && ([s] = r.split('#'));
-        let o = qt.for(s),
-          i = qt.for('smithy.ts.sdk.synthetic.' + n);
+        let o = Ht.for(s),
+          i = Ht.for('smithy.ts.sdk.synthetic.' + n);
         (e.copyFrom(o), e.copyFrom(i), (this.errorRegistry = e));
       }
       decorateServiceException(e, r = {}) {
@@ -35205,7 +35205,7 @@ var Xa,
     Te();
     bt();
     z0();
-    Xa = class extends $c {
+    Xa = class extends jc {
       serializer;
       deserializer;
       codec;
@@ -35213,8 +35213,8 @@ var Xa,
       constructor({ defaultNamespace: e, errorTypeRegistries: r, jsonCodec: n }) {
         super({ defaultNamespace: e, errorTypeRegistries: r });
         let s = { timestampFormat: { useTrait: !0, default: 7 }, httpBindings: !0, jsonName: !0 };
-        ((this.codec = n ?? new Hc(s)),
-          (this.serializer = new qc(this.codec.createSerializer(), s)),
+        ((this.codec = n ?? new qc(s)),
+          (this.serializer = new Hc(this.codec.createSerializer(), s)),
           (this.deserializer = new zc(this.codec.createDeserializer(), s)));
       }
       getShapeId() {
@@ -35288,9 +35288,9 @@ var ma,
       }
     };
   });
-var q0,
+var H0,
   S9 = b(() => {
-    q0 = class {
+    H0 = class {
       from;
       to;
       keys;
@@ -35324,14 +35324,14 @@ function b9(t) {
   });
 }
 var x9 = b(() => {});
-var H0,
+var q0,
   v9 = b(() => {
     Te();
     bt();
     Dm();
     S9();
     x9();
-    H0 = class extends ma {
+    q0 = class extends ma {
       settings;
       stringDeserializer;
       constructor(e) {
@@ -35376,7 +35376,7 @@ var H0,
           if (n.isStructSchema()) {
             let a = n.isUnionSchema(),
               c;
-            a && (c = new q0(r, i));
+            a && (c = new H0(r, i));
             for (let [l, u] of n.structIterator()) {
               let d = u.getMergedTraits(),
                 p = d.httpPayload ? (d.xmlName ?? u.getName()) : (u.getMemberTraits().xmlName ?? l);
@@ -35447,7 +35447,7 @@ var Cp,
     bt();
     Pe();
     v9();
-    Cp = class extends H0 {
+    Cp = class extends q0 {
       planner;
       constructor(e) {
         (super(e), (this.planner = new LN(e)));
@@ -36307,7 +36307,7 @@ var K0,
         let s = Ae.of(e);
         if ((n && !n.endsWith('.') && (n += '.'), s.isBlobSchema()))
           (typeof r == 'string' || r instanceof Uint8Array) &&
-            (this.writeKey(n), this.writeValue((this.serdeContext?.base64Encoder ?? Ht)(r)));
+            (this.writeKey(n), this.writeValue((this.serdeContext?.base64Encoder ?? qt)(r)));
         else if (s.isBooleanSchema() || s.isNumericSchema() || s.isStringSchema())
           r != null
             ? (this.writeKey(n), this.writeValue(String(r)))
@@ -36406,19 +36406,19 @@ var K0,
     };
   });
 var D9,
-  jN,
+  $N,
   M9 = b(() => {
     Te();
     bt();
     z0();
     B9();
     ((D9 = (t) =>
-      class extends jN {
+      class extends $N {
         constructor(r) {
           super(r, t);
         }
       }),
-      (jN = class extends Vc {
+      ($N = class extends Vc {
         options;
         serializer;
         deserializer;
@@ -36531,11 +36531,11 @@ var D9,
       }));
   });
 var PNe,
-  $N,
+  jN,
   L9 = b(() => {
     FN();
     M9();
-    ((PNe = D9(Cp)), ($N = PNe));
+    ((PNe = D9(Cp)), (jN = PNe));
   });
 var U9,
   F9 = b(() => {
@@ -36545,20 +36545,20 @@ var U9,
       if (t.statusCode == 404) return 'NotFound';
     };
   });
-var j9,
+var $9,
   VN,
-  $9 = b(() => {
+  j9 = b(() => {
     Te();
     bt();
     z0();
     F9();
-    ((j9 = (t) =>
+    (($9 = (t) =>
       class extends VN {
         constructor(r) {
           super(r, t);
         }
       }),
-      (VN = class extends $c {
+      (VN = class extends jc {
         codec;
         serializer;
         deserializer;
@@ -36572,7 +36572,7 @@ var j9,
             serviceNamespace: e.defaultNamespace,
           };
           ((this.codec = new r(n)),
-            (this.serializer = new qc(this.codec.createSerializer(), n)),
+            (this.serializer = new Hc(this.codec.createSerializer(), n)),
             (this.deserializer = new zc(this.codec.createDeserializer(), n)));
         }
         getPayloadCodec() {
@@ -36649,13 +36649,13 @@ var Y0,
   V9,
   z9,
   CNe,
-  q9,
+  H9,
   X0,
   Q0,
   Tp,
   zN,
-  H9,
-  qN,
+  q9,
+  HN,
   G9 = b(() => {
     Pe();
     ((Y0 = 'xmlns'),
@@ -36672,13 +36672,13 @@ var Y0,
         '\x85': '&#x85;',
         '\u2028': '&#x2028;',
       }),
-      (q9 = (t) => {
+      (H9 = (t) => {
         let e = new RegExp(t),
           r = new RegExp(t, 'g');
         return (n) => (e.test(n) ? n.replace(r, (s) => CNe[s] ?? '\uFFFD') : n);
       }),
-      (X0 = q9('[&<>"\'\\r\\n\\x85\\u2028]|'.concat(z9))),
-      (Q0 = q9('[&<>"]|'.concat(z9))),
+      (X0 = H9('[&<>"\'\\r\\n\\x85\\u2028]|'.concat(z9))),
+      (Q0 = H9('[&<>"]|'.concat(z9))),
       (Tp = (t, e, r) => (e ? ''.concat(t, '>').concat(e, '</').concat(r, '>') : t + '/>')),
       (zN = (t) => {
         let e = t.getMergedTraits();
@@ -36686,12 +36686,12 @@ var Y0,
           ? (t.getMemberTraits().xmlName ?? t.getMemberName())
           : (e.xmlName ?? t.getName());
       }),
-      (H9 = (t) => {
+      (q9 = (t) => {
         let e = 0;
         for (let r in t) if (ve(t, r) && ++e > 1) return !1;
         return e === 1;
       }),
-      (qN = (t) => {
+      (HN = (t) => {
         let [e, r] = t.getMergedTraits().xmlNamespace ?? [];
         if (!r) return [void 0, void 0, ''];
         let n = e ? 'xmlns:'.concat(e) : Y0;
@@ -36778,7 +36778,7 @@ var Z0,
           (y != null || g.idempotent) && (p += this.member(g, y, d, g.elementName));
         }
         let { $unknown: f } = l;
-        if (f && c && Array.isArray(f) && H9(l)) {
+        if (f && c && Array.isArray(f) && q9(l)) {
           let [g, y] = f;
           if (typeof y != 'string')
             throw new Error(
@@ -36863,7 +36863,7 @@ var Z0,
           throw new Error('@aws-sdk/core/protocols - (XML serializer) cannot write null value.');
         let n = e.kind;
         if (r && typeof r == 'object') {
-          if (n === 5) return (this.serdeContext?.base64Encoder ?? Ht)(r);
+          if (n === 5) return (this.serdeContext?.base64Encoder ?? qt)(r);
           if (n === 4 && r instanceof Date)
             switch (e.timestampFormat) {
               case 5:
@@ -36906,7 +36906,7 @@ var Z0,
       }
       compile(e) {
         let r = e.getMergedTraits(),
-          [n, s, o] = qN(e),
+          [n, s, o] = HN(e),
           i = { kind: 6, ns: e, xmlns: n, xmlnsAttribute: s, namespace: o };
         if (e.isListSchema() || e.isMapSchema()) {
           let a = e.getValueSchema();
@@ -36922,7 +36922,7 @@ var Z0,
             let c = e.getKeySchema();
             ((i.kind = 9),
               (i.keyName = c.getMergedTraits().xmlName ?? 'key'),
-              ([i.keyXmlns, , i.keyNamespace] = qN(c)),
+              ([i.keyXmlns, , i.keyNamespace] = HN(c)),
               (i.valueName = a.getMergedTraits().xmlName ?? 'value'),
               (i.valueStructName = zN(a)));
           }
@@ -36978,11 +36978,11 @@ var ev,
       }
     };
   });
-var HN,
+var qN,
   X9 = b(() => {
-    $9();
+    j9();
     Y9();
-    HN = j9(ev);
+    qN = $9(ev);
   });
 var Ip = b(() => {
   y9();
@@ -36993,7 +36993,7 @@ var tv,
   Q9 = b(() => {
     Ip();
     bt();
-    tv = class extends HN {
+    tv = class extends qN {
       async serializeRequest(e, r, n) {
         let s = await super.serializeRequest(e, r, n),
           o = Ae.of(e.input),
@@ -37183,7 +37183,7 @@ var Mm,
   LNe,
   UNe,
   FNe,
-  jNe,
+  $Ne,
   ZN = b(() => {
     JN();
     ((Mm = (t) => (d7(t), n7(t) ? DNe(t) : MNe(t))),
@@ -37227,7 +37227,7 @@ var Mm,
             ? UNe({ ...t, clientRegion: n, mrapAlias: S, hostnameSuffix: s })
             : x
               ? FNe({ ...t, clientRegion: n, outpostId: x, accesspointName: S, hostnameSuffix: s })
-              : jNe({ ...t, clientRegion: n, accesspointName: S, hostnameSuffix: s });
+              : $Ne({ ...t, clientRegion: n, accesspointName: S, hostnameSuffix: s });
       }),
       (LNe = ({
         dualstackEndpoint: t = !1,
@@ -37309,7 +37309,7 @@ var Mm,
           signingService: 's3-outposts',
         };
       }),
-      (jNe = ({
+      ($Ne = ({
         useArnRegion: t,
         clientRegion: e,
         clientSigningRegion: r = e,
@@ -37677,13 +37677,13 @@ var lB = b(() => {
   C7();
   T7();
 });
-var $Ne,
+var jNe,
   VNe,
   pv,
   zNe,
   I7,
   uB = b(() => {
-    (($Ne = ['ExpiredToken', 'ExpiredTokenException']),
+    ((jNe = ['ExpiredToken', 'ExpiredTokenException']),
       (VNe = 'smithy.ts.sdk.synthetic.'),
       (pv = (t) => /Credential=([^/,\s]+)\//.exec(t.headers?.authorization ?? '')?.[1]),
       (zNe = (t) => {
@@ -37697,7 +37697,7 @@ var $Ne,
         return !1;
       }),
       (I7 = (t, e, r) => {
-        if (!$Ne.includes(t?.name ?? '') || zNe(t)) return;
+        if (!jNe.includes(t?.name ?? '') || zNe(t)) return;
         let n = e?.invalidate;
         typeof n != 'function' ||
           r === void 0 ||
@@ -37706,7 +37706,7 @@ var $Ne,
   });
 var k7,
   Um,
-  qNe,
+  HNe,
   kp,
   dn,
   dB,
@@ -37719,7 +37719,7 @@ var k7,
       if (!e) throw new Error('Property `'.concat(t, '` is not resolved for AWS SDK SigV4Auth'));
       return e;
     }),
-      (qNe = (t) => t.context?.[k7.SMITHY_CONTEXT_KEY]?.eventStream?.output === !0),
+      (HNe = (t) => t.context?.[k7.SMITHY_CONTEXT_KEY]?.eventStream?.output === !0),
       (kp = async (t) => {
         let e = Um('context', t.context),
           r = Um('config', t.config),
@@ -37746,7 +37746,7 @@ var k7,
           }
           let u = (await o.disableClockSkewCorrection?.()) === !0;
           n._disableClockSkewCorrection = u;
-          let d = u || qNe(n);
+          let d = u || HNe(n);
           ((n._skipClockSkewSampling = d),
             d ||
               ((n._preRequestSystemClockOffset = o.systemClockOffset),
@@ -37854,26 +37854,26 @@ var D7,
       }));
   });
 var Fm,
-  jm,
+  $m,
   U7 = b(() => {
     Kn();
     xt();
     ((Fm = (t) => ((t.sigv4aSigningRegionSet = bo(t.sigv4aSigningRegionSet)), t)),
-      (jm = {
+      ($m = {
         environmentVariableSelector(t) {
           if (t.AWS_SIGV4A_SIGNING_REGION_SET)
             return t.AWS_SIGV4A_SIGNING_REGION_SET.split(',').map((e) => e.trim());
-          throw new Hs('AWS_SIGV4A_SIGNING_REGION_SET not set in env.', { tryNextLink: !0 });
+          throw new qs('AWS_SIGV4A_SIGNING_REGION_SET not set in env.', { tryNextLink: !0 });
         },
         configFileSelector(t) {
           if (t.sigv4a_signing_region_set)
             return (t.sigv4a_signing_region_set ?? '').split(',').map((e) => e.trim());
-          throw new Hs('sigv4a_signing_region_set not set in profile.', { tryNextLink: !0 });
+          throw new qs('sigv4a_signing_region_set not set in profile.', { tryNextLink: !0 });
         },
         default: void 0,
       }));
   });
-function HNe(t, { credentials: e, credentialDefaultProvider: r }) {
+function qNe(t, { credentials: e, credentialDefaultProvider: r }) {
   let n;
   return (
     e
@@ -37906,7 +37906,7 @@ function F7(t, e) {
 }
 var mB,
   gB,
-  j7 = b(() => {
+  $7 = b(() => {
     yt();
     Kn();
     ((mB = Ct(Cm())),
@@ -37917,7 +37917,7 @@ var mB,
         (Object.defineProperty(e, 'credentials', {
           set(d) {
             (d && d !== r && d !== s && (n = !0), (r = d));
-            let p = HNe(e, {
+            let p = qNe(e, {
                 credentials: r,
                 credentialDefaultProvider: e.credentialDefaultProvider,
               }),
@@ -38032,26 +38032,26 @@ var yB = b(() => {
   N7();
   L7();
   U7();
-  j7();
+  $7();
 });
 var WNe,
   KNe,
-  $7,
+  j7,
   V7 = b(() => {
     xt();
     ((WNe = 'AWS_DISABLE_CLOCK_SKEW_CORRECTION'),
       (KNe = 'disable_clock_skew_correction'),
-      ($7 = {
+      (j7 = {
         environmentVariableSelector: (t) => Vt(t, WNe, kt.ENV),
         configFileSelector: (t) => Vt(t, KNe, kt.CONFIG),
         default: !1,
       }));
   });
 var z7,
-  q7 = b(() => {
+  H7 = b(() => {
     xt();
     V7();
-    z7 = qe($7);
+    z7 = He(j7);
   });
 var SB = {};
 ur(SB, {
@@ -38059,7 +38059,7 @@ ur(SB, {
   AwsSdkSigV4ASigner: () => Qa,
   AwsSdkSigV4Signer: () => dn,
   NODE_AUTH_SCHEME_PREFERENCE_OPTIONS: () => si,
-  NODE_SIGV4A_CONFIG_OPTIONS: () => jm,
+  NODE_SIGV4A_CONFIG_OPTIONS: () => $m,
   getBearerTokenEnvKey: () => fv,
   resolveAWSSDKSigV4Config: () => YNe,
   resolveAwsSdkSigV4AConfig: () => Fm,
@@ -38072,13 +38072,13 @@ var ga,
     yB();
     hB();
     yB();
-    q7();
+    H7();
     ((ga = gB(z7)), (YNe = ga));
   });
 var bB = D((rl) => {
   var { setCredentialFeature: XNe } = (yt(), Ce(ri)),
     { CredentialsProviderError: QNe } = (xt(), Ce(po)),
-    H7 = 'AWS_ACCESS_KEY_ID',
+    q7 = 'AWS_ACCESS_KEY_ID',
     G7 = 'AWS_SECRET_ACCESS_KEY',
     W7 = 'AWS_SESSION_TOKEN',
     K7 = 'AWS_CREDENTIAL_EXPIRATION',
@@ -38086,7 +38086,7 @@ var bB = D((rl) => {
     X7 = 'AWS_ACCOUNT_ID',
     JNe = (t) => async () => {
       t?.logger?.debug('@aws-sdk/credential-provider-env - fromEnv');
-      let e = process.env[H7],
+      let e = process.env[q7],
         r = process.env[G7],
         n = process.env[W7],
         s = process.env[K7],
@@ -38108,7 +38108,7 @@ var bB = D((rl) => {
   rl.ENV_ACCOUNT_ID = X7;
   rl.ENV_CREDENTIAL_SCOPE = Y7;
   rl.ENV_EXPIRATION = K7;
-  rl.ENV_KEY = H7;
+  rl.ENV_KEY = q7;
   rl.ENV_SECRET = G7;
   rl.ENV_SESSION = W7;
   rl.fromEnv = JNe;
@@ -38173,7 +38173,7 @@ var mv = D((Xs) => {
       for (let n = 0; n < e; n++) r = r.catch(t);
       return r;
     },
-    $m = 'AWS_CONTAINER_CREDENTIALS_FULL_URI',
+    jm = 'AWS_CONTAINER_CREDENTIALS_FULL_URI',
     hv = 'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
     _B = 'AWS_CONTAINER_AUTHORIZATION_TOKEN',
     tBe = (t = {}) => {
@@ -38198,13 +38198,13 @@ var mv = D((Xs) => {
     oBe = new Set(['http:', 'https:']),
     iBe = async ({ logger: t }) => {
       if (process.env[hv]) return { hostname: nBe, path: process.env[hv] };
-      if (process.env[$m]) {
+      if (process.env[jm]) {
         let e;
         try {
-          e = new URL(process.env[$m]);
+          e = new URL(process.env[jm]);
         } catch {
           throw new nl(
-            ''.concat(process.env[$m], ' is not a valid container metadata service URL'),
+            ''.concat(process.env[jm], ' is not a valid container metadata service URL'),
             { tryNextLink: !1, logger: t },
           );
         }
@@ -38227,7 +38227,7 @@ var mv = D((Xs) => {
       }
       throw new nl(
         'The container metadata credential provider cannot be used unless' +
-          ' the '.concat(hv, ' or ').concat($m, ' environment') +
+          ' the '.concat(hv, ' or ').concat(jm, ' environment') +
           ' variable is set',
         { tryNextLink: !1, logger: t },
       );
@@ -38423,7 +38423,7 @@ var mv = D((Xs) => {
   Xs.DEFAULT_MAX_RETRIES = nY;
   Xs.DEFAULT_TIMEOUT = rY;
   Xs.ENV_CMDS_AUTH_TOKEN = _B;
-  Xs.ENV_CMDS_FULL_URI = $m;
+  Xs.ENV_CMDS_FULL_URI = jm;
   Xs.ENV_CMDS_RELATIVE_URI = hv;
   Xs.Endpoint = Vm;
   Xs.fromContainerMetadata = tBe;
@@ -38434,8 +38434,8 @@ var mv = D((Xs) => {
   Xs.providerConfigFromInit = OB;
 });
 var Ou = D((Gm) => {
-  var { hasOwn: pY } = (Pe(), Ce(Hd)),
-    { streamCollector: wBe } = (Pe(), Ce(Hd));
+  var { hasOwn: pY } = (Pe(), Ce(qd)),
+    { streamCollector: wBe } = (Pe(), Ce(qd));
   Gm.streamCollector = wBe;
   var { buildQueryString: fY, HttpResponse: hY } = (Te(), Ce(mu)),
     gv = fe('node:https'),
@@ -38521,7 +38521,7 @@ var Ou = D((Gm) => {
       };
       return n === 0 ? (s(), 0) : kn.setTimeout(s, n);
     },
-    qm = (t) => {
+    Hm = (t) => {
       let e = t?.defaultSocketTimeout;
       return typeof e == 'number' && Number.isFinite(e) && e > 0 ? e : void 0;
     },
@@ -38759,7 +38759,7 @@ var Ou = D((Gm) => {
             let V = n ?? s.requestTimeout;
             ((d = PBe(M, S, s.connectionTimeout)),
               (p = CBe(M, S, V, s.throwOnRequestTimeout, o ?? console)));
-            let Q = s.socketTimeout === void 0 ? qm(s) : void 0;
+            let Q = s.socketTimeout === void 0 ? Hm(s) : void 0;
             Q ? cY(M, S, Q, !0) : cY(M, S, s.socketTimeout);
             let A = z.agent;
             (typeof A == 'object' &&
@@ -38777,7 +38777,7 @@ var Ou = D((Gm) => {
                 ((e = 'logger'), (r = n.logger ?? r));
                 break;
               case Symbol.for('@smithy/defaultSocketTimeout'):
-                ((e = 'defaultSocketTimeout'), (r = qm(n) ?? r));
+                ((e = 'defaultSocketTimeout'), (r = Hm(n) ?? r));
                 break;
             }
             return { ...n, [e]: r };
@@ -38804,7 +38804,7 @@ var Ou = D((Gm) => {
           connectionTimeout: n,
           requestTimeout: r,
           socketTimeout: s,
-          defaultSocketTimeout: qm(e),
+          defaultSocketTimeout: Hm(e),
           socketAcquisitionWarningTimeout: o,
           throwOnRequestTimeout: c,
           httpAgentProvider: () =>
@@ -38828,7 +38828,7 @@ var Ou = D((Gm) => {
       }
     },
     DBe = new Uint16Array(1),
-    Hm = class {
+    qm = class {
       id = DBe[0]++;
       total = 0;
       max = 0;
@@ -38874,7 +38874,7 @@ var Ou = D((Gm) => {
       sessions = [];
       maxConcurrency = 0;
       constructor(e) {
-        this.sessions = (e ?? []).map((r) => new Hm(r));
+        this.sessions = (e ?? []).map((r) => new qm(r));
       }
       poll() {
         let e = !1;
@@ -38919,7 +38919,7 @@ var Ou = D((Gm) => {
           let l = s.poll();
           if (l) return (l.retain(), l);
         }
-        let o = new Hm(this.connect(n)),
+        let o = new qm(this.connect(n)),
           i = o.deref();
         this.config.maxConcurrency &&
           i.settings({ maxConcurrentStreams: this.config.maxConcurrency }, (l) => {
@@ -38953,7 +38953,7 @@ var Ou = D((Gm) => {
       }
       createIsolatedSession(e, r) {
         let n = this.getUrlString(e),
-          s = new Hm(this.connect(n)),
+          s = new qm(this.connect(n)),
           o = s.deref();
         o.settings({ maxConcurrentStreams: 1 });
         let i = () => {
@@ -39042,7 +39042,7 @@ var Ou = D((Gm) => {
       async handle(e, { abortSignal: r, requestTimeout: n, isEventStream: s } = {}) {
         if (!this.config) {
           let d = await this.configProvider;
-          this.config = { ...d, defaultSocketTimeout: qm(d) };
+          this.config = { ...d, defaultSocketTimeout: Hm(d) };
           let {
             disableConcurrentStreams: p,
             maxConcurrentStreams: f,
@@ -39075,8 +39075,8 @@ var Ou = D((Gm) => {
             k = '';
           if (e.username != null || e.password != null) {
             let U = e.username ?? '',
-              $ = e.password ?? '';
-            k = ''.concat(U, ':').concat($, '@');
+              j = e.password ?? '';
+            k = ''.concat(U, ':').concat(j, '@');
           }
           let F = ''
               .concat(R, '//')
@@ -39084,10 +39084,10 @@ var Ou = D((Gm) => {
               .concat(x)
               .concat(w ? ':'.concat(w) : ''),
             z = { destination: new URL(F) },
-            j = { requestTimeout: this.config?.sessionTimeout, isEventStream: s },
+            $ = { requestTimeout: this.config?.sessionTimeout, isEventStream: s },
             M = c
-              ? this.connectionManager.createIsolatedSession(z, j)
-              : this.connectionManager.lease(z, j),
+              ? this.connectionManager.createIsolatedSession(z, $)
+              : this.connectionManager.lease(z, $),
             V = M.deref(),
             Q = (U) => {
               (c && M.destroy(), (f = !0), S(U));
@@ -39121,22 +39121,22 @@ var Ou = D((Gm) => {
           ) {
             let U = () => {
               C.close();
-              let $ = Sv(r);
-              Q($);
+              let j = Sv(r);
+              Q(j);
             };
             if (typeof r.addEventListener == 'function') {
-              let $ = r;
-              ($.addEventListener('abort', U, { once: !0 }),
-                C.once('close', () => $.removeEventListener('abort', U)));
+              let j = r;
+              (j.addEventListener('abort', U, { once: !0 }),
+                C.once('close', () => j.removeEventListener('abort', U)));
             } else r.onabort = U;
           }
-          (C.on('frameError', (U, $, te) => {
+          (C.on('frameError', (U, j, te) => {
             Q(
               new Error(
                 'Frame type id '
                   .concat(U, ' in stream id ')
                   .concat(te, ' has failed with code ')
-                  .concat($, '.'),
+                  .concat(j, '.'),
               ),
             );
           }),
@@ -39152,9 +39152,9 @@ var Ou = D((Gm) => {
               );
             }),
             C.on('response', (U) => {
-              let $ = new hY({ statusCode: U[':status'] ?? -1, headers: mY(U), body: C });
+              let j = new hY({ statusCode: U[':status'] ?? -1, headers: mY(U), body: C });
               ((f = !0),
-                y({ response: $ }),
+                y({ response: j }),
                 c &&
                   (V.close(),
                   C.on('end', () => {
@@ -39175,7 +39175,7 @@ var Ou = D((Gm) => {
           (this.configProvider = this.configProvider.then((n) => {
             switch (e) {
               case Symbol.for('@smithy/defaultSocketTimeout'):
-                ((e = 'defaultSocketTimeout'), (r = qm(n) ?? r));
+                ((e = 'defaultSocketTimeout'), (r = Hm(n) ?? r));
                 break;
             }
             return { ...n, [e]: r };
@@ -39194,15 +39194,15 @@ var kB = D((SY) => {
     { CredentialsProviderError: Ru } = (xt(), Ce(po)),
     { NodeHttpHandler: UBe } = Ou(),
     FBe = fe('node:fs/promises'),
-    { HttpRequest: jBe } = (Te(), Ce(mu)),
-    { sdkStreamMixin: $Be, parseRfc3339DateTime: VBe } = (Pe(), Ce(Hd)),
+    { HttpRequest: $Be } = (Te(), Ce(mu)),
+    { sdkStreamMixin: jBe, parseRfc3339DateTime: VBe } = (Pe(), Ce(qd)),
     zBe = '169.254.170.2',
-    qBe = '169.254.170.23',
-    HBe = '[fd00:ec2::23]',
+    HBe = '169.254.170.23',
+    qBe = '[fd00:ec2::23]',
     GBe = (t, e) => {
       if (
         t.protocol !== 'https:' &&
-        !(t.hostname === zBe || t.hostname === qBe || t.hostname === HBe)
+        !(t.hostname === zBe || t.hostname === HBe || t.hostname === qBe)
       ) {
         if (t.hostname.includes('[')) {
           if (t.hostname === '[::1]' || t.hostname === '[0000:0000:0000:0000:0000:0000:0000:0001]')
@@ -39223,7 +39223,7 @@ var kB = D((SY) => {
       }
     };
   function WBe(t) {
-    return new jBe({
+    return new $Be({
       protocol: t.protocol,
       hostname: t.hostname,
       port: Number(t.port),
@@ -39233,7 +39233,7 @@ var kB = D((SY) => {
     });
   }
   async function KBe(t, e) {
-    let n = await $Be(t.body).transformToString();
+    let n = await jBe(t.body).transformToString();
     if (t.statusCode === 200) {
       let s = JSON.parse(n);
       if (
@@ -39408,124 +39408,7 @@ var EY,
   });
 var sl,
   Wm = b(() => {
-    sl = {
-      name: '@aws-sdk/nested-clients',
-      version: '3.998.13',
-      description: 'Nested clients for AWS SDK packages.',
-      homepage: 'https://github.com/aws/aws-sdk-js-v3/tree/main/packages/nested-clients',
-      license: 'Apache-2.0',
-      author: {
-        name: 'AWS SDK for JavaScript Team',
-        url: 'https://aws.amazon.com/sdk-for-javascript/',
-      },
-      repository: {
-        type: 'git',
-        url: 'https://github.com/aws/aws-sdk-js-v3.git',
-        directory: 'packages/nested-clients',
-      },
-      files: [
-        './cognito-identity.d.ts',
-        './cognito-identity.js',
-        './signin.d.ts',
-        './signin.js',
-        './sso-oidc.d.ts',
-        './sso-oidc.js',
-        './sso.d.ts',
-        './sso.js',
-        './sts.d.ts',
-        './sts.js',
-        'dist-*/**',
-      ],
-      sideEffects: !1,
-      main: './dist-cjs/index.js',
-      module: './dist-es/index.js',
-      browser: {
-        './dist-es/submodules/cognito-identity/runtimeConfig':
-          './dist-es/submodules/cognito-identity/runtimeConfig.browser',
-        './dist-es/submodules/signin/runtimeConfig':
-          './dist-es/submodules/signin/runtimeConfig.browser',
-        './dist-es/submodules/sso-oidc/runtimeConfig':
-          './dist-es/submodules/sso-oidc/runtimeConfig.browser',
-        './dist-es/submodules/sso/runtimeConfig': './dist-es/submodules/sso/runtimeConfig.browser',
-        './dist-es/submodules/sts/runtimeConfig': './dist-es/submodules/sts/runtimeConfig.browser',
-      },
-      types: './dist-types/index.d.ts',
-      typesVersions: {
-        '<4.5': {
-          'dist-types/*': ['dist-types/ts3.4/*'],
-          '*': ['dist-types/ts3.4/submodules/*/index.d.ts'],
-        },
-      },
-      'react-native': {},
-      exports: {
-        './package.json': './package.json',
-        './sso-oidc': {
-          types: './dist-types/submodules/sso-oidc/index.d.ts',
-          module: './dist-es/submodules/sso-oidc/index.js',
-          node: './dist-cjs/submodules/sso-oidc/index.js',
-          import: './dist-es/submodules/sso-oidc/index.js',
-          require: './dist-cjs/submodules/sso-oidc/index.js',
-        },
-        './sts': {
-          types: './dist-types/submodules/sts/index.d.ts',
-          module: './dist-es/submodules/sts/index.js',
-          node: './dist-cjs/submodules/sts/index.js',
-          import: './dist-es/submodules/sts/index.js',
-          require: './dist-cjs/submodules/sts/index.js',
-        },
-        './signin': {
-          types: './dist-types/submodules/signin/index.d.ts',
-          module: './dist-es/submodules/signin/index.js',
-          node: './dist-cjs/submodules/signin/index.js',
-          import: './dist-es/submodules/signin/index.js',
-          require: './dist-cjs/submodules/signin/index.js',
-        },
-        './cognito-identity': {
-          types: './dist-types/submodules/cognito-identity/index.d.ts',
-          module: './dist-es/submodules/cognito-identity/index.js',
-          node: './dist-cjs/submodules/cognito-identity/index.js',
-          import: './dist-es/submodules/cognito-identity/index.js',
-          require: './dist-cjs/submodules/cognito-identity/index.js',
-        },
-        './sso': {
-          types: './dist-types/submodules/sso/index.d.ts',
-          module: './dist-es/submodules/sso/index.js',
-          node: './dist-cjs/submodules/sso/index.js',
-          import: './dist-es/submodules/sso/index.js',
-          require: './dist-cjs/submodules/sso/index.js',
-        },
-      },
-      scripts: {
-        build: "concurrently 'yarn:build:types' 'yarn:build:es' && yarn build:cjs",
-        'build:cjs': 'node ../../scripts/compilation/inline',
-        'build:es': 'premove dist-es && tsc -p tsconfig.es.json',
-        'build:include:deps': 'yarn g:turbo run build -F="$npm_package_name"',
-        'build:types': 'premove dist-types && tsc -p tsconfig.types.json',
-        'build:types:downlevel': 'downlevel-dts dist-types dist-types/ts3.4',
-        clean: 'premove dist-cjs dist-es dist-types',
-        lint: 'node ../../scripts/validation/submodules-linter.js',
-        prebuild: 'yarn lint',
-        test: 'yarn g:vitest run',
-        'test:watch': 'yarn g:vitest watch',
-      },
-      dependencies: {
-        '@aws-sdk/core': '^3.982.5',
-        '@aws-sdk/signature-v4-multi-region': '^3.996.56',
-        '@aws-sdk/types': '^3.975.3',
-        '@smithy/core': '^3.44.0',
-        '@smithy/fetch-http-handler': '^5.8.1',
-        '@smithy/node-http-handler': '^4.14.2',
-        '@smithy/types': '^4.22.0',
-        tslib: '^2.6.2',
-      },
-      devDependencies: {
-        concurrently: '7.0.0',
-        'downlevel-dts': '0.10.1',
-        premove: '4.0.0',
-        typescript: '~7.0.2',
-      },
-      engines: { node: '>=20.0.0' },
-    };
+    sl = { version: '3.998.13' };
   });
 var Km,
   Pu,
@@ -39851,27 +39734,27 @@ var cDe,
   DY,
   UDe,
   FDe,
-  jDe,
+  $De,
   Nr,
   MY,
   LY,
   vo,
   UY,
   FY,
-  jY,
   $Y,
+  jY,
   VY,
   zY,
-  qY,
   HY,
+  qY,
   GY,
   WY,
   KY,
   UB,
-  $De,
+  jDe,
   VDe,
   zDe,
-  qDe,
+  HDe,
   YY,
   XY,
   QY,
@@ -39919,27 +39802,27 @@ var cDe,
       (DY = 'smithy.ts.sdk.synthetic.com.amazonaws.ssooidc'),
       (UDe = 'scope'),
       (FDe = 'server'),
-      (jDe = 'tokenType'),
+      ($De = 'tokenType'),
       (Nr = 'com.amazonaws.ssooidc'),
-      (MY = new qt(DY)),
+      (MY = new Ht(DY)),
       (LY = [-3, DY, 'SSOOIDCServiceException', 0, [], []]));
     MY.registerError(LY, pn);
-    ((vo = new qt(Nr)), (UY = [-3, Nr, cDe, { [yr]: ya, [ii]: 400 }, [yr, NY, oi], [0, 0, 0]]));
+    ((vo = new Ht(Nr)), (UY = [-3, Nr, cDe, { [yr]: ya, [ii]: 400 }, [yr, NY, oi], [0, 0, 0]]));
     vo.registerError(UY, Ym);
     FY = [-3, Nr, lDe, { [yr]: ya, [ii]: 400 }, [yr, oi], [0, 0]];
     vo.registerError(FY, Xm);
-    jY = [-3, Nr, gDe, { [yr]: ya, [ii]: 400 }, [yr, oi], [0, 0]];
-    vo.registerError(jY, Qm);
-    $Y = [-3, Nr, xDe, { [yr]: FDe, [ii]: 500 }, [yr, oi], [0, 0]];
-    vo.registerError($Y, Jm);
+    $Y = [-3, Nr, gDe, { [yr]: ya, [ii]: 400 }, [yr, oi], [0, 0]];
+    vo.registerError($Y, Qm);
+    jY = [-3, Nr, xDe, { [yr]: FDe, [ii]: 500 }, [yr, oi], [0, 0]];
+    vo.registerError(jY, Jm);
     VY = [-3, Nr, yDe, { [yr]: ya, [ii]: 401 }, [yr, oi], [0, 0]];
     vo.registerError(VY, Zm);
     zY = [-3, Nr, SDe, { [yr]: ya, [ii]: 400 }, [yr, oi], [0, 0]];
     vo.registerError(zY, eg);
-    qY = [-3, Nr, bDe, { [yr]: ya, [ii]: 400 }, [yr, NY, oi], [0, 0, 0]];
-    vo.registerError(qY, tg);
-    HY = [-3, Nr, vDe, { [yr]: ya, [ii]: 400 }, [yr, oi], [0, 0]];
-    vo.registerError(HY, rg);
+    HY = [-3, Nr, bDe, { [yr]: ya, [ii]: 400 }, [yr, NY, oi], [0, 0, 0]];
+    vo.registerError(HY, tg);
+    qY = [-3, Nr, vDe, { [yr]: ya, [ii]: 400 }, [yr, oi], [0, 0]];
+    vo.registerError(qY, rg);
     GY = [-3, Nr, ADe, { [yr]: ya, [ii]: 400 }, [yr, oi], [0, 0]];
     vo.registerError(GY, ng);
     WY = [-3, Nr, wDe, { [yr]: ya, [ii]: 400 }, [yr, oi], [0, 0]];
@@ -39947,10 +39830,10 @@ var cDe,
     KY = [-3, Nr, ODe, { [yr]: ya, [ii]: 400 }, [yr, oi], [0, 0]];
     vo.registerError(KY, og);
     ((UB = [MY, vo]),
-      ($De = [0, Nr, uDe, 8, 0]),
+      (jDe = [0, Nr, uDe, 8, 0]),
       (VDe = [0, Nr, dDe, 8, 0]),
       (zDe = [0, Nr, mDe, 8, 0]),
-      (qDe = [0, Nr, EDe, 8, 0]),
+      (HDe = [0, Nr, EDe, 8, 0]),
       (YY = [0, Nr, _De, 8, 0]),
       (XY = [
         3,
@@ -39966,8 +39849,8 @@ var cDe,
         Nr,
         hDe,
         0,
-        [RDe, jDe, NDe, BY, MDe],
-        [[() => $De, 0], 0, 1, [() => YY, 0], [() => qDe, 0]],
+        [RDe, $De, NDe, BY, MDe],
+        [[() => jDe, 0], 0, 1, [() => YY, 0], [() => HDe, 0]],
       ]),
       (FB = [9, Nr, pDe, { [DDe]: ['POST', '/token', 200] }, () => XY, () => QY]));
   });
@@ -39986,7 +39869,7 @@ var JY,
     JY = (t) => ({
       apiVersion: '2019-06-10',
       base64Decoder: t?.base64Decoder ?? Ir,
-      base64Encoder: t?.base64Encoder ?? Ht,
+      base64Encoder: t?.base64Encoder ?? qt,
       disableHostPrefix: t?.disableHostPrefix ?? !1,
       endpointProvider: t?.endpointProvider ?? IY,
       extensions: t?.extensions ?? [],
@@ -40042,20 +39925,20 @@ var _v,
         ...t,
         runtime: 'node',
         defaultsMode: e,
-        authSchemePreference: t?.authSchemePreference ?? qe(si, s),
+        authSchemePreference: t?.authSchemePreference ?? He(si, s),
         bodyLengthChecker: t?.bodyLengthChecker ?? Xi,
-        defaultSocketTimeout: ji(t?.requestHandler, 3e5),
+        defaultSocketTimeout: $i(t?.requestHandler, 3e5),
         defaultUserAgentProvider:
           t?.defaultUserAgentProvider ?? Zo({ serviceId: n.serviceId, clientVersion: sl.version }),
-        maxAttempts: t?.maxAttempts ?? qe(ca, t),
-        region: t?.region ?? qe(On, { ...ls, ...s }),
-        requestHandler: _v.NodeHttpHandler.create(t?.requestHandler ?? $i(r)),
+        maxAttempts: t?.maxAttempts ?? He(ca, t),
+        region: t?.region ?? He(On, { ...ls, ...s }),
+        requestHandler: _v.NodeHttpHandler.create(t?.requestHandler ?? ji(r)),
         retryMode:
-          t?.retryMode ?? qe({ ...ua, default: async () => (await r()).retryMode || xo }, t),
+          t?.retryMode ?? He({ ...ua, default: async () => (await r()).retryMode || xo }, t),
         streamCollector: t?.streamCollector ?? _v.streamCollector,
-        useDualstackEndpoint: t?.useDualstackEndpoint ?? qe(Hi, s),
-        useFipsEndpoint: t?.useFipsEndpoint ?? qe(Gi, s),
-        userAgentAppId: t?.userAgentAppId ?? qe(pa, s),
+        useDualstackEndpoint: t?.useDualstackEndpoint ?? He(qi, s),
+        useFipsEndpoint: t?.useFipsEndpoint ?? He(Gi, s),
+        userAgentAppId: t?.userAgentAppId ?? He(pa, s),
       };
     };
   });
@@ -40106,7 +39989,7 @@ var oX,
     };
   });
 var ig,
-  jB = b(() => {
+  $B = b(() => {
     yt();
     Kn();
     Me();
@@ -40119,7 +40002,7 @@ var ig,
     BB();
     tX();
     iX();
-    ig = class extends qn {
+    ig = class extends Hn {
       config;
       constructor(...[e]) {
         let r = eX(e || {});
@@ -40129,7 +40012,7 @@ var ig,
           o = la(s),
           i = Gs(o),
           a = i,
-          c = Ha(a),
+          c = qa(a),
           l = vY(c),
           u = oX(l, e?.extensions || []);
         ((this.config = u),
@@ -40164,22 +40047,22 @@ var aX,
     ((aX = Ui(_Y, 'AWSSSOOIDCService', 'SSOOIDCClient', Ga)), (cX = {}), (lX = (t, e, r, n) => []));
   });
 var ag,
-  $B = b(() => {
+  jB = b(() => {
     uX();
     Ev();
     ag = class extends aX(cX, lX, 'CreateToken', FB) {};
   });
-var HDe,
+var qDe,
   Av,
   dX = b(() => {
     Me();
-    $B();
     jB();
-    ((HDe = { CreateTokenCommand: ag }), (Av = class extends ig {}));
-    Bi(HDe, Av);
+    $B();
+    ((qDe = { CreateTokenCommand: ag }), (Av = class extends ig {}));
+    Bi(qDe, Av);
   });
 var pX = b(() => {
-  $B();
+  jB();
 });
 var GDe,
   WDe,
@@ -40206,18 +40089,18 @@ ur(VB, {
   CreateTokenRequest$: () => XY,
   CreateTokenResponse$: () => QY,
   ExpiredTokenException: () => Qm,
-  ExpiredTokenException$: () => jY,
+  ExpiredTokenException$: () => $Y,
   InternalServerException: () => Jm,
-  InternalServerException$: () => $Y,
+  InternalServerException$: () => jY,
   InvalidClientException: () => Zm,
   InvalidClientException$: () => VY,
   InvalidGrantException: () => eg,
   InvalidGrantException$: () => zY,
   InvalidRequestException: () => tg,
-  InvalidRequestException$: () => qY,
+  InvalidRequestException$: () => HY,
   InvalidRequestExceptionReason: () => WDe,
   InvalidScopeException: () => rg,
-  InvalidScopeException$: () => HY,
+  InvalidScopeException$: () => qY,
   SSOOIDC: () => Av,
   SSOOIDCClient: () => ig,
   SSOOIDCServiceException: () => pn,
@@ -40228,11 +40111,11 @@ ur(VB, {
   UnauthorizedClientException$: () => WY,
   UnsupportedGrantTypeException: () => og,
   UnsupportedGrantTypeException$: () => KY,
-  __Client: () => qn,
+  __Client: () => Hn,
   errorTypeRegistries: () => UB,
 });
 var zB = b(() => {
-  jB();
+  $B();
   dX();
   pX();
   Me();
@@ -40270,7 +40153,7 @@ var SX = D((cg) => {
         return (KDe(n, 'BEARER_SERVICE_ENV_VARS', '3'), n);
       },
     oMe = 300 * 1e3,
-    qB = "To refresh this SSO session run 'aws sso login' with the corresponding profile.",
+    HB = "To refresh this SSO session run 'aws sso login' with the corresponding profile.",
     iMe = async (t, e = {}, r) => {
       let { SSOOIDCClient: n } = (zB(), Ce(VB)),
         s = (i) => e.clientConfig?.[i] ?? e.parentClientConfig?.[i] ?? r?.[i];
@@ -40295,7 +40178,7 @@ var SX = D((cg) => {
     },
     mX = (t) => {
       if (t.expiration && t.expiration.getTime() < Date.now())
-        throw new ai('Token is expired. '.concat(qB), !1);
+        throw new ai('Token is expired. '.concat(HB), !1);
     },
     Cu = (t, e, r = !1) => {
       if (typeof e > 'u')
@@ -40303,7 +40186,7 @@ var SX = D((cg) => {
           "Value not present for '"
             .concat(t, "' in SSO Token")
             .concat(r ? '. Cannot refresh' : '', '. ')
-            .concat(qB),
+            .concat(HB),
           !1,
         );
     },
@@ -40354,7 +40237,7 @@ var SX = D((cg) => {
           throw new ai(
             'The SSO session token associated with profile='
               .concat(n, ' was not found or is invalid. ')
-              .concat(qB),
+              .concat(HB),
             !1,
           );
         }
@@ -40428,7 +40311,7 @@ function fMe(t) {
 var bX,
   xX,
   vX,
-  HB = b(() => {
+  qB = b(() => {
     us();
     Me();
     bX = async (t, e, r) => ({
@@ -40668,7 +40551,7 @@ var yMe,
   BX,
   UMe,
   FMe,
-  jMe,
+  $Me,
   Eo,
   DX,
   MX,
@@ -40676,12 +40559,12 @@ var yMe,
   LX,
   UX,
   FX,
-  jX,
+  $X,
   XB,
-  $Me,
+  jMe,
   VMe,
   zMe,
-  $X,
+  jX,
   VX,
   zX,
   QB,
@@ -40718,24 +40601,24 @@ var yMe,
       (BX = 'smithy.ts.sdk.synthetic.com.amazonaws.sso'),
       (UMe = 'secretAccessKey'),
       (FMe = 'sessionToken'),
-      (jMe = 'x-amz-sso_bearer_token'),
+      ($Me = 'x-amz-sso_bearer_token'),
       (Eo = 'com.amazonaws.sso'),
-      (DX = new qt(BX)),
+      (DX = new Ht(BX)),
       (MX = [-3, BX, 'SSOServiceException', 0, [], []]));
     DX.registerError(MX, ci);
-    ((hg = new qt(Eo)), (LX = [-3, Eo, vMe, { [Tv]: Cv, [Iv]: 400 }, [kv], [0]]));
+    ((hg = new Ht(Eo)), (LX = [-3, Eo, vMe, { [Tv]: Cv, [Iv]: 400 }, [kv], [0]]));
     hg.registerError(LX, ug);
     UX = [-3, Eo, _Me, { [Tv]: Cv, [Iv]: 404 }, [kv], [0]];
     hg.registerError(UX, dg);
     FX = [-3, Eo, OMe, { [Tv]: Cv, [Iv]: 429 }, [kv], [0]];
     hg.registerError(FX, pg);
-    jX = [-3, Eo, RMe, { [Tv]: Cv, [Iv]: 401 }, [kv], [0]];
-    hg.registerError(jX, fg);
+    $X = [-3, Eo, RMe, { [Tv]: Cv, [Iv]: 401 }, [kv], [0]];
+    hg.registerError($X, fg);
     ((XB = [DX, hg]),
-      ($Me = [0, Eo, yMe, 8, 0]),
+      (jMe = [0, Eo, yMe, 8, 0]),
       (VMe = [0, Eo, AMe, 8, 0]),
       (zMe = [0, Eo, wMe, 8, 0]),
-      ($X = [
+      (jX = [
         3,
         Eo,
         bMe,
@@ -40744,16 +40627,16 @@ var yMe,
         [
           [0, { [NX]: LMe }],
           [0, { [NX]: IMe }],
-          [() => $Me, { [BMe]: jMe }],
+          [() => jMe, { [BMe]: $Me }],
         ],
         3,
       ]),
       (VX = [3, Eo, xMe, 0, [DMe], [[() => zX, 0]]]),
       (zX = [3, Eo, EMe, 0, [CMe, UMe, FMe, kMe], [0, [() => VMe, 0], [() => zMe, 0], 1]]),
-      (QB = [9, Eo, SMe, { [NMe]: ['GET', '/federation/credentials', 200] }, () => $X, () => VX]));
+      (QB = [9, Eo, SMe, { [NMe]: ['GET', '/federation/credentials', 200] }, () => jX, () => VX]));
   });
-var qX,
-  HX = b(() => {
+var HX,
+  qX = b(() => {
     us();
     Ip();
     Kn();
@@ -40761,13 +40644,13 @@ var qX,
     Me();
     Te();
     Pe();
-    HB();
+    qB();
     kX();
     Nv();
-    qX = (t) => ({
+    HX = (t) => ({
       apiVersion: '2019-06-10',
       base64Decoder: t?.base64Decoder ?? Ir,
-      base64Encoder: t?.base64Encoder ?? Ht,
+      base64Encoder: t?.base64Encoder ?? qt,
       disableHostPrefix: t?.disableHostPrefix ?? !1,
       endpointProvider: t?.endpointProvider ?? IX,
       extensions: t?.extensions ?? [],
@@ -40810,12 +40693,12 @@ var Bv,
     Jo();
     Pe();
     Bv = Ct(Ou());
-    HX();
+    qX();
     GX = (t) => {
       Mi(process.version);
       let e = Wi(t),
         r = () => e().then(Di),
-        n = qX(t);
+        n = HX(t);
       Fi(process.version);
       let s = { profile: t?.profile, logger: n.logger };
       return {
@@ -40823,20 +40706,20 @@ var Bv,
         ...t,
         runtime: 'node',
         defaultsMode: e,
-        authSchemePreference: t?.authSchemePreference ?? qe(si, s),
+        authSchemePreference: t?.authSchemePreference ?? He(si, s),
         bodyLengthChecker: t?.bodyLengthChecker ?? Xi,
-        defaultSocketTimeout: ji(t?.requestHandler, 3e5),
+        defaultSocketTimeout: $i(t?.requestHandler, 3e5),
         defaultUserAgentProvider:
           t?.defaultUserAgentProvider ?? Zo({ serviceId: n.serviceId, clientVersion: sl.version }),
-        maxAttempts: t?.maxAttempts ?? qe(ca, t),
-        region: t?.region ?? qe(On, { ...ls, ...s }),
-        requestHandler: Bv.NodeHttpHandler.create(t?.requestHandler ?? $i(r)),
+        maxAttempts: t?.maxAttempts ?? He(ca, t),
+        region: t?.region ?? He(On, { ...ls, ...s }),
+        requestHandler: Bv.NodeHttpHandler.create(t?.requestHandler ?? ji(r)),
         retryMode:
-          t?.retryMode ?? qe({ ...ua, default: async () => (await r()).retryMode || xo }, t),
+          t?.retryMode ?? He({ ...ua, default: async () => (await r()).retryMode || xo }, t),
         streamCollector: t?.streamCollector ?? Bv.streamCollector,
-        useDualstackEndpoint: t?.useDualstackEndpoint ?? qe(Hi, s),
-        useFipsEndpoint: t?.useFipsEndpoint ?? qe(Gi, s),
-        userAgentAppId: t?.userAgentAppId ?? qe(pa, s),
+        useDualstackEndpoint: t?.useDualstackEndpoint ?? He(qi, s),
+        useFipsEndpoint: t?.useFipsEndpoint ?? He(Gi, s),
+        userAgentAppId: t?.userAgentAppId ?? He(pa, s),
       };
     };
   });
@@ -40896,11 +40779,11 @@ var mg,
     Te();
     Jo();
     bt();
-    HB();
+    qB();
     GB();
     WX();
     JX();
-    mg = class extends qn {
+    mg = class extends Hn {
       config;
       constructor(...[e]) {
         let r = GX(e || {});
@@ -40910,7 +40793,7 @@ var mg,
           o = la(s),
           i = Gs(o),
           a = i,
-          c = Ha(a),
+          c = qa(a),
           l = vX(c),
           u = QX(l, e?.extensions || []);
         ((this.config = u),
@@ -40950,14 +40833,14 @@ var gg,
     Nv();
     gg = class extends ZX(eQ, tQ, 'GetRoleCredentials', QB) {};
   });
-var qMe,
+var HMe,
   Dv,
   nQ = b(() => {
     Me();
     ZB();
     JB();
-    ((qMe = { GetRoleCredentialsCommand: gg }), (Dv = class extends mg {}));
-    Bi(qMe, Dv);
+    ((HMe = { GetRoleCredentialsCommand: gg }), (Dv = class extends mg {}));
+    Bi(HMe, Dv);
   });
 var sQ = b(() => {
   ZB();
@@ -40968,7 +40851,7 @@ ur(iQ, {
   $Command: () => cs,
   GetRoleCredentials$: () => QB,
   GetRoleCredentialsCommand: () => gg,
-  GetRoleCredentialsRequest$: () => $X,
+  GetRoleCredentialsRequest$: () => jX,
   GetRoleCredentialsResponse$: () => VX,
   InvalidRequestException: () => ug,
   InvalidRequestException$: () => LX,
@@ -40982,8 +40865,8 @@ ur(iQ, {
   TooManyRequestsException: () => pg,
   TooManyRequestsException$: () => FX,
   UnauthorizedException: () => fg,
-  UnauthorizedException$: () => jX,
-  __Client: () => qn,
+  UnauthorizedException$: () => $X,
+  __Client: () => Hn,
   errorTypeRegistries: () => XB,
 });
 var aQ = b(() => {
@@ -40997,8 +40880,8 @@ var aQ = b(() => {
   Pv();
 });
 var cQ = D((eD) => {
-  var { GetRoleCredentialsCommand: HMe, SSOClient: GMe } = (aQ(), Ce(iQ));
-  eD.GetRoleCredentialsCommand = HMe;
+  var { GetRoleCredentialsCommand: qMe, SSOClient: GMe } = (aQ(), Ce(iQ));
+  eD.GetRoleCredentialsCommand = qMe;
   eD.SSOClient = GMe;
 });
 var tD = D((Mv) => {
@@ -41111,12 +40994,12 @@ var tD = D((Mv) => {
           accessKeyId: k,
           secretAccessKey: F,
           sessionToken: z,
-          expiration: j,
+          expiration: $,
           credentialScope: M,
           accountId: V,
         } = {},
       } = O;
-      if (!k || !F || !z || !j)
+      if (!k || !F || !z || !$)
         throw new Qs('SSO returns an invalid temporary credential.', {
           tryNextLink: Iu,
           logger: f,
@@ -41125,7 +41008,7 @@ var tD = D((Mv) => {
         accessKeyId: k,
         secretAccessKey: F,
         sessionToken: z,
-        expiration: new Date(j),
+        expiration: new Date($),
         ...(M && { credentialScope: M }),
         ...(V && { accountId: V }),
       };
@@ -41715,14 +41598,14 @@ var iLe,
   LQ,
   UQ,
   FQ,
-  jQ,
+  $Q,
   CLe,
   TLe,
   ILe,
   kLe,
   NLe,
   BLe,
-  $Q,
+  jQ,
   DLe,
   MLe,
   VQ,
@@ -41730,15 +41613,15 @@ var iLe,
   zQ,
   ULe,
   FLe,
-  jLe,
-  uD,
   $Le,
+  uD,
+  jLe,
   VLe,
-  qQ,
   HQ,
+  qQ,
   zLe,
-  qLe,
   HLe,
+  qLe,
   GQ,
   WQ,
   GLe,
@@ -41831,14 +41714,14 @@ var iLe,
       (LQ = 'MinimumSessionTokenSize'),
       (UQ = 'OriginIdentity'),
       (FQ = 'Policy'),
-      (jQ = 'PolicyArns'),
+      ($Q = 'PolicyArns'),
       (CLe = 'ProviderArn'),
       (TLe = 'ProvidedContexts'),
       (ILe = 'ProvidedContextsListType'),
       (kLe = 'ProvidedContext'),
       (NLe = 'PolicyDescriptorType'),
       (BLe = 'ProviderId'),
-      ($Q = 'PackedPolicySize'),
+      (jQ = 'PackedPolicySize'),
       (DLe = 'PackedPolicyTooLargeException'),
       (MLe = 'Provider'),
       (VQ = 'RoleArn'),
@@ -41846,15 +41729,15 @@ var iLe,
       (zQ = 'RoleSessionName'),
       (ULe = 'Subject'),
       (FLe = 'SecretAccessKey'),
-      (jLe = 'SubjectFromWebIdentityToken'),
+      ($Le = 'SubjectFromWebIdentityToken'),
       (uD = 'SourceIdentity'),
-      ($Le = 'SerialNumber'),
+      (jLe = 'SerialNumber'),
       (VLe = 'SessionToken'),
-      (qQ = 'SessionTokenSize'),
-      (HQ = 'SessionTokenUtilization'),
+      (HQ = 'SessionTokenSize'),
+      (qQ = 'SessionTokenUtilization'),
       (zLe = 'SubjectType'),
-      (qLe = 'Tags'),
-      (HLe = 'TokenCode'),
+      (HLe = 'Tags'),
+      (qLe = 'TokenCode'),
       (GQ = 'TransactionContext'),
       (WQ = 'TrustedIdentityPropagationContext'),
       (GLe = 'TransitiveTagKeys'),
@@ -41878,10 +41761,10 @@ var iLe,
       (sUe = 'transactionContextValueType'),
       (oUe = 'tagListType'),
       (St = 'com.amazonaws.sts'),
-      (YQ = new qt(KQ)),
+      (YQ = new Ht(KQ)),
       (XQ = [-3, KQ, 'STSServiceException', 0, [], []]));
     YQ.registerError(XQ, ds);
-    ((Ja = new qt(St)),
+    ((Ja = new Ht(St)),
       (QQ = [
         -3,
         St,
@@ -41918,17 +41801,17 @@ var iLe,
         St,
         uLe,
         0,
-        [VQ, zQ, jQ, FQ, MQ, qLe, GLe, SLe, $Le, HLe, uD, TLe, LQ],
+        [VQ, zQ, $Q, FQ, MQ, HLe, GLe, SLe, jLe, qLe, uD, TLe, LQ],
         [0, 0, () => mJ, 0, 1, () => fUe, 64, 0, 0, 0, 0, () => pUe, 1],
         2,
       ]),
-      (iJ = [3, St, dLe, 0, [lD, cD, $Q, uD, HQ, qQ], [[() => fD, 0], () => pD, 1, 0, 1, 1]]),
+      (iJ = [3, St, dLe, 0, [lD, cD, jQ, uD, qQ, HQ], [[() => fD, 0], () => pD, 1, 0, 1, 1]]),
       (aJ = [
         3,
         St,
         fLe,
         0,
-        [VQ, YLe, zQ, BLe, jQ, FQ, MQ, LQ],
+        [VQ, YLe, zQ, BLe, $Q, FQ, MQ, LQ],
         [0, [() => aUe, 0], 0, 0, () => mJ, 0, 1, 1],
         2,
       ]),
@@ -41937,7 +41820,7 @@ var iLe,
         St,
         hLe,
         0,
-        [lD, jLe, cD, $Q, MLe, mLe, uD, HQ, qQ, WQ],
+        [lD, $Le, cD, jQ, MLe, mLe, uD, qQ, HQ, WQ],
         [[() => fD, 0], 0, () => pD, 1, 0, 0, 0, 1, 1, [() => hJ, 0]],
       ]),
       (fD = [3, St, lD, 0, [aLe, FLe, VLe, yLe], [0, [() => iUe, 0], 0, 4], 4]),
@@ -41988,7 +41871,7 @@ var gJ,
     yJ = (t) => ({
       apiVersion: '2011-06-15',
       base64Decoder: t?.base64Decoder ?? Ir,
-      base64Encoder: t?.base64Encoder ?? Ht,
+      base64Encoder: t?.base64Encoder ?? qt,
       disableHostPrefix: t?.disableHostPrefix ?? !1,
       endpointProvider: t?.endpointProvider ?? Lv,
       extensions: t?.extensions ?? [],
@@ -42011,7 +41894,7 @@ var gJ,
         },
       ],
       logger: t?.logger ?? new ln(),
-      protocol: t?.protocol ?? $N,
+      protocol: t?.protocol ?? jN,
       protocolSettings: t?.protocolSettings ?? {
         defaultNamespace: 'com.amazonaws.sts',
         errorTypeRegistries: dD,
@@ -42052,9 +41935,9 @@ var Fv,
         ...t,
         runtime: 'node',
         defaultsMode: e,
-        authSchemePreference: t?.authSchemePreference ?? qe(si, s),
+        authSchemePreference: t?.authSchemePreference ?? He(si, s),
         bodyLengthChecker: t?.bodyLengthChecker ?? Xi,
-        defaultSocketTimeout: ji(t?.requestHandler, 3e5),
+        defaultSocketTimeout: $i(t?.requestHandler, 3e5),
         defaultUserAgentProvider:
           t?.defaultUserAgentProvider ?? Zo({ serviceId: n.serviceId, clientVersion: sl.version }),
         httpAuthSchemes: t?.httpAuthSchemes ?? [
@@ -42077,16 +41960,16 @@ var Fv,
             signer: new Wn(),
           },
         ],
-        maxAttempts: t?.maxAttempts ?? qe(ca, t),
-        region: t?.region ?? qe(On, { ...ls, ...s }),
-        requestHandler: Fv.NodeHttpHandler.create(t?.requestHandler ?? $i(r)),
+        maxAttempts: t?.maxAttempts ?? He(ca, t),
+        region: t?.region ?? He(On, { ...ls, ...s }),
+        requestHandler: Fv.NodeHttpHandler.create(t?.requestHandler ?? ji(r)),
         retryMode:
-          t?.retryMode ?? qe({ ...ua, default: async () => (await r()).retryMode || xo }, t),
-        sigv4aSigningRegionSet: t?.sigv4aSigningRegionSet ?? qe(jm, s),
+          t?.retryMode ?? He({ ...ua, default: async () => (await r()).retryMode || xo }, t),
+        sigv4aSigningRegionSet: t?.sigv4aSigningRegionSet ?? He($m, s),
         streamCollector: t?.streamCollector ?? Fv.streamCollector,
-        useDualstackEndpoint: t?.useDualstackEndpoint ?? qe(Hi, s),
-        useFipsEndpoint: t?.useFipsEndpoint ?? qe(Gi, s),
-        userAgentAppId: t?.userAgentAppId ?? qe(pa, s),
+        useDualstackEndpoint: t?.useDualstackEndpoint ?? He(qi, s),
+        useFipsEndpoint: t?.useFipsEndpoint ?? He(Gi, s),
+        userAgentAppId: t?.userAgentAppId ?? He(pa, s),
       };
     };
   });
@@ -42137,7 +42020,7 @@ var AJ,
     };
   });
 var ul,
-  jv = b(() => {
+  $v = b(() => {
     yt();
     Kn();
     Me();
@@ -42150,7 +42033,7 @@ var ul,
     iD();
     xJ();
     wJ();
-    ul = class extends qn {
+    ul = class extends Hn {
       config;
       constructor(...[e]) {
         let r = bJ(e || {});
@@ -42160,7 +42043,7 @@ var ul,
           o = la(s),
           i = Gs(o),
           a = i,
-          c = Ha(a),
+          c = qa(a),
           l = NQ(c),
           u = AJ(l, e?.extensions || []);
         ((this.config = u),
@@ -42185,43 +42068,43 @@ var ul,
       }
     };
   });
-var $v,
+var jv,
   Vv,
   zv,
   gD = b(() => {
     Me();
     Wt();
     iD();
-    (($v = Ui(DQ, 'AWSSecurityTokenServiceV20110615', 'STSClient', Ga)),
+    ((jv = Ui(DQ, 'AWSSecurityTokenServiceV20110615', 'STSClient', Ga)),
       (Vv = {}),
       (zv = (t, e, r, n) => []));
   });
 var Nu,
-  qv = b(() => {
-    gD();
-    Pg();
-    Nu = class extends $v(Vv, zv, 'AssumeRole', hD) {};
-  });
-var Bu,
   Hv = b(() => {
     gD();
     Pg();
-    Bu = class extends $v(Vv, zv, 'AssumeRoleWithWebIdentity', mD) {};
+    Nu = class extends jv(Vv, zv, 'AssumeRole', hD) {};
+  });
+var Bu,
+  qv = b(() => {
+    gD();
+    Pg();
+    Bu = class extends jv(Vv, zv, 'AssumeRoleWithWebIdentity', mD) {};
   });
 var mUe,
   Gv,
   OJ = b(() => {
     Me();
-    qv();
     Hv();
-    jv();
+    qv();
+    $v();
     ((mUe = { AssumeRoleCommand: Nu, AssumeRoleWithWebIdentityCommand: Bu }),
       (Gv = class extends ul {}));
     Bi(mUe, Gv);
   });
 var RJ = b(() => {
-  qv();
   Hv();
+  qv();
 });
 var PJ = b(() => {});
 var CJ,
@@ -42231,8 +42114,8 @@ var CJ,
   NJ,
   BJ = b(() => {
     yt();
-    qv();
     Hv();
+    qv();
     ((CJ = (t) => {
       if (typeof t?.Arn == 'string') {
         let e = t.Arn.split(':');
@@ -42350,7 +42233,7 @@ var DJ,
   gUe,
   UJ = b(() => {
     BJ();
-    jv();
+    $v();
     ((DJ = (t, e) =>
       e
         ? class extends t {
@@ -42403,14 +42286,14 @@ ur(yD, {
   Tag$: () => pJ,
   TransactionContext$: () => fJ,
   TrustedIdentityPropagationContext$: () => hJ,
-  __Client: () => qn,
+  __Client: () => Hn,
   decorateDefaultCredentialProvider: () => gUe,
   errorTypeRegistries: () => dD,
   getDefaultRoleAssumer: () => MJ,
   getDefaultRoleAssumerWithWebIdentity: () => LJ,
 });
 var SD = b(() => {
-  jv();
+  $v();
   OJ();
   RJ();
   Me();
@@ -42431,8 +42314,8 @@ function SUe(t) {
   return { schemeId: 'smithy.api#noAuth' };
 }
 var FJ,
-  jJ,
   $J,
+  jJ,
   bD = b(() => {
     us();
     Me();
@@ -42444,7 +42327,7 @@ var FJ,
           throw new Error('expected `region` to be configured for `aws.auth#sigv4`');
         })(),
     });
-    ((jJ = (t) => {
+    (($J = (t) => {
       let e = [];
       switch (t.operation) {
         case 'CreateOAuth2Token': {
@@ -42456,7 +42339,7 @@ var FJ,
       }
       return e;
     }),
-      ($J = (t) => {
+      (jJ = (t) => {
         let e = ga(t);
         return Object.assign(e, { authSchemePreference: wt(t.authSchemePreference ?? []) });
       }));
@@ -42479,9 +42362,9 @@ var VJ,
   });
 var fl,
   dl,
-  qJ,
-  Up,
   HJ,
+  Up,
+  qJ,
   Fp,
   GJ,
   ED,
@@ -42504,9 +42387,9 @@ var fl,
     Wt();
     ((fl = 'ref'),
       (dl = -1),
-      (qJ = !1),
+      (HJ = !1),
       (Up = !0),
-      (HJ = 'isSet'),
+      (qJ = 'isSet'),
       (Fp = 'booleanEquals'),
       (GJ = 'coalesce'),
       (ED = 'PartitionResult'),
@@ -42522,13 +42405,13 @@ var fl,
       (XJ = [JJ]),
       (QJ = {
         conditions: [
-          [HJ, XJ],
-          [Fp, [{ fn: GJ, argv: [{ [fl]: 'IsControlPlane' }, qJ] }, Up]],
-          [HJ, [KJ]],
+          [qJ, XJ],
+          [Fp, [{ fn: GJ, argv: [{ [fl]: 'IsControlPlane' }, HJ] }, Up]],
+          [qJ, [KJ]],
           ['aws.partition', XJ, ED],
           [Fp, [{ [fl]: 'UseFIPS' }, Up]],
           [Za, [pl, 'aws']],
-          [Fp, [{ fn: GJ, argv: [{ [fl]: 'IsOAuthEndpoint' }, qJ] }, Up]],
+          [Fp, [{ fn: GJ, argv: [{ [fl]: 'IsOAuthEndpoint' }, HJ] }, Up]],
           [Fp, [{ [fl]: 'UseDualStack' }, Up]],
           [Za, [pl, 'aws-cn']],
           [Za, [JJ, 'us-gov-west-1']],
@@ -42808,13 +42691,13 @@ var EUe,
   wD,
   FUe,
   OD,
-  jUe,
+  $Ue,
   uZ,
   CD,
   iZ,
   Dn,
   Xv,
-  $Ue,
+  jUe,
   Yv,
   aZ,
   dZ,
@@ -42822,9 +42705,9 @@ var EUe,
   lZ,
   VUe,
   zUe,
-  qUe,
-  RD,
   HUe,
+  RD,
+  qUe,
   Xn,
   pZ,
   fZ,
@@ -42875,13 +42758,13 @@ var EUe,
       (wD = 'expiresIn'),
       (FUe = 'expires_in'),
       (OD = 'grantType'),
-      (jUe = 'grant_type'),
+      ($Ue = 'grant_type'),
       (uZ = 'http'),
       (CD = 'httpError'),
       (iZ = 'idToken'),
       (Dn = 'jsonName'),
       (Xv = 'message'),
-      ($Ue = 'resource'),
+      (jUe = 'resource'),
       (Yv = 'refreshToken'),
       (aZ = 'redirectUri'),
       (dZ = 'smithy.ts.sdk.synthetic.com.amazonaws.signin'),
@@ -42889,14 +42772,14 @@ var EUe,
       (lZ = 'sessionToken'),
       (VUe = 'server'),
       (zUe = 'tokenInput'),
-      (qUe = 'tokenOutput'),
+      (HUe = 'tokenOutput'),
       (RD = 'tokenType'),
-      (HUe = 'token_type'),
+      (qUe = 'token_type'),
       (Xn = 'com.amazonaws.signin'),
-      (pZ = new qt(dZ)),
+      (pZ = new Ht(dZ)),
       (fZ = [-3, dZ, 'SigninServiceException', 0, [], []]));
     pZ.registerError(fZ, li);
-    ((Ng = new qt(Xn)), (hZ = [-3, Xn, EUe, { [hl]: PD }, [hl, Xv], [0, 0], 2]));
+    ((Ng = new Ht(Xn)), (hZ = [-3, Xn, EUe, { [hl]: PD }, [hl, Xv], [0, 0], 2]));
     Ng.registerError(hZ, Cg);
     mZ = [-3, Xn, kUe, { [hl]: VUe, [CD]: 500 }, [hl, Xv], [0, 0], 2];
     Ng.registerError(mZ, Tg);
@@ -42937,7 +42820,7 @@ var EUe,
         ],
         2,
       ]),
-      (EZ = [3, Xn, PUe, 0, [qUe], [[() => _Z, 16]], 1]),
+      (EZ = [3, Xn, PUe, 0, [HUe], [[() => _Z, 16]], 1]),
       (_Z = [
         3,
         Xn,
@@ -42953,7 +42836,7 @@ var EUe,
         ],
         4,
       ]),
-      (AZ = [3, Xn, TUe, 0, [OD, $Ue], [[0, { [Dn]: jUe }], 0], 2]),
+      (AZ = [3, Xn, TUe, 0, [OD, jUe], [[0, { [Dn]: $Ue }], 0], 2]),
       (wZ = [
         3,
         Xn,
@@ -42962,7 +42845,7 @@ var EUe,
         [AD, RD, wD],
         [
           [() => GUe, { [Dn]: LUe }],
-          [0, { [Dn]: HUe }],
+          [0, { [Dn]: qUe }],
           [1, { [Dn]: FUe }],
         ],
         3,
@@ -42992,11 +42875,11 @@ var OZ,
     OZ = (t) => ({
       apiVersion: '2023-01-01',
       base64Decoder: t?.base64Decoder ?? Ir,
-      base64Encoder: t?.base64Encoder ?? Ht,
+      base64Encoder: t?.base64Encoder ?? qt,
       disableHostPrefix: t?.disableHostPrefix ?? !1,
       endpointProvider: t?.endpointProvider ?? tZ,
       extensions: t?.extensions ?? [],
-      httpAuthSchemeProvider: t?.httpAuthSchemeProvider ?? jJ,
+      httpAuthSchemeProvider: t?.httpAuthSchemeProvider ?? $J,
       httpAuthSchemes: t?.httpAuthSchemes ?? [
         {
           schemeId: 'aws.auth#sigv4',
@@ -43048,20 +42931,20 @@ var Qv,
         ...t,
         runtime: 'node',
         defaultsMode: e,
-        authSchemePreference: t?.authSchemePreference ?? qe(si, s),
+        authSchemePreference: t?.authSchemePreference ?? He(si, s),
         bodyLengthChecker: t?.bodyLengthChecker ?? Xi,
-        defaultSocketTimeout: ji(t?.requestHandler, 3e5),
+        defaultSocketTimeout: $i(t?.requestHandler, 3e5),
         defaultUserAgentProvider:
           t?.defaultUserAgentProvider ?? Zo({ serviceId: n.serviceId, clientVersion: sl.version }),
-        maxAttempts: t?.maxAttempts ?? qe(ca, t),
-        region: t?.region ?? qe(On, { ...ls, ...s }),
-        requestHandler: Qv.NodeHttpHandler.create(t?.requestHandler ?? $i(r)),
+        maxAttempts: t?.maxAttempts ?? He(ca, t),
+        region: t?.region ?? He(On, { ...ls, ...s }),
+        requestHandler: Qv.NodeHttpHandler.create(t?.requestHandler ?? ji(r)),
         retryMode:
-          t?.retryMode ?? qe({ ...ua, default: async () => (await r()).retryMode || xo }, t),
+          t?.retryMode ?? He({ ...ua, default: async () => (await r()).retryMode || xo }, t),
         streamCollector: t?.streamCollector ?? Qv.streamCollector,
-        useDualstackEndpoint: t?.useDualstackEndpoint ?? qe(Hi, s),
-        useFipsEndpoint: t?.useFipsEndpoint ?? qe(Gi, s),
-        userAgentAppId: t?.userAgentAppId ?? qe(pa, s),
+        useDualstackEndpoint: t?.useDualstackEndpoint ?? He(qi, s),
+        useFipsEndpoint: t?.useFipsEndpoint ?? He(Gi, s),
+        userAgentAppId: t?.userAgentAppId ?? He(pa, s),
       };
     };
   });
@@ -43125,7 +43008,7 @@ var Dg,
     xD();
     CZ();
     BZ();
-    Dg = class extends qn {
+    Dg = class extends Hn {
       config;
       constructor(...[e]) {
         let r = PZ(e || {});
@@ -43135,8 +43018,8 @@ var Dg,
           o = la(s),
           i = Gs(o),
           a = i,
-          c = Ha(a),
-          l = $J(c),
+          c = qa(a),
+          l = jJ(c),
           u = NZ(l, e?.extensions || []);
         ((this.config = u),
           this.middlewareStack.use(Ni(this.config)),
@@ -43222,9 +43105,9 @@ var KUe,
       USER_CREDENTIALS_CHANGED: 'USER_CREDENTIALS_CHANGED',
     };
   });
-var jZ = b(() => {});
-var $Z = {};
-ur($Z, {
+var $Z = b(() => {});
+var jZ = {};
+ur(jZ, {
   $Command: () => cs,
   AccessDeniedException: () => Cg,
   AccessDeniedException$: () => hZ,
@@ -43250,7 +43133,7 @@ ur($Z, {
   TooManyRequestsError$: () => gZ,
   ValidationException: () => kg,
   ValidationException$: () => yZ,
-  __Client: () => qn,
+  __Client: () => Hn,
   errorTypeRegistries: () => TD,
 });
 var VZ = b(() => {
@@ -43261,10 +43144,10 @@ var VZ = b(() => {
   Bg();
   FZ();
   _D();
-  jZ();
+  $Z();
   Kv();
 });
-var GZ = D((HZ) => {
+var GZ = D((qZ) => {
   var {
       markUnrecoverable: tE,
       getCredentialRequestOptions: YUe,
@@ -43276,7 +43159,7 @@ var GZ = D((HZ) => {
     { createHash: eFe, createPrivateKey: tFe, createPublicKey: rFe, sign: nFe } = fe('node:crypto'),
     { promises: LD } = fe('node:fs'),
     { homedir: sFe } = fe('node:os'),
-    { dirname: oFe, join: qZ } = fe('node:path'),
+    { dirname: oFe, join: HZ } = fe('node:path'),
     UD = class t {
       profileData;
       init;
@@ -43328,7 +43211,7 @@ var GZ = D((HZ) => {
           l = new Date(c.accessToken.expiresAt).getTime(),
           u = r !== void 0 && c.accessToken.accessKeyId === r;
         if (!u && l - Date.now() > t.REFRESH_THRESHOLD) return this.toCredentials(c.accessToken);
-        let { SigninClient: d, CreateOAuth2TokenCommand: p } = (VZ(), Ce($Z)),
+        let { SigninClient: d, CreateOAuth2TokenCommand: p } = (VZ(), Ce(jZ)),
           { logger: f, userAgentAppId: g } = this.callerClientConfig ?? {},
           S = ((O) => O?.metadata?.handlerProtocol === 'h2')(
             this.callerClientConfig?.requestHandler,
@@ -43368,8 +43251,8 @@ var GZ = D((HZ) => {
               secretAccessKey: F,
               sessionToken: z,
             } = O.tokenOutput?.accessToken ?? {},
-            { refreshToken: j, expiresIn: M } = O.tokenOutput ?? {};
-          if (!k || !F || !z || !j)
+            { refreshToken: $, expiresIn: M } = O.tokenOutput ?? {};
+          if (!k || !F || !z || !$)
             throw new ui('Token refresh response missing required fields', {
               logger: this.logger,
               tryNextLink: !1,
@@ -43385,14 +43268,14 @@ var GZ = D((HZ) => {
                 sessionToken: z,
                 expiresAt: Q.toISOString(),
               },
-              refreshToken: j,
+              refreshToken: $,
             };
           return (await this.saveToken(A), this.toCredentials(A.accessToken));
         } catch (O) {
           if (O.name === 'AccessDeniedException') {
             let F = O.error,
               z,
-              j = !0;
+              $ = !0;
             switch (F) {
               case 'TOKEN_EXPIRED':
                 z = 'Your session has expired. Please reauthenticate.';
@@ -43410,10 +43293,10 @@ var GZ = D((HZ) => {
                   String(O),
                   '. Please re-authenticate using `aws login`',
                 )),
-                  (j = !1));
+                  ($ = !1));
             }
             let M = new ui(z, { logger: this.logger, tryNextLink: !1 });
-            throw j ? tE(M) : M;
+            throw $ ? tE(M) : M;
           }
           if (O.name === 'ValidationException')
             throw tE(
@@ -43496,10 +43379,10 @@ var GZ = D((HZ) => {
         await LD.writeFile(r, JSON.stringify(e, null, 2), 'utf8');
       }
       getTokenFilePath() {
-        let e = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? qZ(sFe(), '.aws', 'login', 'cache'),
+        let e = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? HZ(sFe(), '.aws', 'login', 'cache'),
           r = Buffer.from(this.loginSession, 'utf8'),
           n = eFe('sha256').update(r).digest('hex');
-        return qZ(e, ''.concat(n, '.json'));
+        return HZ(e, ''.concat(n, '.json'));
       }
       derToRawSignature(e) {
         let r = 2;
@@ -43594,9 +43477,9 @@ var GZ = D((HZ) => {
         },
         { logger: t?.logger },
       );
-  HZ.fromLoginCredentials = iFe;
+  qZ.fromLoginCredentials = iFe;
 });
-var jD = D((WZ) => {
+var $D = D((WZ) => {
   var {
       externalDataInterceptor: aFe,
       CredentialsProviderError: FD,
@@ -43662,7 +43545,7 @@ var jD = D((WZ) => {
       };
   WZ.fromProcess = mFe;
 });
-var VD = D(($D) => {
+var VD = D((jD) => {
   var {
       createCredentialRefreshProvider: YZ,
       markUnrecoverableStsError: gFe,
@@ -43733,8 +43616,8 @@ var VD = D(($D) => {
         },
         { logger: t.logger },
       );
-  $D.fromTokenFile = _Fe;
-  $D.fromWebToken = XZ;
+  jD.fromTokenFile = _Fe;
+  jD.fromWebToken = XZ;
 });
 var oee = D((see) => {
   var {
@@ -43746,7 +43629,7 @@ var oee = D((see) => {
       memoizeIdentityProvider: OFe,
       isIdentityExpired: RFe,
       doesIdentityRequireRefresh: PFe,
-    } = (Kn(), Ce(Hk)),
+    } = (Kn(), Ce(qk)),
     {
       CredentialsProviderError: rE,
       chain: CFe,
@@ -43887,7 +43770,7 @@ var oee = D((see) => {
     },
     LFe = (t) => !!t && typeof t == 'object' && typeof t.credential_process == 'string',
     UFe = async (t, e) => {
-      let { fromProcess: r } = jD(),
+      let { fromProcess: r } = $D(),
         n = await r({ ...t, profile: e })();
       return ec(n, 'CREDENTIALS_PROFILE_PROCESS', 'v');
     },
@@ -43905,7 +43788,7 @@ var oee = D((see) => {
           : ec(a, 'CREDENTIALS_PROFILE_SSO_LEGACY', 't'),
       );
     },
-    jFe = (t) =>
+    $Fe = (t) =>
       t &&
       (typeof t.sso_start_url == 'string' ||
         typeof t.sso_account_id == 'string' ||
@@ -43930,7 +43813,7 @@ var oee = D((see) => {
       };
       return ec(r, 'CREDENTIALS_PROFILE', 'n');
     },
-    $Fe = (t) =>
+    jFe = (t) =>
       !!t &&
       typeof t == 'object' &&
       typeof t.web_identity_token_file == 'string' &&
@@ -43948,17 +43831,17 @@ var oee = D((see) => {
         })({ callerClientConfig: r });
       return ec(s, 'CREDENTIALS_PROFILE_STS_WEB_ID_TOKEN', 'q');
     },
-    qD = (t, e, r) =>
+    HD = (t, e, r) =>
       t
         ? IFe(t, { profile: e, logger: r })
           ? 'assumeRole'
           : tee(t)
             ? 'static'
-            : $Fe(t)
+            : jFe(t)
               ? 'webIdentity'
               : LFe(t)
                 ? 'process'
-                : jFe(t)
+                : $Fe(t)
                   ? 'sso'
                   : DFe(t)
                     ? 'login'
@@ -43975,12 +43858,12 @@ var oee = D((see) => {
         rejectedAccessKeyId: o,
         cachedCredentialsValid: i,
       }),
-    qFe = async (t, e, r, n, s = {}, o = !1) => {
+    HFe = async (t, e, r, n, s = {}, o = !1) => {
       let i = e[t];
       return Object.keys(s).length > 0 && tee(i)
         ? ree(i, r)
         : nee({
-            source: o ? 'assumeRole' : qD(i, t, r.logger),
+            source: o ? 'assumeRole' : HD(i, t, r.logger),
             profileName: t,
             profiles: e,
             options: r,
@@ -44001,7 +43884,7 @@ var oee = D((see) => {
       let c = r[e];
       switch (t) {
         case 'assumeRole':
-          return BFe(e, r, n, s, o, qFe);
+          return BFe(e, r, n, s, o, HFe);
         case 'static':
           return ree(c, n);
         case 'webIdentity':
@@ -44022,12 +43905,12 @@ var oee = D((see) => {
           );
       }
     },
-    HFe = (t = {}) => {
+    qFe = (t = {}) => {
       let e = new Map(),
         r = new Map(),
         n = async (i, a) => {
           let c = await QZ(t),
-            l = qD(c[i], i, t.logger),
+            l = HD(c[i], i, t.logger),
             u = c,
             d,
             p = async ({
@@ -44038,7 +43921,7 @@ var oee = D((see) => {
               t.logger?.debug('@aws-sdk/credential-provider-ini - fromIni');
               let S = u ?? (await QZ(t));
               u = void 0;
-              let x = qD(S[i], i, t.logger);
+              let x = HD(S[i], i, t.logger);
               if (x !== l && x !== 'unknown') {
                 let E = await ZZ(x, i, S, t, f);
                 return (e.get(i) === d && e.delete(i), E);
@@ -44081,7 +43964,7 @@ var oee = D((see) => {
         o
       );
     };
-  see.fromIni = HFe;
+  see.fromIni = qFe;
 });
 var pee = D((sE) => {
   var { ENV_KEY: GFe, ENV_SECRET: WFe, fromEnv: KFe } = bB(),
@@ -44266,7 +44149,7 @@ var pee = D((sE) => {
           }),
           Ug(async () => {
             t.logger?.debug('@aws-sdk/credential-provider-node - defaultProvider::fromProcess');
-            let { fromProcess: e } = jD();
+            let { fromProcess: e } = $D();
             return e(t);
           }),
           Ug(async () => {
@@ -44300,14 +44183,14 @@ var pee = D((sE) => {
 var _r,
   fee,
   hee,
-  eje,
+  e2e,
   tc,
   oE = b(() => {
     Pe();
     ((_r = 64),
       (fee = 20),
       (hee = new Int32Array([1732584193, 4023233417, 2562383102, 271733878, 3285377520])),
-      (eje = new Int32Array([1518500249, 1859775393, 2400959708, 3395469782])),
+      (e2e = new Int32Array([1518500249, 1859775393, 2400959708, 3395469782])),
       (tc = class t {
         digestLength = fee;
         state = Int32Array.from(hee);
@@ -44438,7 +44321,7 @@ var _r,
                       ? (i & a) ^ (i & c) ^ (a & c)
                       : i ^ a ^ c)) |
                   0) +
-                  ((l + ((eje[d] + s[u]) | 0)) | 0)) |
+                  ((l + ((e2e[d] + s[u]) | 0)) | 0)) |
                 0;
             ((l = c), (c = a), (a = (i << 30) | (i >>> 2)), (i = o), (o = p));
           }
@@ -44450,8 +44333,8 @@ var _r,
         }
       }));
   });
-import { createHash as mee, createHmac as tje } from 'node:crypto';
-function nje() {
+import { createHash as mee, createHmac as t2e } from 'node:crypto';
+function n2e() {
   return class {
     digestLength = 20;
     secret;
@@ -44478,42 +44361,42 @@ function nje() {
       ((this.hash = this.createHash()), (this.finished = !1));
     }
     createHash() {
-      return this.secret ? tje('sha1', sje(this.secret)) : mee('sha1');
+      return this.secret ? t2e('sha1', s2e(this.secret)) : mee('sha1');
     }
   };
 }
-function sje(t) {
+function s2e(t) {
   return typeof t == 'string'
     ? t
     : ArrayBuffer.isView(t)
       ? Buffer.from(t.buffer, t.byteOffset, t.byteLength)
       : Buffer.from(t);
 }
-var rje,
-  HD,
+var r2e,
+  qD,
   gee = b(() => {
     oE();
-    ((rje = (() => {
+    ((r2e = (() => {
       try {
         return (mee('sha1'), !0);
       } catch {
         return !1;
       }
     })()),
-      (HD = rje ? nje() : tc));
+      (qD = r2e ? n2e() : tc));
   });
-var oje,
-  ije,
-  aje,
+var o2e,
+  i2e,
+  a2e,
   iE,
   aE,
   yee = b(() => {
     So();
     Pe();
     oE();
-    (({ digest: oje, sign: ije, importKey: aje } = globalThis?.crypto?.subtle ?? {}),
+    (({ digest: o2e, sign: i2e, importKey: a2e } = globalThis?.crypto?.subtle ?? {}),
       (iE =
-        typeof oje == 'function' && typeof ije == 'function' && typeof aje == 'function'
+        typeof o2e == 'function' && typeof i2e == 'function' && typeof a2e == 'function'
           ? globalThis.crypto.subtle
           : void 0),
       (aE = class {
@@ -44525,7 +44408,7 @@ var oje,
         finished = !1;
         options;
         static withOptions(e) {
-          let r = Ho(e);
+          let r = qo(e);
           return class extends this {
             constructor(n) {
               super(n, r);
@@ -44533,7 +44416,7 @@ var oje,
           };
         }
         constructor(e, r) {
-          ((this.options = Ho(r)), e && (this.secret = Gt(e)));
+          ((this.options = qo(r)), e && (this.secret = Gt(e)));
         }
         update(e) {
           if (this.finished) throw new Error('Attempted to update an already finished HMAC.');
@@ -44606,7 +44489,7 @@ function Eee(t, e, r) {
 }
 var Mn,
   See,
-  cje,
+  c2e,
   bee,
   xee,
   xa,
@@ -44614,7 +44497,7 @@ var Mn,
     Pe();
     ((Mn = 128),
       (See = 64),
-      (cje = 2 ** 53 - 1),
+      (c2e = 2 ** 53 - 1),
       (bee = new Uint32Array([
         1779033703, 4089235720, 3144134277, 2227873595, 1013904242, 4271175723, 2773480762,
         1595750129, 1359893119, 2917565137, 2600822924, 725511199, 528734635, 4215389547,
@@ -44668,7 +44551,7 @@ var Mn,
           let r = Gt(e),
             n = 0,
             { byteLength: s } = r;
-          if (((this.bytesHashed += s), this.bytesHashed * 8 > cje))
+          if (((this.bytesHashed += s), this.bytesHashed * 8 > c2e))
             throw new Error('Cannot hash more than 2^53 - 1 bits');
           for (; s > 0;)
             ((this.buffer[this.bufferLength++] = r[n++]),
@@ -44746,7 +44629,7 @@ var Mn,
             let k = n[(O - 15) * 2],
               F = n[(O - 15) * 2 + 1],
               z = Sa(k, F, 1) ^ Sa(k, F, 8) ^ vee(k, 7),
-              j = ba(k, F, 1) ^ ba(k, F, 8) ^ Eee(k, F, 7),
+              $ = ba(k, F, 1) ^ ba(k, F, 8) ^ Eee(k, F, 7),
               M = n[(O - 2) * 2],
               V = n[(O - 2) * 2 + 1],
               Q = Sa(M, V, 19) ^ Sa(M, V, 61) ^ vee(M, 6),
@@ -44754,7 +44637,7 @@ var Mn,
               _ = n[(O - 7) * 2],
               C = n[(O - 7) * 2 + 1],
               U = n[(O - 16) * 2],
-              te = (n[(O - 16) * 2 + 1] >>> 0) + (j >>> 0),
+              te = (n[(O - 16) * 2 + 1] >>> 0) + ($ >>> 0),
               X = (U >>> 0) + (z >>> 0) + (te > 4294967295 ? 1 : 0);
             ((te = (te >>> 0) + (C >>> 0)),
               (X = (X >>> 0) + (_ >>> 0) + (te > 4294967295 ? 1 : 0)),
@@ -44783,10 +44666,10 @@ var Mn,
             let k = Sa(f, g, 14) ^ Sa(f, g, 18) ^ Sa(f, g, 41),
               F = ba(f, g, 14) ^ ba(f, g, 18) ^ ba(f, g, 41),
               z = (f & y) ^ (~f & x),
-              j = (g & S) ^ (~g & E),
+              $ = (g & S) ^ (~g & E),
               M = (R >>> 0) + (F >>> 0),
               V = (w >>> 0) + (k >>> 0) + (M > 4294967295 ? 1 : 0);
-            ((M = (M >>> 0) + (j >>> 0)),
+            ((M = (M >>> 0) + ($ >>> 0)),
               (V = (V >>> 0) + (z >>> 0) + (M > 4294967295 ? 1 : 0)),
               (M = (M >>> 0) + (xee[O * 2 + 1] >>> 0)),
               (V = (V >>> 0) + (xee[O * 2] >>> 0) + (M > 4294967295 ? 1 : 0)),
@@ -44797,8 +44680,8 @@ var Mn,
               _ = (o & a) ^ (o & l) ^ (a & l),
               C = (i & c) ^ (i & u) ^ (c & u),
               U = (A >>> 0) + (C >>> 0),
-              $ = (Q >>> 0) + (_ >>> 0) + (U > 4294967295 ? 1 : 0);
-            ((U = U >>> 0), ($ = $ >>> 0), (w = x), (R = E), (x = y), (E = S), (y = f), (S = g));
+              j = (Q >>> 0) + (_ >>> 0) + (U > 4294967295 ? 1 : 0);
+            ((U = U >>> 0), (j = j >>> 0), (w = x), (R = E), (x = y), (E = S), (y = f), (S = g));
             let te = (p >>> 0) + (M >>> 0);
             ((f = ((d >>> 0) + (V >>> 0) + (te > 4294967295 ? 1 : 0)) >>> 0),
               (g = te >>> 0),
@@ -44809,7 +44692,7 @@ var Mn,
               (a = o),
               (c = i));
             let se = (M >>> 0) + (U >>> 0);
-            ((o = ((V >>> 0) + ($ >>> 0) + (se > 4294967295 ? 1 : 0)) >>> 0), (i = se >>> 0));
+            ((o = ((V >>> 0) + (j >>> 0) + (se > 4294967295 ? 1 : 0)) >>> 0), (i = se >>> 0));
           }
           (ml(e, 0, o, i),
             ml(e, 1, a, c),
@@ -44822,8 +44705,8 @@ var Mn,
         }
       }));
   });
-import { createHash as _ee, createHmac as lje } from 'node:crypto';
-function uje() {
+import { createHash as _ee, createHmac as l2e } from 'node:crypto';
+function u2e() {
   if (lE === void 0)
     try {
       (_ee('sha512'), (lE = !0));
@@ -44832,7 +44715,7 @@ function uje() {
     }
   return lE;
 }
-function dje(t) {
+function d2e(t) {
   return typeof t == 'string'
     ? t
     : ArrayBuffer.isView(t)
@@ -44848,7 +44731,7 @@ var lE,
       nativeSecret;
       nativeFinished = !1;
       constructor(e) {
-        (super(e), (this.nativeSecret = e), uje() && (this.native = this.createNative()));
+        (super(e), (this.nativeSecret = e), u2e() && (this.native = this.createNative()));
       }
       update(e) {
         if (!this.native) {
@@ -44876,26 +44759,26 @@ var lE,
         ((this.native = this.createNative()), (this.nativeFinished = !1));
       }
       createNative() {
-        return this.nativeSecret !== void 0 ? lje('sha512', dje(this.nativeSecret)) : _ee('sha512');
+        return this.nativeSecret !== void 0 ? l2e('sha512', d2e(this.nativeSecret)) : _ee('sha512');
       }
     };
   });
-var pje,
-  fje,
-  hje,
+var p2e,
+  f2e,
+  h2e,
   Fg,
-  mje,
+  m2e,
   dE,
   wee = b(() => {
     So();
     Pe();
     cE();
-    (({ digest: pje, sign: fje, importKey: hje } = globalThis?.crypto?.subtle ?? {}),
+    (({ digest: p2e, sign: f2e, importKey: h2e } = globalThis?.crypto?.subtle ?? {}),
       (Fg =
-        typeof pje == 'function' && typeof fje == 'function' && typeof hje == 'function'
+        typeof p2e == 'function' && typeof f2e == 'function' && typeof h2e == 'function'
           ? globalThis.crypto.subtle
           : void 0),
-      (mje = 128),
+      (m2e = 128),
       (dE = class {
         digestLength = 64;
         secret;
@@ -44905,7 +44788,7 @@ var pje,
         finished = !1;
         options;
         static withOptions(e) {
-          let r = Ho(e);
+          let r = qo(e);
           return class extends this {
             constructor(n) {
               super(n, r);
@@ -44913,9 +44796,9 @@ var pje,
           };
         }
         constructor(e, r) {
-          if (((this.options = Ho(r)), e !== void 0)) {
+          if (((this.options = qo(r)), e !== void 0)) {
             let n = Gt(e);
-            this.secret = n.byteLength === 0 ? new Uint8Array(mje) : n;
+            this.secret = n.byteLength === 0 ? new Uint8Array(m2e) : n;
           }
           Fg || (this.fallback = new xa(e));
         }
@@ -44960,12 +44843,12 @@ var pje,
   });
 var Oee = {};
 ur(Oee, {
-  Sha1: () => HD,
+  Sha1: () => qD,
   Sha1Js: () => tc,
-  Sha1Node: () => HD,
+  Sha1Node: () => qD,
   Sha1WebCrypto: () => aE,
   Sha256: () => Ps,
-  Sha256Js: () => qo,
+  Sha256Js: () => Ho,
   Sha256Node: () => Ps,
   Sha512: () => uE,
   Sha512Js: () => xa,
@@ -44983,120 +44866,120 @@ var Ree = b(() => {
 var kL = D((m) => {
   var {
       getFlexibleChecksumsPlugin: gl,
-      NODE_RESPONSE_CHECKSUM_VALIDATION_CONFIG_OPTIONS: gje,
-      NODE_REQUEST_CHECKSUM_CALCULATION_CONFIG_OPTIONS: yje,
-      resolveFlexibleChecksumsConfig: Sje,
-    } = (GW(), Ce(HW)),
+      NODE_RESPONSE_CHECKSUM_VALIDATION_CONFIG_OPTIONS: g2e,
+      NODE_REQUEST_CHECKSUM_CALCULATION_CONFIG_OPTIONS: y2e,
+      resolveFlexibleChecksumsConfig: S2e,
+    } = (GW(), Ce(qW)),
     {
-      awsEndpointFunctions: bje,
-      emitWarningIfUnsupportedVersion: xje,
-      createDefaultUserAgentProvider: vje,
-      NODE_APP_ID_CONFIG_OPTIONS: Eje,
-      getAwsRegionExtensionConfiguration: _je,
-      resolveAwsRegionExtensionConfiguration: Aje,
-      resolveUserAgentConfig: wje,
-      resolveHostHeaderConfig: Oje,
-      getUserAgentPlugin: Rje,
-      getHostHeaderPlugin: Pje,
-      getLoggerPlugin: Cje,
-      getRecursionDetectionPlugin: Tje,
+      awsEndpointFunctions: b2e,
+      emitWarningIfUnsupportedVersion: x2e,
+      createDefaultUserAgentProvider: v2e,
+      NODE_APP_ID_CONFIG_OPTIONS: E2e,
+      getAwsRegionExtensionConfiguration: _2e,
+      resolveAwsRegionExtensionConfiguration: A2e,
+      resolveUserAgentConfig: w2e,
+      resolveHostHeaderConfig: O2e,
+      getUserAgentPlugin: R2e,
+      getHostHeaderPlugin: P2e,
+      getLoggerPlugin: C2e,
+      getRecursionDetectionPlugin: T2e,
     } = (yt(), Ce(ri)),
     {
       getThrow200ExceptionsPlugin: Mu,
-      getSsecPlugin: qp,
-      getLocationConstraintPlugin: Ije,
+      getSsecPlugin: Hp,
+      getLocationConstraintPlugin: I2e,
       getS3ExpiresMiddlewarePlugin: pte,
-      getCheckContentLengthHeaderPlugin: kje,
-      S3RestXmlProtocol: Nje,
-      NODE_USE_ARN_REGION_CONFIG_OPTIONS: Bje,
-      NODE_DISABLE_S3_EXPRESS_SESSION_AUTH_OPTIONS: Dje,
-      resolveS3Config: Mje,
-      getValidateBucketNamePlugin: Lje,
-      getAddExpectContinuePlugin: Uje,
-      getRegionRedirectMiddlewarePlugin: Fje,
-      getS3ExpressPlugin: jje,
-      getS3ExpressHttpSigningPlugin: $je,
+      getCheckContentLengthHeaderPlugin: k2e,
+      S3RestXmlProtocol: N2e,
+      NODE_USE_ARN_REGION_CONFIG_OPTIONS: B2e,
+      NODE_DISABLE_S3_EXPRESS_SESSION_AUTH_OPTIONS: D2e,
+      resolveS3Config: M2e,
+      getValidateBucketNamePlugin: L2e,
+      getAddExpectContinuePlugin: U2e,
+      getRegionRedirectMiddlewarePlugin: F2e,
+      getS3ExpressPlugin: $2e,
+      getS3ExpressHttpSigningPlugin: j2e,
     } = (R7(), Ce(O7)),
     {
-      getHttpAuthSchemeEndpointRuleSetPlugin: Vje,
-      DefaultIdentityProviderConfig: zje,
-      getHttpSigningPlugin: qje,
+      getHttpAuthSchemeEndpointRuleSetPlugin: V2e,
+      DefaultIdentityProviderConfig: z2e,
+      getHttpSigningPlugin: H2e,
       createPaginator: ey,
-    } = (Kn(), Ce(Hk)),
+    } = (Kn(), Ce(qk)),
     {
       normalizeProvider: fte,
       getSmithyContext: hte,
-      makeBuilder: Hje,
-      ServiceException: Gje,
-      NoOpLogger: Wje,
-      emitWarningIfUnsupportedVersion: Kje,
-      loadConfigsForDefaultMode: Yje,
-      getDefaultExtensionConfiguration: Xje,
-      resolveDefaultRuntimeConfig: Qje,
+      makeBuilder: q2e,
+      ServiceException: G2e,
+      NoOpLogger: W2e,
+      emitWarningIfUnsupportedVersion: K2e,
+      loadConfigsForDefaultMode: Y2e,
+      getDefaultExtensionConfiguration: X2e,
+      resolveDefaultRuntimeConfig: Q2e,
       Client: mte,
       createWaiter: yl,
       checkExceptions: iw,
       WaiterState: va,
-      createAggregatedClient: Jje,
+      createAggregatedClient: J2e,
     } = (Me(), Ce(ob)),
-    { Command: Zje } = (Me(), Ce(ob));
-  m.$Command = Zje;
+    { Command: Z2e } = (Me(), Ce(ob));
+  m.$Command = Z2e;
   m.__Client = mte;
   var {
-      resolveDefaultsModeConfig: e2e,
+      resolveDefaultsModeConfig: e$e,
       loadConfig: _o,
-      NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS: t2e,
-      NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS: r2e,
-      NODE_REGION_CONFIG_OPTIONS: n2e,
-      NODE_REGION_CONFIG_FILE_OPTIONS: s2e,
-      resolveRegionConfig: o2e,
+      NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS: t$e,
+      NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS: r$e,
+      NODE_REGION_CONFIG_OPTIONS: n$e,
+      NODE_REGION_CONFIG_FILE_OPTIONS: s$e,
+      resolveRegionConfig: o$e,
     } = (xt(), Ce(po)),
     {
-      BinaryDecisionDiagram: i2e,
-      EndpointCache: a2e,
-      decideEndpoint: c2e,
-      customEndpointFunctions: l2e,
-      resolveParams: u2e,
-      getEndpointPlugin: d2e,
-      resolveEndpointConfig: p2e,
+      BinaryDecisionDiagram: i$e,
+      EndpointCache: a$e,
+      decideEndpoint: c$e,
+      customEndpointFunctions: l$e,
+      resolveParams: u$e,
+      getEndpointPlugin: d$e,
+      resolveEndpointConfig: p$e,
     } = (Wt(), Ce(MG)),
-    { eventStreamSerdeProvider: f2e, resolveEventStreamSerdeConfig: h2e } = (fk(), Ce(pk)),
+    { eventStreamSerdeProvider: f$e, resolveEventStreamSerdeConfig: h$e } = (fk(), Ce(pk)),
     {
-      parseUrl: m2e,
-      getHttpHandlerExtensionConfiguration: g2e,
-      resolveHttpHandlerRuntimeConfig: y2e,
-      getContentLengthPlugin: S2e,
+      parseUrl: m$e,
+      getHttpHandlerExtensionConfiguration: g$e,
+      resolveHttpHandlerRuntimeConfig: y$e,
+      getContentLengthPlugin: S$e,
     } = (Te(), Ce(mu)),
     {
-      DEFAULT_RETRY_MODE: b2e,
-      NODE_RETRY_MODE_CONFIG_OPTIONS: x2e,
-      NODE_MAX_ATTEMPT_CONFIG_OPTIONS: v2e,
-      resolveRetryConfig: E2e,
-      getRetryPlugin: _2e,
+      DEFAULT_RETRY_MODE: b$e,
+      NODE_RETRY_MODE_CONFIG_OPTIONS: x$e,
+      NODE_MAX_ATTEMPT_CONFIG_OPTIONS: v$e,
+      resolveRetryConfig: E$e,
+      getRetryPlugin: _$e,
     } = (Jo(), Ce(k5)),
-    { TypeRegistry: gte, getSchemaSerdePlugin: A2e } = (bt(), Ce(Fz)),
+    { TypeRegistry: gte, getSchemaSerdePlugin: A$e } = (bt(), Ce(Fz)),
     {
-      resolveAwsSdkSigV4Config: w2e,
-      resolveAwsSdkSigV4AConfig: O2e,
-      AwsSdkSigV4Signer: R2e,
-      AwsSdkSigV4ASigner: P2e,
-      NODE_SIGV4A_CONFIG_OPTIONS: C2e,
-      NODE_AUTH_SCHEME_PREFERENCE_OPTIONS: T2e,
+      resolveAwsSdkSigV4Config: w$e,
+      resolveAwsSdkSigV4AConfig: O$e,
+      AwsSdkSigV4Signer: R$e,
+      AwsSdkSigV4ASigner: P$e,
+      NODE_SIGV4A_CONFIG_OPTIONS: C$e,
+      NODE_AUTH_SCHEME_PREFERENCE_OPTIONS: T$e,
     } = (us(), Ce(SB)),
     { SignatureV4MultiRegion: yte } = Bm(),
-    { defaultProvider: I2e } = pee(),
-    { Sha256: k2e, Md5: N2e, readableStreamHasher: B2e } = (So(), Ce($6)),
+    { defaultProvider: I$e } = pee(),
+    { Sha256: k$e, Md5: N$e, readableStreamHasher: B$e } = (So(), Ce(j6)),
     {
-      toUtf8: D2e,
-      fromUtf8: M2e,
-      sdkStreamMixin: L2e,
-      getAwsChunkedEncodingStream: U2e,
-      toBase64: F2e,
-      fromBase64: j2e,
-      calculateBodyLength: $2e,
-    } = (Pe(), Ce(Hd)),
-    { streamCollector: V2e, NodeHttpHandler: z2e } = Ou(),
-    { Sha1: q2e } = (Ree(), Ce(Oee)),
+      toUtf8: D$e,
+      fromUtf8: M$e,
+      sdkStreamMixin: L$e,
+      getAwsChunkedEncodingStream: U$e,
+      toBase64: F$e,
+      fromBase64: $$e,
+      calculateBodyLength: j$e,
+    } = (Pe(), Ce(qd)),
+    { streamCollector: V$e, NodeHttpHandler: z$e } = Ou(),
+    { Sha1: H$e } = (Ree(), Ce(Oee)),
     zt = 'ref',
     st = 'argv',
     Ste = 'backend',
@@ -45113,12 +44996,12 @@ var kL = D((m) => {
     Rt = 'stringEquals',
     Qn = 'coalesce',
     ps = 'substring',
-    qr = '',
+    Hr = '',
     Pee = 'aws.partition',
     bte = 'partitionResult',
     Cee = 'accessPointSuffix',
     Tee = 'regionPrefix',
-    pE = (t) => 'outpostId_ssa_' + t + qr,
+    pE = (t) => 'outpostId_ssa_' + t + Hr,
     xte = 'hardwareType',
     WD = 'ite',
     rc = 'isValidHostLabel',
@@ -45130,9 +45013,9 @@ var kL = D((m) => {
     nc = '--',
     _te = 'arnType',
     kee = 'accesspoint',
-    KD = (t) => 'accessPointName_ssa_' + t + qr,
+    KD = (t) => 'accessPointName_ssa_' + t + Hr,
     dM = 's3-object-lambda',
-    $g = 's3-outposts',
+    jg = 's3-outposts',
     Nee = 'bucketPartition',
     Ate = 'us-east-1',
     Bee = 'outpostType',
@@ -45152,15 +45035,15 @@ var kL = D((m) => {
       t +
       '}`',
     pM = 'sigv4a',
-    jee = '{url#scheme}://{url#authority}{url#normalizedPath}{uri_encoded_bucket}',
-    $ee = 'https://s3.{partitionResult#dnsSuffix}/{uri_encoded_bucket}',
+    $ee = '{url#scheme}://{url#authority}{url#normalizedPath}{uri_encoded_bucket}',
+    jee = 'https://s3.{partitionResult#dnsSuffix}/{uri_encoded_bucket}',
     Vee = 'https://s3.{partitionResult#dnsSuffix}',
     zee = { [zt]: 'UseFIPS' },
-    qee = { [zt]: 'UseDualStack' },
+    Hee = { [zt]: 'UseDualStack' },
     hn = { [zt]: 'Bucket' },
     XD = { fn: fs, [st]: [{ [zt]: bte }, Js] },
-    Hee = { [zt]: vte },
-    jp = { [zt]: 'Region' },
+    qee = { [zt]: vte },
+    $p = { [zt]: 'Region' },
     sc = { [zt]: Ete },
     Gee = { [zt]: _te },
     QD = { [zt]: 'accessPointName_ssa_1' },
@@ -45178,37 +45061,37 @@ var kL = D((m) => {
     },
     gE = {
       [_a]: [
-        { [wo]: !0, [Js]: pM, [Oo]: $g, [uM]: ['*'] },
-        { [wo]: !0, [Js]: ac, [Oo]: $g, [ic]: '{Region}' },
+        { [wo]: !0, [Js]: pM, [Oo]: jg, [uM]: ['*'] },
+        { [wo]: !0, [Js]: ac, [Oo]: jg, [ic]: '{Region}' },
       ],
     },
     fn = { [_a]: [{ [wo]: !0, [Js]: ac, [Oo]: Vg, [ic]: Ate }] },
     Ar = { [_a]: [{ [wo]: !0, [Js]: ac, [Oo]: Vg, [ic]: '{Region}' }] },
     ZD = { [_a]: [{ [wo]: !0, [Js]: ac, [Oo]: dM, [ic]: '{bucketArn#region}' }] },
-    jg = { [_a]: [{ [wo]: !0, [Js]: ac, [Oo]: Vg, [ic]: '{bucketArn#region}' }] },
+    $g = { [_a]: [{ [wo]: !0, [Js]: ac, [Oo]: Vg, [ic]: '{bucketArn#region}' }] },
     Xee = {
       [_a]: [
-        { [wo]: !0, [Js]: pM, [Oo]: $g, [uM]: ['*'] },
-        { [wo]: !0, [Js]: ac, [Oo]: $g, [ic]: '{bucketArn#region}' },
+        { [wo]: !0, [Js]: pM, [Oo]: jg, [uM]: ['*'] },
+        { [wo]: !0, [Js]: ac, [Oo]: jg, [ic]: '{bucketArn#region}' },
       ],
     },
     eM = { [_a]: [{ [wo]: !0, [Js]: ac, [Oo]: dM, [ic]: '{Region}' }] },
-    Qee = [jp],
+    Qee = [$p],
     Jee = [{ [zt]: 'Endpoint' }],
     tM = [hn],
     Zee = [hn, 0, 7, !0],
     ete = [sc, 'resourceId[1]'],
-    H2e = ['*'],
+    q$e = ['*'],
     tte = {
       conditions: [
         [GD, Qee],
         [di, [{ [zt]: 'Accelerate' }, Nt]],
         [di, [zee, Nt]],
-        [di, [qee, Nt]],
+        [di, [Hee, Nt]],
         [GD, Jee],
         [GD, tM],
-        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 0, 6, Nt] }, qr] }, '--x-s3']],
-        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: Zee }, qr] }, '--xa-s3']],
+        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 0, 6, Nt] }, Hr] }, '--x-s3']],
+        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: Zee }, Hr] }, '--xa-s3']],
         [Pee, Qee, bte],
         [ps, Zee, Cee],
         [Rt, [{ [zt]: Cee }, '--op-s3']],
@@ -45217,9 +45100,9 @@ var kL = D((m) => {
         [ps, [hn, 49, 50, Nt], xte],
         [di, [{ [zt]: 'ForcePathStyle' }, Nt]],
         [Rt, [XD, 'aws-cn']],
-        [WD, [qee, '.dualstack', qr], '_s3e_ds'],
+        [WD, [Hee, '.dualstack', Hr], '_s3e_ds'],
         [rc, [{ [zt]: pE(2) }, Ao]],
-        [WD, [zee, '-fips', qr], '_s3e_fips'],
+        [WD, [zee, '-fips', Hr], '_s3e_fips'],
         [
           WD,
           [{ fn: Qn, [st]: [{ [zt]: 'DisableS3ExpressSessionAuth' }, Ao] }, ac, 'sigv4-s3express'],
@@ -45229,51 +45112,51 @@ var kL = D((m) => {
         ['parseURL', Jee, vte],
         [di, [{ fn: Qn, [st]: [{ [zt]: 'UseS3ExpressControlEndpoint' }, Ao] }, Nt]],
         [Iee, [hn, Nt]],
-        [Rt, [{ fn: fs, [st]: [Hee, 'scheme'] }, 'http']],
-        [rc, [jp, Ao]],
+        [Rt, [{ fn: fs, [st]: [qee, 'scheme'] }, 'http']],
+        [rc, [$p, Ao]],
         ['aws.parseArn', tM, Ete],
         [fs, [{ fn: 'split', [st]: [hn, nc, 0] }, '[-2]'], 's3expressAvailabilityZoneId'],
-        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 0, 4, Ao] }, qr] }, 'arn:']],
-        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 16, 18, Nt] }, qr] }, nc]],
-        [di, [{ fn: fs, [st]: [Hee, 'isIp'] }, Nt]],
-        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 21, 23, Nt] }, qr] }, nc]],
-        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 27, 29, Nt] }, qr] }, nc]],
+        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 0, 4, Ao] }, Hr] }, 'arn:']],
+        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 16, 18, Nt] }, Hr] }, nc]],
+        [di, [{ fn: fs, [st]: [qee, 'isIp'] }, Nt]],
+        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 21, 23, Nt] }, Hr] }, nc]],
+        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 27, 29, Nt] }, Hr] }, nc]],
         [Rt, [{ [zt]: Tee }, 'beta']],
         ['uriEncode', tM, 'uri_encoded_bucket'],
-        [rc, [jp, Nt]],
+        [rc, [$p, Nt]],
         [di, [{ fn: Qn, [st]: [{ [zt]: 'UseObjectLambdaEndpoint' }, Ao] }, Nt]],
         [fs, [sc, 'resourceId[0]'], _te],
-        [Rt, [Gee, qr]],
+        [Rt, [Gee, Hr]],
         [Rt, [Gee, kee]],
         [fs, ete, KD(1)],
-        [Rt, [QD, qr]],
-        [Rt, [hE, qr]],
-        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 14, 16, Nt] }, qr] }, nc]],
+        [Rt, [QD, Hr]],
+        [Rt, [hE, Hr]],
+        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 14, 16, Nt] }, Hr] }, nc]],
         [Rt, [Wee, 'e']],
         [Rt, [Wee, 'o']],
-        [Rt, [jp, 'aws-global']],
-        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 19, 21, Nt] }, qr] }, nc]],
+        [Rt, [$p, 'aws-global']],
+        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 19, 21, Nt] }, Hr] }, nc]],
         [Rt, [JD, dM]],
         [di, [{ fn: Qn, [st]: [{ [zt]: 'DisableAccessPoints' }, Ao] }, Nt]],
-        [Rt, [JD, $g]],
+        [Rt, [JD, jg]],
         [Pee, [hE], Nee],
         [rc, [QD, Nt]],
-        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 26, 28, Nt] }, qr] }, nc]],
-        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 15, 17, Nt] }, qr] }, nc]],
+        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 26, 28, Nt] }, Hr] }, nc]],
+        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 15, 17, Nt] }, Hr] }, nc]],
         [fs, [sc, 'resourceId[4]']],
-        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 20, 22, Nt] }, qr] }, nc]],
+        [Rt, [{ fn: Qn, [st]: [{ fn: ps, [st]: [hn, 20, 22, Nt] }, Hr] }, nc]],
         [di, [{ [zt]: 'UseGlobalEndpoint' }, Nt]],
-        [Rt, [jp, Ate]],
+        [Rt, [$p, Ate]],
         [fs, ete, pE(1)],
         [di, [{ fn: Qn, [st]: [{ [zt]: 'UseArnRegion' }, Nt] }, Nt]],
         [rc, [{ [zt]: pE(1) }, Ao]],
         [fs, [sc, 'resourceId[2]'], Bee],
-        [Rt, [jp, hE]],
+        [Rt, [$p, hE]],
         [Rt, [{ fn: fs, [st]: [{ [zt]: Nee }, Js] }, XD]],
         [di, [{ [zt]: 'DisableMultiRegionAccessPoints' }, Nt]],
         [rc, [hE, Nt]],
         [Rt, [{ fn: fs, [st]: [sc, 'partition'] }, XD]],
-        [Rt, [Kee, qr]],
+        [Rt, [Kee, Hr]],
         [Rt, [JD, Vg]],
         [rc, [Kee, Ao]],
         [fs, [sc, 'resourceId[3]'], KD(2)],
@@ -45377,20 +45260,20 @@ var kL = D((m) => {
         [Ie, 'Access Points do not support S3 Accelerate'],
         [
           'https://{accessPointName_ssa_1}-{bucketArn#accountId}.s3-accesspoint-fips.dualstack.{bucketArn#region}.{bucketPartition#dnsSuffix}',
-          jg,
+          $g,
         ],
         [
           'https://{accessPointName_ssa_1}-{bucketArn#accountId}.s3-accesspoint-fips.{bucketArn#region}.{bucketPartition#dnsSuffix}',
-          jg,
+          $g,
         ],
         [
           'https://{accessPointName_ssa_1}-{bucketArn#accountId}.s3-accesspoint.dualstack.{bucketArn#region}.{bucketPartition#dnsSuffix}',
-          jg,
+          $g,
         ],
-        [Uee(1), jg],
+        [Uee(1), $g],
         [
           'https://{accessPointName_ssa_1}-{bucketArn#accountId}.s3-accesspoint.{bucketArn#region}.{bucketPartition#dnsSuffix}',
-          jg,
+          $g,
         ],
         [Ie, 'Invalid ARN: The ARN was not for the S3 service, found: {bucketArn#service}'],
         [Ie, 'S3 MRAP does not support dual-stack'],
@@ -45399,7 +45282,7 @@ var kL = D((m) => {
         [Ie, 'Invalid configuration: Multi-Region Access Point ARNs are disabled.'],
         [
           'https://{accessPointName_ssa_1}.accesspoint.s3-global.{partitionResult#dnsSuffix}',
-          { [_a]: [{ [wo]: Nt, name: pM, [Oo]: Vg, [uM]: H2e }] },
+          { [_a]: [{ [wo]: Nt, name: pM, [Oo]: Vg, [uM]: q$e }] },
         ],
         [
           Ie,
@@ -45440,10 +45323,10 @@ var kL = D((m) => {
         ['https://s3-fips.{Region}.{partitionResult#dnsSuffix}/{uri_encoded_bucket}', Ar],
         ['https://s3.dualstack.us-east-1.{partitionResult#dnsSuffix}/{uri_encoded_bucket}', fn],
         ['https://s3.dualstack.{Region}.{partitionResult#dnsSuffix}/{uri_encoded_bucket}', Ar],
-        [jee, fn],
-        [jee, Ar],
         [$ee, fn],
         [$ee, Ar],
+        [jee, fn],
+        [jee, Ar],
         ['https://s3.{Region}.{partitionResult#dnsSuffix}/{uri_encoded_bucket}', Ar],
         [Ie, 'Path-style addressing cannot be used with S3 Accelerate'],
         [fE, eM],
@@ -45463,9 +45346,9 @@ var kL = D((m) => {
         [Ie, 'A region must be set when sending requests to S3.'],
       ],
     },
-    G2e = 2,
+    G$e = 2,
     P = 1e8,
-    W2e = new Int32Array([
+    W$e = new Int32Array([
       -1,
       1,
       -1,
@@ -47126,8 +47009,8 @@ var kL = D((m) => {
       P + 15,
       P + 20,
     ]),
-    K2e = i2e.from(W2e, G2e, tte.conditions, tte.results),
-    Y2e = new a2e({
+    K$e = i$e.from(W$e, G$e, tte.conditions, tte.results),
+    Y$e = new a$e({
       size: 50,
       params: [
         'Accelerate',
@@ -47146,9 +47029,9 @@ var kL = D((m) => {
         'UseS3ExpressControlEndpoint',
       ],
     }),
-    wte = (t, e = {}) => Y2e.get(t, () => c2e(K2e, { endpointParams: t, logger: e.logger }));
-  l2e.aws = bje;
-  var X2e = (t) => async (e, r, n) => {
+    wte = (t, e = {}) => Y$e.get(t, () => c$e(K$e, { endpointParams: t, logger: e.logger }));
+  l$e.aws = b2e;
+  var X$e = (t) => async (e, r, n) => {
       if (!n)
         throw new Error(
           'Could not find `input` for `defaultEndpointRuleSetHttpAuthSchemeParametersProvider`',
@@ -47159,10 +47042,10 @@ var kL = D((m) => {
         throw new Error(
           "getEndpointParameterInstructions() is not defined on '".concat(r.commandName, "'"),
         );
-      let i = await u2e(n, { getEndpointParameterInstructions: o }, e, r);
+      let i = await u$e(n, { getEndpointParameterInstructions: o }, e, r);
       return Object.assign(s, i);
     },
-    Q2e = async (t, e, r) => ({
+    Q$e = async (t, e, r) => ({
       operation: hte(e).operation,
       region:
         (await fte(t.region)()) ||
@@ -47170,7 +47053,7 @@ var kL = D((m) => {
           throw new Error('expected `region` to be configured for `aws.auth#sigv4`');
         })(),
     }),
-    J2e = X2e(Q2e);
+    J$e = X$e(Q$e);
   function Ote(t) {
     return {
       schemeId: 'aws.auth#sigv4',
@@ -47178,14 +47061,14 @@ var kL = D((m) => {
       propertiesExtractor: (e, r) => ({ signingProperties: { config: e, context: r } }),
     };
   }
-  function Z2e(t) {
+  function Z$e(t) {
     return {
       schemeId: 'aws.auth#sigv4a',
       signingProperties: { name: 's3', region: t.region },
       propertiesExtractor: (e, r) => ({ signingProperties: { config: e, context: r } }),
     };
   }
-  var e$e = (t, e, r) => (s) => {
+  var eje = (t, e, r) => (s) => {
       let o = e(s),
         a = t(s).properties?.authSchemes,
         c = o,
@@ -47239,7 +47122,7 @@ var kL = D((m) => {
       }
       return c;
     },
-    t$e = (t) => {
+    tje = (t) => {
       let e = [];
       switch (t.operation) {
         default:
@@ -47247,13 +47130,13 @@ var kL = D((m) => {
       }
       return e;
     },
-    r$e = e$e(wte, t$e, { 'aws.auth#sigv4': Ote, 'aws.auth#sigv4a': Z2e }),
-    n$e = (t) => {
-      let e = w2e(t),
-        r = O2e(e);
+    rje = eje(wte, tje, { 'aws.auth#sigv4': Ote, 'aws.auth#sigv4a': Z$e }),
+    nje = (t) => {
+      let e = w$e(t),
+        r = O$e(e);
       return Object.assign(r, { authSchemePreference: fte(t.authSchemePreference ?? []) });
     },
-    s$e = (t) =>
+    sje = (t) =>
       Object.assign(t, {
         useFipsEndpoint: t.useFipsEndpoint ?? !1,
         useDualstackEndpoint: t.useDualstackEndpoint ?? !1,
@@ -47264,7 +47147,7 @@ var kL = D((m) => {
         defaultSigningName: 's3',
         clientContextParams: t.clientContextParams ?? {},
       }),
-    o$e = {
+    oje = {
       ForcePathStyle: { type: 'clientContextParams', name: 'forcePathStyle' },
       UseArnRegion: { type: 'clientContextParams', name: 'useArnRegion' },
       DisableMultiRegionAccessPoints: {
@@ -47282,18 +47165,18 @@ var kL = D((m) => {
       Region: { type: 'builtInParams', name: 'region' },
       UseDualStack: { type: 'builtInParams', name: 'useDualstackEndpoint' },
     },
-    re = Hje(o$e, 'AmazonS3', 'S3Client', d2e),
+    re = q2e(oje, 'AmazonS3', 'S3Client', d$e),
     hs = {
       Bucket: { type: 'contextParams', name: 'Bucket' },
       Key: { type: 'contextParams', name: 'Key' },
     },
-    i$e = {
+    ije = {
       DisableS3ExpressSessionAuth: { type: 'staticContextParams', value: !0 },
       Bucket: { type: 'contextParams', name: 'Bucket' },
       Key: { type: 'contextParams', name: 'Key' },
       CopySource: { type: 'contextParams', name: 'CopySource' },
     },
-    a$e = {
+    aje = {
       UseS3ExpressControlEndpoint: { type: 'staticContextParams', value: !0 },
       DisableAccessPoints: { type: 'staticContextParams', value: !0 },
       Bucket: { type: 'contextParams', name: 'Bucket' },
@@ -47307,16 +47190,16 @@ var kL = D((m) => {
       Bucket: { type: 'contextParams', name: 'Bucket' },
     },
     Br = { Bucket: { type: 'contextParams', name: 'Bucket' } },
-    c$e = {},
-    l$e = { UseS3ExpressControlEndpoint: { type: 'staticContextParams', value: !0 } },
+    cje = {},
+    lje = { UseS3ExpressControlEndpoint: { type: 'staticContextParams', value: !0 } },
     aw = {
       Bucket: { type: 'contextParams', name: 'Bucket' },
       Prefix: { type: 'contextParams', name: 'Prefix' },
     },
-    u$e = { UseObjectLambdaEndpoint: { type: 'staticContextParams', value: !0 } },
-    $e = (t, e, r, n) => [Mu(r)],
-    Hp = (t, e, r, n) => [Mu(r), qp(r)],
-    d$e = (t, e, r, n) => [Mu(r), Ije(r)],
+    uje = { UseObjectLambdaEndpoint: { type: 'staticContextParams', value: !0 } },
+    je = (t, e, r, n) => [Mu(r)],
+    qp = (t, e, r, n) => [Mu(r), Hp(r)],
+    dje = (t, e, r, n) => [Mu(r), I2e(r)],
     mn = (t, e, r, n) => [
       gl(r, {
         requestAlgorithmMember: {
@@ -47355,7 +47238,7 @@ var kL = D((m) => {
         ],
       }),
     ],
-    p$e = (t, e, r, n) => [
+    pje = (t, e, r, n) => [
       gl(r, {
         requestChecksumRequired: !1,
         requestValidationModeMember: 'ChecksumMode',
@@ -47372,10 +47255,10 @@ var kL = D((m) => {
           'XXHASH128',
         ],
       }),
-      qp(r),
+      Hp(r),
       pte(r),
     ],
-    f$e = (t, e, r, n) => [qp(r), pte(r)],
+    fje = (t, e, r, n) => [Hp(r), pte(r)],
     Cte = (t, e, r, n) => [
       gl(r, {
         requestAlgorithmMember: {
@@ -47395,7 +47278,7 @@ var kL = D((m) => {
       }),
       Mu(r),
     ],
-    h$e = (t, e, r, n) => [
+    hje = (t, e, r, n) => [
       gl(r, {
         requestAlgorithmMember: {
           httpHeader: 'x-amz-sdk-checksum-algorithm',
@@ -47403,12 +47286,12 @@ var kL = D((m) => {
         },
         requestChecksumRequired: !1,
       }),
-      kje(r),
+      k2e(r),
       Mu(r),
-      qp(r),
+      Hp(r),
     ],
-    m$e = (t, e, r, n) => [qp(r)],
-    g$e = (t, e, r, n) => [
+    mje = (t, e, r, n) => [Hp(r)],
+    gje = (t, e, r, n) => [
       gl(r, {
         requestAlgorithmMember: {
           httpHeader: 'x-amz-sdk-checksum-algorithm',
@@ -47417,9 +47300,9 @@ var kL = D((m) => {
         requestChecksumRequired: !1,
       }),
       Mu(r),
-      qp(r),
+      Hp(r),
     ],
-    Kt = class t extends Gje {
+    Kt = class t extends G2e {
       static shapeId = 'smithy.ts.sdk.synthetic.com.amazonaws.s3#S3ServiceException';
       constructor(e) {
         (super(e), Object.setPrototypeOf(this, t.prototype));
@@ -47627,8 +47510,8 @@ var kL = D((m) => {
           Object.setPrototypeOf(this, t.prototype));
       }
     },
-    y$e = 'Account',
-    S$e = 'AnalyticsAndOperator',
+    yje = 'Account',
+    Sje = 'AnalyticsAndOperator',
     FE = 'AccelerateConfiguration',
     cw = 'AccessControlList',
     Gp = 'ACL',
@@ -47636,72 +47519,72 @@ var kL = D((m) => {
     Du = 'AccessControlPolicy',
     kte = 'AccessControlTranslation',
     zg = 'AnalyticsConfiguration',
-    b$e = 'AnnotationCount',
-    x$e = 'AccessDenied',
+    bje = 'AnnotationCount',
+    xje = 'AccessDenied',
     Nte = 'AbortDate',
-    v$e = 'AnnotationDirective',
+    vje = 'AnnotationDirective',
     Bte = 'AnnotationEntry',
-    E$e = 'AnalyticsExportDestination',
-    _$e = 'AnalyticsFilter',
-    A$e = 'AllowedHeaders',
-    w$e = 'AllowedHeader',
-    O$e = 'AccountId',
+    Eje = 'AnalyticsExportDestination',
+    _je = 'AnalyticsFilter',
+    Aje = 'AllowedHeaders',
+    wje = 'AllowedHeader',
+    Oje = 'AccountId',
     Dte = 'AbortIncompleteMultipartUpload',
     rte = 'AccessKeyId',
-    R$e = 'AnnotationList',
-    P$e = 'AnnotationLimitExceeded',
-    C$e = 'AllowedMethods',
-    T$e = 'AbortMultipartUpload',
-    I$e = 'AbortMultipartUploadOutput',
-    k$e = 'AbortMultipartUploadRequest',
-    N$e = 'AllowedMethod',
+    Rje = 'AnnotationList',
+    Pje = 'AnnotationLimitExceeded',
+    Cje = 'AllowedMethods',
+    Tje = 'AbortMultipartUpload',
+    Ije = 'AbortMultipartUploadOutput',
+    kje = 'AbortMultipartUploadRequest',
+    Nje = 'AllowedMethod',
     ty = 'AnnotationName',
-    B$e = 'AnnotationNameTooLong',
-    D$e = 'AllowedOrigins',
-    M$e = 'AllowedOrigin',
+    Bje = 'AnnotationNameTooLong',
+    Dje = 'AllowedOrigins',
+    Mje = 'AllowedOrigin',
     Mte = 'AnnotationPayload',
-    L$e = 'AccessPointAlias',
+    Lje = 'AccessPointAlias',
     Lte = 'AccessPointArn',
     Ute = 'AnnotationPrefix',
-    U$e = 'AllowQuotedRecordDelimiter',
+    Uje = 'AllowQuotedRecordDelimiter',
     lw = 'AcceptRanges',
     Fte = 'AbortRuleId',
-    jE = 'AbacStatus',
-    F$e = 'AnalyticsS3BucketDestination',
-    j$e = 'ApplyServerSideEncryptionByDefault',
-    $$e = 'ArchiveStatus',
-    jte = 'AccessTier',
-    $E = 'AnnotationTableConfiguration',
-    $te = 'AnnotationTableConfigurationResult',
-    V$e = 'AnnotationTableConfigurationUpdates',
+    $E = 'AbacStatus',
+    Fje = 'AnalyticsS3BucketDestination',
+    $je = 'ApplyServerSideEncryptionByDefault',
+    jje = 'ArchiveStatus',
+    $te = 'AccessTier',
+    jE = 'AnnotationTableConfiguration',
+    jte = 'AnnotationTableConfigurationResult',
+    Vje = 'AnnotationTableConfigurationUpdates',
     ry = 'And',
-    z$e = 'Annotations',
+    zje = 'Annotations',
     ee = 'Bucket',
     fM = 'BucketArn',
-    q$e = 'BucketAlreadyExists',
-    H$e = 'BucketAccountId',
-    G$e = 'BucketAlreadyOwnedByYou',
+    Hje = 'BucketAlreadyExists',
+    qje = 'BucketAccountId',
+    Gje = 'BucketAlreadyOwnedByYou',
     Vte = 'BlockedEncryptionTypes',
     hM = 'BypassGovernanceRetention',
-    W$e = 'BucketInfo',
+    Wje = 'BucketInfo',
     Ln = 'BucketKeyEnabled',
-    K$e = 'BucketLifecycleConfiguration',
-    Y$e = 'BucketLocationName',
+    Kje = 'BucketLifecycleConfiguration',
+    Yje = 'BucketLocationName',
     VE = 'BucketLoggingStatus',
-    X$e = 'BucketLocationType',
-    Q$e = 'BucketNamespace',
-    J$e = 'BucketName',
+    Xje = 'BucketLocationType',
+    Qje = 'BucketNamespace',
+    Jje = 'BucketName',
     zte = 'BytesProcessed',
     nte = 'BlockPublicAcls',
     ste = 'BlockPublicPolicy',
     mM = 'BucketRegion',
-    qte = 'BytesReturned',
-    Hte = 'BytesScanned',
+    Hte = 'BytesReturned',
+    qte = 'BytesScanned',
     Wp = 'Body',
     gM = 'Buckets',
     Gte = 'Checksum',
     Ze = 'ChecksumAlgorithm',
-    Z$e = 'CannedACL',
+    Zje = 'CannedACL',
     eVe = 'CreateBucket',
     rM = 'CreateBucketConfiguration',
     tVe = 'CreateBucketMetadataConfiguration',
@@ -47711,7 +47594,7 @@ var kL = D((m) => {
     oVe = 'CreateBucketOutput',
     iVe = 'CreateBucketRequest',
     Kp = 'CacheControl',
-    Hr = 'ChecksumCRC32',
+    qr = 'ChecksumCRC32',
     Gr = 'ChecksumCRC32C',
     Wr = 'ChecksumCRC64NVME',
     ny = 'Cache-Control',
@@ -47794,12 +47677,12 @@ var kL = D((m) => {
     Fu = 'Days',
     UVe = 'DaysAfterInitiation',
     FVe = 'DeleteBucket',
-    jVe = 'DeleteBucketAnalyticsConfiguration',
-    $Ve = 'DeleteBucketAnalyticsConfigurationRequest',
+    $Ve = 'DeleteBucketAnalyticsConfiguration',
+    jVe = 'DeleteBucketAnalyticsConfigurationRequest',
     VVe = 'DeleteBucketCors',
     zVe = 'DeleteBucketCorsRequest',
-    qVe = 'DeleteBucketEncryption',
-    HVe = 'DeleteBucketEncryptionRequest',
+    HVe = 'DeleteBucketEncryption',
+    qVe = 'DeleteBucketEncryptionRequest',
     GVe = 'DeleteBucketInventoryConfiguration',
     WVe = 'DeleteBucketInventoryConfigurationRequest',
     KVe = 'DeleteBucketIntelligentTieringConfiguration',
@@ -47829,7 +47712,7 @@ var kL = D((m) => {
     S3e = 'DestinationIfModifiedSince',
     b3e = 'DestinationIfNoneMatch',
     x3e = 'DestinationIfUnmodifiedSince',
-    ju = 'DeleteMarker',
+    $u = 'DeleteMarker',
     v3e = 'DeleteMarkerEntry',
     are = 'DeleteMarkerReplication',
     E3e = 'DeleteMarkerVersionId',
@@ -47853,10 +47736,10 @@ var kL = D((m) => {
     U3e = 'DeletePublicAccessBlockRequest',
     F3e = 'DataRedundancy',
     lre = 'DefaultRetention',
-    j3e = 'DeleteResult',
+    $3e = 'DeleteResult',
     ure = 'DestinationResult',
-    $3e = 'DefaultStorageClass',
-    qg = 'DefaultStorageClassConfiguration',
+    j3e = 'DefaultStorageClass',
+    Hg = 'DefaultStorageClassConfiguration',
     dre = 'Date',
     nM = 'Delete',
     V3e = 'Deleted',
@@ -47865,12 +47748,12 @@ var kL = D((m) => {
     z3e = 'Description',
     pre = 'Details',
     ef = 'Error',
-    q3e = 'EmailAddress',
+    H3e = 'EmailAddress',
     fre = 'EventBridgeConfiguration',
     oe = 'ExpectedBucketOwner',
-    $u = 'EncryptionConfiguration',
+    ju = 'EncryptionConfiguration',
     hre = 'ErrorCode',
-    H3e = 'ErrorDetails',
+    q3e = 'ErrorDetails',
     EM = 'ErrorDocument',
     G3e = 'EndEvent',
     W3e = 'ExposeHeaders',
@@ -47880,7 +47763,7 @@ var kL = D((m) => {
     gre = 'ErrorMessage',
     X3e = 'ExpiredObjectDeleteMarker',
     yre = 'ExistingObjectReplication',
-    qE = 'ExpiresString',
+    HE = 'ExpiresString',
     Sre = 'ExpectedSourceBucketOwner',
     Jt = 'ETag',
     Q3e = 'EncryptionTypeList',
@@ -47942,12 +47825,12 @@ var kL = D((m) => {
     Lze = 'GetBucketLifecycleConfigurationRequest',
     Uze = 'GetBucketLocationOutput',
     Fze = 'GetBucketLoggingOutput',
-    jze = 'GetBucketLocationRequest',
-    $ze = 'GetBucketLoggingRequest',
+    $ze = 'GetBucketLocationRequest',
+    jze = 'GetBucketLoggingRequest',
     Vze = 'GetBucketLogging',
     zze = 'GetBucketMetadataConfiguration',
-    qze = 'GetBucketMetadataConfigurationOutput',
-    Hze = 'GetBucketMetricsConfigurationOutput',
+    Hze = 'GetBucketMetadataConfigurationOutput',
+    qze = 'GetBucketMetricsConfigurationOutput',
     Ore = 'GetBucketMetadataConfigurationResult',
     Gze = 'GetBucketMetadataConfigurationRequest',
     Wze = 'GetBucketMetricsConfigurationRequest',
@@ -47958,152 +47841,152 @@ var kL = D((m) => {
     Qze = 'GetBucketMetadataTableConfigurationRequest',
     Jze = 'GetBucketNotificationConfiguration',
     Zze = 'GetBucketNotificationConfigurationRequest',
-    eqe = 'GetBucketOwnershipControls',
-    tqe = 'GetBucketOwnershipControlsOutput',
-    rqe = 'GetBucketOwnershipControlsRequest',
-    nqe = 'GetBucketPolicy',
-    sqe = 'GetBucketPolicyOutput',
-    oqe = 'GetBucketPolicyRequest',
-    iqe = 'GetBucketPolicyStatus',
-    aqe = 'GetBucketPolicyStatusOutput',
-    cqe = 'GetBucketPolicyStatusRequest',
-    lqe = 'GetBucketReplication',
-    uqe = 'GetBucketReplicationOutput',
-    dqe = 'GetBucketRequestPayment',
-    pqe = 'GetBucketRequestPaymentOutput',
-    fqe = 'GetBucketRequestPaymentRequest',
-    hqe = 'GetBucketReplicationRequest',
-    mqe = 'GetBucketTagging',
-    gqe = 'GetBucketTaggingOutput',
-    yqe = 'GetBucketTaggingRequest',
-    Sqe = 'GetBucketVersioning',
-    bqe = 'GetBucketVersioningOutput',
-    xqe = 'GetBucketVersioningRequest',
-    vqe = 'GetBucketWebsite',
-    Eqe = 'GetBucketWebsiteOutput',
-    _qe = 'GetBucketWebsiteRequest',
+    eHe = 'GetBucketOwnershipControls',
+    tHe = 'GetBucketOwnershipControlsOutput',
+    rHe = 'GetBucketOwnershipControlsRequest',
+    nHe = 'GetBucketPolicy',
+    sHe = 'GetBucketPolicyOutput',
+    oHe = 'GetBucketPolicyRequest',
+    iHe = 'GetBucketPolicyStatus',
+    aHe = 'GetBucketPolicyStatusOutput',
+    cHe = 'GetBucketPolicyStatusRequest',
+    lHe = 'GetBucketReplication',
+    uHe = 'GetBucketReplicationOutput',
+    dHe = 'GetBucketRequestPayment',
+    pHe = 'GetBucketRequestPaymentOutput',
+    fHe = 'GetBucketRequestPaymentRequest',
+    hHe = 'GetBucketReplicationRequest',
+    mHe = 'GetBucketTagging',
+    gHe = 'GetBucketTaggingOutput',
+    yHe = 'GetBucketTaggingRequest',
+    SHe = 'GetBucketVersioning',
+    bHe = 'GetBucketVersioningOutput',
+    xHe = 'GetBucketVersioningRequest',
+    vHe = 'GetBucketWebsite',
+    EHe = 'GetBucketWebsiteOutput',
+    _He = 'GetBucketWebsiteRequest',
     tf = 'GrantFullControl',
     Pre = 'GlacierJobParameters',
-    Aqe = 'GetObject',
-    wqe = 'GetObjectAcl',
-    Oqe = 'GetObjectAclOutput',
-    Rqe = 'GetObjectAnnotationOutput',
-    Pqe = 'GetObjectAttributesOutput',
-    Cqe = 'GetObjectAttributesParts',
-    Tqe = 'GetObjectAclRequest',
-    Iqe = 'GetObjectAnnotationRequest',
-    kqe = 'GetObjectAttributesResponse',
-    Nqe = 'GetObjectAttributesRequest',
-    Bqe = 'GetObjectAnnotation',
-    Dqe = 'GetObjectAttributes',
-    Mqe = 'GetObjectLockConfiguration',
-    Lqe = 'GetObjectLockConfigurationOutput',
-    Uqe = 'GetObjectLockConfigurationRequest',
-    Fqe = 'GetObjectLegalHold',
-    jqe = 'GetObjectLegalHoldOutput',
-    $qe = 'GetObjectLegalHoldRequest',
-    Vqe = 'GetObjectOutput',
-    zqe = 'GetObjectRequest',
-    qqe = 'GetObjectRetentionOutput',
-    Hqe = 'GetObjectRetentionRequest',
-    Gqe = 'GetObjectRetention',
-    Wqe = 'GetObjectTagging',
-    Kqe = 'GetObjectTaggingOutput',
-    Yqe = 'GetObjectTorrentOutput',
-    Xqe = 'GetObjectTaggingRequest',
-    Qqe = 'GetObjectTorrentRequest',
-    Jqe = 'GetObjectTorrent',
-    Zqe = 'GetPart',
-    eHe = 'GetPublicAccessBlock',
-    tHe = 'GetPublicAccessBlockOutput',
-    rHe = 'GetPublicAccessBlockRequest',
-    nHe = 'GetPartOutput',
-    sHe = 'GetPartRequest',
+    AHe = 'GetObject',
+    wHe = 'GetObjectAcl',
+    OHe = 'GetObjectAclOutput',
+    RHe = 'GetObjectAnnotationOutput',
+    PHe = 'GetObjectAttributesOutput',
+    CHe = 'GetObjectAttributesParts',
+    THe = 'GetObjectAclRequest',
+    IHe = 'GetObjectAnnotationRequest',
+    kHe = 'GetObjectAttributesResponse',
+    NHe = 'GetObjectAttributesRequest',
+    BHe = 'GetObjectAnnotation',
+    DHe = 'GetObjectAttributes',
+    MHe = 'GetObjectLockConfiguration',
+    LHe = 'GetObjectLockConfigurationOutput',
+    UHe = 'GetObjectLockConfigurationRequest',
+    FHe = 'GetObjectLegalHold',
+    $He = 'GetObjectLegalHoldOutput',
+    jHe = 'GetObjectLegalHoldRequest',
+    VHe = 'GetObjectOutput',
+    zHe = 'GetObjectRequest',
+    HHe = 'GetObjectRetentionOutput',
+    qHe = 'GetObjectRetentionRequest',
+    GHe = 'GetObjectRetention',
+    WHe = 'GetObjectTagging',
+    KHe = 'GetObjectTaggingOutput',
+    YHe = 'GetObjectTorrentOutput',
+    XHe = 'GetObjectTaggingRequest',
+    QHe = 'GetObjectTorrentRequest',
+    JHe = 'GetObjectTorrent',
+    ZHe = 'GetPart',
+    eqe = 'GetPublicAccessBlock',
+    tqe = 'GetPublicAccessBlockOutput',
+    rqe = 'GetPublicAccessBlockRequest',
+    nqe = 'GetPartOutput',
+    sqe = 'GetPartRequest',
     rf = 'GrantRead',
     nf = 'GrantReadACP',
     RM = 'GrantWrite',
     sf = 'GrantWriteACP',
     PM = 'Grant',
     CM = 'Grantee',
-    oHe = 'HeadBucket',
-    iHe = 'HeadBucketOutput',
-    aHe = 'HeadBucketRequest',
-    cHe = 'HttpErrorCodeReturnedEquals',
+    oqe = 'HeadBucket',
+    iqe = 'HeadBucketOutput',
+    aqe = 'HeadBucketRequest',
+    cqe = 'HttpErrorCodeReturnedEquals',
     Cre = 'HostName',
-    lHe = 'HeadObject',
-    uHe = 'HeadObjectOutput',
-    dHe = 'HeadObjectRequest',
-    pHe = 'HttpRedirectCode',
+    lqe = 'HeadObject',
+    uqe = 'HeadObjectOutput',
+    dqe = 'HeadObjectRequest',
+    pqe = 'HttpRedirectCode',
     tn = 'Id',
-    fHe = 'InvalidAnnotationName',
-    Hg = 'InventoryConfiguration',
+    fqe = 'InvalidAnnotationName',
+    qg = 'InventoryConfiguration',
     Tre = 'InventoryConfigurationList',
     of = 'ID',
     TM = 'IndexDocument',
-    hHe = 'InventoryDestination',
-    mHe = 'IsEnabled',
-    gHe = 'InventoryEncryption',
-    yHe = 'InventoryFilter',
+    hqe = 'InventoryDestination',
+    mqe = 'IsEnabled',
+    gqe = 'InventoryEncryption',
+    yqe = 'InventoryFilter',
     Ire = 'IsLatest',
     af = 'IfMatch',
-    SHe = 'IfMatchInitiatedTime',
-    bHe = 'IfMatchLastModifiedTime',
-    xHe = 'IfMatchSize',
+    Sqe = 'IfMatchInitiatedTime',
+    bqe = 'IfMatchLastModifiedTime',
+    xqe = 'IfMatchSize',
     IM = 'If-Modified-Since',
     kre = 'IfModifiedSince',
-    vHe = 'InitiateMultipartUploadResult',
+    vqe = 'InitiateMultipartUploadResult',
     Vu = 'If-Match',
     cy = 'IfNoneMatch',
     cf = 'If-None-Match',
-    EHe = 'InventoryOptionalFields',
-    _He = 'InvalidObjectState',
-    AHe = 'IncludedObjectVersions',
-    wHe = 'InvalidPrefix',
+    Eqe = 'InventoryOptionalFields',
+    _qe = 'InvalidObjectState',
+    Aqe = 'IncludedObjectVersions',
+    wqe = 'InvalidPrefix',
     ite = 'IgnorePublicAcls',
-    OHe = 'IdempotencyParameterMismatch',
+    Oqe = 'IdempotencyParameterMismatch',
     ate = 'IsPublic',
-    RHe = 'InvalidRequest',
-    PHe = 'IsRestoreInProgress',
+    Rqe = 'InvalidRequest',
+    Pqe = 'IsRestoreInProgress',
     kM = 'InputSerialization',
-    CHe = 'InventoryS3BucketDestination',
-    THe = 'InventorySchedule',
+    Cqe = 'InventoryS3BucketDestination',
+    Tqe = 'InventorySchedule',
     Aa = 'IsTruncated',
-    IHe = 'IntelligentTieringAndOperator',
+    Iqe = 'IntelligentTieringAndOperator',
     Gg = 'IntelligentTieringConfiguration',
     Nre = 'IntelligentTieringConfigurationList',
     Bre = 'InventoryTableConfigurationResult',
-    kHe = 'InventoryTableConfigurationUpdates',
-    HE = 'InventoryTableConfiguration',
-    NHe = 'IntelligentTieringFilter',
+    kqe = 'InventoryTableConfigurationUpdates',
+    qE = 'InventoryTableConfiguration',
+    Nqe = 'IntelligentTieringFilter',
     Dre = 'IfUnmodifiedSince',
     NM = 'If-Unmodified-Since',
-    BHe = 'InvalidWriteOffset',
+    Bqe = 'InvalidWriteOffset',
     BM = 'Initiator',
-    DHe = 'Initiated',
+    Dqe = 'Initiated',
     Mre = 'JSON',
-    MHe = 'JSONInput',
-    LHe = 'JSONOutput',
+    Mqe = 'JSONInput',
+    Lqe = 'JSONOutput',
     GE = 'JournalTableConfiguration',
     Lre = 'JournalTableConfigurationResult',
-    UHe = 'JournalTableConfigurationUpdates',
+    Uqe = 'JournalTableConfigurationUpdates',
     Ve = 'Key',
-    FHe = 'KeyCount',
-    jHe = 'KeyId',
-    $He = 'KmsKeyArn',
+    Fqe = 'KeyCount',
+    $qe = 'KeyId',
+    jqe = 'KmsKeyArn',
     mw = 'KeyMarker',
-    VHe = 'KMSContext',
-    zHe = 'KMSKeyArn',
-    qHe = 'KMSKeyId',
-    HHe = 'KMSMasterKeyID',
-    GHe = 'KeyPrefixEquals',
+    Vqe = 'KMSContext',
+    zqe = 'KMSKeyArn',
+    Hqe = 'KMSKeyId',
+    qqe = 'KMSMasterKeyID',
+    Gqe = 'KeyPrefixEquals',
     WE = 'Location',
-    WHe = 'ListAllMyBucketsResult',
-    KHe = 'ListAllMyDirectoryBucketsResult',
-    YHe = 'ListBuckets',
-    XHe = 'ListBucketAnalyticsConfigurations',
-    QHe = 'ListBucketAnalyticsConfigurationsOutput',
-    JHe = 'ListBucketAnalyticsConfigurationResult',
-    ZHe = 'ListBucketAnalyticsConfigurationsRequest',
+    Wqe = 'ListAllMyBucketsResult',
+    Kqe = 'ListAllMyDirectoryBucketsResult',
+    Yqe = 'ListBuckets',
+    Xqe = 'ListBucketAnalyticsConfigurations',
+    Qqe = 'ListBucketAnalyticsConfigurationsOutput',
+    Jqe = 'ListBucketAnalyticsConfigurationResult',
+    Zqe = 'ListBucketAnalyticsConfigurationsRequest',
     e4e = 'ListBucketInventoryConfigurations',
     t4e = 'ListBucketInventoryConfigurationsOutput',
     r4e = 'ListBucketInventoryConfigurationsRequest',
@@ -48151,12 +48034,12 @@ var kL = D((m) => {
     L4e = 'ListObjectVersionsRequest',
     U4e = 'ListObjectVersions',
     F4e = 'ListParts',
-    j4e = 'ListPartsOutput',
-    $4e = 'ListPartsResult',
+    $4e = 'ListPartsOutput',
+    j4e = 'ListPartsResult',
     V4e = 'ListPartsRequest',
     z4e = 'LifecycleRule',
-    q4e = 'LifecycleRuleAndOperator',
-    H4e = 'LifecycleRuleFilter',
+    H4e = 'LifecycleRuleAndOperator',
+    q4e = 'LifecycleRuleFilter',
     G4e = 'LifecycleRules',
     W4e = 'ListVersionsResult',
     lf = 'Metadata',
@@ -48165,8 +48048,8 @@ var kL = D((m) => {
     Y4e = 'MaxAgeSeconds',
     X4e = 'MaxBuckets',
     iM = 'MetadataConfiguration',
-    jre = 'MetricsConfigurationList',
-    $re = 'MetadataConfigurationResult',
+    $re = 'MetricsConfigurationList',
+    jre = 'MetadataConfigurationResult',
     Wg = 'MetricsConfiguration',
     Q4e = 'MetadataDirective',
     J4e = 'MaxDirectoryBuckets',
@@ -48174,13 +48057,13 @@ var kL = D((m) => {
     zre = 'MetadataEntry',
     Z4e = 'MetricsFilter',
     MM = 'MFA',
-    qre = 'MFADelete',
+    Hre = 'MFADelete',
     uf = 'MaxKeys',
     LM = 'MissingMeta',
     eGe = 'MpuObjectSize',
     yw = 'MaxParts',
     aM = 'MetadataTableConfiguration',
-    Hre = 'MetadataTableConfigurationResult',
+    qre = 'MetadataTableConfigurationResult',
     tGe = 'MetadataTableEncryptionConfiguration',
     Gre = 'MultipartUpload',
     rGe = 'MultipartUploadList',
@@ -48254,14 +48137,14 @@ var kL = D((m) => {
     UGe = 'ObjectVersionList',
     FGe = 'Objects',
     une = 'Object',
-    jGe = 'Or',
+    $Ge = 'Or',
     Tt = 'Prefix',
     QE = 'PublicAccessBlockConfiguration',
-    $Ge = 'PutBucketAbac',
+    jGe = 'PutBucketAbac',
     VGe = 'PutBucketAccelerateConfiguration',
     zGe = 'PutBucketAccelerateConfigurationRequest',
-    qGe = 'PutBucketAnalyticsConfigurationRequest',
-    HGe = 'PutBucketAnalyticsConfiguration',
+    HGe = 'PutBucketAnalyticsConfigurationRequest',
+    qGe = 'PutBucketAnalyticsConfiguration',
     GGe = 'PutBucketAbacRequest',
     WGe = 'PutBucketAclRequest',
     KGe = 'PutBucketAcl',
@@ -48313,12 +48196,12 @@ var kL = D((m) => {
     L6e = 'PutObjectAnnotationRequest',
     U6e = 'PutObjectAnnotation',
     F6e = 'PutObjectLockConfiguration',
-    j6e = 'PutObjectLockConfigurationOutput',
-    $6e = 'PutObjectLockConfigurationRequest',
+    $6e = 'PutObjectLockConfigurationOutput',
+    j6e = 'PutObjectLockConfigurationRequest',
     V6e = 'PutObjectLegalHold',
     z6e = 'PutObjectLegalHoldOutput',
-    q6e = 'PutObjectLegalHoldRequest',
-    H6e = 'PutObjectOutput',
+    H6e = 'PutObjectLegalHoldRequest',
+    q6e = 'PutObjectOutput',
     G6e = 'PutObjectRequest',
     W6e = 'PutObjectRetentionOutput',
     K6e = 'PutObjectRetentionRequest',
@@ -48351,7 +48234,7 @@ var kL = D((m) => {
     c8e = 'QuoteFields',
     l8e = 'Queue',
     _w = 'Role',
-    jM = 'RedirectAllRequestsTo',
+    $M = 'RedirectAllRequestsTo',
     vt = 'RequestCharged',
     vne = 'ResponseCacheControl',
     Ene = 'ResponseContentDisposition',
@@ -48359,7 +48242,7 @@ var kL = D((m) => {
     Ane = 'ResponseContentLanguage',
     wne = 'ResponseContentType',
     ZE = 'ReplicationConfiguration',
-    $M = 'RecordDelimiter',
+    jM = 'RecordDelimiter',
     One = 'ResponseExpires',
     u8e = 'RestoreExpiryDate',
     Aw = 'RecordExpiration',
@@ -48397,8 +48280,8 @@ var kL = D((m) => {
     I8e = 'ReplicationTimeValue',
     k8e = 'RequestToken',
     N8e = 'RetainUntilDate',
-    $p = 'Range',
-    qM = 'Restore',
+    jp = 'Range',
+    HM = 'Restore',
     B8e = 'Records',
     Ine = 'Redirect',
     t_ = 'Retention',
@@ -48415,12 +48298,12 @@ var kL = D((m) => {
     L8e = 'StorageClassAnalysisDataExport',
     U8e = 'SessionCredentialValue',
     F8e = 'SessionCredentials',
-    j8e = 'StatusCode',
-    $8e = 'SkipDestinationValidation',
+    $8e = 'StatusCode',
+    j8e = 'SkipDestinationValidation',
     V8e = 'StatsEvent',
     z8e = 'SourceIfMatch',
-    q8e = 'SourceIfModifiedSince',
-    H8e = 'SourceIfNoneMatch',
+    H8e = 'SourceIfModifiedSince',
+    q8e = 'SourceIfNoneMatch',
     G8e = 'SourceIfUnmodifiedSince',
     ww = 'SSE-KMS',
     Dne = 'SseKmsEncryptedObjects',
@@ -48437,30 +48320,30 @@ var kL = D((m) => {
     Lne = 'ScanRange',
     Une = 'SSE-S3',
     Fne = 'SourceSelectionCriteria',
-    jn = 'ServerSideEncryption',
+    $n = 'ServerSideEncryption',
     t5e = 'SSEAlgorithm',
     r5e = 'ServerSideEncryptionByDefault',
     n_ = 'ServerSideEncryptionConfiguration',
     rn = 'SSECustomerAlgorithm',
     Po = 'SSECustomerKey',
     nn = 'SSECustomerKeyMD5',
-    HM = 'SSEKMS',
+    qM = 'SSEKMS',
     n5e = 'SSEKMSEncryption',
     lc = 'SSEKMSEncryptionContext',
     Zn = 'SSEKMSKeyId',
     s5e = 'ServerSideEncryptionRule',
     o5e = 'ServerSideEncryptionRules',
-    jne = 'SSES3',
+    $ne = 'SSES3',
     ute = 'SessionToken',
-    $ne = 'S3TablesDestination',
+    jne = 'S3TablesDestination',
     Vne = 'S3TablesDestinationResult',
     i5e = 'S3',
     a5e = 'Schedule',
-    qu = 'Size',
+    Hu = 'Size',
     c5e = 'Start',
     zne = 'Stats',
     l5e = 'Suffix',
-    Hu = 'Tags',
+    qu = 'Tags',
     Ow = 'TableArn',
     u5e = 'TopicArn',
     d5e = 'TargetBucket',
@@ -48469,10 +48352,10 @@ var kL = D((m) => {
     WM = 'TagCount',
     f5e = 'TopicConfigurationList',
     h5e = 'TopicConfigurations',
-    qne = 'TopicConfiguration',
+    Hne = 'TopicConfiguration',
     m5e = 'TaggingDirective',
     KM = 'TransitionDefaultMinimumObjectSize',
-    Hne = 'TargetGrants',
+    qne = 'TargetGrants',
     g5e = 'TargetGrant',
     y5e = 'TieringList',
     S5e = 'TransitionList',
@@ -48512,17 +48395,17 @@ var kL = D((m) => {
     L5e = 'UploadPart',
     U5e = 'UploadPartCopy',
     F5e = 'UploadPartCopyOutput',
-    j5e = 'UploadPartCopyRequest',
-    $5e = 'UploadPartOutput',
+    $5e = 'UploadPartCopyRequest',
+    j5e = 'UploadPartOutput',
     V5e = 'UploadPartRequest',
     z5e = 'URI',
     ese = 'UseSourceMultiRegionKey',
-    q5e = 'Upload',
+    H5e = 'Upload',
     XM = 'Value',
     s_ = 'VersioningConfiguration',
     Ke = 'VersionId',
     tse = 'VersionIdMarker',
-    H5e = 'Versions',
+    q5e = 'Versions',
     G5e = 'Version',
     o_ = 'WebsiteConfiguration',
     W5e = 'WriteGetObjectResponse',
@@ -48640,12 +48523,12 @@ var kL = D((m) => {
     LWe = 'x-amz-fwd-header-x-amz-checksum-crc32c',
     UWe = 'x-amz-fwd-header-x-amz-checksum-crc64nvme',
     FWe = 'x-amz-fwd-header-x-amz-checksum-md5',
-    jWe = 'x-amz-fwd-header-x-amz-checksum-sha1',
-    $We = 'x-amz-fwd-header-x-amz-checksum-sha256',
+    $We = 'x-amz-fwd-header-x-amz-checksum-sha1',
+    jWe = 'x-amz-fwd-header-x-amz-checksum-sha256',
     VWe = 'x-amz-fwd-header-x-amz-checksum-sha512',
     zWe = 'x-amz-fwd-header-x-amz-checksum-xxhash64',
-    qWe = 'x-amz-fwd-header-x-amz-checksum-xxhash3',
-    HWe = 'x-amz-fwd-header-x-amz-checksum-xxhash128',
+    HWe = 'x-amz-fwd-header-x-amz-checksum-xxhash3',
+    qWe = 'x-amz-fwd-header-x-amz-checksum-xxhash128',
     GWe = 'x-amz-fwd-header-x-amz-delete-marker',
     WWe = 'x-amz-fwd-header-x-amz-expiration',
     KWe = 'x-amz-fwd-header-x-amz-missing-meta',
@@ -48731,29 +48614,29 @@ var kL = D((m) => {
     Dse = [-3, dse, 'S3ServiceException', 0, [], []];
   Bse.registerError(Dse, Kt);
   var pr = new gte(v),
-    Mse = [-3, v, x$e, { [br]: Sr, [wr]: 403 }, [], []];
+    Mse = [-3, v, xje, { [br]: Sr, [wr]: 403 }, [], []];
   pr.registerError(Mse, SE);
-  var Lse = [-3, v, P$e, { [br]: Sr, [wr]: 400 }, [], []];
+  var Lse = [-3, v, Pje, { [br]: Sr, [wr]: 400 }, [], []];
   pr.registerError(Lse, NE);
-  var Use = [-3, v, B$e, { [br]: Sr, [wr]: 400 }, [], []];
+  var Use = [-3, v, Bje, { [br]: Sr, [wr]: 400 }, [], []];
   pr.registerError(Use, BE);
-  var Fse = [-3, v, q$e, { [br]: Sr, [wr]: 409 }, [], []];
+  var Fse = [-3, v, Hje, { [br]: Sr, [wr]: 409 }, [], []];
   pr.registerError(Fse, xE);
-  var jse = [-3, v, G$e, { [br]: Sr, [wr]: 409 }, [], []];
-  pr.registerError(jse, vE);
-  var $se = [-3, v, J3e, { [br]: Sr, [wr]: 400 }, [], []];
-  pr.registerError($se, CE);
-  var Vse = [-3, v, OHe, { [br]: Sr, [wr]: 400 }, [], []];
+  var $se = [-3, v, Gje, { [br]: Sr, [wr]: 409 }, [], []];
+  pr.registerError($se, vE);
+  var jse = [-3, v, J3e, { [br]: Sr, [wr]: 400 }, [], []];
+  pr.registerError(jse, CE);
+  var Vse = [-3, v, Oqe, { [br]: Sr, [wr]: 400 }, [], []];
   pr.registerError(Vse, LE);
-  var zse = [-3, v, fHe, { [br]: Sr, [wr]: 400 }, [], []];
+  var zse = [-3, v, fqe, { [br]: Sr, [wr]: 400 }, [], []];
   pr.registerError(zse, DE);
-  var qse = [-3, v, _He, { [br]: Sr, [wr]: 403 }, [Fn, jte], [0, 0]];
-  pr.registerError(qse, AE);
-  var Hse = [-3, v, wHe, { [br]: Sr, [wr]: 400 }, [], []];
-  pr.registerError(Hse, PE);
-  var Gse = [-3, v, RHe, { [br]: Sr, [wr]: 400 }, [], []];
+  var Hse = [-3, v, _qe, { [br]: Sr, [wr]: 403 }, [Fn, $te], [0, 0]];
+  pr.registerError(Hse, AE);
+  var qse = [-3, v, wqe, { [br]: Sr, [wr]: 400 }, [], []];
+  pr.registerError(qse, PE);
+  var Gse = [-3, v, Rqe, { [br]: Sr, [wr]: 400 }, [], []];
   pr.registerError(Gse, TE);
-  var Wse = [-3, v, BHe, { [br]: Sr, [wr]: 400 }, [], []];
+  var Wse = [-3, v, Bqe, { [br]: Sr, [wr]: 400 }, [], []];
   pr.registerError(Wse, IE);
   var Kse = [-3, v, uGe, { [br]: Sr, [wr]: 404 }, [], []];
   pr.registerError(Kse, wE);
@@ -48783,12 +48666,12 @@ var kL = D((m) => {
     wl = [0, v, lc, 8, 0],
     Sn = [0, v, Zn, 8, 0],
     Ol = [0, v, M8e, { [pse]: 1 }, 42],
-    lL = [3, v, jE, 0, [Un], [0]],
+    lL = [3, v, $E, 0, [Un], [0]],
     ioe = [3, v, Dte, 0, [UVe], [1]],
     aoe = [
       3,
       v,
-      I$e,
+      Ije,
       0,
       [vt, Ke],
       [
@@ -48799,9 +48682,9 @@ var kL = D((m) => {
     coe = [
       3,
       v,
-      k$e,
+      kje,
       0,
-      [ee, Ve, uc, ct, oe, SHe],
+      [ee, Ve, uc, ct, oe, Sqe],
       [
         [0, 1],
         [0, 1],
@@ -48813,27 +48696,27 @@ var kL = D((m) => {
       3,
     ],
     loe = [3, v, FE, 0, [Un], [0]],
-    uL = [3, v, Du, 0, [hw, hi], [[() => $w, { [Y]: cw }], () => wa]],
+    uL = [3, v, Du, 0, [hw, hi], [[() => jw, { [Y]: cw }], () => wa]],
     uoe = [3, v, kte, 0, [hi], [0], 1],
-    doe = [3, v, S$e, 0, [Tt, Hu], [0, [() => Oa, { [De]: 1, [Y]: Ns }]]],
+    doe = [3, v, Sje, 0, [Tt, qu], [0, [() => Oa, { [De]: 1, [Y]: Ns }]]],
     Nw = [3, v, zg, 0, [tn, Bne, cc], [0, () => Bue, [() => ode, 0]], 2],
-    poe = [3, v, E$e, 0, [Nne], [() => foe], 1],
-    foe = [3, v, F$e, 0, [wre, ee, H$e, Tt], [0, 0, 0, 0], 2],
-    hoe = [3, v, Bte, 0, [ty, Ro, qu, Jt, Ze, py], [0, 4, 1, 0, [64, { [De]: 1 }], 0], 3],
-    moe = [3, v, $E, 0, [Jp, $u, _w], [0, () => wf, 0], 1],
-    goe = [3, v, $te, 0, [Jp, YM, ef, hy, Ow, _w], [0, 0, () => Ry, 0, 0, 0], 1],
-    yoe = [3, v, V$e, 0, [Jp, $u, _w], [0, () => wf, 0], 1],
-    Soe = [3, v, Vte, 0, [_M], [[() => $Ke, { [De]: 1 }]]],
+    poe = [3, v, Eje, 0, [Nne], [() => foe], 1],
+    foe = [3, v, Fje, 0, [wre, ee, qje, Tt], [0, 0, 0, 0], 2],
+    hoe = [3, v, Bte, 0, [ty, Ro, Hu, Jt, Ze, py], [0, 4, 1, 0, [64, { [De]: 1 }], 0], 3],
+    moe = [3, v, jE, 0, [Jp, ju, _w], [0, () => wf, 0], 1],
+    goe = [3, v, jte, 0, [Jp, YM, ef, hy, Ow, _w], [0, 0, () => Ry, 0, 0, 0], 1],
+    yoe = [3, v, Vje, 0, [Jp, ju, _w], [0, () => wf, 0], 1],
+    Soe = [3, v, Vte, 0, [_M], [[() => jKe, { [De]: 1 }]]],
     boe = [3, v, ee, 0, [zu, aVe, mM, fM], [0, 4, 0, 0]],
-    xoe = [3, v, W$e, 0, [F3e, my], [0, 0]],
-    voe = [3, v, K$e, 0, [fy], [[() => rde, { [De]: 1, [Y]: mf }]], 1],
+    xoe = [3, v, Wje, 0, [F3e, my], [0, 0]],
+    voe = [3, v, Kje, 0, [fy], [[() => rde, { [De]: 1, [Y]: mf }]], 1],
     Eoe = [3, v, VE, 0, [DM], [[() => SL, 0]]],
     _oe = [
       3,
       v,
       Gte,
       0,
-      [Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, ms],
+      [qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, ms],
       [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     ],
     Aoe = [3, v, vVe, 0, [Tt], [0]],
@@ -48843,7 +48726,7 @@ var kL = D((m) => {
       v,
       AVe,
       0,
-      [Jt, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, vl],
+      [Jt, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, vl],
       [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
     ],
     Roe = [
@@ -48851,7 +48734,7 @@ var kL = D((m) => {
       v,
       pVe,
       { [Y]: hVe },
-      [WE, ee, Ve, Ea, Jt, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, ms, jn, Ke, Zn, Ln, vt],
+      [WE, ee, Ve, Ea, Jt, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, ms, $n, Ke, Zn, Ln, vt],
       [
         0,
         0,
@@ -48886,7 +48769,7 @@ var kL = D((m) => {
         Ve,
         uc,
         Gre,
-        Hr,
+        qr,
         Gr,
         Wr,
         Yr,
@@ -48933,14 +48816,14 @@ var kL = D((m) => {
       ],
       3,
     ],
-    Coe = [3, v, ore, 0, [cHe, GHe], [0, 0]],
+    Coe = [3, v, ore, 0, [cqe, Gqe], [0, 0]],
     Toe = [3, v, cVe, 0, [], []],
     Ioe = [
       3,
       v,
       bVe,
       0,
-      [Kte, Ea, nre, Ke, jn, rn, nn, Zn, lc, Ln, vt],
+      [Kte, Ea, nre, Ke, $n, rn, nn, Zn, lc, Ln, vt],
       [
         [() => Noe, 16],
         [0, { [h]: by }],
@@ -48985,8 +48868,8 @@ var kL = D((m) => {
         lf,
         Q4e,
         m5e,
-        v$e,
-        jn,
+        vje,
+        $n,
         Fn,
         gy,
         rn,
@@ -49065,7 +48948,7 @@ var kL = D((m) => {
       v,
       Kte,
       0,
-      [Jt, Ro, ms, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en],
+      [Jt, Ro, ms, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en],
       [0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     ],
     Boe = [
@@ -49073,7 +48956,7 @@ var kL = D((m) => {
       v,
       Yte,
       0,
-      [Jt, Ro, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en],
+      [Jt, Ro, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en],
       [0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     ],
     Doe = [3, v, zE, 0, [yM], [[() => tde, { [De]: 1, [Y]: SM }]], 1],
@@ -49082,18 +48965,18 @@ var kL = D((m) => {
       v,
       SM,
       0,
-      [C$e, D$e, of, A$e, W3e, Y4e],
+      [Cje, Dje, of, Aje, W3e, Y4e],
       [
-        [64, { [De]: 1, [Y]: N$e }],
-        [64, { [De]: 1, [Y]: M$e }],
+        [64, { [De]: 1, [Y]: Nje }],
+        [64, { [De]: 1, [Y]: Mje }],
         0,
-        [64, { [De]: 1, [Y]: w$e }],
+        [64, { [De]: 1, [Y]: wje }],
         [64, { [De]: 1, [Y]: Y3e }],
         1,
       ],
       2,
     ],
-    Loe = [3, v, rM, 0, [sM, WE, ee, Hu], [0, () => Gce, () => xoe, [() => Oa, 0]]],
+    Loe = [3, v, rM, 0, [sM, WE, ee, qu], [0, () => Gce, () => xoe, [() => Oa, 0]]],
     Uoe = [
       3,
       v,
@@ -49124,7 +49007,7 @@ var kL = D((m) => {
       ],
       2,
     ],
-    joe = [
+    $oe = [
       3,
       v,
       oVe,
@@ -49135,12 +49018,12 @@ var kL = D((m) => {
         [0, { [h]: yse }],
       ],
     ],
-    $oe = [
+    joe = [
       3,
       v,
       iVe,
       0,
-      [ee, Gp, rM, tf, rf, nf, RM, sf, RGe, ane, Q$e],
+      [ee, Gp, rM, tf, rf, nf, RM, sf, RGe, ane, Qje],
       [
         [0, 1],
         [0, { [h]: Sf }],
@@ -49160,8 +49043,8 @@ var kL = D((m) => {
       3,
       v,
       fVe,
-      { [Y]: vHe },
-      [Nte, Fte, ee, Ve, uc, jn, rn, nn, Zn, lc, Ln, vt, Ze, ms, Ke],
+      { [Y]: vqe },
+      [Nte, Fte, ee, Ve, uc, $n, rn, nn, Zn, lc, Ln, vt, Ze, ms, Ke],
       [
         [4, { [h]: mse }],
         [0, { [h]: gse }],
@@ -49200,7 +49083,7 @@ var kL = D((m) => {
         nf,
         sf,
         lf,
-        jn,
+        $n,
         Fn,
         gy,
         rn,
@@ -49259,12 +49142,12 @@ var kL = D((m) => {
       ],
       2,
     ],
-    qoe = [
+    Hoe = [
       3,
       v,
       OVe,
       { [Y]: RVe },
-      [ote, jn, Zn, lc, Ln],
+      [ote, $n, Zn, lc, Ln],
       [
         [() => wue, { [Y]: ote }],
         [0, { [h]: es }],
@@ -49274,12 +49157,12 @@ var kL = D((m) => {
       ],
       1,
     ],
-    Hoe = [
+    qoe = [
       3,
       v,
       CVe,
       0,
-      [ee, X8e, jn, Zn, lc, Ln],
+      [ee, X8e, $n, Zn, lc, Ln],
       [
         [0, 1],
         [0, { [h]: vWe }],
@@ -49290,15 +49173,15 @@ var kL = D((m) => {
       ],
       1,
     ],
-    Goe = [3, v, TVe, 0, [tze, MVe, xne, $M, _re, Sne, U$e], [0, 0, 0, 0, 0, 0, 2]],
-    Woe = [3, v, IVe, 0, [c8e, xne, $M, _re, Sne], [0, 0, 0, 0, 0]],
+    Goe = [3, v, TVe, 0, [tze, MVe, xne, jM, _re, Sne, Uje], [0, 0, 0, 0, 0, 0, 2]],
+    Woe = [3, v, IVe, 0, [c8e, xne, jM, _re, Sne], [0, 0, 0, 0, 0]],
     Koe = [3, v, lre, 0, [Xre, Fu, rse, g3e], [0, 1, 1, () => fL]],
-    dL = [3, v, qg, { [Y]: qg }, [$3e], [0], 1],
+    dL = [3, v, Hg, { [Y]: Hg }, [j3e], [0], 1],
     Yoe = [3, v, nM, 0, [FGe, s8e], [[() => QKe, { [De]: 1, [Y]: une }], 2], 1],
     Xoe = [
       3,
       v,
-      $Ve,
+      jVe,
       0,
       [ee, tn, oe],
       [
@@ -49323,7 +49206,7 @@ var kL = D((m) => {
     Joe = [
       3,
       v,
-      HVe,
+      qVe,
       0,
       [ee, oe],
       [
@@ -49479,7 +49362,7 @@ var kL = D((m) => {
       ],
       1,
     ],
-    die = [3, v, _3e, 0, [Ve, Ke, ju, E3e], [0, 0, 2, 0]],
+    die = [3, v, _3e, 0, [Ve, Ke, $u, E3e], [0, 0, 2, 0]],
     pie = [3, v, v3e, 0, [hi, Ve, Ke, Ire, Ro], [() => wa, 0, 0, 2, 4]],
     fie = [3, v, are, 0, [Un], [0]],
     hie = [
@@ -49515,7 +49398,7 @@ var kL = D((m) => {
       v,
       R3e,
       0,
-      [ju, Ke, vt],
+      [$u, Ke, vt],
       [
         [2, { [h]: Iw }],
         [0, { [h]: ts }],
@@ -49527,7 +49410,7 @@ var kL = D((m) => {
       v,
       C3e,
       0,
-      [ee, Ve, MM, Ke, ct, hM, oe, af, bHe, xHe],
+      [ee, Ve, MM, Ke, ct, hM, oe, af, bqe, xqe],
       [
         [0, 1],
         [0, 1],
@@ -49546,7 +49429,7 @@ var kL = D((m) => {
       3,
       v,
       P3e,
-      { [Y]: j3e },
+      { [Y]: $3e },
       [V3e, vt, vre],
       [
         [() => FKe, { [De]: 1 }],
@@ -49603,22 +49486,22 @@ var kL = D((m) => {
       v,
       fw,
       0,
-      [ee, y$e, Fn, kte, $u, Tne, Yre],
+      [ee, yje, Fn, kte, ju, Tne, Yre],
       [0, 0, 0, () => uoe, () => Oie, () => cue, () => Jce],
       1,
     ],
     Aie = [3, v, ure, 0, [p5e, GM, Gne], [0, 0, 0]],
-    wie = [3, v, AM, 0, [_M, qHe, VHe], [0, [() => Sn, 0], 0], 1],
-    Oie = [3, v, $u, 0, [p8e, ese], [0, () => Xue]],
+    wie = [3, v, AM, 0, [_M, Hqe, Vqe], [0, [() => Sn, 0], 0], 1],
+    Oie = [3, v, ju, 0, [p8e, ese], [0, () => Xue]],
     Rie = [3, v, G3e, 0, [], []],
     Pie = [3, v, ef, 0, [Ve, Ke, DVe, sGe], [0, 0, 0, 0]],
-    Ry = [3, v, H3e, 0, [hre, gre], [0, 0]],
+    Ry = [3, v, q3e, 0, [hre, gre], [0, 0]],
     pL = [3, v, EM, 0, [Ve], [0], 1],
     Cie = [3, v, fre, 0, [], []],
     fL = [3, v, mre, 0, [Fu, rse], [1, 1]],
     Tie = [3, v, yre, 0, [Un], [0], 1],
     Iie = [3, v, Are, 0, [zu, XM], [0, 0]],
-    kie = [3, v, hze, 0, [jE], [[() => lL, 16]]],
+    kie = [3, v, hze, 0, [$E], [[() => lL, 16]]],
     Nie = [
       3,
       v,
@@ -49645,7 +49528,7 @@ var kL = D((m) => {
       ],
       1,
     ],
-    Mie = [3, v, mze, { [Y]: Du }, [hi, hw], [() => wa, [() => $w, { [Y]: cw }]]],
+    Mie = [3, v, mze, { [Y]: Du }, [hi, hw], [() => wa, [() => jw, { [Y]: cw }]]],
     Lie = [
       3,
       v,
@@ -49672,8 +49555,8 @@ var kL = D((m) => {
       ],
       2,
     ],
-    jie = [3, v, xze, { [Y]: zE }, [yM], [[() => tde, { [De]: 1, [Y]: SM }]]],
-    $ie = [
+    $ie = [3, v, xze, { [Y]: zE }, [yM], [[() => tde, { [De]: 1, [Y]: SM }]]],
+    jie = [
       3,
       v,
       vze,
@@ -49685,7 +49568,7 @@ var kL = D((m) => {
       ],
       1,
     ],
-    Vie = [3, v, _ze, 0, [qg], [[() => dL, 16]]],
+    Vie = [3, v, _ze, 0, [Hg], [[() => dL, 16]]],
     zie = [
       3,
       v,
@@ -49698,8 +49581,8 @@ var kL = D((m) => {
       ],
       1,
     ],
-    qie = [3, v, Oze, 0, [n_], [[() => IL, 16]]],
-    Hie = [
+    Hie = [3, v, Oze, 0, [n_], [[() => IL, 16]]],
+    qie = [
       3,
       v,
       Rze,
@@ -49725,7 +49608,7 @@ var kL = D((m) => {
       ],
       2,
     ],
-    Kie = [3, v, Cze, 0, [Hg], [[() => Dw, 16]]],
+    Kie = [3, v, Cze, 0, [qg], [[() => Dw, 16]]],
     Yie = [
       3,
       v,
@@ -49766,7 +49649,7 @@ var kL = D((m) => {
     Zie = [
       3,
       v,
-      jze,
+      $ze,
       0,
       [ee, oe],
       [
@@ -49779,7 +49662,7 @@ var kL = D((m) => {
     tae = [
       3,
       v,
-      $ze,
+      jze,
       0,
       [ee, oe],
       [
@@ -49788,7 +49671,7 @@ var kL = D((m) => {
       ],
       1,
     ],
-    rae = [3, v, qze, 0, [Ore], [[() => sae, 16]]],
+    rae = [3, v, Hze, 0, [Ore], [[() => sae, 16]]],
     nae = [
       3,
       v,
@@ -49801,7 +49684,7 @@ var kL = D((m) => {
       ],
       1,
     ],
-    sae = [3, v, Ore, 0, [$re], [() => Kce], 1],
+    sae = [3, v, Ore, 0, [jre], [() => Kce], 1],
     oae = [3, v, Xze, 0, [Rre], [[() => aae, 16]]],
     iae = [
       3,
@@ -49815,8 +49698,8 @@ var kL = D((m) => {
       ],
       1,
     ],
-    aae = [3, v, Rre, 0, [Hre, Un, ef], [() => Qce, 0, () => Ry], 2],
-    cae = [3, v, Hze, 0, [Wg], [[() => Mw, 16]]],
+    aae = [3, v, Rre, 0, [qre, Un, ef], [() => Qce, 0, () => Ry], 2],
+    cae = [3, v, qze, 0, [Wg], [[() => Mw, 16]]],
     lae = [
       3,
       v,
@@ -49842,11 +49725,11 @@ var kL = D((m) => {
       ],
       1,
     ],
-    dae = [3, v, tqe, 0, [YE], [[() => AL, 16]]],
+    dae = [3, v, tHe, 0, [YE], [[() => AL, 16]]],
     pae = [
       3,
       v,
-      rqe,
+      rHe,
       0,
       [ee, oe],
       [
@@ -49855,11 +49738,11 @@ var kL = D((m) => {
       ],
       1,
     ],
-    fae = [3, v, sqe, 0, [mne], [[0, 16]]],
+    fae = [3, v, sHe, 0, [mne], [[0, 16]]],
     hae = [
       3,
       v,
-      oqe,
+      oHe,
       0,
       [ee, oe],
       [
@@ -49868,11 +49751,11 @@ var kL = D((m) => {
       ],
       1,
     ],
-    mae = [3, v, aqe, 0, [dne], [[() => fle, 16]]],
+    mae = [3, v, aHe, 0, [dne], [[() => fle, 16]]],
     gae = [
       3,
       v,
-      cqe,
+      cHe,
       0,
       [ee, oe],
       [
@@ -49881,11 +49764,11 @@ var kL = D((m) => {
       ],
       1,
     ],
-    yae = [3, v, uqe, 0, [ZE], [[() => RL, 16]]],
+    yae = [3, v, uHe, 0, [ZE], [[() => RL, 16]]],
     Sae = [
       3,
       v,
-      hqe,
+      hHe,
       0,
       [ee, oe],
       [
@@ -49894,11 +49777,11 @@ var kL = D((m) => {
       ],
       1,
     ],
-    bae = [3, v, pqe, { [Y]: e_ }, [pne], [0]],
+    bae = [3, v, pHe, { [Y]: e_ }, [pne], [0]],
     xae = [
       3,
       v,
-      fqe,
+      fHe,
       0,
       [ee, oe],
       [
@@ -49907,11 +49790,11 @@ var kL = D((m) => {
       ],
       1,
     ],
-    vae = [3, v, gqe, { [Y]: fi }, [Rw], [[() => Oa, 0]], 1],
+    vae = [3, v, gHe, { [Y]: fi }, [Rw], [[() => Oa, 0]], 1],
     Eae = [
       3,
       v,
-      yqe,
+      yHe,
       0,
       [ee, oe],
       [
@@ -49920,11 +49803,11 @@ var kL = D((m) => {
       ],
       1,
     ],
-    _ae = [3, v, bqe, { [Y]: s_ }, [Un, qre], [0, [0, { [Y]: Vre }]]],
+    _ae = [3, v, bHe, { [Y]: s_ }, [Un, Hre], [0, [0, { [Y]: Vre }]]],
     Aae = [
       3,
       v,
-      xqe,
+      xHe,
       0,
       [ee, oe],
       [
@@ -49936,15 +49819,15 @@ var kL = D((m) => {
     wae = [
       3,
       v,
-      Eqe,
+      EHe,
       { [Y]: o_ },
-      [jM, TM, EM, VM],
+      [$M, TM, EM, VM],
       [() => OL, () => mL, () => pL, [() => sde, 0]],
     ],
     Oae = [
       3,
       v,
-      _qe,
+      _He,
       0,
       [ee, oe],
       [
@@ -49956,15 +49839,15 @@ var kL = D((m) => {
     Rae = [
       3,
       v,
-      Oqe,
+      OHe,
       { [Y]: Du },
       [hi, hw, vt],
-      [() => wa, [() => $w, { [Y]: cw }], [0, { [h]: Pt }]],
+      [() => wa, [() => jw, { [Y]: cw }], [0, { [h]: Pt }]],
     ],
     Pae = [
       3,
       v,
-      Tqe,
+      THe,
       0,
       [ee, Ve, Ke, ct, oe],
       [
@@ -49979,9 +49862,9 @@ var kL = D((m) => {
     Cae = [
       3,
       v,
-      Rqe,
+      RHe,
       0,
-      [Mte, Sw, Ro, Uu, Jt, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, ms, jn, vt, py],
+      [Mte, Sw, Ro, Uu, Jt, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, ms, $n, vt, py],
       [
         [() => Ol, 16],
         [0, { [h]: kw }],
@@ -50007,7 +49890,7 @@ var kL = D((m) => {
     Tae = [
       3,
       v,
-      Iqe,
+      IHe,
       0,
       [ee, Ve, ty, Ke, ct, oe, uw],
       [
@@ -50024,9 +49907,9 @@ var kL = D((m) => {
     Iae = [
       3,
       v,
-      Pqe,
-      { [Y]: kqe },
-      [ju, Ro, Ke, vt, Jt, Gte, NGe, Fn, DGe],
+      PHe,
+      { [Y]: kHe },
+      [$u, Ro, Ke, vt, Jt, Gte, NGe, Fn, DGe],
       [
         [2, { [h]: Iw }],
         [4, { [h]: gw }],
@@ -50042,7 +49925,7 @@ var kL = D((m) => {
     kae = [
       3,
       v,
-      Cqe,
+      CHe,
       0,
       [v5e, xw, ene, yw, Aa, vw],
       [[1, { [Y]: bw }], 0, 0, 1, 2, [() => t9e, { [De]: 1, [Y]: Ew }]],
@@ -50050,7 +49933,7 @@ var kL = D((m) => {
     Nae = [
       3,
       v,
-      Nqe,
+      NHe,
       0,
       [ee, Ve, bGe, Ke, yw, xw, rn, Po, nn, ct, oe],
       [
@@ -50068,11 +49951,11 @@ var kL = D((m) => {
       ],
       3,
     ],
-    Bae = [3, v, jqe, 0, [KE], [[() => vL, { [ot]: 1, [Y]: KE }]]],
+    Bae = [3, v, $He, 0, [KE], [[() => vL, { [ot]: 1, [Y]: KE }]]],
     Dae = [
       3,
       v,
-      $qe,
+      jHe,
       0,
       [ee, Ve, Ke, ct, oe],
       [
@@ -50084,11 +49967,11 @@ var kL = D((m) => {
       ],
       2,
     ],
-    Mae = [3, v, Lqe, 0, [XE], [[() => xL, 16]]],
+    Mae = [3, v, LHe, 0, [XE], [[() => xL, 16]]],
     Lae = [
       3,
       v,
-      Uqe,
+      UHe,
       0,
       [ee, oe],
       [
@@ -50100,18 +49983,18 @@ var kL = D((m) => {
     Uae = [
       3,
       v,
-      Vqe,
+      VHe,
       0,
       [
         Wp,
-        ju,
+        $u,
         lw,
         Ea,
-        qM,
+        HM,
         Ro,
         Uu,
         Jt,
-        Hr,
+        qr,
         Gr,
         Wr,
         Yr,
@@ -50131,9 +50014,9 @@ var kL = D((m) => {
         pw,
         Zp,
         pi,
-        qE,
+        HE,
         gy,
-        jn,
+        $n,
         lf,
         rn,
         nn,
@@ -50180,7 +50063,7 @@ var kL = D((m) => {
         [0, { [h]: bM }],
         [0, { [h]: ay }],
         [4, { [h]: pi }],
-        [0, { [h]: qE }],
+        [0, { [h]: HE }],
         [0, { [h]: Oy }],
         [0, { [h]: es }],
         [128, { [gf]: _f }],
@@ -50204,9 +50087,9 @@ var kL = D((m) => {
     Fae = [
       3,
       v,
-      zqe,
+      zHe,
       0,
-      [ee, Ve, af, kre, cy, Dre, $p, vne, Ene, _ne, Ane, wne, One, Ke, rn, Po, nn, ct, vl, oe, uw],
+      [ee, Ve, af, kre, cy, Dre, jp, vne, Ene, _ne, Ane, wne, One, Ke, rn, Po, nn, ct, vl, oe, uw],
       [
         [0, 1],
         [0, 1],
@@ -50214,7 +50097,7 @@ var kL = D((m) => {
         [4, { [h]: IM }],
         [0, { [h]: cf }],
         [4, { [h]: NM }],
-        [0, { [h]: $p }],
+        [0, { [h]: jp }],
         [0, { [le]: ose }],
         [0, { [le]: ise }],
         [0, { [le]: ase }],
@@ -50232,11 +50115,11 @@ var kL = D((m) => {
       ],
       2,
     ],
-    jae = [3, v, qqe, 0, [t_], [[() => EL, { [ot]: 1, [Y]: t_ }]]],
-    $ae = [
+    $ae = [3, v, HHe, 0, [t_], [[() => EL, { [ot]: 1, [Y]: t_ }]]],
+    jae = [
       3,
       v,
-      Hqe,
+      qHe,
       0,
       [ee, Ve, Ke, ct, oe],
       [
@@ -50251,7 +50134,7 @@ var kL = D((m) => {
     Vae = [
       3,
       v,
-      Kqe,
+      KHe,
       { [Y]: fi },
       [Rw, Ke],
       [
@@ -50263,7 +50146,7 @@ var kL = D((m) => {
     zae = [
       3,
       v,
-      Xqe,
+      XHe,
       0,
       [ee, Ve, Ke, oe, ct],
       [
@@ -50275,10 +50158,10 @@ var kL = D((m) => {
       ],
       2,
     ],
-    qae = [
+    Hae = [
       3,
       v,
-      Yqe,
+      YHe,
       0,
       [Wp, vt],
       [
@@ -50286,10 +50169,10 @@ var kL = D((m) => {
         [0, { [h]: Pt }],
       ],
     ],
-    Hae = [
+    qae = [
       3,
       v,
-      Qqe,
+      QHe,
       0,
       [ee, Ve, ct, oe],
       [
@@ -50303,9 +50186,9 @@ var kL = D((m) => {
     Gae = [
       3,
       v,
-      nHe,
+      nqe,
       0,
-      [Wp, lw, Uu, Jt, nGe, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, Ke, pw, jn, Zn, Ln, Fn, vt],
+      [Wp, lw, Uu, Jt, nGe, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, Ke, pw, $n, Zn, Ln, Fn, vt],
       [
         [() => Ol, 16],
         [0, { [h]: JM }],
@@ -50334,26 +50217,26 @@ var kL = D((m) => {
     Wae = [
       3,
       v,
-      sHe,
+      sqe,
       0,
-      [ee, Ve, uc, vl, $p, ct, oe, uw],
+      [ee, Ve, uc, vl, jp, ct, oe, uw],
       [
         [0, 1],
         [0, 1],
         [0, { [le]: yf }],
         [1, { [le]: Sy }],
-        [0, { [h]: $p }],
+        [0, { [h]: jp }],
         [0, { [h]: ut }],
         [0, { [h]: ie }],
         [0, { [h]: Tw }],
       ],
       4,
     ],
-    Kae = [3, v, tHe, 0, [QE], [[() => wL, 16]]],
+    Kae = [3, v, tqe, 0, [QE], [[() => wL, 16]]],
     Yae = [
       3,
       v,
-      rHe,
+      rqe,
       0,
       [ee, oe],
       [
@@ -50364,13 +50247,13 @@ var kL = D((m) => {
     ],
     Xae = [3, v, Pre, 0, [Kne], [0], 1],
     Qae = [3, v, PM, 0, [CM, hne], [[() => hL, { [hse]: [fse, nse] }], 0]],
-    hL = [3, v, CM, 0, [my, vM, q3e, of, z5e], [[0, { [pWe]: 1, [Y]: BKe }], 0, 0, 0, 0], 1],
+    hL = [3, v, CM, 0, [my, vM, H3e, of, z5e], [[0, { [pWe]: 1, [Y]: BKe }], 0, 0, 0, 0], 1],
     Jae = [
       3,
       v,
-      iHe,
+      iqe,
       0,
-      [fM, X$e, Y$e, mM, L$e],
+      [fM, Xje, Yje, mM, Lje],
       [
         [0, { [h]: yse }],
         [0, { [h]: gWe }],
@@ -50382,7 +50265,7 @@ var kL = D((m) => {
     Zae = [
       3,
       v,
-      aHe,
+      aqe,
       0,
       [ee, oe],
       [
@@ -50394,17 +50277,17 @@ var kL = D((m) => {
     ece = [
       3,
       v,
-      uHe,
+      uqe,
       0,
       [
-        ju,
+        $u,
         lw,
         Ea,
-        qM,
-        $$e,
+        HM,
+        jje,
         Ro,
         Uu,
-        Hr,
+        qr,
         Gr,
         Wr,
         Yr,
@@ -50425,9 +50308,9 @@ var kL = D((m) => {
         Zp,
         pw,
         pi,
-        qE,
+        HE,
         gy,
-        jn,
+        $n,
         lf,
         rn,
         nn,
@@ -50474,7 +50357,7 @@ var kL = D((m) => {
         [0, { [h]: ay }],
         [0, { [h]: bM }],
         [4, { [h]: pi }],
-        [0, { [h]: qE }],
+        [0, { [h]: HE }],
         [0, { [h]: Oy }],
         [0, { [h]: es }],
         [128, { [gf]: _f }],
@@ -50498,9 +50381,9 @@ var kL = D((m) => {
     tce = [
       3,
       v,
-      dHe,
+      dqe,
       0,
-      [ee, Ve, af, kre, cy, Dre, $p, vne, Ene, _ne, Ane, wne, One, Ke, rn, Po, nn, ct, vl, oe, uw],
+      [ee, Ve, af, kre, cy, Dre, jp, vne, Ene, _ne, Ane, wne, One, Ke, rn, Po, nn, ct, vl, oe, uw],
       [
         [0, 1],
         [0, 1],
@@ -50508,7 +50391,7 @@ var kL = D((m) => {
         [4, { [h]: IM }],
         [0, { [h]: cf }],
         [4, { [h]: NM }],
-        [0, { [h]: $p }],
+        [0, { [h]: jp }],
         [0, { [le]: ose }],
         [0, { [le]: ise }],
         [0, { [le]: ase }],
@@ -50529,7 +50412,7 @@ var kL = D((m) => {
     mL = [3, v, TM, 0, [l5e], [0], 1],
     gL = [3, v, BM, 0, [of, vM], [0, 0]],
     yL = [3, v, kM, 0, [rre, BVe, Mre, t8e], [() => Goe, 0, () => mce, () => ule]],
-    rce = [3, v, IHe, 0, [Tt, Hu], [0, [() => Oa, { [De]: 1, [Y]: Ns }]]],
+    rce = [3, v, Iqe, 0, [Tt, qu], [0, [() => Oa, { [De]: 1, [Y]: Ns }]]],
     Bw = [
       3,
       v,
@@ -50539,39 +50422,39 @@ var kL = D((m) => {
       [0, 0, [() => a9e, { [De]: 1, [Y]: Yne }], [() => nce, 0]],
       3,
     ],
-    nce = [3, v, NHe, 0, [Tt, Ns, ry], [0, () => Rl, [() => rce, 0]]],
+    nce = [3, v, Nqe, 0, [Tt, Ns, ry], [0, () => Rl, [() => rce, 0]]],
     Dw = [
       3,
       v,
-      Hg,
+      qg,
       0,
-      [fw, mHe, tn, AHe, a5e, cc, _Ge],
+      [fw, mqe, tn, Aqe, a5e, cc, _Ge],
       [[() => sce, 0], 2, 0, 0, () => cce, () => ice, [() => GKe, 0]],
       5,
     ],
-    sce = [3, v, hHe, 0, [Nne], [[() => ace, 0]], 1],
+    sce = [3, v, hqe, 0, [Nne], [[() => ace, 0]], 1],
     oce = [
       3,
       v,
-      gHe,
+      gqe,
       0,
-      [jne, HM],
+      [$ne, qM],
       [
         [() => Iue, { [Y]: Une }],
         [() => Pue, { [Y]: ww }],
       ],
     ],
-    ice = [3, v, yHe, 0, [Tt], [0], 1],
-    ace = [3, v, CHe, 0, [ee, wre, O$e, Tt, AM], [0, 0, 0, 0, [() => oce, 0]], 2],
-    cce = [3, v, THe, 0, [ize], [0], 1],
-    lce = [3, v, HE, 0, [Jp, $u], [0, () => wf], 1],
+    ice = [3, v, yqe, 0, [Tt], [0], 1],
+    ace = [3, v, Cqe, 0, [ee, wre, Oje, Tt, AM], [0, 0, 0, 0, [() => oce, 0]], 2],
+    cce = [3, v, Tqe, 0, [ize], [0], 1],
+    lce = [3, v, qE, 0, [Jp, ju], [0, () => wf], 1],
     uce = [3, v, Bre, 0, [Jp, YM, ef, hy, Ow], [0, 0, () => Ry, 0, 0], 1],
-    dce = [3, v, kHe, 0, [Jp, $u], [0, () => wf], 1],
-    pce = [3, v, GE, 0, [Aw, $u], [() => Uw, () => wf], 1],
+    dce = [3, v, kqe, 0, [Jp, ju], [0, () => wf], 1],
+    pce = [3, v, GE, 0, [Aw, ju], [() => Uw, () => wf], 1],
     fce = [3, v, Lre, 0, [YM, hy, Aw, ef, Ow], [0, 0, () => Uw, () => Ry, 0], 3],
-    hce = [3, v, UHe, 0, [Aw], [() => Uw], 1],
-    mce = [3, v, MHe, 0, [my], [0]],
-    gce = [3, v, LHe, 0, [$M], [0]],
+    hce = [3, v, Uqe, 0, [Aw], [() => Uw], 1],
+    mce = [3, v, Mqe, 0, [my], [0]],
+    gce = [3, v, Lqe, 0, [jM], [0]],
     yce = [
       3,
       v,
@@ -50601,20 +50484,20 @@ var kL = D((m) => {
       ],
       1,
     ],
-    xce = [3, v, q4e, 0, [Tt, Hu, cne, lne], [0, [() => Oa, { [De]: 1, [Y]: Ns }], 1, 1]],
-    vce = [3, v, H4e, 0, [Tt, Ns, cne, lne, ry], [0, () => Rl, 1, 1, [() => xce, 0]]],
+    xce = [3, v, H4e, 0, [Tt, qu, cne, lne], [0, [() => Oa, { [De]: 1, [Y]: Ns }], 1, 1]],
+    vce = [3, v, q4e, 0, [Tt, Ns, cne, lne, ry], [0, () => Rl, 1, 1, [() => xce, 0]]],
     Ece = [
       3,
       v,
-      QHe,
-      { [Y]: JHe },
+      Qqe,
+      { [Y]: Jqe },
       [Aa, Jn, df, Ite],
       [2, 0, 0, [() => MKe, { [De]: 1, [Y]: zg }]],
     ],
     _ce = [
       3,
       v,
-      ZHe,
+      Zqe,
       0,
       [ee, Jn, oe],
       [
@@ -50624,7 +50507,7 @@ var kL = D((m) => {
       ],
       1,
     ],
-    Ace = [3, v, s4e, 0, [Aa, Jn, df, Nre], [2, 0, 0, [() => qKe, { [De]: 1, [Y]: Gg }]]],
+    Ace = [3, v, s4e, 0, [Aa, Jn, df, Nre], [2, 0, 0, [() => HKe, { [De]: 1, [Y]: Gg }]]],
     wce = [
       3,
       v,
@@ -50644,7 +50527,7 @@ var kL = D((m) => {
       t4e,
       { [Y]: x4e },
       [Jn, Tre, Aa, df],
-      [0, [() => HKe, { [De]: 1, [Y]: Hg }], 2, 0],
+      [0, [() => qKe, { [De]: 1, [Y]: qg }], 2, 0],
     ],
     Rce = [
       3,
@@ -50664,7 +50547,7 @@ var kL = D((m) => {
       v,
       a4e,
       { [Y]: v4e },
-      [Aa, Jn, df, jre],
+      [Aa, Jn, df, $re],
       [2, 0, 0, [() => KKe, { [De]: 1, [Y]: Wg }]],
     ],
     Cce = [
@@ -50680,7 +50563,7 @@ var kL = D((m) => {
       ],
       1,
     ],
-    Tce = [3, v, l4e, { [Y]: WHe }, [gM, hi, Jn, Tt], [[() => ede, 0], () => wa, 0, 0]],
+    Tce = [3, v, l4e, { [Y]: Wqe }, [gM, hi, Jn, Tt], [[() => ede, 0], () => wa, 0, 0]],
     Ice = [
       3,
       v,
@@ -50694,7 +50577,7 @@ var kL = D((m) => {
         [0, { [le]: Q5e }],
       ],
     ],
-    kce = [3, v, p4e, { [Y]: KHe }, [gM, Jn], [[() => ede, 0], 0]],
+    kce = [3, v, p4e, { [Y]: Kqe }, [gM, Jn], [[() => ede, 0], 0]],
     Nce = [
       3,
       v,
@@ -50722,8 +50605,8 @@ var kL = D((m) => {
         0,
         1,
         2,
-        [() => YKe, { [De]: 1, [Y]: q5e }],
-        [() => jw, { [De]: 1 }],
+        [() => YKe, { [De]: 1, [Y]: H5e }],
+        [() => $w, { [De]: 1 }],
         0,
         [0, { [h]: Pt }],
       ],
@@ -50752,7 +50635,7 @@ var kL = D((m) => {
       v,
       C4e,
       0,
-      [z$e, ee, Ve, Sw, Ute, Fre, b$e, Jn, df, vt],
+      [zje, ee, Ve, Sw, Ute, Fre, bje, Jn, df, vt],
       [[() => LKe, 0], 0, 0, [0, { [h]: kw }], 0, 1, 1, 0, 0, [0, { [h]: Pt }]],
     ],
     Lce = [
@@ -50779,7 +50662,7 @@ var kL = D((m) => {
       I4e,
       { [Y]: Ure },
       [Aa, Kre, lGe, ire, zu, Tt, bl, uf, dw, xl, vt],
-      [2, 0, 0, [() => nde, { [De]: 1 }], 0, 0, 0, 1, [() => jw, { [De]: 1 }], 0, [0, { [h]: Pt }]],
+      [2, 0, 0, [() => nde, { [De]: 1 }], 0, 0, 0, 1, [() => $w, { [De]: 1 }], 0, [0, { [h]: Pt }]],
     ],
     Fce = [
       3,
@@ -50800,12 +50683,12 @@ var kL = D((m) => {
       ],
       1,
     ],
-    jce = [
+    $ce = [
       3,
       v,
       B4e,
       { [Y]: Ure },
-      [Aa, ire, zu, Tt, bl, uf, dw, xl, FHe, Jn, df, kne, vt],
+      [Aa, ire, zu, Tt, bl, uf, dw, xl, Fqe, Jn, df, kne, vt],
       [
         2,
         [() => nde, { [De]: 1 }],
@@ -50813,7 +50696,7 @@ var kL = D((m) => {
         0,
         0,
         1,
-        [() => jw, { [De]: 1 }],
+        [() => $w, { [De]: 1 }],
         0,
         1,
         0,
@@ -50822,7 +50705,7 @@ var kL = D((m) => {
         [0, { [h]: Pt }],
       ],
     ],
-    $ce = [
+    jce = [
       3,
       v,
       M4e,
@@ -50848,7 +50731,7 @@ var kL = D((m) => {
       v,
       D4e,
       { [Y]: W4e },
-      [Aa, mw, tse, Jre, gGe, H5e, cre, zu, Tt, bl, uf, dw, xl, vt],
+      [Aa, mw, tse, Jre, gGe, q5e, cre, zu, Tt, bl, uf, dw, xl, vt],
       [
         2,
         0,
@@ -50856,12 +50739,12 @@ var kL = D((m) => {
         0,
         0,
         [() => JKe, { [De]: 1, [Y]: G5e }],
-        [() => jKe, { [De]: 1, [Y]: ju }],
+        [() => $Ke, { [De]: 1, [Y]: $u }],
         0,
         0,
         0,
         1,
-        [() => jw, { [De]: 1 }],
+        [() => $w, { [De]: 1 }],
         0,
         [0, { [h]: Pt }],
       ],
@@ -50886,11 +50769,11 @@ var kL = D((m) => {
       ],
       1,
     ],
-    qce = [
+    Hce = [
       3,
       v,
-      j4e,
-      { [Y]: $4e },
+      $4e,
+      { [Y]: j4e },
       [Nte, Fte, ee, Ve, uc, xw, ene, yw, Aa, vw, BM, hi, Fn, vt, Ze, ms, Ke],
       [
         [4, { [h]: mse }],
@@ -50912,7 +50795,7 @@ var kL = D((m) => {
         [0, { [h]: ts }],
       ],
     ],
-    Hce = [
+    qce = [
       3,
       v,
       V4e,
@@ -50933,22 +50816,22 @@ var kL = D((m) => {
       3,
     ],
     Gce = [3, v, b4e, 0, [my, zu], [0, 0]],
-    SL = [3, v, DM, 0, [d5e, x5e, Hne, Wne], [0, 0, [() => i9e, 0], [() => Lue, 0]], 2],
-    Wce = [3, v, iM, 0, [GE, HE, $E], [() => pce, () => lce, () => moe], 1],
-    Kce = [3, v, $re, 0, [ure, Lre, Bre, $te], [() => Aie, () => fce, () => uce, () => goe], 1],
+    SL = [3, v, DM, 0, [d5e, x5e, qne, Wne], [0, 0, [() => i9e, 0], [() => Lue, 0]], 2],
+    Wce = [3, v, iM, 0, [GE, qE, jE], [() => pce, () => lce, () => moe], 1],
+    Kce = [3, v, jre, 0, [ure, Lre, Bre, jte], [() => Aie, () => fce, () => uce, () => goe], 1],
     Yce = [3, v, zre, 0, [zu, XM], [0, 0]],
-    Xce = [3, v, aM, 0, [$ne], [() => yue], 1],
-    Qce = [3, v, Hre, 0, [Vne], [() => Sue], 1],
-    wf = [3, v, tGe, 0, [D8e, $He], [0, 0], 1],
+    Xce = [3, v, aM, 0, [jne], [() => yue], 1],
+    Qce = [3, v, qre, 0, [Vne], [() => Sue], 1],
+    wf = [3, v, tGe, 0, [D8e, jqe], [0, 0], 1],
     Jce = [3, v, Yre, 0, [Un, Z3e], [0, () => CL], 1],
-    Zce = [3, v, K4e, 0, [Tt, Hu, Lte], [0, [() => Oa, { [De]: 1, [Y]: Ns }], 0]],
+    Zce = [3, v, K4e, 0, [Tt, qu, Lte], [0, [() => Oa, { [De]: 1, [Y]: Ns }], 0]],
     Mw = [3, v, Wg, 0, [tn, cc], [0, [() => ide, 0]], 1],
     ele = [
       3,
       v,
       Gre,
       0,
-      [uc, Ve, DHe, Fn, hi, BM, Ze, ms, Ke],
+      [uc, Ve, Dqe, Fn, hi, BM, Ze, ms, Ke],
       [0, 0, 4, 0, () => wa, () => gL, 0, 0, 0],
     ],
     tle = [3, v, tne, 0, [Qre, Zre], [1, 1]],
@@ -50960,7 +50843,7 @@ var kL = D((m) => {
       0,
       [h5e, a8e, S4e, fre],
       [
-        [() => c9e, { [De]: 1, [Y]: qne }],
+        [() => c9e, { [De]: 1, [Y]: Hne }],
         [() => r9e, { [De]: 1, [Y]: bne }],
         [() => WKe, { [De]: 1, [Y]: uVe }],
         () => Cie,
@@ -50972,10 +50855,10 @@ var kL = D((m) => {
       v,
       une,
       0,
-      [Ve, Ro, Jt, Ze, ms, qu, Fn, hi, zM],
+      [Ve, Ro, Jt, Ze, ms, Hu, Fn, hi, zM],
       [0, 4, 0, [64, { [De]: 1 }], 0, 1, 0, () => wa, () => TL],
     ],
-    sle = [3, v, AGe, 0, [Ve, Ke, Jt, E4e, qu], [0, 0, 0, 6, 1], 1],
+    sle = [3, v, AGe, 0, [Ve, Ke, Jt, E4e, Hu], [0, 0, 0, 6, 1], 1],
     xL = [3, v, XE, 0, [OGe, mf], [0, () => ole]],
     vL = [3, v, PGe, 0, [Un], [0]],
     EL = [3, v, CGe, 0, [Xre, N8e, K3e, mre], [0, 5, 0, () => fL]],
@@ -50985,7 +50868,7 @@ var kL = D((m) => {
       v,
       BGe,
       0,
-      [vl, qu, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en],
+      [vl, Hu, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en],
       [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     ],
     ale = [
@@ -50993,7 +50876,7 @@ var kL = D((m) => {
       v,
       LGe,
       0,
-      [Jt, Ze, ms, qu, Fn, Ve, Ke, Ire, Ro, hi, zM],
+      [Jt, Ze, ms, Hu, Fn, Ve, Ke, Ire, Ro, hi, zM],
       [0, [64, { [De]: 1 }], 0, 1, 0, 0, 0, 2, 4, () => wa, () => TL],
     ],
     cle = [3, v, ine, 0, [i5e], [[() => gue, 0]]],
@@ -51007,12 +50890,12 @@ var kL = D((m) => {
       v,
       Ew,
       0,
-      [vl, Ro, Jt, qu, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en],
+      [vl, Ro, Jt, Hu, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en],
       [1, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     ],
     ple = [3, v, JE, { [Y]: JE }, [P6e], [0]],
     fle = [3, v, dne, 0, [ate], [[2, { [Y]: ate }]]],
-    hle = [3, v, gne, 0, [Hte, zte, qte], [1, 1, 1]],
+    hle = [3, v, gne, 0, [qte, zte, Hte], [1, 1, 1]],
     mle = [3, v, C6e, 0, [pre], [[() => hle, { [ZM]: 1 }]]],
     wL = [
       3,
@@ -51032,10 +50915,10 @@ var kL = D((m) => {
       v,
       GGe,
       0,
-      [ee, jE, Ut, Ze, oe],
+      [ee, $E, Ut, Ze, oe],
       [
         [0, 1],
-        [() => lL, { [ot]: 1, [Y]: jE }],
+        [() => lL, { [ot]: 1, [Y]: $E }],
         [0, { [h]: Lt }],
         [0, { [h]: Et }],
         [0, { [h]: ie }],
@@ -51080,7 +50963,7 @@ var kL = D((m) => {
     ble = [
       3,
       v,
-      qGe,
+      HGe,
       0,
       [ee, tn, zg, oe],
       [
@@ -51111,10 +50994,10 @@ var kL = D((m) => {
       v,
       JGe,
       0,
-      [ee, qg, Ut, Ze, oe],
+      [ee, Hg, Ut, Ze, oe],
       [
         [0, 1],
-        [() => dL, { [ot]: 1, [Y]: qg }],
+        [() => dL, { [ot]: 1, [Y]: Hg }],
         [0, { [h]: Lt }],
         [0, { [h]: Et }],
         [0, { [h]: ie }],
@@ -51155,11 +51038,11 @@ var kL = D((m) => {
       v,
       r6e,
       0,
-      [ee, tn, Hg, oe],
+      [ee, tn, qg, oe],
       [
         [0, 1],
         [0, { [le]: Co }],
-        [() => Dw, { [ot]: 1, [Y]: Hg }],
+        [() => Dw, { [ot]: 1, [Y]: qg }],
         [0, { [h]: ie }],
       ],
       3,
@@ -51214,7 +51097,7 @@ var kL = D((m) => {
       v,
       f6e,
       0,
-      [ee, cM, oe, $8e],
+      [ee, cM, oe, j8e],
       [
         [0, 1],
         [() => bL, { [ot]: 1, [Y]: cM }],
@@ -51361,7 +51244,7 @@ var kL = D((m) => {
       v,
       D6e,
       0,
-      [Ve, ty, Sw, Jt, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, ms, jn, vt],
+      [Ve, ty, Sw, Jt, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, ms, $n, vt],
       [
         0,
         0,
@@ -51382,12 +51265,12 @@ var kL = D((m) => {
         [0, { [h]: Pt }],
       ],
     ],
-    jle = [
+    $le = [
       3,
       v,
       L6e,
       0,
-      [ee, Ve, ty, Mte, Ke, one, Ze, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, Ut, ct, oe],
+      [ee, Ve, ty, Mte, Ke, one, Ze, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, Ut, ct, oe],
       [
         [0, 1],
         [0, 1],
@@ -51412,11 +51295,11 @@ var kL = D((m) => {
       ],
       4,
     ],
-    $le = [3, v, z6e, 0, [vt], [[0, { [h]: Pt }]]],
+    jle = [3, v, z6e, 0, [vt], [[0, { [h]: Pt }]]],
     Vle = [
       3,
       v,
-      q6e,
+      H6e,
       0,
       [ee, Ve, KE, ct, Ke, Ut, Ze, oe],
       [
@@ -51431,11 +51314,11 @@ var kL = D((m) => {
       ],
       2,
     ],
-    zle = [3, v, j6e, 0, [vt], [[0, { [h]: Pt }]]],
-    qle = [
+    zle = [3, v, $6e, 0, [vt], [[0, { [h]: Pt }]]],
+    Hle = [
       3,
       v,
-      $6e,
+      j6e,
       0,
       [ee, XE, ct, Xne, Ut, Ze, oe],
       [
@@ -51449,12 +51332,12 @@ var kL = D((m) => {
       ],
       1,
     ],
-    Hle = [
+    qle = [
       3,
       v,
-      H6e,
+      q6e,
       0,
-      [Ea, Jt, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, ms, jn, Ke, rn, nn, Zn, lc, Ln, qu, vt],
+      [Ea, Jt, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, ms, $n, Ke, rn, nn, Zn, lc, Ln, Hu, vt],
       [
         [0, { [h]: by }],
         [0, { [h]: Jt }],
@@ -51498,7 +51381,7 @@ var kL = D((m) => {
         Ut,
         Zp,
         Ze,
-        Hr,
+        qr,
         Gr,
         Wr,
         Yr,
@@ -51517,7 +51400,7 @@ var kL = D((m) => {
         sf,
         Y5e,
         lf,
-        jn,
+        $n,
         Fn,
         gy,
         rn,
@@ -51654,15 +51537,15 @@ var kL = D((m) => {
     ],
     Uw = [3, v, Aw, 0, [Ea, Fu], [0, 1], 1],
     Zle = [3, v, d8e, 0, [fne], [[21, { [ZM]: 1 }]]],
-    eue = [3, v, Ine, 0, [Cre, pHe, yne, f8e, h8e], [0, 0, 0, 0, 0]],
-    OL = [3, v, jM, 0, [Cre, yne], [0, 0], 1],
+    eue = [3, v, Ine, 0, [Cre, pqe, yne, f8e, h8e], [0, 0, 0, 0, 0]],
+    OL = [3, v, $M, 0, [Cre, yne], [0, 0], 1],
     tue = [3, v, g8e, 0, [], []],
     rue = [
       3,
       v,
       b8e,
       0,
-      [ee, Ve, T8e, y3e, b3e, S3e, x3e, z8e, H8e, q8e, G8e, NVe],
+      [ee, Ve, T8e, y3e, b3e, S3e, x3e, z8e, q8e, H8e, G8e, NVe],
       [
         [0, 1],
         [0, 1],
@@ -51690,15 +51573,15 @@ var kL = D((m) => {
       [0, () => _ie, 0, 1, 0, [() => iue, 0], () => Rue, () => Tie, () => fie],
       2,
     ],
-    oue = [3, v, _8e, 0, [Tt, Hu, nne], [0, [() => Oa, { [De]: 1, [Y]: Ns }], [() => PL, 0]]],
+    oue = [3, v, _8e, 0, [Tt, qu, nne], [0, [() => Oa, { [De]: 1, [Y]: Ns }], [() => PL, 0]]],
     iue = [3, v, A8e, 0, [Tt, Ns, ry, nne], [0, () => Rl, [() => oue, 0], [() => PL, 0]]],
-    PL = [3, v, w8e, 0, [Tt, Ns, jGe], [0, () => Rl, [() => aue, 0]]],
+    PL = [3, v, w8e, 0, [Tt, Ns, $Ge], [0, () => Rl, [() => aue, 0]]],
     aue = [
       3,
       v,
       O8e,
       0,
-      [r8e, Hu],
+      [r8e, qu],
       [
         [() => n9e, { [De]: 1, [Y]: Tt }],
         [() => Oa, { [De]: 1, [Y]: Ns }],
@@ -51744,7 +51627,7 @@ var kL = D((m) => {
       [Fu, Pre, my, Kne, z3e, Mne, ine],
       [1, () => Xae, 0, 0, 0, () => Eue, [() => cle, 0]],
     ],
-    TL = [3, v, zM, 0, [PHe, u8e], [2, 4]],
+    TL = [3, v, zM, 0, [Pqe, u8e], [2, 4]],
     hue = [3, v, Cne, 0, [Ine, ore], [() => eue, () => Coe], 1],
     mue = [3, v, W8e, 0, [sze], [[() => zKe, { [De]: 1, [Y]: Are }]]],
     gue = [
@@ -51752,11 +51635,11 @@ var kL = D((m) => {
       v,
       Y8e,
       0,
-      [J$e, Tt, AM, Z$e, cw, fi, Zne, Fn],
-      [0, 0, [() => wie, 0], 0, [() => $w, 0], [() => Fw, 0], [() => u9e, 0], 0],
+      [Jje, Tt, AM, Zje, cw, fi, Zne, Fn],
+      [0, 0, [() => wie, 0], 0, [() => jw, 0], [() => Fw, 0], [() => u9e, 0], 0],
       2,
     ],
-    yue = [3, v, $ne, 0, [GM, hy], [0, 0], 2],
+    yue = [3, v, jne, 0, [GM, hy], [0, 0], 2],
     Sue = [3, v, Vne, 0, [GM, hy, Ow, Gne], [0, 0, 0, 0], 4],
     bue = [3, v, Lne, 0, [c5e, xre], [1, 1]],
     xue = [3, v, Z8e, 0, [fne], [[() => cde, 16]]],
@@ -51783,9 +51666,9 @@ var kL = D((m) => {
       6,
     ],
     Eue = [3, v, Mne, 0, [kM, bre, Ere, FM], [() => yL, 0, 0, () => _L], 4],
-    _ue = [3, v, r5e, 0, [t5e, HHe], [0, [() => Sn, 0]], 1],
+    _ue = [3, v, r5e, 0, [t5e, qqe], [0, [() => Sn, 0]], 1],
     IL = [3, v, n_, 0, [fy], [[() => o9e, { [De]: 1, [Y]: mf }]], 1],
-    Aue = [3, v, s5e, 0, [j$e, Ln, Vte], [[() => _ue, 0], 2, [() => Soe, 0]]],
+    Aue = [3, v, s5e, 0, [$je, Ln, Vte], [[() => _ue, 0], 2, [() => Soe, 0]]],
     wue = [
       3,
       v,
@@ -51802,11 +51685,11 @@ var kL = D((m) => {
     ],
     Oue = [3, v, r_, { [Y]: r_ }, [], []],
     Rue = [3, v, Fne, 0, [Dne, Rne], [() => Cue, () => nue]],
-    Pue = [3, v, HM, { [Y]: ww }, [jHe], [[() => Sn, 0]], 1],
+    Pue = [3, v, qM, { [Y]: ww }, [$qe], [[() => Sn, 0]], 1],
     Cue = [3, v, Dne, 0, [Un], [0], 1],
-    Tue = [3, v, n5e, { [Y]: ww }, [zHe, Ln], [[() => DKe, 0], 2], 1],
-    Iue = [3, v, jne, { [Y]: Une }, [], []],
-    kue = [3, v, zne, 0, [Hte, zte, qte], [1, 1, 1]],
+    Tue = [3, v, n5e, { [Y]: ww }, [zqe, Ln], [[() => DKe, 0], 2], 1],
+    Iue = [3, v, $ne, { [Y]: Une }, [], []],
+    kue = [3, v, zne, 0, [qte, zte, Hte], [1, 1, 1]],
     Nue = [3, v, V8e, 0, [pre], [[() => kue, { [ZM]: 1 }]]],
     Bue = [3, v, Bne, 0, [m3e], [() => Due]],
     Due = [3, v, L8e, 0, [MGe, fw], [0, () => poe], 2],
@@ -51824,26 +51707,26 @@ var kL = D((m) => {
         [() => ple, { [Y]: JE }],
       ],
     ],
-    Uue = [3, v, Yne, 0, [Fu, jte], [1, 0], 2],
+    Uue = [3, v, Yne, 0, [Fu, $te], [1, 0], 2],
     Fue = [
       3,
       v,
-      qne,
+      Hne,
       0,
       [u5e, wM, tn, cc],
       [[0, { [Y]: A5e }], [64, { [De]: 1, [Y]: OM }], 0, [() => Lw, 0]],
       2,
     ],
-    jue = [3, v, Qne, 0, [dre, Fu, Fn], [5, 1, 0]],
-    $ue = [
+    $ue = [3, v, Qne, 0, [dre, Fu, Fn], [5, 1, 0]],
+    jue = [
       3,
       v,
       P5e,
       0,
-      [ee, $E, Ut, Ze, oe],
+      [ee, jE, Ut, Ze, oe],
       [
         [0, 1],
-        [() => yoe, { [ot]: 1, [Y]: $E }],
+        [() => yoe, { [ot]: 1, [Y]: jE }],
         [0, { [h]: Lt }],
         [0, { [h]: Et }],
         [0, { [h]: ie }],
@@ -51855,10 +51738,10 @@ var kL = D((m) => {
       v,
       T5e,
       0,
-      [ee, HE, Ut, Ze, oe],
+      [ee, qE, Ut, Ze, oe],
       [
         [0, 1],
-        [() => dce, { [ot]: 1, [Y]: HE }],
+        [() => dce, { [ot]: 1, [Y]: qE }],
         [0, { [h]: Lt }],
         [0, { [h]: Et }],
         [0, { [h]: ie }],
@@ -51880,7 +51763,7 @@ var kL = D((m) => {
       ],
       2,
     ],
-    que = [
+    Hue = [
       3,
       v,
       D5e,
@@ -51898,13 +51781,13 @@ var kL = D((m) => {
       ],
       3,
     ],
-    Hue = [3, v, M5e, 0, [vt], [[0, { [h]: Pt }]]],
+    que = [3, v, M5e, 0, [vt], [[0, { [h]: Pt }]]],
     Gue = [
       3,
       v,
       F5e,
       0,
-      [nre, Yte, jn, rn, nn, Zn, Ln, vt, Ke],
+      [nre, Yte, $n, rn, nn, Zn, Ln, vt, Ke],
       [
         [0, { [h]: Rse }],
         [() => Boe, 16],
@@ -51920,7 +51803,7 @@ var kL = D((m) => {
     Wue = [
       3,
       v,
-      j5e,
+      $5e,
       0,
       [ee, sre, Ve, vl, uc, Xte, Qte, Jte, Zte, PVe, rn, Po, nn, ere, xM, tre, ct, oe, Sre],
       [
@@ -51949,9 +51832,9 @@ var kL = D((m) => {
     Kue = [
       3,
       v,
-      $5e,
+      j5e,
       0,
-      [jn, Jt, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, rn, nn, Zn, Ln, vt, Ke],
+      [$n, Jt, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, rn, nn, Zn, Ln, vt, Ke],
       [
         [0, { [h]: es }],
         [0, { [h]: Jt }],
@@ -51978,7 +51861,7 @@ var kL = D((m) => {
       v,
       V5e,
       0,
-      [ee, Ve, vl, uc, Wp, Uu, Ut, Ze, Hr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, rn, Po, nn, ct, oe],
+      [ee, Ve, vl, uc, Wp, Uu, Ut, Ze, qr, Gr, Wr, Yr, Xr, Qr, Kr, Jr, Zr, en, rn, Po, nn, ct, oe],
       [
         [0, 1],
         [0, 1],
@@ -52007,8 +51890,8 @@ var kL = D((m) => {
       4,
     ],
     Xue = [3, v, ese, 0, [Un], [0], 1],
-    Que = [3, v, s_, 0, [qre, Un], [[0, { [Y]: Vre }], 0]],
-    Jue = [3, v, o_, 0, [EM, TM, jM, VM], [() => pL, () => mL, () => OL, [() => sde, 0]]],
+    Que = [3, v, s_, 0, [Hre, Un], [[0, { [Y]: Vre }], 0]],
+    Jue = [3, v, o_, 0, [EM, TM, $M, VM], [() => pL, () => mL, () => OL, [() => sde, 0]]],
     Zue = [
       3,
       v,
@@ -52018,7 +51901,7 @@ var kL = D((m) => {
         C8e,
         k8e,
         Wp,
-        j8e,
+        $8e,
         hre,
         gre,
         lw,
@@ -52029,7 +51912,7 @@ var kL = D((m) => {
         Uu,
         pw,
         Zp,
-        Hr,
+        qr,
         Gr,
         Wr,
         Yr,
@@ -52039,7 +51922,7 @@ var kL = D((m) => {
         Jr,
         Zr,
         en,
-        ju,
+        $u,
         Jt,
         pi,
         Ea,
@@ -52052,8 +51935,8 @@ var kL = D((m) => {
         bw,
         py,
         vt,
-        qM,
-        jn,
+        HM,
+        $n,
         rn,
         Zn,
         nn,
@@ -52080,13 +51963,13 @@ var kL = D((m) => {
         [0, { [h]: MWe }],
         [0, { [h]: LWe }],
         [0, { [h]: UWe }],
-        [0, { [h]: jWe }],
         [0, { [h]: $We }],
+        [0, { [h]: jWe }],
         [0, { [h]: VWe }],
         [0, { [h]: FWe }],
         [0, { [h]: zWe }],
-        [0, { [h]: qWe }],
         [0, { [h]: HWe }],
+        [0, { [h]: qWe }],
         [2, { [h]: GWe }],
         [0, { [h]: kWe }],
         [4, { [h]: NWe }],
@@ -52114,23 +51997,23 @@ var kL = D((m) => {
     ],
     Ye = 'unit',
     MKe = [1, v, Ite, 0, [() => Nw, 0]],
-    LKe = [1, v, R$e, 0, [() => hoe, { [Y]: Bte }]],
+    LKe = [1, v, Rje, 0, [() => hoe, { [Y]: Bte }]],
     ede = [1, v, gM, 0, [() => boe, { [Y]: ee }]],
-    jw = [1, v, EVe, 0, () => Aoe],
+    $w = [1, v, EVe, 0, () => Aoe],
     UKe = [1, v, _Ve, 0, () => Ooe],
     tde = [1, v, yM, 0, [() => Moe, 0]],
     FKe = [1, v, B3e, 0, () => die],
-    jKe = [1, v, cre, 0, () => pie],
-    $Ke = [1, v, Q3e, 0, [0, { [Y]: _M }]],
+    $Ke = [1, v, cre, 0, () => pie],
+    jKe = [1, v, Q3e, 0, [0, { [Y]: _M }]],
     VKe = [1, v, vre, 0, () => Pie],
     zKe = [1, v, nze, 0, () => Iie],
-    $w = [1, v, hw, 0, [() => Qae, { [Y]: PM }]],
-    qKe = [1, v, Nre, 0, [() => Bw, 0]],
-    HKe = [1, v, Tre, 0, [() => Dw, 0]],
-    GKe = [1, v, EHe, 0, [0, { [Y]: oze }]],
+    jw = [1, v, hw, 0, [() => Qae, { [Y]: PM }]],
+    HKe = [1, v, Nre, 0, [() => Bw, 0]],
+    qKe = [1, v, Tre, 0, [() => Dw, 0]],
+    GKe = [1, v, Eqe, 0, [0, { [Y]: oze }]],
     WKe = [1, v, y4e, 0, [() => yce, 0]],
     rde = [1, v, G4e, 0, [() => bce, 0]],
-    KKe = [1, v, jre, 0, [() => Mw, 0]],
+    KKe = [1, v, $re, 0, [() => Mw, 0]],
     YKe = [1, v, rGe, 0, () => ele],
     XKe = [1, v, SGe, 0, () => rle],
     QKe = [1, v, wGe, 0, () => sle],
@@ -52145,14 +52028,14 @@ var kL = D((m) => {
     sde = [1, v, VM, 0, [() => hue, { [Y]: Cne }]],
     o9e = [1, v, o5e, 0, [() => Aue, 0]],
     Oa = [1, v, Rw, 0, [() => Rl, { [Y]: Ns }]],
-    i9e = [1, v, Hne, 0, [() => Mue, { [Y]: PM }]],
+    i9e = [1, v, qne, 0, [() => Mue, { [Y]: PM }]],
     a9e = [1, v, y5e, 0, () => Uue],
     c9e = [1, v, f5e, 0, [() => Fue, 0]],
-    l9e = [1, v, S5e, 0, () => jue],
+    l9e = [1, v, S5e, 0, () => $ue],
     u9e = [1, v, Zne, 0, [() => Yce, { [Y]: zre }]],
-    ode = [4, v, _$e, 0, [Tt, Ns, ry], [0, () => Rl, [() => doe, 0]]],
+    ode = [4, v, _je, 0, [Tt, Ns, ry], [0, () => Rl, [() => doe, 0]]],
     ide = [4, v, Z4e, 0, [Tt, Ns, Lte, ry], [0, () => Rl, 0, [() => Zce, 0]]],
-    ade = [4, v, sne, 0, [HM], [[() => Tue, { [Y]: ww }]]],
+    ade = [4, v, sne, 0, [qM], [[() => Tue, { [Y]: ww }]]],
     cde = [
       4,
       v,
@@ -52164,14 +52047,14 @@ var kL = D((m) => {
     lde = [
       9,
       v,
-      T$e,
+      Tje,
       { [ne]: ['DELETE', '/{Key+}?x-id=AbortMultipartUpload', 204] },
       () => coe,
       () => aoe,
     ],
     ude = [9, v, Wte, { [ne]: ['POST', '/{Key+}', 200] }, () => Poe, () => Roe],
     dde = [9, v, SVe, { [ne]: ['PUT', '/{Key+}?x-id=CopyObject', 200] }, () => koe, () => Ioe],
-    pde = [9, v, eVe, { [ne]: ['PUT', '/', 200] }, () => $oe, () => joe],
+    pde = [9, v, eVe, { [ne]: ['PUT', '/', 200] }, () => joe, () => $oe],
     fde = [
       9,
       v,
@@ -52182,11 +52065,11 @@ var kL = D((m) => {
     ],
     hde = [9, v, nVe, { [lt]: '-', [ne]: ['POST', '/?metadataTable', 200] }, () => Foe, () => Ye],
     mde = [9, v, yVe, { [ne]: ['POST', '/{Key+}?uploads', 200] }, () => zoe, () => Voe],
-    gde = [9, v, kVe, { [ne]: ['GET', '/?session', 200] }, () => Hoe, () => qoe],
+    gde = [9, v, kVe, { [ne]: ['GET', '/?session', 200] }, () => qoe, () => Hoe],
     yde = [9, v, FVe, { [ne]: ['DELETE', '/', 204] }, () => cie, () => Ye],
-    Sde = [9, v, jVe, { [ne]: ['DELETE', '/?analytics', 204] }, () => Xoe, () => Ye],
+    Sde = [9, v, $Ve, { [ne]: ['DELETE', '/?analytics', 204] }, () => Xoe, () => Ye],
     bde = [9, v, VVe, { [ne]: ['DELETE', '/?cors', 204] }, () => Qoe, () => Ye],
-    xde = [9, v, qVe, { [ne]: ['DELETE', '/?encryption', 204] }, () => Joe, () => Ye],
+    xde = [9, v, HVe, { [ne]: ['DELETE', '/?encryption', 204] }, () => Joe, () => Ye],
     vde = [9, v, KVe, { [ne]: ['DELETE', '/?intelligent-tiering', 204] }, () => Zoe, () => Ye],
     Ede = [9, v, GVe, { [ne]: ['DELETE', '/?inventory', 204] }, () => eie, () => Ye],
     _de = [9, v, XVe, { [ne]: ['DELETE', '/?lifecycle', 204] }, () => tie, () => Ye],
@@ -52206,7 +52089,7 @@ var kL = D((m) => {
     Lde = [9, v, aze, { [ne]: ['GET', '/?abac', 200] }, () => Nie, () => kie],
     Ude = [9, v, cze, { [ne]: ['GET', '/?accelerate', 200] }, () => Die, () => Bie],
     Fde = [9, v, Sze, { [ne]: ['GET', '/?acl', 200] }, () => Lie, () => Mie],
-    jde = [
+    $de = [
       9,
       v,
       fze,
@@ -52214,10 +52097,10 @@ var kL = D((m) => {
       () => Fie,
       () => Uie,
     ],
-    $de = [9, v, bze, { [ne]: ['GET', '/?cors', 200] }, () => $ie, () => jie],
+    jde = [9, v, bze, { [ne]: ['GET', '/?cors', 200] }, () => jie, () => $ie],
     Vde = [9, v, Eze, { [ne]: ['GET', '/?default-storage-class', 200] }, () => zie, () => Vie],
-    zde = [9, v, wze, { [ne]: ['GET', '/?encryption', 200] }, () => Hie, () => qie],
-    qde = [
+    zde = [9, v, wze, { [ne]: ['GET', '/?encryption', 200] }, () => qie, () => Hie],
+    Hde = [
       9,
       v,
       Ize,
@@ -52225,7 +52108,7 @@ var kL = D((m) => {
       () => Wie,
       () => Gie,
     ],
-    Hde = [
+    qde = [
       9,
       v,
       Pze,
@@ -52247,45 +52130,45 @@ var kL = D((m) => {
       () => cae,
     ],
     Jde = [9, v, Jze, { [ne]: ['GET', '/?notification', 200] }, () => uae, () => bL],
-    Zde = [9, v, eqe, { [ne]: ['GET', '/?ownershipControls', 200] }, () => pae, () => dae],
-    epe = [9, v, nqe, { [ne]: ['GET', '/?policy', 200] }, () => hae, () => fae],
-    tpe = [9, v, iqe, { [ne]: ['GET', '/?policyStatus', 200] }, () => gae, () => mae],
-    rpe = [9, v, lqe, { [ne]: ['GET', '/?replication', 200] }, () => Sae, () => yae],
-    npe = [9, v, dqe, { [ne]: ['GET', '/?requestPayment', 200] }, () => xae, () => bae],
-    spe = [9, v, mqe, { [ne]: ['GET', '/?tagging', 200] }, () => Eae, () => vae],
-    ope = [9, v, Sqe, { [ne]: ['GET', '/?versioning', 200] }, () => Aae, () => _ae],
-    ipe = [9, v, vqe, { [ne]: ['GET', '/?website', 200] }, () => Oae, () => wae],
+    Zde = [9, v, eHe, { [ne]: ['GET', '/?ownershipControls', 200] }, () => pae, () => dae],
+    epe = [9, v, nHe, { [ne]: ['GET', '/?policy', 200] }, () => hae, () => fae],
+    tpe = [9, v, iHe, { [ne]: ['GET', '/?policyStatus', 200] }, () => gae, () => mae],
+    rpe = [9, v, lHe, { [ne]: ['GET', '/?replication', 200] }, () => Sae, () => yae],
+    npe = [9, v, dHe, { [ne]: ['GET', '/?requestPayment', 200] }, () => xae, () => bae],
+    spe = [9, v, mHe, { [ne]: ['GET', '/?tagging', 200] }, () => Eae, () => vae],
+    ope = [9, v, SHe, { [ne]: ['GET', '/?versioning', 200] }, () => Aae, () => _ae],
+    ipe = [9, v, vHe, { [ne]: ['GET', '/?website', 200] }, () => Oae, () => wae],
     ape = [
       9,
       v,
-      Aqe,
+      AHe,
       { [lt]: '-', [ne]: ['GET', '/{Key+}?x-id=GetObject', 200] },
       () => Fae,
       () => Uae,
     ],
-    cpe = [9, v, wqe, { [ne]: ['GET', '/{Key+}?acl', 200] }, () => Pae, () => Rae],
+    cpe = [9, v, wHe, { [ne]: ['GET', '/{Key+}?acl', 200] }, () => Pae, () => Rae],
     lpe = [
       9,
       v,
-      Bqe,
+      BHe,
       { [lt]: '-', [ne]: ['GET', '/{Key+}?annotation&x-id=GetObjectAnnotation', 200] },
       () => Tae,
       () => Cae,
     ],
-    upe = [9, v, Dqe, { [ne]: ['GET', '/{Key+}?attributes', 200] }, () => Nae, () => Iae],
-    dpe = [9, v, Fqe, { [ne]: ['GET', '/{Key+}?legal-hold', 200] }, () => Dae, () => Bae],
-    ppe = [9, v, Mqe, { [ne]: ['GET', '/?object-lock', 200] }, () => Lae, () => Mae],
-    fpe = [9, v, Gqe, { [ne]: ['GET', '/{Key+}?retention', 200] }, () => $ae, () => jae],
-    hpe = [9, v, Wqe, { [ne]: ['GET', '/{Key+}?tagging', 200] }, () => zae, () => Vae],
-    mpe = [9, v, Jqe, { [ne]: ['GET', '/{Key+}?torrent', 200] }, () => Hae, () => qae],
-    gpe = [9, v, Zqe, { [lt]: '-', [ne]: ['GET', '/{Key+}?part', 200] }, () => Wae, () => Gae],
-    ype = [9, v, eHe, { [ne]: ['GET', '/?publicAccessBlock', 200] }, () => Yae, () => Kae],
-    Spe = [9, v, oHe, { [ne]: ['HEAD', '/', 200] }, () => Zae, () => Jae],
-    bpe = [9, v, lHe, { [ne]: ['HEAD', '/{Key+}', 200] }, () => tce, () => ece],
+    upe = [9, v, DHe, { [ne]: ['GET', '/{Key+}?attributes', 200] }, () => Nae, () => Iae],
+    dpe = [9, v, FHe, { [ne]: ['GET', '/{Key+}?legal-hold', 200] }, () => Dae, () => Bae],
+    ppe = [9, v, MHe, { [ne]: ['GET', '/?object-lock', 200] }, () => Lae, () => Mae],
+    fpe = [9, v, GHe, { [ne]: ['GET', '/{Key+}?retention', 200] }, () => jae, () => $ae],
+    hpe = [9, v, WHe, { [ne]: ['GET', '/{Key+}?tagging', 200] }, () => zae, () => Vae],
+    mpe = [9, v, JHe, { [ne]: ['GET', '/{Key+}?torrent', 200] }, () => qae, () => Hae],
+    gpe = [9, v, ZHe, { [lt]: '-', [ne]: ['GET', '/{Key+}?part', 200] }, () => Wae, () => Gae],
+    ype = [9, v, eqe, { [ne]: ['GET', '/?publicAccessBlock', 200] }, () => Yae, () => Kae],
+    Spe = [9, v, oqe, { [ne]: ['HEAD', '/', 200] }, () => Zae, () => Jae],
+    bpe = [9, v, lqe, { [ne]: ['HEAD', '/{Key+}', 200] }, () => tce, () => ece],
     xpe = [
       9,
       v,
-      XHe,
+      Xqe,
       { [ne]: ['GET', '/?analytics&x-id=ListBucketAnalyticsConfigurations', 200] },
       () => _ce,
       () => Ece,
@@ -52316,7 +52199,7 @@ var kL = D((m) => {
       () => Cce,
       () => Pce,
     ],
-    Ape = [9, v, YHe, { [ne]: ['GET', '/?x-id=ListBuckets', 200] }, () => Ice, () => Tce],
+    Ape = [9, v, Yqe, { [ne]: ['GET', '/?x-id=ListBuckets', 200] }, () => Ice, () => Tce],
     wpe = [9, v, d4e, { [ne]: ['GET', '/?x-id=ListDirectoryBuckets', 200] }, () => Nce, () => kce],
     Ope = [9, v, _4e, { [ne]: ['GET', '/?uploads', 200] }, () => Dce, () => Bce],
     Rpe = [
@@ -52328,13 +52211,13 @@ var kL = D((m) => {
       () => Mce,
     ],
     Ppe = [9, v, R4e, { [ne]: ['GET', '/', 200] }, () => Fce, () => Uce],
-    Cpe = [9, v, N4e, { [ne]: ['GET', '/?list-type=2', 200] }, () => $ce, () => jce],
+    Cpe = [9, v, N4e, { [ne]: ['GET', '/?list-type=2', 200] }, () => jce, () => $ce],
     Tpe = [9, v, U4e, { [ne]: ['GET', '/?versions', 200] }, () => zce, () => Vce],
-    Ipe = [9, v, F4e, { [ne]: ['GET', '/{Key+}?x-id=ListParts', 200] }, () => Hce, () => qce],
-    kpe = [9, v, $Ge, { [lt]: '-', [ne]: ['PUT', '/?abac', 200] }, () => gle, () => Ye],
+    Ipe = [9, v, F4e, { [ne]: ['GET', '/{Key+}?x-id=ListParts', 200] }, () => qce, () => Hce],
+    kpe = [9, v, jGe, { [lt]: '-', [ne]: ['PUT', '/?abac', 200] }, () => gle, () => Ye],
     Npe = [9, v, VGe, { [lt]: '-', [ne]: ['PUT', '/?accelerate', 200] }, () => yle, () => Ye],
     Bpe = [9, v, KGe, { [lt]: '-', [ne]: ['PUT', '/?acl', 200] }, () => Sle, () => Ye],
-    Dpe = [9, v, HGe, { [ne]: ['PUT', '/?analytics', 200] }, () => ble, () => Ye],
+    Dpe = [9, v, qGe, { [ne]: ['PUT', '/?analytics', 200] }, () => ble, () => Ye],
     Mpe = [9, v, YGe, { [lt]: '-', [ne]: ['PUT', '/?cors', 200] }, () => xle, () => Ye],
     Lpe = [
       9,
@@ -52346,12 +52229,12 @@ var kL = D((m) => {
     ],
     Upe = [9, v, ZGe, { [lt]: '-', [ne]: ['PUT', '/?encryption', 200] }, () => Ele, () => Ye],
     Fpe = [9, v, n6e, { [ne]: ['PUT', '/?intelligent-tiering', 200] }, () => _le, () => Ye],
-    jpe = [9, v, t6e, { [ne]: ['PUT', '/?inventory', 200] }, () => Ale, () => Ye],
-    $pe = [9, v, i6e, { [lt]: '-', [ne]: ['PUT', '/?lifecycle', 200] }, () => Ole, () => wle],
+    $pe = [9, v, t6e, { [ne]: ['PUT', '/?inventory', 200] }, () => Ale, () => Ye],
+    jpe = [9, v, i6e, { [lt]: '-', [ne]: ['PUT', '/?lifecycle', 200] }, () => Ole, () => wle],
     Vpe = [9, v, o6e, { [lt]: '-', [ne]: ['PUT', '/?logging', 200] }, () => Rle, () => Ye],
     zpe = [9, v, u6e, { [ne]: ['PUT', '/?metrics', 200] }, () => Ple, () => Ye],
-    qpe = [9, v, p6e, { [ne]: ['PUT', '/?notification', 200] }, () => Cle, () => Ye],
-    Hpe = [
+    Hpe = [9, v, p6e, { [ne]: ['PUT', '/?notification', 200] }, () => Cle, () => Ye],
+    qpe = [
       9,
       v,
       h6e,
@@ -52371,7 +52254,7 @@ var kL = D((m) => {
       k6e,
       { [lt]: '-', [ne]: ['PUT', '/{Key+}?x-id=PutObject', 200] },
       () => Gle,
-      () => Hle,
+      () => qle,
     ],
     Zpe = [9, v, N6e, { [lt]: '-', [ne]: ['PUT', '/{Key+}?acl', 200] }, () => Ule, () => Lle],
     efe = [
@@ -52379,7 +52262,7 @@ var kL = D((m) => {
       v,
       U6e,
       { [lt]: '-', [ne]: ['PUT', '/{Key+}?annotation', 200] },
-      () => jle,
+      () => $le,
       () => Fle,
     ],
     tfe = [
@@ -52388,9 +52271,9 @@ var kL = D((m) => {
       V6e,
       { [lt]: '-', [ne]: ['PUT', '/{Key+}?legal-hold', 200] },
       () => Vle,
-      () => $le,
+      () => jle,
     ],
-    rfe = [9, v, F6e, { [lt]: '-', [ne]: ['PUT', '/?object-lock', 200] }, () => qle, () => zle],
+    rfe = [9, v, F6e, { [lt]: '-', [ne]: ['PUT', '/?object-lock', 200] }, () => Hle, () => zle],
     nfe = [9, v, Y6e, { [lt]: '-', [ne]: ['PUT', '/{Key+}?retention', 200] }, () => Kle, () => Wle],
     sfe = [9, v, X6e, { [lt]: '-', [ne]: ['PUT', '/{Key+}?tagging', 200] }, () => Xle, () => Yle],
     ofe = [
@@ -52416,7 +52299,7 @@ var kL = D((m) => {
       v,
       R5e,
       { [lt]: '-', [ne]: ['PUT', '/?metadataAnnotationTable', 200] },
-      () => $ue,
+      () => jue,
       () => Ye,
     ],
     ufe = [
@@ -52440,8 +52323,8 @@ var kL = D((m) => {
       v,
       B5e,
       { [lt]: '-', [ne]: ['PUT', '/{Key+}?encryption', 200] },
-      () => que,
       () => Hue,
+      () => que,
     ],
     ffe = [
       9,
@@ -52460,33 +52343,33 @@ var kL = D((m) => {
       () => Zue,
       () => Ye,
     ],
-    Kg = class extends re(Rte, $e, 'CreateSession', gde) {},
+    Kg = class extends re(Rte, je, 'CreateSession', gde) {},
     d9e = '3.1199.0',
     p9e = { version: d9e },
     f9e = (t) => ({
       apiVersion: '2006-03-01',
-      base64Decoder: t?.base64Decoder ?? j2e,
-      base64Encoder: t?.base64Encoder ?? F2e,
+      base64Decoder: t?.base64Decoder ?? $$e,
+      base64Encoder: t?.base64Encoder ?? F$e,
       disableHostPrefix: t?.disableHostPrefix ?? !1,
       endpointProvider: t?.endpointProvider ?? wte,
       extensions: t?.extensions ?? [],
-      getAwsChunkedEncodingStream: t?.getAwsChunkedEncodingStream ?? U2e,
-      httpAuthSchemeProvider: t?.httpAuthSchemeProvider ?? r$e,
+      getAwsChunkedEncodingStream: t?.getAwsChunkedEncodingStream ?? U$e,
+      httpAuthSchemeProvider: t?.httpAuthSchemeProvider ?? rje,
       httpAuthSchemes: t?.httpAuthSchemes ?? [
         {
           schemeId: 'aws.auth#sigv4',
           identityProvider: (e) => e.getIdentityProvider('aws.auth#sigv4'),
-          signer: new R2e(),
+          signer: new R$e(),
         },
         {
           schemeId: 'aws.auth#sigv4a',
           identityProvider: (e) => e.getIdentityProvider('aws.auth#sigv4a'),
-          signer: new P2e(),
+          signer: new P$e(),
         },
       ],
-      logger: t?.logger ?? new Wje(),
-      md5: t?.md5 ?? N2e,
-      protocol: t?.protocol ?? Nje,
+      logger: t?.logger ?? new W2e(),
+      md5: t?.md5 ?? N$e,
+      protocol: t?.protocol ?? N2e,
       protocolSettings: t?.protocolSettings ?? {
         defaultNamespace: 'com.amazonaws.s3',
         errorTypeRegistries: soe,
@@ -52494,51 +52377,51 @@ var kL = D((m) => {
         version: '2006-03-01',
         serviceTarget: 'AmazonS3',
       },
-      sdkStreamMixin: t?.sdkStreamMixin ?? L2e,
+      sdkStreamMixin: t?.sdkStreamMixin ?? L$e,
       serviceId: t?.serviceId ?? 'S3',
-      sha1: t?.sha1 ?? q2e,
-      sha256: t?.sha256 ?? k2e,
+      sha1: t?.sha1 ?? H$e,
+      sha256: t?.sha256 ?? k$e,
       signerConstructor: t?.signerConstructor ?? yte,
       signingEscapePath: t?.signingEscapePath ?? !1,
-      urlParser: t?.urlParser ?? m2e,
+      urlParser: t?.urlParser ?? m$e,
       useArnRegion: t?.useArnRegion ?? void 0,
-      utf8Decoder: t?.utf8Decoder ?? M2e,
-      utf8Encoder: t?.utf8Encoder ?? D2e,
+      utf8Decoder: t?.utf8Decoder ?? M$e,
+      utf8Encoder: t?.utf8Encoder ?? D$e,
     }),
     h9e = (t) => {
-      Kje(process.version);
-      let e = e2e(t),
-        r = () => e().then(Yje),
+      K2e(process.version);
+      let e = e$e(t),
+        r = () => e().then(Y2e),
         n = f9e(t);
-      xje(process.version);
+      x2e(process.version);
       let s = { profile: t?.profile, logger: n.logger };
       return {
         ...n,
         ...t,
         runtime: 'node',
         defaultsMode: e,
-        authSchemePreference: t?.authSchemePreference ?? _o(T2e, s),
-        bodyLengthChecker: t?.bodyLengthChecker ?? $2e,
-        credentialDefaultProvider: t?.credentialDefaultProvider ?? I2e,
+        authSchemePreference: t?.authSchemePreference ?? _o(T$e, s),
+        bodyLengthChecker: t?.bodyLengthChecker ?? j$e,
+        credentialDefaultProvider: t?.credentialDefaultProvider ?? I$e,
         defaultUserAgentProvider:
           t?.defaultUserAgentProvider ??
-          vje({ serviceId: n.serviceId, clientVersion: p9e.version }),
-        disableS3ExpressSessionAuth: t?.disableS3ExpressSessionAuth ?? _o(Dje, s),
-        eventStreamSerdeProvider: t?.eventStreamSerdeProvider ?? f2e,
-        maxAttempts: t?.maxAttempts ?? _o(v2e, t),
-        region: t?.region ?? _o(n2e, { ...s2e, ...s }),
-        requestChecksumCalculation: t?.requestChecksumCalculation ?? _o(yje, s),
-        requestHandler: z2e.create(t?.requestHandler ?? r),
-        responseChecksumValidation: t?.responseChecksumValidation ?? _o(gje, s),
+          v2e({ serviceId: n.serviceId, clientVersion: p9e.version }),
+        disableS3ExpressSessionAuth: t?.disableS3ExpressSessionAuth ?? _o(D2e, s),
+        eventStreamSerdeProvider: t?.eventStreamSerdeProvider ?? f$e,
+        maxAttempts: t?.maxAttempts ?? _o(v$e, t),
+        region: t?.region ?? _o(n$e, { ...s$e, ...s }),
+        requestChecksumCalculation: t?.requestChecksumCalculation ?? _o(y2e, s),
+        requestHandler: z$e.create(t?.requestHandler ?? r),
+        responseChecksumValidation: t?.responseChecksumValidation ?? _o(g2e, s),
         retryMode:
-          t?.retryMode ?? _o({ ...x2e, default: async () => (await r()).retryMode || b2e }, t),
-        sigv4aSigningRegionSet: t?.sigv4aSigningRegionSet ?? _o(C2e, s),
-        streamCollector: t?.streamCollector ?? V2e,
-        streamHasher: t?.streamHasher ?? B2e,
-        useArnRegion: t?.useArnRegion ?? _o(Bje, s),
-        useDualstackEndpoint: t?.useDualstackEndpoint ?? _o(r2e, s),
-        useFipsEndpoint: t?.useFipsEndpoint ?? _o(t2e, s),
-        userAgentAppId: t?.userAgentAppId ?? _o(Eje, s),
+          t?.retryMode ?? _o({ ...x$e, default: async () => (await r()).retryMode || b$e }, t),
+        sigv4aSigningRegionSet: t?.sigv4aSigningRegionSet ?? _o(C$e, s),
+        streamCollector: t?.streamCollector ?? V$e,
+        streamHasher: t?.streamHasher ?? B$e,
+        useArnRegion: t?.useArnRegion ?? _o(B2e, s),
+        useDualstackEndpoint: t?.useDualstackEndpoint ?? _o(r$e, s),
+        useFipsEndpoint: t?.useFipsEndpoint ?? _o(t$e, s),
+        userAgentAppId: t?.userAgentAppId ?? _o(E2e, s),
       };
     },
     m9e = (t) => {
@@ -52573,58 +52456,58 @@ var kL = D((m) => {
       credentials: t.credentials(),
     }),
     y9e = (t, e) => {
-      let r = Object.assign(_je(t), Xje(t), g2e(t), m9e(t));
-      return (e.forEach((n) => n.configure(r)), Object.assign(t, Aje(r), Qje(r), y2e(r), g9e(r)));
+      let r = Object.assign(_2e(t), X2e(t), g$e(t), m9e(t));
+      return (e.forEach((n) => n.configure(r)), Object.assign(t, A2e(r), Q2e(r), y$e(r), g9e(r)));
     },
     oc = class extends mte {
       config;
       constructor(...[e]) {
         let r = h9e(e || {});
         (super(r), (this.initConfig = r));
-        let n = s$e(r),
-          s = wje(n),
-          o = Sje(s),
-          i = E2e(o),
-          a = o2e(i),
-          c = Oje(a),
-          l = p2e(c),
-          u = h2e(l),
-          d = n$e(u),
-          p = Mje(d, { session: [() => this, Kg] }),
+        let n = sje(r),
+          s = w2e(n),
+          o = S2e(s),
+          i = E$e(o),
+          a = o$e(i),
+          c = O2e(a),
+          l = p$e(c),
+          u = h$e(l),
+          d = nje(u),
+          p = M2e(d, { session: [() => this, Kg] }),
           f = y9e(p, e?.extensions || []);
         ((this.config = f),
-          this.middlewareStack.use(A2e(this.config)),
-          this.middlewareStack.use(Rje(this.config)),
-          this.middlewareStack.use(_2e(this.config)),
-          this.middlewareStack.use(S2e(this.config)),
-          this.middlewareStack.use(Pje(this.config)),
-          this.middlewareStack.use(Cje(this.config)),
-          this.middlewareStack.use(Tje(this.config)),
+          this.middlewareStack.use(A$e(this.config)),
+          this.middlewareStack.use(R2e(this.config)),
+          this.middlewareStack.use(_$e(this.config)),
+          this.middlewareStack.use(S$e(this.config)),
+          this.middlewareStack.use(P2e(this.config)),
+          this.middlewareStack.use(C2e(this.config)),
+          this.middlewareStack.use(T2e(this.config)),
           this.middlewareStack.use(
-            Vje(this.config, {
-              httpAuthSchemeParametersProvider: J2e,
+            V2e(this.config, {
+              httpAuthSchemeParametersProvider: J$e,
               identityProviderConfigProvider: async (g) =>
-                new zje({ 'aws.auth#sigv4': g.credentials, 'aws.auth#sigv4a': g.credentials }),
+                new z2e({ 'aws.auth#sigv4': g.credentials, 'aws.auth#sigv4a': g.credentials }),
             }),
           ),
-          this.middlewareStack.use(qje(this.config)),
-          this.middlewareStack.use(Lje(this.config)),
-          this.middlewareStack.use(Uje(this.config)),
-          this.middlewareStack.use(Fje(this.config)),
-          this.middlewareStack.use(jje(this.config)),
-          this.middlewareStack.use($je(this.config)));
+          this.middlewareStack.use(H2e(this.config)),
+          this.middlewareStack.use(L2e(this.config)),
+          this.middlewareStack.use(U2e(this.config)),
+          this.middlewareStack.use(F2e(this.config)),
+          this.middlewareStack.use($2e(this.config)),
+          this.middlewareStack.use(j2e(this.config)));
       }
       destroy() {
         super.destroy();
       }
     },
-    i_ = class extends re(hs, $e, 'AbortMultipartUpload', lde) {},
-    a_ = class extends re(hs, Hp, 'CompleteMultipartUpload', ude) {},
-    c_ = class extends re(i$e, Hp, 'CopyObject', dde) {},
-    l_ = class extends re(a$e, d$e, 'CreateBucket', pde) {},
+    i_ = class extends re(hs, je, 'AbortMultipartUpload', lde) {},
+    a_ = class extends re(hs, qp, 'CompleteMultipartUpload', ude) {},
+    c_ = class extends re(ije, qp, 'CopyObject', dde) {},
+    l_ = class extends re(aje, dje, 'CreateBucket', pde) {},
     u_ = class extends re(xe, mn, 'CreateBucketMetadataConfiguration', fde) {},
     d_ = class extends re(xe, mn, 'CreateBucketMetadataTableConfiguration', hde) {},
-    p_ = class extends re(hs, Hp, 'CreateMultipartUpload', mde) {},
+    p_ = class extends re(hs, qp, 'CreateMultipartUpload', mde) {},
     f_ = class extends re(xe, Zt, 'DeleteBucketAnalyticsConfiguration', Sde) {},
     h_ = class extends re(xe, Zt, 'DeleteBucket', yde) {},
     m_ = class extends re(xe, Zt, 'DeleteBucketCors', bde) {},
@@ -52640,60 +52523,60 @@ var kL = D((m) => {
     w_ = class extends re(xe, Zt, 'DeleteBucketReplication', Cde) {},
     O_ = class extends re(xe, Zt, 'DeleteBucketTagging', Tde) {},
     R_ = class extends re(xe, Zt, 'DeleteBucketWebsite', Ide) {},
-    P_ = class extends re(Br, $e, 'DeleteObjectAnnotation', Nde) {},
-    C_ = class extends re(hs, $e, 'DeleteObject', kde) {},
+    P_ = class extends re(Br, je, 'DeleteObjectAnnotation', Nde) {},
+    C_ = class extends re(hs, je, 'DeleteObject', kde) {},
     T_ = class extends re(Br, Sl, 'DeleteObjects', Bde) {},
-    I_ = class extends re(Br, $e, 'DeleteObjectTagging', Dde) {},
+    I_ = class extends re(Br, je, 'DeleteObjectTagging', Dde) {},
     k_ = class extends re(xe, Zt, 'DeletePublicAccessBlock', Mde) {},
-    N_ = class extends re(Br, $e, 'GetBucketAbac', Lde) {},
-    B_ = class extends re(xe, $e, 'GetBucketAccelerateConfiguration', Ude) {},
-    D_ = class extends re(xe, $e, 'GetBucketAcl', Fde) {},
-    M_ = class extends re(xe, $e, 'GetBucketAnalyticsConfiguration', jde) {},
-    L_ = class extends re(xe, $e, 'GetBucketCors', $de) {},
-    U_ = class extends re(xe, $e, 'GetBucketDefaultStorageClass', Vde) {},
-    F_ = class extends re(xe, $e, 'GetBucketEncryption', zde) {},
-    j_ = class extends re(xe, $e, 'GetBucketIntelligentTieringConfiguration', qde) {},
-    $_ = class extends re(xe, $e, 'GetBucketInventoryConfiguration', Hde) {},
-    V_ = class extends re(xe, $e, 'GetBucketLifecycleConfiguration', Gde) {},
-    z_ = class extends re(xe, $e, 'GetBucketLocation', Wde) {},
-    q_ = class extends re(xe, $e, 'GetBucketLogging', Kde) {},
-    H_ = class extends re(xe, $e, 'GetBucketMetadataConfiguration', Yde) {},
-    G_ = class extends re(xe, $e, 'GetBucketMetadataTableConfiguration', Xde) {},
-    W_ = class extends re(xe, $e, 'GetBucketMetricsConfiguration', Qde) {},
-    K_ = class extends re(xe, $e, 'GetBucketNotificationConfiguration', Jde) {},
-    Y_ = class extends re(xe, $e, 'GetBucketOwnershipControls', Zde) {},
+    N_ = class extends re(Br, je, 'GetBucketAbac', Lde) {},
+    B_ = class extends re(xe, je, 'GetBucketAccelerateConfiguration', Ude) {},
+    D_ = class extends re(xe, je, 'GetBucketAcl', Fde) {},
+    M_ = class extends re(xe, je, 'GetBucketAnalyticsConfiguration', $de) {},
+    L_ = class extends re(xe, je, 'GetBucketCors', jde) {},
+    U_ = class extends re(xe, je, 'GetBucketDefaultStorageClass', Vde) {},
+    F_ = class extends re(xe, je, 'GetBucketEncryption', zde) {},
+    $_ = class extends re(xe, je, 'GetBucketIntelligentTieringConfiguration', Hde) {},
+    j_ = class extends re(xe, je, 'GetBucketInventoryConfiguration', qde) {},
+    V_ = class extends re(xe, je, 'GetBucketLifecycleConfiguration', Gde) {},
+    z_ = class extends re(xe, je, 'GetBucketLocation', Wde) {},
+    H_ = class extends re(xe, je, 'GetBucketLogging', Kde) {},
+    q_ = class extends re(xe, je, 'GetBucketMetadataConfiguration', Yde) {},
+    G_ = class extends re(xe, je, 'GetBucketMetadataTableConfiguration', Xde) {},
+    W_ = class extends re(xe, je, 'GetBucketMetricsConfiguration', Qde) {},
+    K_ = class extends re(xe, je, 'GetBucketNotificationConfiguration', Jde) {},
+    Y_ = class extends re(xe, je, 'GetBucketOwnershipControls', Zde) {},
     X_ = class extends re(xe, Zt, 'GetBucketPolicy', epe) {},
-    Q_ = class extends re(xe, $e, 'GetBucketPolicyStatus', tpe) {},
-    J_ = class extends re(xe, $e, 'GetBucketReplication', rpe) {},
-    Z_ = class extends re(xe, $e, 'GetBucketRequestPayment', npe) {},
-    eA = class extends re(xe, $e, 'GetBucketTagging', spe) {},
-    tA = class extends re(xe, $e, 'GetBucketVersioning', ope) {},
-    rA = class extends re(xe, $e, 'GetBucketWebsite', ipe) {},
-    nA = class extends re(hs, $e, 'GetObjectAcl', cpe) {},
+    Q_ = class extends re(xe, je, 'GetBucketPolicyStatus', tpe) {},
+    J_ = class extends re(xe, je, 'GetBucketReplication', rpe) {},
+    Z_ = class extends re(xe, je, 'GetBucketRequestPayment', npe) {},
+    eA = class extends re(xe, je, 'GetBucketTagging', spe) {},
+    tA = class extends re(xe, je, 'GetBucketVersioning', ope) {},
+    rA = class extends re(xe, je, 'GetBucketWebsite', ipe) {},
+    nA = class extends re(hs, je, 'GetObjectAcl', cpe) {},
     sA = class extends re(hs, Pte, 'GetObjectAnnotation', lpe) {},
-    oA = class extends re(Br, Hp, 'GetObjectAttributes', upe) {},
-    iA = class extends re(hs, p$e, 'GetObject', ape) {},
-    aA = class extends re(Br, $e, 'GetObjectLegalHold', dpe) {},
-    cA = class extends re(Br, $e, 'GetObjectLockConfiguration', ppe) {},
-    lA = class extends re(Br, $e, 'GetObjectRetention', fpe) {},
-    uA = class extends re(Br, $e, 'GetObjectTagging', hpe) {},
+    oA = class extends re(Br, qp, 'GetObjectAttributes', upe) {},
+    iA = class extends re(hs, pje, 'GetObject', ape) {},
+    aA = class extends re(Br, je, 'GetObjectLegalHold', dpe) {},
+    cA = class extends re(Br, je, 'GetObjectLockConfiguration', ppe) {},
+    lA = class extends re(Br, je, 'GetObjectRetention', fpe) {},
+    uA = class extends re(Br, je, 'GetObjectTagging', hpe) {},
     dA = class extends re(Br, Zt, 'GetObjectTorrent', mpe) {},
     pA = class extends re(hs, Pte, 'GetPart', gpe) {},
-    fA = class extends re(xe, $e, 'GetPublicAccessBlock', ype) {},
+    fA = class extends re(xe, je, 'GetPublicAccessBlock', ype) {},
     Vp = class extends re(Br, Zt, 'HeadBucket', Spe) {},
-    zp = class extends re(hs, f$e, 'HeadObject', bpe) {},
-    hA = class extends re(xe, $e, 'ListBucketAnalyticsConfigurations', xpe) {},
-    mA = class extends re(xe, $e, 'ListBucketIntelligentTieringConfigurations', vpe) {},
-    gA = class extends re(xe, $e, 'ListBucketInventoryConfigurations', Epe) {},
-    yA = class extends re(xe, $e, 'ListBucketMetricsConfigurations', _pe) {},
-    Yg = class extends re(c$e, $e, 'ListBuckets', Ape) {},
-    Xg = class extends re(l$e, $e, 'ListDirectoryBuckets', wpe) {},
-    SA = class extends re(aw, $e, 'ListMultipartUploads', Ope) {},
-    Qg = class extends re(Br, $e, 'ListObjectAnnotations', Rpe) {},
-    bA = class extends re(aw, $e, 'ListObjects', Ppe) {},
-    Jg = class extends re(aw, $e, 'ListObjectsV2', Cpe) {},
-    xA = class extends re(aw, $e, 'ListObjectVersions', Tpe) {},
-    Zg = class extends re(hs, Hp, 'ListParts', Ipe) {},
+    zp = class extends re(hs, fje, 'HeadObject', bpe) {},
+    hA = class extends re(xe, je, 'ListBucketAnalyticsConfigurations', xpe) {},
+    mA = class extends re(xe, je, 'ListBucketIntelligentTieringConfigurations', vpe) {},
+    gA = class extends re(xe, je, 'ListBucketInventoryConfigurations', Epe) {},
+    yA = class extends re(xe, je, 'ListBucketMetricsConfigurations', _pe) {},
+    Yg = class extends re(cje, je, 'ListBuckets', Ape) {},
+    Xg = class extends re(lje, je, 'ListDirectoryBuckets', wpe) {},
+    SA = class extends re(aw, je, 'ListMultipartUploads', Ope) {},
+    Qg = class extends re(Br, je, 'ListObjectAnnotations', Rpe) {},
+    bA = class extends re(aw, je, 'ListObjects', Ppe) {},
+    Jg = class extends re(aw, je, 'ListObjectsV2', Cpe) {},
+    xA = class extends re(aw, je, 'ListObjectVersions', Tpe) {},
+    Zg = class extends re(hs, qp, 'ListParts', Ipe) {},
     vA = class extends re(Br, Cte, 'PutBucketAbac', kpe) {},
     EA = class extends re(xe, Cte, 'PutBucketAccelerateConfiguration', Npe) {},
     _A = class extends re(xe, mn, 'PutBucketAcl', Bpe) {},
@@ -52702,36 +52585,36 @@ var kL = D((m) => {
     OA = class extends re(xe, mn, 'PutBucketDefaultStorageClass', Lpe) {},
     RA = class extends re(xe, mn, 'PutBucketEncryption', Upe) {},
     PA = class extends re(xe, Zt, 'PutBucketIntelligentTieringConfiguration', Fpe) {},
-    CA = class extends re(xe, Zt, 'PutBucketInventoryConfiguration', jpe) {},
-    TA = class extends re(xe, Sl, 'PutBucketLifecycleConfiguration', $pe) {},
+    CA = class extends re(xe, Zt, 'PutBucketInventoryConfiguration', $pe) {},
+    TA = class extends re(xe, Sl, 'PutBucketLifecycleConfiguration', jpe) {},
     IA = class extends re(xe, mn, 'PutBucketLogging', Vpe) {},
     kA = class extends re(xe, Zt, 'PutBucketMetricsConfiguration', zpe) {},
-    NA = class extends re(xe, Zt, 'PutBucketNotificationConfiguration', qpe) {},
-    BA = class extends re(xe, mn, 'PutBucketOwnershipControls', Hpe) {},
+    NA = class extends re(xe, Zt, 'PutBucketNotificationConfiguration', Hpe) {},
+    BA = class extends re(xe, mn, 'PutBucketOwnershipControls', qpe) {},
     DA = class extends re(xe, mn, 'PutBucketPolicy', Gpe) {},
     MA = class extends re(xe, mn, 'PutBucketReplication', Wpe) {},
     LA = class extends re(xe, mn, 'PutBucketRequestPayment', Kpe) {},
     UA = class extends re(xe, mn, 'PutBucketTagging', Ype) {},
     FA = class extends re(xe, mn, 'PutBucketVersioning', Xpe) {},
-    jA = class extends re(xe, mn, 'PutBucketWebsite', Qpe) {},
-    $A = class extends re(hs, Sl, 'PutObjectAcl', Zpe) {},
+    $A = class extends re(xe, mn, 'PutBucketWebsite', Qpe) {},
+    jA = class extends re(hs, Sl, 'PutObjectAcl', Zpe) {},
     VA = class extends re(hs, Tte, 'PutObjectAnnotation', efe) {},
-    zA = class extends re(hs, h$e, 'PutObject', Jpe) {},
-    qA = class extends re(Br, Sl, 'PutObjectLegalHold', tfe) {},
-    HA = class extends re(Br, Sl, 'PutObjectLockConfiguration', rfe) {},
+    zA = class extends re(hs, hje, 'PutObject', Jpe) {},
+    HA = class extends re(Br, Sl, 'PutObjectLegalHold', tfe) {},
+    qA = class extends re(Br, Sl, 'PutObjectLockConfiguration', rfe) {},
     GA = class extends re(Br, Sl, 'PutObjectRetention', nfe) {},
     WA = class extends re(Br, Sl, 'PutObjectTagging', sfe) {},
     KA = class extends re(xe, mn, 'PutPublicAccessBlock', ofe) {},
-    YA = class extends re(hs, $e, 'RenameObject', ife) {},
+    YA = class extends re(hs, je, 'RenameObject', ife) {},
     XA = class extends re(Br, Tte, 'RestoreObject', afe) {},
-    QA = class extends re(Br, m$e, 'SelectObjectContent', cfe) {},
+    QA = class extends re(Br, mje, 'SelectObjectContent', cfe) {},
     JA = class extends re(xe, mn, 'UpdateBucketMetadataAnnotationTableConfiguration', lfe) {},
     ZA = class extends re(xe, mn, 'UpdateBucketMetadataInventoryTableConfiguration', ufe) {},
     ew = class extends re(xe, mn, 'UpdateBucketMetadataJournalTableConfiguration', dfe) {},
     tw = class extends re(Br, Sl, 'UpdateObjectEncryption', pfe) {},
-    rw = class extends re(hs, g$e, 'UploadPart', ffe) {},
-    nw = class extends re(Rte, Hp, 'UploadPartCopy', hfe) {},
-    sw = class extends re(u$e, Zt, 'WriteGetObjectResponse', mfe) {},
+    rw = class extends re(hs, gje, 'UploadPart', ffe) {},
+    nw = class extends re(Rte, qp, 'UploadPartCopy', hfe) {},
+    sw = class extends re(uje, Zt, 'WriteGetObjectResponse', mfe) {},
     gfe = ey(oc, Yg, 'ContinuationToken', 'ContinuationToken', 'MaxBuckets', 'Buckets'),
     yfe = ey(oc, Xg, 'ContinuationToken', 'ContinuationToken', 'MaxDirectoryBuckets', 'Buckets'),
     Sfe = ey(
@@ -52836,12 +52719,12 @@ var kL = D((m) => {
       GetBucketCorsCommand: L_,
       GetBucketDefaultStorageClassCommand: U_,
       GetBucketEncryptionCommand: F_,
-      GetBucketIntelligentTieringConfigurationCommand: j_,
-      GetBucketInventoryConfigurationCommand: $_,
+      GetBucketIntelligentTieringConfigurationCommand: $_,
+      GetBucketInventoryConfigurationCommand: j_,
       GetBucketLifecycleConfigurationCommand: V_,
       GetBucketLocationCommand: z_,
-      GetBucketLoggingCommand: q_,
-      GetBucketMetadataConfigurationCommand: H_,
+      GetBucketLoggingCommand: H_,
+      GetBucketMetadataConfigurationCommand: q_,
       GetBucketMetadataTableConfigurationCommand: G_,
       GetBucketMetricsConfigurationCommand: W_,
       GetBucketNotificationConfigurationCommand: K_,
@@ -52897,12 +52780,12 @@ var kL = D((m) => {
       PutBucketRequestPaymentCommand: LA,
       PutBucketTaggingCommand: UA,
       PutBucketVersioningCommand: FA,
-      PutBucketWebsiteCommand: jA,
+      PutBucketWebsiteCommand: $A,
       PutObjectCommand: zA,
-      PutObjectAclCommand: $A,
+      PutObjectAclCommand: jA,
       PutObjectAnnotationCommand: VA,
-      PutObjectLegalHoldCommand: qA,
-      PutObjectLockConfigurationCommand: HA,
+      PutObjectLegalHoldCommand: HA,
+      PutObjectLockConfigurationCommand: qA,
       PutObjectRetentionCommand: GA,
       PutObjectTaggingCommand: WA,
       PutPublicAccessBlockCommand: KA,
@@ -52931,7 +52814,7 @@ var kL = D((m) => {
       waitUntilObjectNotExists: Pfe,
     },
     ow = class extends oc {};
-  Jje(E9e, ow, { paginators: _9e, waiters: A9e });
+  J2e(E9e, ow, { paginators: _9e, waiters: A9e });
   var w9e = { Disabled: 'Disabled', Enabled: 'Enabled' },
     O9e = { requester: 'requester' },
     R9e = { requester: 'requester' },
@@ -52982,8 +52865,8 @@ var kL = D((m) => {
     L9e = { COPY: 'COPY', REPLACE: 'REPLACE' },
     U9e = { OFF: 'OFF', ON: 'ON' },
     F9e = { OFF: 'OFF', ON: 'ON' },
-    j9e = { COMPLIANCE: 'COMPLIANCE', GOVERNANCE: 'GOVERNANCE' },
-    $9e = {
+    $9e = { COMPLIANCE: 'COMPLIANCE', GOVERNANCE: 'GOVERNANCE' },
+    j9e = {
       AWS_BACKUP_LOW_COST_WARM: 'AWS_BACKUP_LOW_COST_WARM',
       AWS_BACKUP_WARM: 'AWS_BACKUP_WARM',
       DEEP_ARCHIVE: 'DEEP_ARCHIVE',
@@ -53007,8 +52890,8 @@ var kL = D((m) => {
       public_read: 'public-read',
       public_read_write: 'public-read-write',
     },
-    q9e = { ACCOUNT_REGIONAL: 'account-regional', GLOBAL: 'global' },
-    H9e = { SingleAvailabilityZone: 'SingleAvailabilityZone', SingleLocalZone: 'SingleLocalZone' },
+    H9e = { ACCOUNT_REGIONAL: 'account-regional', GLOBAL: 'global' },
+    q9e = { SingleAvailabilityZone: 'SingleAvailabilityZone', SingleLocalZone: 'SingleLocalZone' },
     G9e = { Directory: 'Directory' },
     W9e = { AvailabilityZone: 'AvailabilityZone', LocalZone: 'LocalZone' },
     K9e = {
@@ -53195,12 +53078,12 @@ var kL = D((m) => {
       STANDARD: 'STANDARD',
       STANDARD_IA: 'STANDARD_IA',
     },
-    j7e = { RESTORE_STATUS: 'RestoreStatus' },
-    $7e = { STANDARD: 'STANDARD' },
+    $7e = { RESTORE_STATUS: 'RestoreStatus' },
+    j7e = { STANDARD: 'STANDARD' },
     V7e = { Disabled: 'Disabled', Enabled: 'Enabled' },
     z7e = { Bulk: 'Bulk', Expedited: 'Expedited', Standard: 'Standard' },
-    q7e = { SQL: 'SQL' },
-    H7e = { BZIP2: 'BZIP2', GZIP: 'GZIP', NONE: 'NONE' },
+    H7e = { SQL: 'SQL' },
+    q7e = { BZIP2: 'BZIP2', GZIP: 'GZIP', NONE: 'NONE' },
     G7e = { IGNORE: 'IGNORE', NONE: 'NONE', USE: 'USE' },
     W7e = { DOCUMENT: 'DOCUMENT', LINES: 'LINES' },
     K7e = { ALWAYS: 'ALWAYS', ASNEEDED: 'ASNEEDED' },
@@ -53240,7 +53123,7 @@ var kL = D((m) => {
   m.BucketAlreadyExists = xE;
   m.BucketAlreadyExists$ = Fse;
   m.BucketAlreadyOwnedByYou = vE;
-  m.BucketAlreadyOwnedByYou$ = jse;
+  m.BucketAlreadyOwnedByYou$ = $se;
   m.BucketCannedACL = z9e;
   m.BucketDefaultStorageClass = n7e;
   m.BucketInfo$ = xoe;
@@ -53248,7 +53131,7 @@ var kL = D((m) => {
   m.BucketLocationConstraint = K9e;
   m.BucketLoggingStatus$ = Eoe;
   m.BucketLogsPermission = h7e;
-  m.BucketNamespace = q9e;
+  m.BucketNamespace = H9e;
   m.BucketType = G9e;
   m.BucketVersioningStatus = C7e;
   m.CORSConfiguration$ = Doe;
@@ -53266,7 +53149,7 @@ var kL = D((m) => {
   m.CompleteMultipartUploadRequest$ = Poe;
   m.CompletedMultipartUpload$ = woe;
   m.CompletedPart$ = Ooe;
-  m.CompressionType = H7e;
+  m.CompressionType = q7e;
   m.Condition$ = Coe;
   m.ContinuationEvent$ = Toe;
   m.CopyObject$ = dde;
@@ -53284,17 +53167,17 @@ var kL = D((m) => {
   m.CreateBucketMetadataTableConfiguration$ = hde;
   m.CreateBucketMetadataTableConfigurationCommand = d_;
   m.CreateBucketMetadataTableConfigurationRequest$ = Foe;
-  m.CreateBucketOutput$ = joe;
-  m.CreateBucketRequest$ = $oe;
+  m.CreateBucketOutput$ = $oe;
+  m.CreateBucketRequest$ = joe;
   m.CreateMultipartUpload$ = mde;
   m.CreateMultipartUploadCommand = p_;
   m.CreateMultipartUploadOutput$ = Voe;
   m.CreateMultipartUploadRequest$ = zoe;
   m.CreateSession$ = gde;
   m.CreateSessionCommand = Kg;
-  m.CreateSessionOutput$ = qoe;
-  m.CreateSessionRequest$ = Hoe;
-  m.DataRedundancy = H9e;
+  m.CreateSessionOutput$ = Hoe;
+  m.CreateSessionRequest$ = qoe;
+  m.DataRedundancy = q9e;
   m.DefaultRetention$ = Koe;
   m.DefaultStorageClassConfiguration$ = dL;
   m.Delete$ = Yoe;
@@ -53373,7 +53256,7 @@ var kL = D((m) => {
   m.EncryptionConfiguration$ = Oie;
   m.EncryptionType = s7e;
   m.EncryptionTypeMismatch = CE;
-  m.EncryptionTypeMismatch$ = $se;
+  m.EncryptionTypeMismatch$ = jse;
   m.EndEvent$ = Rie;
   m.ErrorDetails$ = Ry;
   m.ErrorDocument$ = pL;
@@ -53384,7 +53267,7 @@ var kL = D((m) => {
   m.ExistingObjectReplicationStatus = _7e;
   m.ExpirationState = Z9e;
   m.ExpirationStatus = p7e;
-  m.ExpressionType = q7e;
+  m.ExpressionType = H7e;
   m.FileHeaderInfo = G7e;
   m.FilterRule$ = Iie;
   m.FilterRuleName = S7e;
@@ -53400,28 +53283,28 @@ var kL = D((m) => {
   m.GetBucketAclCommand = D_;
   m.GetBucketAclOutput$ = Mie;
   m.GetBucketAclRequest$ = Lie;
-  m.GetBucketAnalyticsConfiguration$ = jde;
+  m.GetBucketAnalyticsConfiguration$ = $de;
   m.GetBucketAnalyticsConfigurationCommand = M_;
   m.GetBucketAnalyticsConfigurationOutput$ = Uie;
   m.GetBucketAnalyticsConfigurationRequest$ = Fie;
-  m.GetBucketCors$ = $de;
+  m.GetBucketCors$ = jde;
   m.GetBucketCorsCommand = L_;
-  m.GetBucketCorsOutput$ = jie;
-  m.GetBucketCorsRequest$ = $ie;
+  m.GetBucketCorsOutput$ = $ie;
+  m.GetBucketCorsRequest$ = jie;
   m.GetBucketDefaultStorageClass$ = Vde;
   m.GetBucketDefaultStorageClassCommand = U_;
   m.GetBucketDefaultStorageClassOutput$ = Vie;
   m.GetBucketDefaultStorageClassRequest$ = zie;
   m.GetBucketEncryption$ = zde;
   m.GetBucketEncryptionCommand = F_;
-  m.GetBucketEncryptionOutput$ = qie;
-  m.GetBucketEncryptionRequest$ = Hie;
-  m.GetBucketIntelligentTieringConfiguration$ = qde;
-  m.GetBucketIntelligentTieringConfigurationCommand = j_;
+  m.GetBucketEncryptionOutput$ = Hie;
+  m.GetBucketEncryptionRequest$ = qie;
+  m.GetBucketIntelligentTieringConfiguration$ = Hde;
+  m.GetBucketIntelligentTieringConfigurationCommand = $_;
   m.GetBucketIntelligentTieringConfigurationOutput$ = Gie;
   m.GetBucketIntelligentTieringConfigurationRequest$ = Wie;
-  m.GetBucketInventoryConfiguration$ = Hde;
-  m.GetBucketInventoryConfigurationCommand = $_;
+  m.GetBucketInventoryConfiguration$ = qde;
+  m.GetBucketInventoryConfigurationCommand = j_;
   m.GetBucketInventoryConfigurationOutput$ = Kie;
   m.GetBucketInventoryConfigurationRequest$ = Yie;
   m.GetBucketLifecycleConfiguration$ = Gde;
@@ -53433,11 +53316,11 @@ var kL = D((m) => {
   m.GetBucketLocationOutput$ = Jie;
   m.GetBucketLocationRequest$ = Zie;
   m.GetBucketLogging$ = Kde;
-  m.GetBucketLoggingCommand = q_;
+  m.GetBucketLoggingCommand = H_;
   m.GetBucketLoggingOutput$ = eae;
   m.GetBucketLoggingRequest$ = tae;
   m.GetBucketMetadataConfiguration$ = Yde;
-  m.GetBucketMetadataConfigurationCommand = H_;
+  m.GetBucketMetadataConfigurationCommand = q_;
   m.GetBucketMetadataConfigurationOutput$ = rae;
   m.GetBucketMetadataConfigurationRequest$ = nae;
   m.GetBucketMetadataConfigurationResult$ = sae;
@@ -53512,16 +53395,16 @@ var kL = D((m) => {
   m.GetObjectRequest$ = Fae;
   m.GetObjectRetention$ = fpe;
   m.GetObjectRetentionCommand = lA;
-  m.GetObjectRetentionOutput$ = jae;
-  m.GetObjectRetentionRequest$ = $ae;
+  m.GetObjectRetentionOutput$ = $ae;
+  m.GetObjectRetentionRequest$ = jae;
   m.GetObjectTagging$ = hpe;
   m.GetObjectTaggingCommand = uA;
   m.GetObjectTaggingOutput$ = Vae;
   m.GetObjectTaggingRequest$ = zae;
   m.GetObjectTorrent$ = mpe;
   m.GetObjectTorrentCommand = dA;
-  m.GetObjectTorrentOutput$ = qae;
-  m.GetObjectTorrentRequest$ = Hae;
+  m.GetObjectTorrentOutput$ = Hae;
+  m.GetObjectTorrentRequest$ = qae;
   m.GetPart$ = gpe;
   m.GetPartCommand = pA;
   m.GetPartOutput$ = Gae;
@@ -53554,9 +53437,9 @@ var kL = D((m) => {
   m.InvalidAnnotationName = DE;
   m.InvalidAnnotationName$ = zse;
   m.InvalidObjectState = AE;
-  m.InvalidObjectState$ = qse;
+  m.InvalidObjectState$ = Hse;
   m.InvalidPrefix = PE;
-  m.InvalidPrefix$ = Hse;
+  m.InvalidPrefix$ = qse;
   m.InvalidRequest = TE;
   m.InvalidRequest$ = Gse;
   m.InvalidWriteOffset = IE;
@@ -53628,12 +53511,12 @@ var kL = D((m) => {
   m.ListObjectsRequest$ = Fce;
   m.ListObjectsV2$ = Cpe;
   m.ListObjectsV2Command = Jg;
-  m.ListObjectsV2Output$ = jce;
-  m.ListObjectsV2Request$ = $ce;
+  m.ListObjectsV2Output$ = $ce;
+  m.ListObjectsV2Request$ = jce;
   m.ListParts$ = Ipe;
   m.ListPartsCommand = Zg;
-  m.ListPartsOutput$ = qce;
-  m.ListPartsRequest$ = Hce;
+  m.ListPartsOutput$ = Hce;
+  m.ListPartsRequest$ = qce;
   m.LocationInfo$ = Gce;
   m.LocationType = W9e;
   m.LoggingEnabled$ = SL;
@@ -53680,7 +53563,7 @@ var kL = D((m) => {
   m.ObjectLockEventHold = U9e;
   m.ObjectLockLegalHold$ = vL;
   m.ObjectLockLegalHoldStatus = F9e;
-  m.ObjectLockMode = j9e;
+  m.ObjectLockMode = $9e;
   m.ObjectLockRetention$ = EL;
   m.ObjectLockRetentionMode = D7e;
   m.ObjectLockRule$ = ole;
@@ -53690,8 +53573,8 @@ var kL = D((m) => {
   m.ObjectPart$ = ile;
   m.ObjectStorageClass = F7e;
   m.ObjectVersion$ = ale;
-  m.ObjectVersionStorageClass = $7e;
-  m.OptionalObjectAttributes = j7e;
+  m.ObjectVersionStorageClass = j7e;
+  m.OptionalObjectAttributes = $7e;
   m.OutputLocation$ = cle;
   m.OutputSerialization$ = _L;
   m.Owner$ = wa;
@@ -53733,10 +53616,10 @@ var kL = D((m) => {
   m.PutBucketIntelligentTieringConfiguration$ = Fpe;
   m.PutBucketIntelligentTieringConfigurationCommand = PA;
   m.PutBucketIntelligentTieringConfigurationRequest$ = _le;
-  m.PutBucketInventoryConfiguration$ = jpe;
+  m.PutBucketInventoryConfiguration$ = $pe;
   m.PutBucketInventoryConfigurationCommand = CA;
   m.PutBucketInventoryConfigurationRequest$ = Ale;
-  m.PutBucketLifecycleConfiguration$ = $pe;
+  m.PutBucketLifecycleConfiguration$ = jpe;
   m.PutBucketLifecycleConfigurationCommand = TA;
   m.PutBucketLifecycleConfigurationOutput$ = wle;
   m.PutBucketLifecycleConfigurationRequest$ = Ole;
@@ -53746,10 +53629,10 @@ var kL = D((m) => {
   m.PutBucketMetricsConfiguration$ = zpe;
   m.PutBucketMetricsConfigurationCommand = kA;
   m.PutBucketMetricsConfigurationRequest$ = Ple;
-  m.PutBucketNotificationConfiguration$ = qpe;
+  m.PutBucketNotificationConfiguration$ = Hpe;
   m.PutBucketNotificationConfigurationCommand = NA;
   m.PutBucketNotificationConfigurationRequest$ = Cle;
-  m.PutBucketOwnershipControls$ = Hpe;
+  m.PutBucketOwnershipControls$ = qpe;
   m.PutBucketOwnershipControlsCommand = BA;
   m.PutBucketOwnershipControlsRequest$ = Tle;
   m.PutBucketPolicy$ = Gpe;
@@ -53768,27 +53651,27 @@ var kL = D((m) => {
   m.PutBucketVersioningCommand = FA;
   m.PutBucketVersioningRequest$ = Dle;
   m.PutBucketWebsite$ = Qpe;
-  m.PutBucketWebsiteCommand = jA;
+  m.PutBucketWebsiteCommand = $A;
   m.PutBucketWebsiteRequest$ = Mle;
   m.PutObject$ = Jpe;
   m.PutObjectAcl$ = Zpe;
-  m.PutObjectAclCommand = $A;
+  m.PutObjectAclCommand = jA;
   m.PutObjectAclOutput$ = Lle;
   m.PutObjectAclRequest$ = Ule;
   m.PutObjectAnnotation$ = efe;
   m.PutObjectAnnotationCommand = VA;
   m.PutObjectAnnotationOutput$ = Fle;
-  m.PutObjectAnnotationRequest$ = jle;
+  m.PutObjectAnnotationRequest$ = $le;
   m.PutObjectCommand = zA;
   m.PutObjectLegalHold$ = tfe;
-  m.PutObjectLegalHoldCommand = qA;
-  m.PutObjectLegalHoldOutput$ = $le;
+  m.PutObjectLegalHoldCommand = HA;
+  m.PutObjectLegalHoldOutput$ = jle;
   m.PutObjectLegalHoldRequest$ = Vle;
   m.PutObjectLockConfiguration$ = rfe;
-  m.PutObjectLockConfigurationCommand = HA;
+  m.PutObjectLockConfigurationCommand = qA;
   m.PutObjectLockConfigurationOutput$ = zle;
-  m.PutObjectLockConfigurationRequest$ = qle;
-  m.PutObjectOutput$ = Hle;
+  m.PutObjectLockConfigurationRequest$ = Hle;
+  m.PutObjectOutput$ = qle;
   m.PutObjectRequest$ = Gle;
   m.PutObjectRetention$ = nfe;
   m.PutObjectRetentionCommand = GA;
@@ -53867,7 +53750,7 @@ var kL = D((m) => {
   m.SseKmsEncryptedObjectsStatus = w7e;
   m.Stats$ = kue;
   m.StatsEvent$ = Nue;
-  m.StorageClass = $9e;
+  m.StorageClass = j9e;
   m.StorageClassAnalysis$ = Bue;
   m.StorageClassAnalysisDataExport$ = Due;
   m.StorageClassAnalysisSchemaVersion = r7e;
@@ -53882,7 +53765,7 @@ var kL = D((m) => {
   m.TooManyParts = kE;
   m.TooManyParts$ = roe;
   m.TopicConfiguration$ = Fue;
-  m.Transition$ = jue;
+  m.Transition$ = $ue;
   m.TransitionDefaultMinimumObjectSize = f7e;
   m.TransitionStorageClass = d7e;
   m.Type = C9e;
@@ -53890,7 +53773,7 @@ var kL = D((m) => {
   m.UnsupportedMediaType$ = noe;
   m.UpdateBucketMetadataAnnotationTableConfiguration$ = lfe;
   m.UpdateBucketMetadataAnnotationTableConfigurationCommand = JA;
-  m.UpdateBucketMetadataAnnotationTableConfigurationRequest$ = $ue;
+  m.UpdateBucketMetadataAnnotationTableConfigurationRequest$ = jue;
   m.UpdateBucketMetadataInventoryTableConfiguration$ = ufe;
   m.UpdateBucketMetadataInventoryTableConfigurationCommand = ZA;
   m.UpdateBucketMetadataInventoryTableConfigurationRequest$ = Vue;
@@ -53899,8 +53782,8 @@ var kL = D((m) => {
   m.UpdateBucketMetadataJournalTableConfigurationRequest$ = zue;
   m.UpdateObjectEncryption$ = pfe;
   m.UpdateObjectEncryptionCommand = tw;
-  m.UpdateObjectEncryptionRequest$ = que;
-  m.UpdateObjectEncryptionResponse$ = Hue;
+  m.UpdateObjectEncryptionRequest$ = Hue;
+  m.UpdateObjectEncryptionResponse$ = que;
   m.UploadPart$ = ffe;
   m.UploadPartCommand = rw;
   m.UploadPartCopy$ = hfe;
@@ -54037,14 +53920,14 @@ async function* Ufe(t) {
   for await (let e of t) Lfe.isBuffer(e) || e instanceof Uint8Array ? yield e : yield Lfe.from(e);
 }
 var Ffe = b(() => {});
-import { Buffer as jfe } from 'buffer';
+import { Buffer as $fe } from 'buffer';
 async function* DL(t) {
   let e = t.getReader();
   try {
     for (;;) {
       let { done: r, value: n } = await e.read();
       if (r) return;
-      jfe.isBuffer(n) || n instanceof Uint8Array ? yield n : yield jfe.from(n);
+      $fe.isBuffer(n) || n instanceof Uint8Array ? yield n : yield $fe.from(n);
     }
   } catch (r) {
     throw r;
@@ -54052,7 +53935,7 @@ async function* DL(t) {
     e.releaseLock();
   }
 }
-var $fe = b(() => {});
+var jfe = b(() => {});
 import { Buffer as Z7e } from 'buffer';
 import { Readable as eYe } from 'stream';
 var Vfe,
@@ -54060,7 +53943,7 @@ var Vfe,
     Dfe();
     Mfe();
     Ffe();
-    $fe();
+    jfe();
     Vfe = (t, e) => {
       if (t instanceof Uint8Array) return BL(t, e);
       if (t instanceof eYe) return Vw(t, e, Ufe);
@@ -54073,10 +53956,10 @@ var Vfe,
     };
   });
 import { EventEmitter as ML } from 'events';
-var $n,
+var jn,
   zw,
-  qfe = b(() => {
-    $n = Ct(kL());
+  Hfe = b(() => {
+    jn = Ct(kL());
     Wt();
     Te();
     Ife();
@@ -54142,7 +54025,7 @@ var $n,
           throw new Error(
             '@aws-sdk/lib-storage: this instance of Upload has already executed .done(). Create a new instance.',
           );
-        ((this.sent = !0), this.ownsClient && (this.client = new $n.S3Client(this.clientConfig)));
+        ((this.sent = !0), this.ownsClient && (this.client = new jn.S3Client(this.clientConfig)));
         let e = this.__doMultipartUpload();
         try {
           return await Promise.race([e, this.__abortTimeout(this.abortController.signal)]);
@@ -54178,10 +54061,10 @@ var $n,
               }));
           };
         o !== null && o.on('xhr.upload.progress', i);
-        let a = await Promise.all([this.client.send(new $n.PutObjectCommand(r)), n?.endpoint?.()]),
+        let a = await Promise.all([this.client.send(new jn.PutObjectCommand(r)), n?.endpoint?.()]),
           c = a[0],
           l = a[1];
-        if ((l || (l = as(await TI(r, $n.PutObjectCommand, { ...n }))), !l))
+        if ((l || (l = as(await TI(r, jn.PutObjectCommand, { ...n }))), !l))
           throw new Error(
             'Could not resolve endpoint from S3 "client.config.endpoint()" nor EndpointsV2.',
           );
@@ -54230,12 +54113,12 @@ var $n,
         if (!this.createMultiPartPromise) {
           let r = { ...this.params, Body: void 0 };
           (e === 'WHEN_SUPPORTED' &&
-            (r.ChecksumAlgorithm = this.params.ChecksumAlgorithm || $n.ChecksumAlgorithm.CRC32),
+            (r.ChecksumAlgorithm = this.params.ChecksumAlgorithm || jn.ChecksumAlgorithm.CRC32),
             (this.createMultiPartPromise = this.client
-              .send(new $n.CreateMultipartUploadCommand(r))
+              .send(new jn.CreateMultipartUploadCommand(r))
               .then(
                 (n) => (
-                  (this.abortMultipartUploadCommand = new $n.AbortMultipartUploadCommand({
+                  (this.abortMultipartUploadCommand = new jn.AbortMultipartUploadCommand({
                     Bucket: this.params.Bucket,
                     Key: this.params.Key,
                     UploadId: n.UploadId,
@@ -54280,7 +54163,7 @@ var $n,
             (this.uploadEnqueuedPartsCount += 1),
             this.__validateUploadPart(r));
           let c = await this.client.send(
-            new $n.UploadPartCommand({
+            new jn.UploadPartCommand({
               ...this.params,
               ContentLength: void 0,
               UploadId: this.uploadId,
@@ -54365,7 +54248,7 @@ var $n,
             MultipartUpload: { Parts: this.uploadedParts },
           };
           try {
-            n = await this.client.send(new $n.CompleteMultipartUploadCommand(c));
+            n = await this.client.send(new jn.CompleteMultipartUploadCommand(c));
           } catch (l) {
             throw (
               await this.markUploadAsAborted().catch((u) => {
@@ -54382,7 +54265,7 @@ var $n,
           (this.abortMultipartUploadCommand = null),
           this.tags.length &&
             (await this.client.send(
-              new $n.PutObjectTaggingCommand({ ...this.params, Tagging: { TagSet: this.tags } }),
+              new jn.PutObjectTaggingCommand({ ...this.params, Tagging: { TagSet: this.tags } }),
             )),
           n
         );
@@ -54435,8 +54318,8 @@ var $n,
   });
 var LL = {};
 ur(LL, { Upload: () => zw });
-var Hfe = b(() => {
-  qfe();
+var qfe = b(() => {
+  Hfe();
 });
 function oYe(t, e) {
   switch (t.matchType) {
@@ -54599,7 +54482,7 @@ function uYe(t, e) {
       }
     }
     if (t[r] === '\\' && she.has(t[r + 1])) {
-      (t[r + 1] === 'S' ? o.push(qw) : (n += t[r + 1] === 's' ? qw : '\\'.concat(t[r + 1])),
+      (t[r + 1] === 'S' ? o.push(Hw) : (n += t[r + 1] === 's' ? Hw : '\\'.concat(t[r + 1])),
         (r += 2));
       continue;
     }
@@ -54615,8 +54498,8 @@ function dYe(t, e) {
   let r = ohe(t, e);
   if (r !== void 0) return [the(r[0]), r[1]];
   let n = t[e + 1];
-  if (n === 's') return ['['.concat(qw, ']'), e + 2];
-  if (n === 'S') return ['[^'.concat(qw, ']'), e + 2];
+  if (n === 's') return ['['.concat(Hw, ']'), e + 2];
+  if (n === 'S') return ['[^'.concat(Hw, ']'), e + 2];
   if (she.has(n)) return ['\\'.concat(n), e + 2];
   if (n in Yfe) return [Yfe[n], e + 2];
   if (n === 'Q') {
@@ -54784,7 +54667,7 @@ var tYe,
   Gfe,
   nYe,
   she,
-  qw,
+  Hw,
   Wfe,
   Kfe,
   Yfe,
@@ -54793,7 +54676,7 @@ var tYe,
   Jfe,
   sYe,
   Dr,
-  Hw,
+  qw,
   che = b(() => {
     BS();
     Oc();
@@ -54802,7 +54685,7 @@ var tYe,
       (Gfe = 1e3),
       (nYe = /[*[\]?^\\]/),
       (she = new Set(['d', 'D', 's', 'S', 'w', 'W'])),
-      (qw = '\\t\\n\\f\\r '),
+      (Hw = '\\t\\n\\f\\r '),
       (Wfe = {
         alnum: '0-9A-Za-z',
         alpha: 'A-Za-z',
@@ -54827,7 +54710,7 @@ var tYe,
         '\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000'),
       (sYe = new RegExp('^['.concat(Jfe, ']+|[').concat(Jfe, ']+$'), 'gu')),
       (Dr = class extends Error {}));
-    Hw = class t {
+    qw = class t {
       contextRoot;
       patterns;
       hasExclusions;
@@ -54841,10 +54724,10 @@ var tYe,
       static load(e, r) {
         if (!r || !e.existsSync(r) || !e.statSync(r).isFile()) return;
         let n = hYe(e.readFileSync(r, 'utf8'), r);
-        if (n.length !== 0) return new t(Ti($s(r)), n);
+        if (n.length !== 0) return new t(Ti(js(r)), n);
       }
       relative(e) {
-        let r = Ma(this.contextRoot, $s(e));
+        let r = Ma(this.contextRoot, js(e));
         if (!(Vs(r) || r === '..' || r.startsWith('../'))) return r || '.';
       }
       match(e, r) {
@@ -54888,7 +54771,7 @@ var dhe = {};
 ur(dhe, { ObjectStorage: () => vYe });
 import * as uhe from 'crypto';
 function lhe(t, e, r, n) {
-  let s = Array.from(ahe(t, $s(e), Do(r), n)),
+  let s = Array.from(ahe(t, js(e), Do(r), n)),
     o = new Map();
   for (let a of s.slice(1)) {
     let c = Ti(a[0]),
@@ -54908,7 +54791,7 @@ var yYe,
   vYe,
   phe = b(() => {
     yYe = Ct(kL(), 1);
-    Hfe();
+    qfe();
     BS();
     Oc();
     che();
@@ -55006,7 +54889,7 @@ var yYe,
             let p = 'Path does not exist: '.concat(n);
             throw new Vr(p);
           }
-          let c = Hw.load(a, i),
+          let c = qw.load(a, i),
             l = await this.computeHashForPathMd5(n, o, c),
             u = ''.concat(s, '/').concat(l, '/'),
             d = ''.concat(u, 'context.tar');
@@ -55015,7 +54898,7 @@ var yYe,
         async computeHashForPathMd5(n, s, o) {
           let i = await Pa('fs', '"computeHashForPathMd5" is not supported: '),
             a = uhe.createHash('md5'),
-            c = $s(n);
+            c = js(n);
           if ((a.update(s), o)) {
             for (let [l, u] of lhe(i, c, s, o)) {
               let d = i.lstatSync(l);
@@ -55069,7 +54952,7 @@ var yYe,
           let a = '"uploadAsTar" is not supported: ',
             c = await Pa('tar', a),
             l = await Pa('stream', a);
-          s = $s(s);
+          s = js(s);
           let u = Do(s),
             d = Do(o),
             p;
@@ -55104,7 +54987,7 @@ function on(t) {
     case 'stream':
       return fe('stream');
     case 'tar':
-      return $3();
+      return j3();
     default:
       throw Error('Unsupported SDK module');
   }
@@ -55118,7 +55001,7 @@ var hhe = D((bn) => {
   Object.defineProperty(bn, '__esModule', { value: !0 });
   bn.ApiKeysApi = bn.ApiKeysApiFactory = bn.ApiKeysApiFp = bn.ApiKeysApiAxiosParamCreator = void 0;
   var Rf = Cr(),
-    it = $r(),
+    it = jr(),
     Zs = Tr(),
     _Ye = function (t) {
       return {
@@ -55306,7 +55189,7 @@ var hhe = D((bn) => {
     };
   };
   bn.ApiKeysApiFactory = wYe;
-  var $L = class extends Zs.BaseAPI {
+  var jL = class extends Zs.BaseAPI {
     createApiKey(e, r, n) {
       return (0, bn.ApiKeysApiFp)(this.configuration)
         .createApiKey(e, r, n)
@@ -55338,14 +55221,14 @@ var hhe = D((bn) => {
         .then((n) => n(this.axios, this.basePath));
     }
   };
-  bn.ApiKeysApi = $L;
+  bn.ApiKeysApi = jL;
 });
 var ghe = D((Ms) => {
   'use strict';
   Object.defineProperty(Ms, '__esModule', { value: !0 });
   Ms.AuditApi = Ms.AuditApiFactory = Ms.AuditApiFp = Ms.AuditApiAxiosParamCreator = void 0;
   var mhe = Cr(),
-    Ca = $r(),
+    Ca = jr(),
     Iy = Tr(),
     OYe = function (t) {
       return {
@@ -55403,16 +55286,16 @@ var ghe = D((Ms) => {
             i !== void 0 && (F.nextToken = i),
             a !== void 0)
           )
-            for (let [j, M] of Object.entries(a)) F[j] = M;
-          if (c !== void 0) for (let [j, M] of Object.entries(c)) F[j] = M;
-          if (l !== void 0) for (let [j, M] of Object.entries(l)) F[j] = M;
-          if (u !== void 0) for (let [j, M] of Object.entries(u)) F[j] = M;
-          if (d !== void 0) for (let [j, M] of Object.entries(d)) F[j] = M;
-          if (p !== void 0) for (let [j, M] of Object.entries(p)) F[j] = M;
-          if (f !== void 0) for (let [j, M] of Object.entries(f)) F[j] = M;
-          if (g !== void 0) for (let [j, M] of Object.entries(g)) F[j] = M;
-          if (y !== void 0) for (let [j, M] of Object.entries(y)) F[j] = M;
-          if (S !== void 0) for (let [j, M] of Object.entries(S)) F[j] = M;
+            for (let [$, M] of Object.entries(a)) F[$] = M;
+          if (c !== void 0) for (let [$, M] of Object.entries(c)) F[$] = M;
+          if (l !== void 0) for (let [$, M] of Object.entries(l)) F[$] = M;
+          if (u !== void 0) for (let [$, M] of Object.entries(u)) F[$] = M;
+          if (d !== void 0) for (let [$, M] of Object.entries(d)) F[$] = M;
+          if (p !== void 0) for (let [$, M] of Object.entries(p)) F[$] = M;
+          if (f !== void 0) for (let [$, M] of Object.entries(f)) F[$] = M;
+          if (g !== void 0) for (let [$, M] of Object.entries(g)) F[$] = M;
+          if (y !== void 0) for (let [$, M] of Object.entries(y)) F[$] = M;
+          if (S !== void 0) for (let [$, M] of Object.entries(S)) F[$] = M;
           ((k.Accept = 'application/json'), (0, Ca.setSearchParams)(w, F));
           let z = R && R.headers ? R.headers : {};
           return (
@@ -55474,7 +55357,7 @@ var yhe = D((eo) => {
   Object.defineProperty(eo, '__esModule', { value: !0 });
   eo.ConfigApi = eo.ConfigApiFactory = eo.ConfigApiFp = eo.ConfigApiAxiosParamCreator = void 0;
   var CYe = Cr(),
-    Ww = $r(),
+    Ww = jr(),
     zL = Tr(),
     TYe = function (t) {
       return {
@@ -55517,14 +55400,14 @@ var yhe = D((eo) => {
     };
   };
   eo.ConfigApiFactory = kYe;
-  var qL = class extends zL.BaseAPI {
+  var HL = class extends zL.BaseAPI {
     configControllerGetConfig(e) {
       return (0, eo.ConfigApiFp)(this.configuration)
         .configControllerGetConfig(e)
         .then((r) => r(this.axios, this.basePath));
     }
   };
-  eo.ConfigApi = qL;
+  eo.ConfigApi = HL;
 });
 var She = D((xn) => {
   'use strict';
@@ -55535,7 +55418,7 @@ var She = D((xn) => {
     xn.DockerRegistryApiAxiosParamCreator =
       void 0;
   var Pf = Cr(),
-    rt = $r(),
+    rt = jr(),
     to = Tr(),
     NYe = function (t) {
       return {
@@ -55725,7 +55608,7 @@ var She = D((xn) => {
     };
   };
   xn.DockerRegistryApiFactory = DYe;
-  var HL = class extends to.BaseAPI {
+  var qL = class extends to.BaseAPI {
     createRegistry(e, r, n) {
       return (0, xn.DockerRegistryApiFp)(this.configuration)
         .createRegistry(e, r, n)
@@ -55757,14 +55640,14 @@ var She = D((xn) => {
         .then((o) => o(this.axios, this.basePath));
     }
   };
-  xn.DockerRegistryApi = HL;
+  xn.DockerRegistryApi = qL;
 });
 var xhe = D((Ls) => {
   'use strict';
   Object.defineProperty(Ls, '__esModule', { value: !0 });
   Ls.HealthApi = Ls.HealthApiFactory = Ls.HealthApiFp = Ls.HealthApiAxiosParamCreator = void 0;
   var bhe = Cr(),
-    pc = $r(),
+    pc = jr(),
     ky = Tr(),
     MYe = function (t) {
       return {
@@ -55852,7 +55735,7 @@ var vhe = D((rs) => {
   Object.defineProperty(rs, '__esModule', { value: !0 });
   rs.JobsApi = rs.JobsApiFactory = rs.JobsApiFp = rs.JobsApiAxiosParamCreator = void 0;
   var Kw = Cr(),
-    ir = $r(),
+    ir = jr(),
     fc = Tr(),
     FYe = function (t) {
       return {
@@ -55938,7 +55821,7 @@ var vhe = D((rs) => {
       };
     };
   rs.JobsApiAxiosParamCreator = FYe;
-  var jYe = function (t) {
+  var $Ye = function (t) {
     let e = (0, rs.JobsApiAxiosParamCreator)(t);
     return {
       async getJob(r, n) {
@@ -55967,8 +55850,8 @@ var vhe = D((rs) => {
       },
     };
   };
-  rs.JobsApiFp = jYe;
-  var $Ye = function (t, e, r) {
+  rs.JobsApiFp = $Ye;
+  var jYe = function (t, e, r) {
     let n = (0, rs.JobsApiFp)(t);
     return {
       getJob(s, o) {
@@ -55985,7 +55868,7 @@ var vhe = D((rs) => {
       },
     };
   };
-  rs.JobsApiFactory = $Ye;
+  rs.JobsApiFactory = jYe;
   var WL = class extends fc.BaseAPI {
     getJob(e, r) {
       return (0, rs.JobsApiFp)(this.configuration)
@@ -56018,8 +55901,8 @@ var Ehe = D((we) => {
     we.OrganizationsApiFp =
     we.OrganizationsApiAxiosParamCreator =
       void 0;
-  var je = Cr(),
-    N = $r(),
+  var $e = Cr(),
+    N = jr(),
     de = Tr(),
     VYe = function (t) {
       return {
@@ -57062,111 +56945,111 @@ var Ehe = D((we) => {
         let s = await e.acceptOrganizationInvitation(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.acceptOrganizationInvitation']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async cancelOrganizationInvitation(r, n, s) {
         let o = await e.cancelOrganizationInvitation(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.cancelOrganizationInvitation']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async createOrganization(r, n) {
         let s = await e.createOrganization(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.createOrganization']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async createOrganizationIdentityProvider(r, n, s) {
         let o = await e.createOrganizationIdentityProvider(r, n, s),
           i = t?.serverIndex ?? 0,
           a =
             de.operationServerMap['OrganizationsApi.createOrganizationIdentityProvider']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async createOrganizationInvitation(r, n, s) {
         let o = await e.createOrganizationInvitation(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.createOrganizationInvitation']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async createOrganizationRole(r, n, s) {
         let o = await e.createOrganizationRole(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.createOrganizationRole']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async createRegion(r, n, s) {
         let o = await e.createRegion(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.createRegion']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async declineOrganizationInvitation(r, n) {
         let s = await e.declineOrganizationInvitation(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.declineOrganizationInvitation']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async deleteOrganization(r, n) {
         let s = await e.deleteOrganization(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.deleteOrganization']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async deleteOrganizationIdentityProvider(r, n, s) {
         let o = await e.deleteOrganizationIdentityProvider(r, n, s),
           i = t?.serverIndex ?? 0,
           a =
             de.operationServerMap['OrganizationsApi.deleteOrganizationIdentityProvider']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async deleteOrganizationMember(r, n, s) {
         let o = await e.deleteOrganizationMember(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.deleteOrganizationMember']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async deleteOrganizationOtelConfig(r, n) {
         let s = await e.deleteOrganizationOtelConfig(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.deleteOrganizationOtelConfig']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async deleteOrganizationRole(r, n, s) {
         let o = await e.deleteOrganizationRole(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.deleteOrganizationRole']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async deleteRegion(r, n, s) {
         let o = await e.deleteRegion(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.deleteRegion']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async generateWorkosAdminPortalLink(r, n, s) {
         let o = await e.generateWorkosAdminPortalLink(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.generateWorkosAdminPortalLink']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async getGpuCapacity(r, n) {
         let s = await e.getGpuCapacity(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.getGpuCapacity']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async getOrganization(r, n) {
         let s = await e.getOrganization(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.getOrganization']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async getOrganizationIdentityProvider(r, n, s) {
         let o = await e.getOrganizationIdentityProvider(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.getOrganizationIdentityProvider']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async getOrganizationInvitationsCountForAuthenticatedUser(r) {
         let n = await e.getOrganizationInvitationsCountForAuthenticatedUser(r),
@@ -57175,13 +57058,13 @@ var Ehe = D((we) => {
             de.operationServerMap[
               'OrganizationsApi.getOrganizationInvitationsCountForAuthenticatedUser'
             ]?.[s]?.url;
-        return (i, a) => (0, N.createRequestFunction)(n, je.default, de.BASE_PATH, t)(i, o || a);
+        return (i, a) => (0, N.createRequestFunction)(n, $e.default, de.BASE_PATH, t)(i, o || a);
       },
       async getOrganizationOtelConfig(r, n) {
         let s = await e.getOrganizationOtelConfig(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.getOrganizationOtelConfig']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async getOrganizationOtelConfigBySandboxAuthToken(r, n) {
         let s = await e.getOrganizationOtelConfigBySandboxAuthToken(r, n),
@@ -57190,19 +57073,19 @@ var Ehe = D((we) => {
             de.operationServerMap['OrganizationsApi.getOrganizationOtelConfigBySandboxAuthToken']?.[
               o
             ]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async getOrganizationUsageOverview(r, n) {
         let s = await e.getOrganizationUsageOverview(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.getOrganizationUsageOverview']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async getRegionById(r, n, s) {
         let o = await e.getRegionById(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.getRegionById']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async getSandboxIdentityBySandboxAuthToken(r, n) {
         let s = await e.getSandboxIdentityBySandboxAuthToken(r, n),
@@ -57210,37 +57093,37 @@ var Ehe = D((we) => {
           i =
             de.operationServerMap['OrganizationsApi.getSandboxIdentityBySandboxAuthToken']?.[o]
               ?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async leaveOrganization(r, n) {
         let s = await e.leaveOrganization(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.leaveOrganization']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async listAvailableRegions(r, n) {
         let s = await e.listAvailableRegions(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.listAvailableRegions']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async listAvailableSandboxClasses(r, n) {
         let s = await e.listAvailableSandboxClasses(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.listAvailableSandboxClasses']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async listOrganizationIdentityProviders(r, n) {
         let s = await e.listOrganizationIdentityProviders(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.listOrganizationIdentityProviders']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async listOrganizationInvitations(r, n) {
         let s = await e.listOrganizationInvitations(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.listOrganizationInvitations']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async listOrganizationInvitationsForAuthenticatedUser(r) {
         let n = await e.listOrganizationInvitationsForAuthenticatedUser(r),
@@ -57249,37 +57132,37 @@ var Ehe = D((we) => {
             de.operationServerMap[
               'OrganizationsApi.listOrganizationInvitationsForAuthenticatedUser'
             ]?.[s]?.url;
-        return (i, a) => (0, N.createRequestFunction)(n, je.default, de.BASE_PATH, t)(i, o || a);
+        return (i, a) => (0, N.createRequestFunction)(n, $e.default, de.BASE_PATH, t)(i, o || a);
       },
       async listOrganizationMembers(r, n) {
         let s = await e.listOrganizationMembers(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.listOrganizationMembers']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async listOrganizationRoles(r, n) {
         let s = await e.listOrganizationRoles(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.listOrganizationRoles']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async listOrganizations(r) {
         let n = await e.listOrganizations(r),
           s = t?.serverIndex ?? 0,
           o = de.operationServerMap['OrganizationsApi.listOrganizations']?.[s]?.url;
-        return (i, a) => (0, N.createRequestFunction)(n, je.default, de.BASE_PATH, t)(i, o || a);
+        return (i, a) => (0, N.createRequestFunction)(n, $e.default, de.BASE_PATH, t)(i, o || a);
       },
       async listWorkosSsoConnections(r, n) {
         let s = await e.listWorkosSsoConnections(r, n),
           o = t?.serverIndex ?? 0,
           i = de.operationServerMap['OrganizationsApi.listWorkosSsoConnections']?.[o]?.url;
-        return (a, c) => (0, N.createRequestFunction)(s, je.default, de.BASE_PATH, t)(a, i || c);
+        return (a, c) => (0, N.createRequestFunction)(s, $e.default, de.BASE_PATH, t)(a, i || c);
       },
       async regenerateProxyApiKey(r, n, s) {
         let o = await e.regenerateProxyApiKey(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.regenerateProxyApiKey']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async regenerateSnapshotManagerCredentials(r, n, s) {
         let o = await e.regenerateSnapshotManagerCredentials(r, n, s),
@@ -57287,19 +57170,19 @@ var Ehe = D((we) => {
           a =
             de.operationServerMap['OrganizationsApi.regenerateSnapshotManagerCredentials']?.[i]
               ?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async regenerateSshGatewayApiKey(r, n, s) {
         let o = await e.regenerateSshGatewayApiKey(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.regenerateSshGatewayApiKey']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async setOrganizationDefaultRegion(r, n, s) {
         let o = await e.setOrganizationDefaultRegion(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.setOrganizationDefaultRegion']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async testOrganizationIdentityProviderConnection(r, n, s) {
         let o = await e.testOrganizationIdentityProviderConnection(r, n, s),
@@ -57308,19 +57191,19 @@ var Ehe = D((we) => {
             de.operationServerMap['OrganizationsApi.testOrganizationIdentityProviderConnection']?.[
               i
             ]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async updateAccessForOrganizationMember(r, n, s, o) {
         let i = await e.updateAccessForOrganizationMember(r, n, s, o),
           a = t?.serverIndex ?? 0,
           c = de.operationServerMap['OrganizationsApi.updateAccessForOrganizationMember']?.[a]?.url;
-        return (l, u) => (0, N.createRequestFunction)(i, je.default, de.BASE_PATH, t)(l, c || u);
+        return (l, u) => (0, N.createRequestFunction)(i, $e.default, de.BASE_PATH, t)(l, c || u);
       },
       async updateExperimentalConfig(r, n, s) {
         let o = await e.updateExperimentalConfig(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.updateExperimentalConfig']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async updateOrganizationDefaultQueueTimeout(r, n, s) {
         let o = await e.updateOrganizationDefaultQueueTimeout(r, n, s),
@@ -57328,43 +57211,43 @@ var Ehe = D((we) => {
           a =
             de.operationServerMap['OrganizationsApi.updateOrganizationDefaultQueueTimeout']?.[i]
               ?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async updateOrganizationIdentityProvider(r, n, s, o) {
         let i = await e.updateOrganizationIdentityProvider(r, n, s, o),
           a = t?.serverIndex ?? 0,
           c =
             de.operationServerMap['OrganizationsApi.updateOrganizationIdentityProvider']?.[a]?.url;
-        return (l, u) => (0, N.createRequestFunction)(i, je.default, de.BASE_PATH, t)(l, c || u);
+        return (l, u) => (0, N.createRequestFunction)(i, $e.default, de.BASE_PATH, t)(l, c || u);
       },
       async updateOrganizationInvitation(r, n, s, o) {
         let i = await e.updateOrganizationInvitation(r, n, s, o),
           a = t?.serverIndex ?? 0,
           c = de.operationServerMap['OrganizationsApi.updateOrganizationInvitation']?.[a]?.url;
-        return (l, u) => (0, N.createRequestFunction)(i, je.default, de.BASE_PATH, t)(l, c || u);
+        return (l, u) => (0, N.createRequestFunction)(i, $e.default, de.BASE_PATH, t)(l, c || u);
       },
       async updateOrganizationOtelConfig(r, n, s) {
         let o = await e.updateOrganizationOtelConfig(r, n, s),
           i = t?.serverIndex ?? 0,
           a = de.operationServerMap['OrganizationsApi.updateOrganizationOtelConfig']?.[i]?.url;
-        return (c, l) => (0, N.createRequestFunction)(o, je.default, de.BASE_PATH, t)(c, a || l);
+        return (c, l) => (0, N.createRequestFunction)(o, $e.default, de.BASE_PATH, t)(c, a || l);
       },
       async updateOrganizationRole(r, n, s, o) {
         let i = await e.updateOrganizationRole(r, n, s, o),
           a = t?.serverIndex ?? 0,
           c = de.operationServerMap['OrganizationsApi.updateOrganizationRole']?.[a]?.url;
-        return (l, u) => (0, N.createRequestFunction)(i, je.default, de.BASE_PATH, t)(l, c || u);
+        return (l, u) => (0, N.createRequestFunction)(i, $e.default, de.BASE_PATH, t)(l, c || u);
       },
       async updateRegion(r, n, s, o) {
         let i = await e.updateRegion(r, n, s, o),
           a = t?.serverIndex ?? 0,
           c = de.operationServerMap['OrganizationsApi.updateRegion']?.[a]?.url;
-        return (l, u) => (0, N.createRequestFunction)(i, je.default, de.BASE_PATH, t)(l, c || u);
+        return (l, u) => (0, N.createRequestFunction)(i, $e.default, de.BASE_PATH, t)(l, c || u);
       },
     };
   };
   we.OrganizationsApiFp = zYe;
-  var qYe = function (t, e, r) {
+  var HYe = function (t, e, r) {
     let n = (0, we.OrganizationsApiFp)(t);
     return {
       acceptOrganizationInvitation(s, o) {
@@ -57510,7 +57393,7 @@ var Ehe = D((we) => {
       },
     };
   };
-  we.OrganizationsApiFactory = qYe;
+  we.OrganizationsApiFactory = HYe;
   var KL = class extends de.BaseAPI {
     acceptOrganizationInvitation(e, r) {
       return (0, we.OrganizationsApiFp)(this.configuration)
@@ -57755,9 +57638,9 @@ var _he = D((vn) => {
   Object.defineProperty(vn, '__esModule', { value: !0 });
   vn.PreviewApi = vn.PreviewApiFactory = vn.PreviewApiFp = vn.PreviewApiAxiosParamCreator = void 0;
   var Cf = Cr(),
-    tt = $r(),
+    tt = jr(),
     ro = Tr(),
-    HYe = function (t) {
+    qYe = function (t) {
       return {
         getSandboxIdFromSignedPreviewUrlToken: async (e, r, n = {}) => {
           ((0, tt.assertParamExists)(
@@ -57892,7 +57775,7 @@ var _he = D((vn) => {
         },
       };
     };
-  vn.PreviewApiAxiosParamCreator = HYe;
+  vn.PreviewApiAxiosParamCreator = qYe;
   var GYe = function (t) {
     let e = (0, vn.PreviewApiAxiosParamCreator)(t);
     return {
@@ -57998,7 +57881,7 @@ var Ahe = D((no) => {
   Object.defineProperty(no, '__esModule', { value: !0 });
   no.RegionsApi = no.RegionsApiFactory = no.RegionsApiFp = no.RegionsApiAxiosParamCreator = void 0;
   var KYe = Cr(),
-    Yw = $r(),
+    Yw = jr(),
     XL = Tr(),
     YYe = function (t) {
       return {
@@ -58055,7 +57938,7 @@ var whe = D((ar) => {
   Object.defineProperty(ar, '__esModule', { value: !0 });
   ar.RunnersApi = ar.RunnersApiFactory = ar.RunnersApiFp = ar.RunnersApiAxiosParamCreator = void 0;
   var To = Cr(),
-    be = $r(),
+    be = jr(),
     er = Tr(),
     JYe = function (t) {
       return {
@@ -58478,7 +58361,7 @@ var eU = D((_e) => {
   Object.defineProperty(_e, '__esModule', { value: !0 });
   _e.SandboxApi = _e.SandboxApiFactory = _e.SandboxApiFp = _e.SandboxApiAxiosParamCreator = void 0;
   var Le = Cr(),
-    I = $r(),
+    I = jr(),
     ae = Tr(),
     tXe = function (t) {
       return {
@@ -59131,7 +59014,7 @@ var eU = D((_e) => {
           k,
           F,
           z,
-          j,
+          $,
           M,
           V,
           Q,
@@ -59140,7 +59023,7 @@ var eU = D((_e) => {
           C = {},
         ) => {
           let U = '/sandbox',
-            $ = new URL(U, I.DUMMY_BASE_URL),
+            j = new URL(U, I.DUMMY_BASE_URL),
             te;
           t && (te = t.baseOptions);
           let X = { method: 'GET', ...te, ...C },
@@ -59170,7 +59053,7 @@ var eU = D((_e) => {
             k !== void 0 && (ue.isRecoverable = k),
             F !== void 0 && (ue.createdAtAfter = F instanceof Date ? F.toISOString() : F),
             z !== void 0 && (ue.createdAtBefore = z instanceof Date ? z.toISOString() : z),
-            j !== void 0 && (ue.lastEventAfter = j instanceof Date ? j.toISOString() : j),
+            $ !== void 0 && (ue.lastEventAfter = $ instanceof Date ? $.toISOString() : $),
             M !== void 0 && (ue.lastEventBefore = M instanceof Date ? M.toISOString() : M),
             V !== void 0 && (ue.autoDestroyAtAfter = V instanceof Date ? V.toISOString() : V),
             Q !== void 0 && (ue.autoDestroyAtBefore = Q instanceof Date ? Q.toISOString() : Q),
@@ -59178,11 +59061,11 @@ var eU = D((_e) => {
             _ !== void 0 && (ue.order = _),
             (se.Accept = 'application/json'),
             e != null && (se['X-Daytona-Organization-ID'] = String(e)),
-            (0, I.setSearchParams)($, ue));
+            (0, I.setSearchParams)(j, ue));
           let Ue = te && te.headers ? te.headers : {};
           return (
             (X.headers = { ...se, ...Ue, ...C.headers }),
-            { url: (0, I.toPathString)($), options: X }
+            { url: (0, I.toPathString)(j), options: X }
           );
         },
         pauseSandbox: async (e, r, n = {}) => {
@@ -59883,7 +59766,7 @@ var eU = D((_e) => {
         k,
         F,
         z,
-        j,
+        $,
         M,
         V,
         Q,
@@ -59892,7 +59775,7 @@ var eU = D((_e) => {
         C,
         U,
       ) {
-        let $ = await e.listSandboxes(
+        let j = await e.listSandboxes(
             r,
             n,
             s,
@@ -59916,7 +59799,7 @@ var eU = D((_e) => {
             k,
             F,
             z,
-            j,
+            $,
             M,
             V,
             Q,
@@ -59928,7 +59811,7 @@ var eU = D((_e) => {
           te = t?.serverIndex ?? 0,
           X = ae.operationServerMap['SandboxApi.listSandboxes']?.[te]?.url;
         return (se, ue) =>
-          (0, I.createRequestFunction)($, Le.default, ae.BASE_PATH, t)(se, X || ue);
+          (0, I.createRequestFunction)(j, Le.default, ae.BASE_PATH, t)(se, X || ue);
       },
       async pauseSandbox(r, n, s) {
         let o = await e.pauseSandbox(r, n, s),
@@ -60171,7 +60054,7 @@ var eU = D((_e) => {
         k,
         F,
         z,
-        j,
+        $,
         M,
         V,
         Q,
@@ -60179,7 +60062,7 @@ var eU = D((_e) => {
         _,
         C,
         U,
-        $,
+        j,
         te,
       ) {
         return n
@@ -60205,7 +60088,7 @@ var eU = D((_e) => {
             k,
             F,
             z,
-            j,
+            $,
             M,
             V,
             Q,
@@ -60213,7 +60096,7 @@ var eU = D((_e) => {
             _,
             C,
             U,
-            $,
+            j,
             te,
           )
           .then((X) => X(r, e));
@@ -60448,7 +60331,7 @@ var eU = D((_e) => {
       k,
       F,
       z,
-      j,
+      $,
       M,
       V,
       Q,
@@ -60482,7 +60365,7 @@ var eU = D((_e) => {
           k,
           F,
           z,
-          j,
+          $,
           M,
           V,
           Q,
@@ -60616,7 +60499,7 @@ var Ohe = D((xr) => {
     xr.SecretApiAxiosParamCreator =
       void 0;
   var Tf = Cr(),
-    nt = $r(),
+    nt = jr(),
     so = Tr(),
     sXe = function (t) {
       return {
@@ -60860,7 +60743,7 @@ var Rhe = D((Mr) => {
   Object.defineProperty(Mr, '__esModule', { value: !0 });
   Mr.UsersApi = Mr.UsersApiFactory = Mr.UsersApiFp = Mr.UsersApiAxiosParamCreator = void 0;
   var Pl = Cr(),
-    Ge = $r(),
+    Ge = jr(),
     Vn = Tr(),
     aXe = function (t) {
       return {
@@ -61135,7 +61018,7 @@ var Phe = D((zn) => {
   Object.defineProperty(zn, '__esModule', { value: !0 });
   zn.VolumesApi = zn.VolumesApiFactory = zn.VolumesApiFp = zn.VolumesApiAxiosParamCreator = void 0;
   var Ny = Cr(),
-    It = $r(),
+    It = jr(),
     Ri = Tr(),
     uXe = function (t) {
       return {
@@ -61333,7 +61216,7 @@ var Che = D((ns) => {
     ns.WarmPoolsApiAxiosParamCreator =
       void 0;
   var Xw = Cr(),
-    Yt = $r(),
+    Yt = jr(),
     hc = Tr(),
     fXe = function (t) {
       return {
@@ -61500,7 +61383,7 @@ var The = D((ss) => {
     ss.WebhooksApiAxiosParamCreator =
       void 0;
   var Qw = Cr(),
-    cr = $r(),
+    cr = jr(),
     mc = Tr(),
     gXe = function (t) {
       return {
@@ -61718,20 +61601,7 @@ var Ihe = D((lr) => {
   En(The(), lr);
 });
 var khe = D((P1t, xXe) => {
-  xXe.exports = {
-    name: '@daytona/api-client',
-    version: '0.240.0',
-    description: 'OpenAPI client for @daytona/api-client',
-    author: 'OpenAPI-Generator Contributors',
-    repository: { type: 'git', url: 'https://github.com/daytona/clients.git' },
-    keywords: ['axios', 'typescript', 'openapi-client', 'openapi-generator', '@daytona/api-client'],
-    license: 'Apache-2.0',
-    main: './src/index.js',
-    types: './src/index.d.ts',
-    dependencies: { axios: '^1.6.1' },
-    packageManager: 'yarn@4.13.0',
-    type: 'commonjs',
-  };
+  xXe.exports = { version: '0.240.0' };
 });
 var Nhe = D((Jw) => {
   'use strict';
@@ -61784,7 +61654,7 @@ var Fhe = D((Uhe) => {
   'use strict';
   Object.defineProperty(Uhe, '__esModule', { value: !0 });
 });
-var jhe = D((Zw) => {
+var $he = D((Zw) => {
   'use strict';
   Object.defineProperty(Zw, '__esModule', { value: !0 });
   Zw.ApiKeyListPermissionsEnum = void 0;
@@ -61813,7 +61683,7 @@ var jhe = D((Zw) => {
     UNKNOWN_DEFAULT_OPEN_API: '11184809',
   };
 });
-var $he = D((eO) => {
+var jhe = D((eO) => {
   'use strict';
   Object.defineProperty(eO, '__esModule', { value: !0 });
   eO.ApiKeyResponsePermissionsEnum = void 0;
@@ -61846,9 +61716,9 @@ var zhe = D((Vhe) => {
   'use strict';
   Object.defineProperty(Vhe, '__esModule', { value: !0 });
 });
-var Hhe = D((qhe) => {
+var qhe = D((Hhe) => {
   'use strict';
-  Object.defineProperty(qhe, '__esModule', { value: !0 });
+  Object.defineProperty(Hhe, '__esModule', { value: !0 });
 });
 var Ghe = D((If) => {
   'use strict';
@@ -62130,11 +62000,11 @@ var Ume = D((iO) => {
     UNKNOWN_DEFAULT_OPEN_API: '11184809',
   };
 });
-var jme = D((Fme) => {
+var $me = D((Fme) => {
   'use strict';
   Object.defineProperty(Fme, '__esModule', { value: !0 });
 });
-var $me = D((kf) => {
+var jme = D((kf) => {
   'use strict';
   Object.defineProperty(kf, '__esModule', { value: !0 });
   kf.GangMembershipOperationStatusEnum = kf.GangMembershipOperationTypeEnum = void 0;
@@ -62163,13 +62033,13 @@ var Vme = D((aO) => {
     UNKNOWN_DEFAULT_OPEN_API: '11184809',
   };
 });
-var qme = D((zme) => {
+var Hme = D((zme) => {
   'use strict';
   Object.defineProperty(zme, '__esModule', { value: !0 });
 });
-var Gme = D((Hme) => {
+var Gme = D((qme) => {
   'use strict';
-  Object.defineProperty(Hme, '__esModule', { value: !0 });
+  Object.defineProperty(qme, '__esModule', { value: !0 });
 });
 var Kme = D((Wme) => {
   'use strict';
@@ -62378,21 +62248,21 @@ var Uge = D((Lge) => {
   'use strict';
   Object.defineProperty(Lge, '__esModule', { value: !0 });
 });
-var jge = D((Fge) => {
+var $ge = D((Fge) => {
   'use strict';
   Object.defineProperty(Fge, '__esModule', { value: !0 });
 });
-var Vge = D(($ge) => {
+var Vge = D((jge) => {
   'use strict';
-  Object.defineProperty($ge, '__esModule', { value: !0 });
+  Object.defineProperty(jge, '__esModule', { value: !0 });
 });
-var qge = D((zge) => {
+var Hge = D((zge) => {
   'use strict';
   Object.defineProperty(zge, '__esModule', { value: !0 });
 });
-var Gge = D((Hge) => {
+var Gge = D((qge) => {
   'use strict';
-  Object.defineProperty(Hge, '__esModule', { value: !0 });
+  Object.defineProperty(qge, '__esModule', { value: !0 });
 });
 var Kge = D((Wge) => {
   'use strict';
@@ -62505,9 +62375,9 @@ var Fye = D((Uye) => {
   'use strict';
   Object.defineProperty(Uye, '__esModule', { value: !0 });
 });
-var $ye = D((jye) => {
+var jye = D(($ye) => {
   'use strict';
-  Object.defineProperty(jye, '__esModule', { value: !0 });
+  Object.defineProperty($ye, '__esModule', { value: !0 });
 });
 var Vye = D((SO) => {
   'use strict';
@@ -62541,7 +62411,7 @@ var zye = D((Bf) => {
     UNKNOWN_DEFAULT_OPEN_API: '11184809',
   };
 });
-var qye = D((bO) => {
+var Hye = D((bO) => {
   'use strict';
   Object.defineProperty(bO, '__esModule', { value: !0 });
   bO.SandboxClass = void 0;
@@ -62552,9 +62422,9 @@ var qye = D((bO) => {
     UNKNOWN_DEFAULT_OPEN_API: '11184809',
   };
 });
-var Gye = D((Hye) => {
+var Gye = D((qye) => {
   'use strict';
-  Object.defineProperty(Hye, '__esModule', { value: !0 });
+  Object.defineProperty(qye, '__esModule', { value: !0 });
 });
 var Wye = D((xO) => {
   'use strict';
@@ -62748,21 +62618,21 @@ var USe = D((LSe) => {
   'use strict';
   Object.defineProperty(LSe, '__esModule', { value: !0 });
 });
-var jSe = D((FSe) => {
+var $Se = D((FSe) => {
   'use strict';
   Object.defineProperty(FSe, '__esModule', { value: !0 });
 });
-var VSe = D(($Se) => {
+var VSe = D((jSe) => {
   'use strict';
-  Object.defineProperty($Se, '__esModule', { value: !0 });
+  Object.defineProperty(jSe, '__esModule', { value: !0 });
 });
-var qSe = D((zSe) => {
+var HSe = D((zSe) => {
   'use strict';
   Object.defineProperty(zSe, '__esModule', { value: !0 });
 });
-var GSe = D((HSe) => {
+var GSe = D((qSe) => {
   'use strict';
-  Object.defineProperty(HSe, '__esModule', { value: !0 });
+  Object.defineProperty(qSe, '__esModule', { value: !0 });
 });
 var KSe = D((WSe) => {
   'use strict';
@@ -62960,9 +62830,9 @@ var Fbe = D((Ube) => {
   'use strict';
   Object.defineProperty(Ube, '__esModule', { value: !0 });
 });
-var $be = D((jbe) => {
+var jbe = D(($be) => {
   'use strict';
-  Object.defineProperty(jbe, '__esModule', { value: !0 });
+  Object.defineProperty($be, '__esModule', { value: !0 });
 });
 var Vbe = D((G) => {
   'use strict';
@@ -62994,10 +62864,10 @@ var Vbe = D((G) => {
   W(Dhe(), G);
   W(Lhe(), G);
   W(Fhe(), G);
-  W(jhe(), G);
   W($he(), G);
+  W(jhe(), G);
   W(zhe(), G);
-  W(Hhe(), G);
+  W(qhe(), G);
   W(Ghe(), G);
   W(Khe(), G);
   W(Xhe(), G);
@@ -63025,10 +62895,10 @@ var Vbe = D((G) => {
   W(Mme(), G);
   W(Lme(), G);
   W(Ume(), G);
-  W(jme(), G);
   W($me(), G);
+  W(jme(), G);
   W(Vme(), G);
-  W(qme(), G);
+  W(Hme(), G);
   W(Gme(), G);
   W(Kme(), G);
   W(Xme(), G);
@@ -63057,9 +62927,9 @@ var Vbe = D((G) => {
   W(Bge(), G);
   W(Mge(), G);
   W(Uge(), G);
-  W(jge(), G);
+  W($ge(), G);
   W(Vge(), G);
-  W(qge(), G);
+  W(Hge(), G);
   W(Gge(), G);
   W(Kge(), G);
   W(Xge(), G);
@@ -63086,10 +62956,10 @@ var Vbe = D((G) => {
   W(Dye(), G);
   W(Lye(), G);
   W(Fye(), G);
-  W($ye(), G);
+  W(jye(), G);
   W(Vye(), G);
   W(zye(), G);
-  W(qye(), G);
+  W(Hye(), G);
   W(Gye(), G);
   W(Wye(), G);
   W(Kye(), G);
@@ -63118,9 +62988,9 @@ var Vbe = D((G) => {
   W(BSe(), G);
   W(MSe(), G);
   W(USe(), G);
-  W(jSe(), G);
+  W($Se(), G);
   W(VSe(), G);
-  W(qSe(), G);
+  W(HSe(), G);
   W(GSe(), G);
   W(KSe(), G);
   W(XSe(), G);
@@ -63149,7 +63019,7 @@ var Vbe = D((G) => {
   W(Mbe(), G);
   W(Lbe(), G);
   W(Fbe(), G);
-  W($be(), G);
+  W(jbe(), G);
 });
 var zbe = D((gc) => {
   'use strict';
@@ -63184,11 +63054,11 @@ var zbe = D((gc) => {
 });
 var yc = D((TDt, Wbe) => {
   'use strict';
-  var Hbe = ['nodebuffer', 'arraybuffer', 'fragments'],
+  var qbe = ['nodebuffer', 'arraybuffer', 'fragments'],
     Gbe = typeof Blob < 'u';
-  Gbe && Hbe.push('blob');
+  Gbe && qbe.push('blob');
   Wbe.exports = {
-    BINARY_TYPES: Hbe,
+    BINARY_TYPES: qbe,
     CLOSE_TIMEOUT: 3e4,
     EMPTY_BUFFER: Buffer.alloc(0),
     GUID: '258EAFA5-E914-47DA-95CA-C5AB0DC85B11',
@@ -63620,9 +63490,9 @@ var bU = D((DDt, dxe) => {
   'use strict';
   var { Writable: UXe } = fe('stream'),
     oxe = Lf(),
-    { BINARY_TYPES: FXe, EMPTY_BUFFER: ixe, kStatusCode: jXe, kWebSocket: $Xe } = yc(),
+    { BINARY_TYPES: FXe, EMPTY_BUFFER: ixe, kStatusCode: $Xe, kWebSocket: jXe } = yc(),
     { concat: gU, toArrayBuffer: VXe, unmask: zXe } = By(),
-    { isValidStatusCode: qXe, isValidUTF8: axe } = Uf(),
+    { isValidStatusCode: HXe, isValidUTF8: axe } = Uf(),
     Ly = Buffer[Symbol.species],
     Io = 0,
     cxe = 1,
@@ -63643,7 +63513,7 @@ var bU = D((DDt, dxe) => {
           (this._maxFragments = e.maxFragments | 0),
           (this._maxPayload = e.maxPayload | 0),
           (this._skipUTF8Validation = !!e.skipUTF8Validation),
-          (this[$Xe] = void 0),
+          (this[jXe] = void 0),
           (this._bufferedBytes = 0),
           (this._buffers = []),
           (this._headIndex = 0),
@@ -64072,7 +63942,7 @@ var bU = D((DDt, dxe) => {
           if (e.length === 0) ((this._loop = !1), this.emit('conclude', 1005, ixe), this.end());
           else {
             let n = e.readUInt16BE(0);
-            if (!qXe(n)) {
+            if (!HXe(n)) {
               let o = this.createError(
                 RangeError,
                 'invalid status code '.concat(n),
@@ -64112,7 +63982,7 @@ var bU = D((DDt, dxe) => {
       createError(e, r, n, s, o) {
         ((this._loop = !1), (this._errored = !0));
         let i = new e(n ? 'Invalid WebSocket frame: '.concat(r) : r);
-        return (Error.captureStackTrace(i, this.createError), (i.code = o), (i[jXe] = s), i);
+        return (Error.captureStackTrace(i, this.createError), (i.code = o), (i[$Xe] = s), i);
       }
     };
   dxe.exports = SU;
@@ -64120,19 +63990,19 @@ var bU = D((DDt, dxe) => {
 var EU = D((LDt, hxe) => {
   'use strict';
   var { Duplex: MDt } = fe('stream'),
-    { randomFillSync: HXe } = fe('crypto'),
+    { randomFillSync: qXe } = fe('crypto'),
     {
       types: { isUint8Array: GXe },
     } = fe('util'),
     pxe = Lf(),
     { EMPTY_BUFFER: WXe, kWebSocket: KXe, NOOP: YXe } = yc(),
-    { isBlob: jf, isValidStatusCode: XXe } = Uf(),
+    { isBlob: $f, isValidStatusCode: XXe } = Uf(),
     { mask: fxe, toBuffer: Gu } = By(),
     ko = Symbol('kByteLength'),
     QXe = Buffer.alloc(4),
     FO = 8 * 1024,
     Wu,
-    $f = FO,
+    jf = FO,
     Pi = 0,
     JXe = 1,
     ZXe = 2,
@@ -64158,11 +64028,11 @@ var EU = D((LDt, hxe) => {
           ((n = r.maskBuffer || QXe),
           r.generateMask
             ? r.generateMask(n)
-            : ($f === FO && (Wu === void 0 && (Wu = Buffer.alloc(FO)), HXe(Wu, 0, FO), ($f = 0)),
-              (n[0] = Wu[$f++]),
-              (n[1] = Wu[$f++]),
-              (n[2] = Wu[$f++]),
-              (n[3] = Wu[$f++])),
+            : (jf === FO && (Wu === void 0 && (Wu = Buffer.alloc(FO)), qXe(Wu, 0, FO), (jf = 0)),
+              (n[0] = Wu[jf++]),
+              (n[1] = Wu[jf++]),
+              (n[2] = Wu[jf++]),
+              (n[3] = Wu[jf++])),
           (i = (n[0] | n[1] | n[2] | n[3]) === 0),
           (o = 6));
         let a;
@@ -64228,7 +64098,7 @@ var EU = D((LDt, hxe) => {
         if (
           (typeof e == 'string'
             ? ((s = Buffer.byteLength(e)), (o = !1))
-            : jf(e)
+            : $f(e)
               ? ((s = e.size), (o = !1))
               : ((e = Gu(e)), (s = e.length), (o = Gu.readOnly)),
           s > 125)
@@ -64244,7 +64114,7 @@ var EU = D((LDt, hxe) => {
           readOnly: o,
           rsv1: !1,
         };
-        jf(e)
+        $f(e)
           ? this._state !== Pi
             ? this.enqueue([this.getBlobData, e, !1, i, n])
             : this.getBlobData(e, !1, i, n)
@@ -64257,7 +64127,7 @@ var EU = D((LDt, hxe) => {
         if (
           (typeof e == 'string'
             ? ((s = Buffer.byteLength(e)), (o = !1))
-            : jf(e)
+            : $f(e)
               ? ((s = e.size), (o = !1))
               : ((e = Gu(e)), (s = e.length), (o = Gu.readOnly)),
           s > 125)
@@ -64273,7 +64143,7 @@ var EU = D((LDt, hxe) => {
           readOnly: o,
           rsv1: !1,
         };
-        jf(e)
+        $f(e)
           ? this._state !== Pi
             ? this.enqueue([this.getBlobData, e, !1, i, n])
             : this.getBlobData(e, !1, i, n)
@@ -64289,7 +64159,7 @@ var EU = D((LDt, hxe) => {
           c;
         (typeof e == 'string'
           ? ((a = Buffer.byteLength(e)), (c = !1))
-          : jf(e)
+          : $f(e)
             ? ((a = e.size), (c = !1))
             : ((e = Gu(e)), (a = e.length), (c = Gu.readOnly)),
           this._firstFragment
@@ -64313,7 +64183,7 @@ var EU = D((LDt, hxe) => {
           readOnly: c,
           rsv1: i,
         };
-        jf(e)
+        $f(e)
           ? this._state !== Pi
             ? this.enqueue([this.getBlobData, e, this._compress, l, n])
             : this.getBlobData(e, this._compress, l, n)
@@ -64469,7 +64339,7 @@ var _xe = D((UDt, Exe) => {
       if (t === 'message')
         n = function (o, i) {
           let a = new Fy('message', { data: i ? o : o.toString() });
-          ((a[Vf] = this), jO(e, this, a));
+          ((a[Vf] = this), $O(e, this, a));
         };
       else if (t === 'close')
         n = function (o, i) {
@@ -64478,17 +64348,17 @@ var _xe = D((UDt, Exe) => {
             reason: i.toString(),
             wasClean: this._closeFrameReceived && this._closeFrameSent,
           });
-          ((a[Vf] = this), jO(e, this, a));
+          ((a[Vf] = this), $O(e, this, a));
         };
       else if (t === 'error')
         n = function (o) {
           let i = new zf('error', { error: o, message: o.message });
-          ((i[Vf] = this), jO(e, this, i));
+          ((i[Vf] = this), $O(e, this, i));
         };
       else if (t === 'open')
         n = function () {
           let o = new bc('open');
-          ((o[Vf] = this), jO(e, this, o));
+          ((o[Vf] = this), $O(e, this, o));
         };
       else return;
       ((n[Uy] = !!r[Uy]), (n[_U] = e), r.once ? this.once(t, n) : this.on(t, n));
@@ -64502,13 +64372,13 @@ var _xe = D((UDt, Exe) => {
     },
   };
   Exe.exports = { CloseEvent: Ku, ErrorEvent: zf, Event: bc, EventTarget: tQe, MessageEvent: Fy };
-  function jO(t, e, r) {
+  function $O(t, e, r) {
     typeof t == 'object' && t.handleEvent ? t.handleEvent.call(t, r) : t.call(e, r);
   }
 });
-var $O = D((FDt, Axe) => {
+var jO = D((FDt, Axe) => {
   'use strict';
-  var { tokenChars: jy } = Uf();
+  var { tokenChars: $y } = Uf();
   function Ta(t, e, r) {
     t[e] === void 0 ? (t[e] = [r]) : t[e].push(r);
   }
@@ -64526,7 +64396,7 @@ var $O = D((FDt, Axe) => {
       d = 0;
     for (; d < t.length; d++)
       if (((l = t.charCodeAt(d)), i === void 0))
-        if (u === -1 && jy[l] === 1) c === -1 && (c = d);
+        if (u === -1 && $y[l] === 1) c === -1 && (c = d);
         else if (d !== 0 && (l === 32 || l === 9)) u === -1 && c !== -1 && (u = d);
         else if (l === 59 || l === 44) {
           if (c === -1) throw new SyntaxError('Unexpected character at index '.concat(d));
@@ -64535,7 +64405,7 @@ var $O = D((FDt, Axe) => {
           (l === 44 ? (Ta(e, f, r), (r = Object.create(null))) : (i = f), (c = u = -1));
         } else throw new SyntaxError('Unexpected character at index '.concat(d));
       else if (a === void 0)
-        if (u === -1 && jy[l] === 1) c === -1 && (c = d);
+        if (u === -1 && $y[l] === 1) c === -1 && (c = d);
         else if (l === 32 || l === 9) u === -1 && c !== -1 && (u = d);
         else if (l === 59 || l === 44) {
           if (c === -1) throw new SyntaxError('Unexpected character at index '.concat(d));
@@ -64546,15 +64416,15 @@ var $O = D((FDt, Axe) => {
         } else if (l === 61 && c !== -1 && u === -1) ((a = t.slice(c, d)), (c = u = -1));
         else throw new SyntaxError('Unexpected character at index '.concat(d));
       else if (s) {
-        if (jy[l] !== 1) throw new SyntaxError('Unexpected character at index '.concat(d));
+        if ($y[l] !== 1) throw new SyntaxError('Unexpected character at index '.concat(d));
         (c === -1 ? (c = d) : n || (n = !0), (s = !1));
       } else if (o)
-        if (jy[l] === 1) c === -1 && (c = d);
+        if ($y[l] === 1) c === -1 && (c = d);
         else if (l === 34 && c !== -1) ((o = !1), (u = d));
         else if (l === 92) s = !0;
         else throw new SyntaxError('Unexpected character at index '.concat(d));
       else if (l === 34 && t.charCodeAt(d - 1) === 61) o = !0;
-      else if (u === -1 && jy[l] === 1) c === -1 && (c = d);
+      else if (u === -1 && $y[l] === 1) c === -1 && (c = d);
       else if (c !== -1 && (l === 32 || l === 9)) u === -1 && (u = d);
       else if (l === 59 || l === 44) {
         if (c === -1) throw new SyntaxError('Unexpected character at index '.concat(d));
@@ -64604,7 +64474,7 @@ var $O = D((FDt, Axe) => {
   }
   Axe.exports = { format: nQe, parse: rQe };
 });
-var qO = D((VDt, Dxe) => {
+var HO = D((VDt, Dxe) => {
   'use strict';
   var sQe = fe('events'),
     oQe = fe('https'),
@@ -64613,7 +64483,7 @@ var qO = D((VDt, Dxe) => {
     wxe = fe('querystring'),
     aQe = fe('tls'),
     { randomBytes: cQe, createHash: lQe } = fe('crypto'),
-    { Duplex: jDt, Readable: $Dt } = fe('stream'),
+    { Duplex: $Dt, Readable: jDt } = fe('stream'),
     { URL: VO } = fe('url'),
     Il = Lf(),
     uQe = bU(),
@@ -64622,7 +64492,7 @@ var qO = D((VDt, Dxe) => {
     {
       BINARY_TYPES: Oxe,
       CLOSE_TIMEOUT: fQe,
-      EMPTY_BUFFER: $y,
+      EMPTY_BUFFER: jy,
       GUID: hQe,
       kForOnEventAttribute: AU,
       kListener: mQe,
@@ -64633,7 +64503,7 @@ var qO = D((VDt, Dxe) => {
     {
       EventTarget: { addEventListener: SQe, removeEventListener: bQe },
     } = _xe(),
-    { format: xQe, parse: vQe } = $O(),
+    { format: xQe, parse: vQe } = jO(),
     { toBuffer: EQe } = By(),
     Vy = Symbol('kAborted'),
     wU = [8, 13],
@@ -64646,7 +64516,7 @@ var qO = D((VDt, Dxe) => {
           (this._closeCode = 1006),
           (this._closeFrameReceived = !1),
           (this._closeFrameSent = !1),
-          (this._closeMessage = $y),
+          (this._closeMessage = jy),
           (this._closeTimer = null),
           (this._errorEmitted = !1),
           (this._extensions = {}),
@@ -64808,7 +64678,7 @@ var qO = D((VDt, Dxe) => {
           OU(this, e, n);
           return;
         }
-        (r === void 0 && (r = !this._isServer), this._sender.ping(e || $y, r, n));
+        (r === void 0 && (r = !this._isServer), this._sender.ping(e || jy, r, n));
       }
       pong(e, r, n) {
         if (this.readyState === t.CONNECTING)
@@ -64823,7 +64693,7 @@ var qO = D((VDt, Dxe) => {
           OU(this, e, n);
           return;
         }
-        (r === void 0 && (r = !this._isServer), this._sender.pong(e || $y, r, n));
+        (r === void 0 && (r = !this._isServer), this._sender.pong(e || jy, r, n));
       }
       resume() {
         this.readyState === t.CONNECTING ||
@@ -64848,7 +64718,7 @@ var qO = D((VDt, Dxe) => {
           fin: !0,
           ...r,
         };
-        (this._extensions[Il.extensionName] || (s.compress = !1), this._sender.send(e || $y, s, n));
+        (this._extensions[Il.extensionName] || (s.compress = !1), this._sender.send(e || jy, s, n));
       }
       terminate() {
         if (this.readyState !== t.CLOSED) {
@@ -65192,7 +65062,7 @@ var qO = D((VDt, Dxe) => {
     ((r._closeFrameReceived = !0),
       (r._closeCode = t),
       e.length === 0
-        ? (r._closeMessage = $y)
+        ? (r._closeMessage = jy)
         : ((r._closeMessage = Buffer.allocUnsafeSlow(e.length)), r._closeMessage.set(e)),
       r._socket[_n] !== void 0 &&
         (r._socket.removeListener('data', zO),
@@ -65279,9 +65149,9 @@ var qO = D((VDt, Dxe) => {
       t && ((t._readyState = tr.CLOSING), this.destroy()));
   }
 });
-var Fxe = D((qDt, Uxe) => {
+var Fxe = D((HDt, Uxe) => {
   'use strict';
-  var zDt = qO(),
+  var zDt = HO(),
     { Duplex: BQe } = fe('stream');
   function Mxe(t) {
     t.emit('close');
@@ -65356,7 +65226,7 @@ var Fxe = D((qDt, Uxe) => {
   }
   Uxe.exports = MQe;
 });
-var RU = D((HDt, jxe) => {
+var RU = D((qDt, $xe) => {
   'use strict';
   var { tokenChars: LQe } = Uf();
   function UQe(t) {
@@ -65381,23 +65251,23 @@ var RU = D((HDt, jxe) => {
     if (e.has(o)) throw new SyntaxError('The "'.concat(o, '" subprotocol is duplicated'));
     return (e.add(o), e);
   }
-  jxe.exports = { parse: UQe };
+  $xe.exports = { parse: UQe };
 });
 var Wxe = D((WDt, Gxe) => {
   'use strict';
   var FQe = fe('events'),
-    HO = fe('http'),
+    qO = fe('http'),
     { Duplex: GDt } = fe('stream'),
-    { createHash: jQe } = fe('crypto'),
-    $xe = $O(),
+    { createHash: $Qe } = fe('crypto'),
+    jxe = jO(),
     Yu = Lf(),
-    $Qe = RU(),
-    VQe = qO(),
-    { CLOSE_TIMEOUT: zQe, GUID: qQe, kWebSocket: HQe } = yc(),
+    jQe = RU(),
+    VQe = HO(),
+    { CLOSE_TIMEOUT: zQe, GUID: HQe, kWebSocket: qQe } = yc(),
     GQe = /^[+/0-9A-Za-z]{22}==$/,
     Vxe = 0,
     zxe = 1,
-    Hxe = 2,
+    qxe = 2,
     PU = class extends FQe {
       constructor(e, r) {
         if (
@@ -65433,8 +65303,8 @@ var Wxe = D((WDt, Gxe) => {
           );
         if (
           (e.port != null
-            ? ((this._server = HO.createServer((n, s) => {
-                let o = HO.STATUS_CODES[426];
+            ? ((this._server = qO.createServer((n, s) => {
+                let o = qO.STATUS_CODES[426];
                 (s.writeHead(426, {
                   Connection: 'Upgrade',
                   'Content-Length': o.length,
@@ -65466,12 +65336,12 @@ var Wxe = D((WDt, Gxe) => {
         return this._server ? this._server.address() : null;
       }
       close(e) {
-        if (this._state === Hxe) {
+        if (this._state === qxe) {
           (e &&
             this.once('close', () => {
               e(new Error('The server is not running'));
             }),
-            process.nextTick(qy, this));
+            process.nextTick(Hy, this));
           return;
         }
         if ((e && this.once('close', e), this._state !== zxe))
@@ -65481,14 +65351,14 @@ var Wxe = D((WDt, Gxe) => {
               this.clients
                 ? this.clients.size
                   ? (this._shouldEmitClose = !0)
-                  : process.nextTick(qy, this)
-                : process.nextTick(qy, this));
+                  : process.nextTick(Hy, this)
+                : process.nextTick(Hy, this));
           else {
             let r = this._server;
             (this._removeListeners(),
               (this._removeListeners = this._server = null),
               r.close(() => {
-                qy(this);
+                Hy(this);
               }));
           }
       }
@@ -65500,7 +65370,7 @@ var Wxe = D((WDt, Gxe) => {
         return !0;
       }
       handleUpgrade(e, r, n, s) {
-        r.on('error', qxe);
+        r.on('error', Hxe);
         let o = e.headers['sec-websocket-key'],
           i = e.headers.upgrade,
           a = e.headers['sec-websocket-version'];
@@ -65523,14 +65393,14 @@ var Wxe = D((WDt, Gxe) => {
           return;
         }
         if (!this.shouldHandle(e)) {
-          Hy(r, 400);
+          qy(r, 400);
           return;
         }
         let c = e.headers['sec-websocket-protocol'],
           l = new Set();
         if (c !== void 0)
           try {
-            l = $Qe.parse(c);
+            l = jQe.parse(c);
           } catch {
             Xu(this, e, r, 400, 'Invalid Sec-WebSocket-Protocol header');
             return;
@@ -65544,7 +65414,7 @@ var Wxe = D((WDt, Gxe) => {
             maxPayload: this.options.maxPayload,
           });
           try {
-            let f = $xe.parse(u);
+            let f = jxe.parse(u);
             f[Yu.extensionName] && (p.accept(f[Yu.extensionName]), (d[Yu.extensionName] = p));
           } catch {
             Xu(this, e, r, 400, 'Invalid or unacceptable Sec-WebSocket-Extensions header');
@@ -65559,24 +65429,24 @@ var Wxe = D((WDt, Gxe) => {
           };
           if (this.options.verifyClient.length === 2) {
             this.options.verifyClient(p, (f, g, y, S) => {
-              if (!f) return Hy(r, g || 401, y, S);
+              if (!f) return qy(r, g || 401, y, S);
               this.completeUpgrade(d, o, l, e, r, n, s);
             });
             return;
           }
-          if (!this.options.verifyClient(p)) return Hy(r, 401);
+          if (!this.options.verifyClient(p)) return qy(r, 401);
         }
         this.completeUpgrade(d, o, l, e, r, n, s);
       }
       completeUpgrade(e, r, n, s, o, i, a) {
         if (!o.readable || !o.writable) return o.destroy();
-        if (o[HQe])
+        if (o[qQe])
           throw new Error(
             'server.handleUpgrade() was called more than once with the same socket, possibly due to a misconfiguration',
           );
-        if (this._state > Vxe) return Hy(o, 503);
-        let c = jQe('sha1')
-            .update(r + qQe)
+        if (this._state > Vxe) return qy(o, 503);
+        let c = $Qe('sha1')
+            .update(r + HQe)
             .digest('base64'),
           l = [
             'HTTP/1.1 101 Switching Protocols',
@@ -65593,12 +65463,12 @@ var Wxe = D((WDt, Gxe) => {
         }
         if (e[Yu.extensionName]) {
           let d = e[Yu.extensionName].params,
-            p = $xe.format({ [Yu.extensionName]: [d] });
+            p = jxe.format({ [Yu.extensionName]: [d] });
           (l.push('Sec-WebSocket-Extensions: '.concat(p)), (u._extensions = e));
         }
         (this.emit('headers', l, s),
           o.write(l.concat('\r\n').join('\r\n')),
-          o.removeListener('error', qxe),
+          o.removeListener('error', Hxe),
           u.setSocket(o, i, {
             allowSynchronousEvents: this.options.allowSynchronousEvents,
             maxBufferedChunks: this.options.maxBufferedChunks,
@@ -65610,7 +65480,7 @@ var Wxe = D((WDt, Gxe) => {
             (this.clients.add(u),
             u.on('close', () => {
               (this.clients.delete(u),
-                this._shouldEmitClose && !this.clients.size && process.nextTick(qy, this));
+                this._shouldEmitClose && !this.clients.size && process.nextTick(Hy, this));
             })),
           a(u, s));
       }
@@ -65622,14 +65492,14 @@ var Wxe = D((WDt, Gxe) => {
       for (let n of Object.keys(e)) t.removeListener(n, e[n]);
     };
   }
-  function qy(t) {
-    ((t._state = Hxe), t.emit('close'));
+  function Hy(t) {
+    ((t._state = qxe), t.emit('close'));
   }
-  function qxe() {
+  function Hxe() {
     this.destroy();
   }
-  function Hy(t, e, r, n) {
-    ((r = r || HO.STATUS_CODES[e]),
+  function qy(t, e, r, n) {
+    ((r = r || qO.STATUS_CODES[e]),
       (n = {
         Connection: 'close',
         'Content-Type': 'text/html',
@@ -65638,7 +65508,7 @@ var Wxe = D((WDt, Gxe) => {
       }),
       t.once('finish', t.destroy),
       t.end(
-        'HTTP/1.1 '.concat(e, ' ').concat(HO.STATUS_CODES[e], '\r\n') +
+        'HTTP/1.1 '.concat(e, ' ').concat(qO.STATUS_CODES[e], '\r\n') +
           Object.keys(n)
             .map((s) => ''.concat(s, ': ').concat(n[s]))
             .join('\r\n') +
@@ -65650,18 +65520,18 @@ var Wxe = D((WDt, Gxe) => {
     if (t.listenerCount('wsClientError')) {
       let i = new Error(s);
       (Error.captureStackTrace(i, Xu), t.emit('wsClientError', i, r, e));
-    } else Hy(r, n, s, o);
+    } else qy(r, n, s, o);
   }
 });
 var Xxe = D((KDt, Yxe) => {
   'use strict';
   var KQe = Fxe(),
-    YQe = $O(),
+    YQe = jO(),
     XQe = Lf(),
     QQe = bU(),
     JQe = EU(),
     ZQe = RU(),
-    Ci = qO(),
+    Ci = HO(),
     Kxe = Wxe();
   Ci.createWebSocketStream = KQe;
   Ci.extension = YQe;
@@ -65694,7 +65564,7 @@ function fhe(t) {
   } catch {}
   return '['.concat(t.map((r) => JSON.stringify(r)).join(', '), ']');
 }
-var jL = class t {
+var $L = class t {
   _dockerfile = '';
   _contextList = [];
   constructor() {}
@@ -65860,7 +65730,7 @@ var jL = class t {
     let n = '"fromDockerfile" is not supported: ',
       s = on('expand-tilde', n),
       o = on('fs', n),
-      i = $s(s(e));
+      i = js(s(e));
     if (!o.existsSync(i)) throw new Vr('Dockerfile '.concat(e, ' does not exist'));
     if (!o.statSync(i).isFile())
       throw new dr('Dockerfile path '.concat(e, ' exists but is not a file'));
@@ -65996,7 +65866,7 @@ var jL = class t {
     try {
       return Do(e.realpathSync(r));
     } catch {
-      return $s(r);
+      return js(r);
     }
   }
   static ensureSourceWithinContext(e) {
@@ -66141,7 +66011,7 @@ var Cl;
     (t.COMPOSITE_CHART = 'composite_chart'),
     (t.UNKNOWN = 'unknown'));
 })(Cl || (Cl = {}));
-function qbe(t) {
+function Hbe(t) {
   switch (t.type) {
     case Cl.LINE:
       return t;
@@ -66167,7 +66037,7 @@ var eJe = function (t, e, r) {
       r = n ? e[s].call(t, r) : e[s].call(t);
     return n ? r : void 0;
   },
-  qf = function (t, e, r, n, s, o) {
+  Hf = function (t, e, r, n, s, o) {
     function i(x) {
       if (x !== void 0 && typeof x != 'function') throw new TypeError('Function expected');
       return x;
@@ -66219,7 +66089,7 @@ var eJe = function (t, e, r) {
           (s = [_t()]),
           (o = [_t()]),
           (i = [_t()]),
-          qf(
+          Hf(
             this,
             null,
             e,
@@ -66234,7 +66104,7 @@ var eJe = function (t, e, r) {
             null,
             t,
           ),
-          qf(
+          Hf(
             this,
             null,
             r,
@@ -66249,7 +66119,7 @@ var eJe = function (t, e, r) {
             null,
             t,
           ),
-          qf(
+          Hf(
             this,
             null,
             n,
@@ -66264,7 +66134,7 @@ var eJe = function (t, e, r) {
             null,
             t,
           ),
-          qf(
+          Hf(
             this,
             null,
             s,
@@ -66279,7 +66149,7 @@ var eJe = function (t, e, r) {
             null,
             t,
           ),
-          qf(
+          Hf(
             this,
             null,
             o,
@@ -66294,7 +66164,7 @@ var eJe = function (t, e, r) {
             null,
             t,
           ),
-          qf(
+          Hf(
             this,
             null,
             i,
@@ -66668,7 +66538,7 @@ var oJe = function (t, e, r) {
   },
   WO = new Uint8Array([1, 1, 1]),
   KO = new Uint8Array([2, 2, 2]),
-  Hf = Math.max(WO.length, KO.length),
+  qf = Math.max(WO.length, KO.length),
   Zxe = 'X-Daytona-Pty-Exit-Control',
   iJe = 5e3;
 var mMt = (() => {
@@ -66973,7 +66843,7 @@ var mMt = (() => {
       if (!this.language) throw new Error('Code language is required for codeRun');
       let R = { code: x, language: this.language, argv: E?.argv, envs: E?.env, timeout: w },
         k = (await this.apiClient.codeRun(R, this.execRequestOptions(w))).data,
-        F = k.artifacts?.charts?.map(qbe) ?? [];
+        F = k.artifacts?.charts?.map(Hbe) ?? [];
       return {
         exitCode: k.exitCode ?? 0,
         result: k.result ?? '',
@@ -67057,9 +66927,9 @@ var mMt = (() => {
         z.push('X-Daytona-Pty-Envs~'.concat(V));
       }
       z.push(Zxe);
-      let j = await Wy(k, F, this.getPreviewToken, z),
+      let $ = await Wy(k, F, this.getPreviewToken, z),
         M = new TU(
-          j,
+          $,
           (V, Q) => this.resizePtySession(E, V, Q),
           () => this.killPtySession(E),
           x.onData,
@@ -67237,14 +67107,14 @@ function kU(t, e, r) {
           for (p(R); ;) {
             let O = l - c,
               k;
-            if (O >= Hf) {
+            if (O >= qf) {
               let z = a[l - 1];
               if (z !== 1 && z !== 2) k = O;
-              else if (O >= Hf + 1) {
-                let j = a[l - 2];
-                j !== 1 && j !== 2 ? (k = O - 1) : (k = O - (Hf - 1));
-              } else k = O - (Hf - 1);
-            } else k = O - (Hf - 1);
+              else if (O >= qf + 1) {
+                let $ = a[l - 2];
+                $ !== 1 && $ !== 2 ? (k = O - 1) : (k = O - (qf - 1));
+              } else k = O - (qf - 1);
+            } else k = O - (qf - 1);
             if (k <= 0) break;
             let F = g(c);
             if (!F) {
@@ -67608,10 +67478,10 @@ var export_SandboxApi = dJe.SandboxApi;
 var export_SnapshotsApi = lJe.SnapshotsApi;
 export {
   fd as DaytonaAuthenticationError,
-  ql as DaytonaBadRequestError,
+  Hl as DaytonaBadRequestError,
   Ii as DaytonaConflictError,
   hd as DaytonaForbiddenError,
-  jL as Image,
+  $L as Image,
   export_ObjectStorageApi as ObjectStorageApi,
   export_SandboxApi as SandboxApi,
   cJe as SnapshotService,
