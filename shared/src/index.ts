@@ -37,3 +37,4 @@ export * from './jira-site.js';
 export * from './workflow/index.js';
 export { noticeSubject, riseWords, exhaustionWords } from './notices/wording.js';
 export * from './box-settings.js';
+export * from './box-setup.js';
