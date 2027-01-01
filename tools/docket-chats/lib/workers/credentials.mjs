@@ -3,7 +3,17 @@
  * their usual files here and GitHub tokens in the runner's private home; their values are known
  * secrets from the moment they are read, so that every log, record and reason masks them.
  */
-import { mkdir, readdir, readFile, rm, writeFile, chmod, rename, stat } from 'node:fs/promises';
+import {
+  open,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+  chmod,
+  rename,
+  stat,
+} from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { homedir as userHome } from 'node:os';
@@ -121,16 +131,37 @@ export function createCredentials({ home, env = process.env, homedir = userHome(
   let saved; // undefined until read: unknown, not "none"
   let savedAt = -Infinity;
   let reading = null;
+  // saveProviderKey replaces the file atomically. Attribute a late HTTP response
+  // only to the open file it used, even if another key now occupies the path.
+  const acceptance = new Map();
+  const version = (file) => [file.dev, file.ino, file.mtimeMs, file.birthtimeMs].join(':');
   let providers;
   let checkedAt = -Infinity;
   let checking = false;
   return {
-    async readProviderKey(provider) {
+    async readProviderKey(provider, observation) {
       if (!providerId(provider)) return null;
-      const key = await readFile(join(providerFolder(home), provider), 'utf8').catch(() => null);
-      if (!validKey(key)) return null;
-      learn(key);
-      return key;
+      const file = await open(join(providerFolder(home), provider), 'r').catch(() => null);
+      if (!file) return null;
+      try {
+        const key = await file.readFile('utf8');
+        if (!validKey(key)) return null;
+        learn(key);
+        if (observation) {
+          const saved = version(await file.stat());
+          observation.record = async (accepted) => {
+            const current = await stat(join(providerFolder(home), provider)).catch(() => null);
+            if (!current || version(current) !== saved) return;
+            acceptance.set(provider, { saved, accepted });
+            checkedAt = -Infinity;
+          };
+        }
+        return key;
+      } catch {
+        return null;
+      } finally {
+        await file.close();
+      }
     },
     async providerKeyStatus() {
       const dir = providerFolder(home);
@@ -141,7 +172,12 @@ export function createCredentials({ home, env = process.env, homedir = userHome(
       const status = {};
       for (const name of names.filter(providerId).sort()) {
         const file = await stat(join(dir, name));
-        if (file.isFile()) status[name] = { saved_at: file.mtime.toISOString() };
+        if (!file.isFile()) continue;
+        const fact = acceptance.get(name);
+        status[name] = {
+          saved_at: file.mtime.toISOString(),
+          ...(fact?.saved === version(file) && { accepted: fact.accepted }),
+        };
       }
       return status;
     },

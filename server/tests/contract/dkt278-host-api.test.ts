@@ -396,6 +396,7 @@ it('DKT-765 only saved times on the local machine survive the heartbeat', async 
   expect((await stored('wm_local')).facts.provider_keys).toEqual(status);
   for (const bad of [
     { daytona: { ...status.daytona, key } },
+    { daytona: { ...status.daytona, accepted: 'false' } },
     { daytona: { saved_at: 'yesterday' } },
     { '../x': status.daytona },
     { dtn_fake: status.daytona },
@@ -405,6 +406,11 @@ it('DKT-765 only saved times on the local machine survive the heartbeat', async 
   }
   expect(server.runtime.db.sqlite.serialize().includes(Buffer.from(key))).toBe(false);
   expect((await (await server.request('/api/workers')).text()).includes(key)).toBe(false);
+  for (const accepted of [false, true]) {
+    const observed = { daytona: { ...status.daytona, accepted } };
+    await report(observed);
+    expect((await stored('wm_local')).facts.provider_keys).toEqual(observed);
+  }
   await report({});
   expect((await stored('wm_local')).facts.provider_keys).toEqual({});
 });

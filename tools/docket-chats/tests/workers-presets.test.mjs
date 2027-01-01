@@ -35,7 +35,9 @@ const fakeConfig = (provider = 'fakecloud') => ({
 
 test('the shipped Namespace preset is read with every allow-listed key it has', async () => {
   const presets = boxPresets(JSON.parse(await readFile(SHIPPED, 'utf8')), { mask });
-  assert.equal(presets.length, 1);
+  assert.equal(presets.length, 2);
+  assert.equal(presets[1].name, 'daytona');
+  assert.deepEqual(presets[1].list, ['docket-box', 'daytona', 'list']);
   const [namespace] = presets;
   assert.equal(namespace.name, 'namespace');
   assert.equal(namespace.provider, 'namespace');
@@ -339,7 +341,10 @@ test('the heartbeat carries the presets in a header; its body is the one an olde
   assert.equal(BOX_PRESET_HEADER, 'x-docket-runner-box-presets');
   assert.deepEqual(
     sent.map((preset) => [preset.name, preset.target, preset.work_dir]),
-    [['namespace', '{name}.devbox.namespace', '/workspaces/workers']],
+    [
+      ['namespace', '{name}.devbox.namespace', '/workspaces/workers'],
+      ['daytona', '{name}.daytona.docket', '/home/daytona/workers'],
+    ],
   );
   // A newer runner with an older Docket: the strict body has exactly its four keys.
   for (const beat of beats)

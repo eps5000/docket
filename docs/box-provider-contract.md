@@ -19,6 +19,8 @@ A successful command answers **done**. Only a recorded whole provider answer can
 
 The Daytona integration reserves `docket-box daytona <verb> [{name}] [flags]`. The runner resolves `docket-box` to Node and its bundled script. Machine settings supply `--region`, `--auto-stop` and `--auto-archive`. Project settings resolved at claim supply `--cpu`, `--memory`, `--disk`, `--auto-delete` and, for a Dockerfile, `--snapshot`.
 
+The runner appends the pinned `box_settings.create_flags` to create. Daytona labels are `docket=true`, `instance` (the Docket instance) and `dispatch` (the original dispatch ID). A project retention of `never` becomes a negative auto-delete interval. List follows every cursor without filtering labels. A missing or repeated cursor before the final null makes the result unclear. Check runs the same listing without printing names. It reports `works`, `no key saved`, `key not accepted` or `could not list sandboxes`.
+
 The wrapper emits one fixed refusal line as the entire output on known failures.
 
 | Observed response | Line |
@@ -36,7 +38,7 @@ Run `./manage.ps1 save-provider-key daytona` in the runner folder and enter the 
 
 The runner reads the current key for each provider command, registers it for masking and sets `DOCKET_BOX_KEY` only in that child's environment. Never put it in arguments, diagnostics, records, exports, SSH configuration or a box. A wrapper must keep it out of child processes and telemetry. Setup, agent and SSH commands receive no provider key.
 
-The heartbeat header `x-docket-runner-provider-keys` carries base64url JSON, at most 4096 characters. The local machine's `provider_keys` fact maps each saved provider to `{ saved_at }` in UTC with milliseconds. An empty object clears the fact's entries. A missing or malformed header preserves the previous report. A save time alone says nothing about provider acceptance. The Daytona lifecycle integration adds acceptance reporting for a refused key.
+The heartbeat header `x-docket-runner-provider-keys` carries base64url JSON, at most 4096 characters. The local machine's `provider_keys` fact maps each saved provider to `{ saved_at }` in UTC with milliseconds. An empty object clears the fact's entries. A missing or malformed header preserves the previous report. A save time alone says nothing about provider acceptance. The optional boolean `accepted` records a successful command (true) or a lifecycle 401 or 403 (false) for this saved key. Other errors leave the observation unchanged. A replacement key starts with no observation. See [DKT-739](decisions/DKT-739.md).
 
 ## Docket link
 

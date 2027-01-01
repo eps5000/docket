@@ -1,0 +1,219 @@
+import { channel } from 'node:diagnostics_channel';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createBoxCommands } from '../lib/workers/boxes.mjs';
+import { createCredentials, saveProviderKey } from '../lib/workers/credentials.mjs';
+import { fakeDaytona } from './fake-daytona.mjs';
+
+const name = 'docket-aaaaaaaa-abc';
+const preset = JSON.parse(await readFile(new URL('../providers.json', import.meta.url))).daytona;
+const flags = [
+  '--region',
+  'us',
+  '--auto-stop',
+  '31',
+  '--auto-archive',
+  '1550',
+  '--cpu',
+  '8',
+  '--memory',
+  '16',
+  '--disk',
+  '10',
+  '--auto-delete',
+];
+async function fixture(t) {
+  const fake = await fakeDaytona(t);
+  const home = await mkdtemp(join(tmpdir(), 'daytona-test-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const credentials = createCredentials({ home });
+  fake.key = 'fake-daytona-first-value';
+  await saveProviderKey(home, 'daytona', fake.key);
+  const log = [];
+  const command = (...extra) =>
+    createBoxCommands(
+      {
+        ...preset.config,
+        box_settings: { create_flags: [...flags, ...extra] },
+      },
+      {
+        readProviderKey: credentials.readProviderKey,
+        daytonaTestUrl: fake.url,
+        log: (line) => log.push(line),
+      },
+    );
+  return { fake, home, credentials, log, command, box: command('1440') };
+}
+test('Daytona preset keeps files and renews access over stream', () => {
+  assert.ok(preset);
+  assert.equal(preset.config.stop_keeps_files, true);
+  assert.equal(preset.config.docket_link, 'stream');
+  assert.equal(preset.config.reach_each_connect, true);
+  assert.deepEqual(preset.config.box_settings.provider_lifecycle, {
+    auto_stop_min: 45,
+    auto_archive_min: 1440,
+  });
+});
+test('Daytona creates the claimed shape and snapshot, lists all pages, checks, stops and deletes', async (t) => {
+  const { box, fake, command } = await fixture(t);
+  assert.deepEqual(await box.create(name), { result: 'done' });
+  const body = {
+    name,
+    target: 'us',
+    cpu: 8,
+    memory: 16,
+    disk: 10,
+    autoStopInterval: 31,
+    autoArchiveInterval: 1550,
+    autoDeleteInterval: 1440,
+    labels: { docket: 'true', dispatch: 'dp_ABC', instance: 'aaaaaaaa' },
+  };
+  assert.deepEqual(fake.calls[0].body, body);
+  assert.deepEqual(await command('never', '--snapshot', 'docket-test').create(name), {
+    result: 'done',
+  });
+  assert.deepEqual(fake.calls[1].body, {
+    ...body,
+    autoDeleteInterval: -1,
+    snapshot: 'docket-test',
+  });
+  assert.deepEqual(await box.list(), { result: 'done', names: ['first', 'second'] });
+  assert.equal(fake.calls[3].cursor, 'page +2');
+  assert.equal(await box.check(), 'works');
+  assert.deepEqual(await box.stop(name), { result: 'done' });
+  assert.deepEqual(await box.delete(name), { result: 'done' });
+  assert.deepEqual(
+    fake.calls.map((c) => c.method + ' ' + c.path),
+    [
+      'POST /sandbox',
+      'POST /sandbox',
+      ...Array(4).fill('GET /sandbox'),
+      'POST /sandbox/' + name + '/stop',
+      'DELETE /sandbox/' + name,
+    ],
+  );
+  assert.ok(fake.calls.every((c) => c.authorized));
+});
+test('only whole Daytona refusals count and incomplete pages never establish absence', async (t) => {
+  const { box, fake, log } = await fixture(t);
+  for (const [status, message, why] of [
+    [409, 'Sandbox with name already exists', 'exists'],
+    ...['memory', 'CPU', 'disk'].map((resource) => [
+      400,
+      'Total ' + resource + ' limit exceeded: details',
+      'capacity',
+    ]),
+    [400, 'Other Total memory limit exceeded'],
+    [503, 'refused: key'],
+  ]) {
+    fake.reply = (_, res) => {
+      res.statusCode = status;
+      return { message: message + ' private-body' };
+    };
+    assert.deepEqual(
+      await box.create(name),
+      why
+        ? { result: 'refused', why, capacity: why === 'capacity' }
+        : { result: 'unclear', why: 'failed' },
+    );
+  }
+  fake.reply = ({ cursor }, res) => {
+    if (cursor) res.statusCode = 500;
+    return { items: [{ name: 'partial' }], nextCursor: 'again' };
+  };
+  assert.equal((await box.list()).result, 'unclear');
+  for (const page of [
+    { items: [] },
+    { items: [{}], nextCursor: null },
+    { items: [], nextCursor: 'same' },
+  ]) {
+    fake.reply = () => page;
+    assert.equal((await box.list()).result, 'unclear');
+  }
+  assert.doesNotMatch(log.join(' '), /private-body|partial/);
+});
+test('Daytona rejects only the saved key used for the call and rotates without restart', async (t) => {
+  const { box, home, fake, credentials, log } = await fixture(t);
+  const children = [];
+  const capture = ({ process: child }) => children.push(child);
+  const spawned = channel('child_process');
+  spawned.subscribe(capture);
+  t.after(() => spawned.unsubscribe(capture));
+  const old = fake.key;
+  for (const status of [401, 403]) {
+    fake.reply = (_, res) => {
+      res.statusCode = status;
+      return { message: old };
+    };
+    assert.deepEqual(await box.list(), { result: 'refused', why: 'key' });
+    assert.equal((await credentials.providerKeyStatus()).daytona.accepted, false);
+    assert.equal(await box.check(), 'key not accepted');
+  }
+  fake.key = 'fake-daytona-replacement';
+  await saveProviderKey(home, 'daytona', fake.key);
+  assert.equal((await credentials.providerKeyStatus()).daytona.accepted, undefined);
+  fake.reply = () => ({ state: 'started' });
+  assert.equal((await box.create(name)).result, 'done');
+  assert.ok(fake.calls.every((c) => c.authorized));
+  assert.equal((await credentials.providerKeyStatus()).daytona.accepted, true);
+  const argv = children.map((child) => child.spawnargs);
+  assert.ok(argv.some((args) => args.includes('create')));
+  assert.doesNotMatch(
+    JSON.stringify([argv, log, fake.calls, await credentials.providerKeyStatus()]),
+    /fake-daytona-/,
+  );
+});
+test('vendored Daytona SDK contains no OpenTelemetry runtime or imports', async () => {
+  const bundle = await readFile(new URL('../vendor/daytona-sdk.mjs', import.meta.url), 'utf8');
+  assert.equal(
+    /opentelemetry|OTLPTraceExporter|BatchSpanProcessor|DAYTONA_\w*OTEL/i.test(bundle),
+    false,
+  );
+});
+
+test('a late refusal cannot mark the replacement key and missing keys never contact Daytona', async (t) => {
+  const { home, credentials, fake, box } = await fixture(t);
+  const observation = {};
+  await credentials.readProviderKey('daytona', observation);
+  await saveProviderKey(home, 'daytona', 'fake-daytona-third-value');
+  await observation.record(false);
+  assert.equal((await credentials.providerKeyStatus()).daytona.accepted, undefined);
+  await rm(join(home, 'provider-keys', 'daytona'));
+  assert.equal(await box.check(), 'no key saved');
+  assert.equal(fake.calls.length, 0);
+});
+
+test('docket-box check daytona prints a plain result and no provider diagnostics', async (t) => {
+  const fake = await fakeDaytona(t);
+  fake.key = 'fake-daytona-check-value';
+  const run = () =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        fileURLToPath(new URL('../lib/workers/providers/daytona.mjs', import.meta.url)),
+        'check',
+        'daytona',
+      ],
+      {
+        env: {
+          ...process.env,
+          DOCKET_BOX_KEY: fake.key,
+          DOCKET_DAYTONA_TEST_URL: fake.url,
+          DAYTONA_OTEL_ENABLED: 'true',
+        },
+      },
+    );
+  assert.deepEqual(await run(), { stdout: 'works\n', stderr: '' });
+  fake.reply = (_, res) => {
+    res.statusCode = 403;
+    return { message: fake.key };
+  };
+  await assert.rejects(run(), { stdout: '', stderr: 'key not accepted\n', code: 1 });
+  assert.equal(fake.calls.length, 3);
+});
