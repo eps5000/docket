@@ -813,6 +813,22 @@ describe('finished resource cleanup', () => {
     }
   });
 
+  it('rotates through a full legacy page even when the server has more targets', async () => {
+    const targets = Array.from({ length: 500 }, (_, index) => ({
+      run_id: `run-${index}`,
+      item_id: `DKT-${index}`,
+      dispatch_id: null,
+    }));
+    const result = await collect(
+      { settings: { targets, more: true }, state: { offset: 60 } },
+      { ports: {}, root: '' },
+    );
+    expect(result.records.map((record: { key: string }) => record.key)).toEqual(
+      targets.slice(60, 70).map((target) => target.run_id),
+    );
+    expect(result.state).toEqual({ offset: 70 });
+  });
+
   it('records absence for a settled recorded dispatch without host mutation', async () => {
     const f = fixture();
     rmSync(f.target.path, { recursive: true });
