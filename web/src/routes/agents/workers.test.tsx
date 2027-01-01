@@ -892,3 +892,29 @@ it('shows nothing of another Docket when it has no box here', async () => {
   const without = await show(data({}));
   expect(without.querySelector('[data-other-boxes]')).toBeNull();
 });
+
+it('puts unusual spending beside the overage without holding a start', async () => {
+  const section = await show(
+    data({
+      insights: [
+        { kind: 'over_budget', provider: 'daytona', amount: 310, workers: ['a', 'b'] },
+        {
+          kind: 'unusual_week',
+          provider: 'daytona',
+          this_week: 840,
+          usual_week: 350,
+          ratio: 2.4,
+          boxes_this_week: 14,
+          usual_boxes: 6,
+        },
+      ],
+    }),
+  );
+  expect(section.textContent).toContain(
+    "Daytona is USD 3.10 over this week's budget because 2 running workers continued.",
+  );
+  expect(section.textContent).toContain(
+    "Daytona's estimate this week is USD 8.40, about 2.4 times a usual week (USD 3.50): 14 sandboxes so far against 6 in a usual week. Nothing is stopped.",
+  );
+  expect(section.textContent).not.toContain('Needs you');
+});

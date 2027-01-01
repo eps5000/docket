@@ -156,18 +156,35 @@ describe('DKT-741 provider budget', () => {
     expect(cap(100)).toBeNull();
   });
 
-  it('uses the project rate for a queued Daytona generation and a new-box wake', () => {
+  it('uses the project rate for a queued Daytona generation and a new-box wake', async () => {
     const size = { vcpu: 1, ram_gib: 1, disk_gib: 1 };
     const account = {
-      rates: { vcpu_hour: 0.25, ram_gib_hour: 0.25, disk_gib_hour: 1, free_disk_gib: 1 },
+      rates: {
+        vcpu_hour: 0.25,
+        ram_gib_hour: 0.25,
+        disk_gib_hour: 1,
+        free_disk_gib: 1,
+        as_of: '2026-12-01',
+        set_by_owner: true,
+      },
       provider_lifecycle: { auto_stop_min: 5, auto_archive_min: 10 },
       account_limits: { ...size, vcpu: 4 },
+      time_limits: { create_min: 1, setup_min: 1, snapshot_min: 1 },
     };
     sql()
       .prepare(
         "UPDATE worker_machines SET config_json=?,hourly_price_usd=5,weekly_cap_usd=1 WHERE id='wm_box'",
       )
-      .run(JSON.stringify({ provider: 'daytona', box_settings: account }));
+      .run(
+        JSON.stringify({
+          provider: 'daytona',
+          create: ['a'],
+          list: ['a'],
+          reach: ['a'],
+          delete: ['a'],
+          box_settings: account,
+        }),
+      );
     sql()
       .prepare("INSERT INTO box_project_settings VALUES ('p','wm_box','RCP',?,1)")
       .run(JSON.stringify({ size, setup: 'true', auto_delete_min: 60 }));
@@ -186,6 +203,11 @@ describe('DKT-741 provider budget', () => {
     expect(cap(3)).toContain('cap reached');
     const both = cloudMoney(s.runtime.db, at(2));
     expect(both.denied).toEqual([]);
+    expect(await workers()).toMatchObject({
+      machines: expect.arrayContaining([
+        expect.objectContaining({ id: 'wm_box', project_prices_usd: { RCP: 0.5, ALT: 1 } }),
+      ]),
+    });
     expect(both.providers[0]?.spent).toBe(3);
     expect(workerCosts(s.runtime.db, at(2)).get('dp_alt')?.week_cost_usd).toBe(2);
   });
