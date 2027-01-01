@@ -181,6 +181,52 @@ test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) 
   await expect(field('Dockerfile (optional)')).toHaveAccessibleDescription(
     /create and delete snapshots/,
   );
+  async function checkDescriptions() {
+    const broken = await dialog.evaluate((root) =>
+      Array.from(root.querySelectorAll('[aria-describedby]')).flatMap((el) => {
+        const ids = el.getAttribute('aria-describedby')!.trim().split(/\s+/);
+        return ids.filter(
+          (id, index) =>
+            ids.indexOf(id) !== index ||
+            document.querySelectorAll('#' + CSS.escape(id)).length !== 1,
+        );
+      }),
+    );
+    expect.soft(broken).toEqual([]);
+  }
+  const dockerfile = field('Dockerfile (optional)');
+  await dockerfile.fill('../Dockerfile');
+  await save.click();
+  await expect(dockerfile).toHaveAttribute('aria-invalid', 'true');
+  await checkDescriptions();
+  // Inspect Chromium's actual accessibility tree, including the order and count of messages.
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { root } = await cdp.send('DOM.getDocument');
+    const selector = await dockerfile.evaluate((el) => '#' + CSS.escape(el.id));
+    const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+    const { nodes } = await cdp.send('Accessibility.getPartialAXTree', {
+      nodeId,
+      fetchRelatives: false,
+    });
+    const description = String(nodes[0]?.description?.value);
+    expect(description).toMatch(
+      /^Use a file inside this repository\s+Needs a key that may create and delete snapshots/,
+    );
+  } finally {
+    await cdp.detach();
+  }
+  await dockerfile.fill('Dockerfile');
+  await expect(dockerfile).toHaveAccessibleDescription(
+    /^Needs a key that may create and delete snapshots/,
+  );
+  await field('Delete after stopped').fill('0.001');
+  await save.click();
+  await expect(field('Delete after stopped')).toHaveAccessibleDescription(
+    /whole number of minutes.*unpushed work/,
+  );
+  await checkDescriptions();
+  await field('Delete after stopped').fill('24');
   await field('Per vCPU-hour (USD)').fill('0.06');
   await expect(dialog).toContainText('set by you');
   const times = {
@@ -195,6 +241,14 @@ test('Daytona account and project sandboxes', async ({ ownerPage: page }, info) 
     await field(name).fill(String(Number(value) + 1));
   }
   await field('Available to all projects').check();
+  await field('Stop after idle (min)').fill('0');
+  await save.click();
+  await expect(field('Stop after idle (min)')).toHaveAttribute('aria-invalid', 'true');
+  await expect(field('Stop after idle (min)')).toHaveAccessibleDescription(
+    /.+Daytona stops an idle sandbox/,
+  );
+  await checkDescriptions();
+  await field('Stop after idle (min)').fill('46');
   await field('Create (min)').fill('0');
   await save.click();
   await expect(field('Create (min)')).toHaveAttribute('aria-invalid', 'true');
