@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { BOX_INSTANCE, boxName, createBoxCommands } from './boxes.mjs';
+import { BOX_INSTANCE, boxName, createBoxCommands, usesDaytonaSetup } from './boxes.mjs';
 import { maskText, openBoxStore } from './box-record.mjs';
 import { createBoxSweep } from './box-sweep.mjs';
 import { placement, requestedWorker, limitStop } from './ssh.mjs';
@@ -155,6 +155,15 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     learn();
     return key;
   }
+  const accessOptions = {
+    home: options.home,
+    addKnownSecret(value) {
+      know(value);
+      host.credentials?.addKnownSecret?.(value);
+    },
+    daytonaTestUrl: options.daytonaTestUrl,
+    daytonaTestSsh: options.daytonaTestSsh,
+  };
   /** DKT-527: boxes the core no longer owns. Only tests switch it off, to count provider calls. */
   const sweep =
     options.sweep === false
@@ -167,6 +176,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
           log,
           mask: (text) => maskText(text, secrets),
           readProviderKey,
+          accessOptions,
+          transport: (machine) => transport(machine, options.providersPath),
           records: () =>
             [...entries.values()]
               .filter((entry) => entry.record && !entry.record.closed)
@@ -329,12 +340,18 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       return [`${machine.name} has a wrong setting: ${error.message}`];
     }
   }
+  // Only the transport flag survives custody JSON. Rebind before any restored action.
+  function bindAccess(entry) {
+    if (entry.machine?.config?.reach_each_connect)
+      entry.machine.refreshAccess = (signal) => entry.commands().reach(entry.name, { signal });
+  }
   async function ownMachine(entry, machine) {
     const config = { ...machine.config };
     Object.assign(config, await transport(machine, options.providersPath));
     if (typeof config.target === 'string')
       config.target = config.target.replaceAll('{name}', entry.name);
     entry.machine = { ...machine, config };
+    bindAccess(entry);
     entry.made = undefined;
   }
   const blameTicket = (entry) => {
@@ -422,6 +439,13 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
           }
         await pause(times.pause, undefined, { signal });
       }
+      if (
+        machine.config.setup &&
+        !usesDaytonaSetup(machine.config) &&
+        machine.refreshAccess &&
+        (await machine.refreshAccess(signal)).result !== 'done'
+      )
+        return fail('The setup connection could not be reached');
       const setup = await commands.setup(name, { signal });
       signal.throwIfAborted();
       if (setup.result !== 'done') return fail('The setup command of the cloud box failed');
@@ -1014,10 +1038,12 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     };
     entry.commands = () =>
       (entry.made ||= createBoxCommands(entry.machine.config, {
+        ...accessOptions,
         readProviderKey,
         log,
         mask: (text) => maskText(text, secrets),
       }));
+    bindAccess(entry);
     entries.set(entry.id, entry);
     return entry;
   }

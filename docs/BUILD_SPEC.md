@@ -1999,6 +1999,12 @@ A box provider preset may select `config.docket_link` on the runner. The default
 
 A stream proxy belongs to one launch (DKT-768). On SSH exit from either end the runner retries immediately, then at 20 and 40 seconds. Each attempt has until the next boundary, including a fresh provider `reach` first when `config.reach_each_connect` is true (default false). The proxy must bind the original loopback port. The runner never replays interrupted requests. After 60 seconds without recovery it reports `link_lost` for that launch. Only the agent wrapper proves agent contact. The 90-second watchdog and finish stop the launch's proxy and prevent it reopening. Closing the bridge cancels pending recovery.
 
+#### Project tools and CPU limits (DKT-740)
+
+Settings > Workers inserts `SUGGESTED_BOX_SETUP` from `@docket/shared` only when the owner presses Insert. Leave a project's setup empty until the owner supplies text or requests insertion. The suggested shell command targets an x86-64 Linux sandbox with apt and root or sudo. It installs Node 22, pnpm, Git, Codex and Claude CLIs, PowerShell 7, Docker and Buildx 0.17 or newer. Each download gets one retry. Projects supply their own browsers. Run `pnpm --filter @docket/shared build` then `node tools/docket-chats/tests/box-setup.integration.mjs` to time the install and check the versions in a fresh Ubuntu container.
+
+For Linux box and SSH workers, the remote wrapper rounds the cgroup CPU quota divided by its period up to a whole CPU count (v2 `cpu.max`, or v1 quota and period). When this count is smaller than the current affinity, launch the agent with `taskset -c` on that many CPUs from the allowed list. Children inherit the affinity. Without a readable positive quota or a narrower limit, keep the original command and arguments.
+
 ### 5.76 Epic headline classification and owner words (DKT-497)
 
 An epic's headline is computed from its current records by `classifyEpic`, never stored or written by an agent. When several facts apply, the first row below wins. Within a row, the listed state keys have a fixed tie order. The same facts and typed record values produce the same headline. The server sends the verdict key and its word together, including on Work and Roadmap. `server/src/domain/headline-words.ts` alone supplies the verdict words, sentences, second lines, button labels and wait reasons; the reader passes record-specific names, numbers and dates. The prototype's example table remains for the kit only. A button has an action only when the reader supplies its destination.

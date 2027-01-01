@@ -33,6 +33,8 @@ export function createBoxSweep({
   log,
   mask,
   readProviderKey,
+  accessOptions,
+  transport,
   records,
   readRecord,
   token = async () => null,
@@ -73,7 +75,12 @@ export function createBoxSweep({
     for (const [provider, machine] of providers) {
       let commands;
       try {
-        commands = createBoxCommands(machine.config, { log, mask, readProviderKey });
+        commands = createBoxCommands(machine.config, {
+          log,
+          mask,
+          readProviderKey,
+          ...accessOptions,
+        });
       } catch {
         continue;
       }
@@ -176,9 +183,13 @@ export function createBoxSweep({
     if (!one.checked) {
       let checked;
       try {
+        const target = on(machine, name);
+        Object.assign(target.config, await transport?.(machine));
+        if (target.config.reach_each_connect)
+          target.refreshAccess = (signal) => commands.reach(name, { signal });
         const work = await adapter.checkWork({
           dispatch: { id, project_key },
-          machine: on(machine, name),
+          machine: target,
           token: project_key ? await token(project_key).catch(() => null) : null,
           wipe: true, // The dispatch ended: no secret of its launch stays on the box.
         });
