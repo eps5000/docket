@@ -150,7 +150,7 @@ async function boxProblems() {
 
 beforeEach(async () => {
   s = createTestServer({ env: { DOCKET_RUN_ADMISSION: '4', DOCKET_HOST_RECEIPT_KEY: CAPABILITY } });
-  s.clock.current = new Date('2026-12-16T10:00:00.000Z');
+  s.clock.current = new Date('2026-12-19T10:00:00.000Z');
   insertProject(s.runtime.db, 'RCP');
   insertItem(s.runtime.db, { id: 'RCP-1', title: 'Weekly planner', status: 'ready' });
   sql().prepare("UPDATE items SET type = 'Epic', producer = 'producer' WHERE id = 'RCP-1'").run();

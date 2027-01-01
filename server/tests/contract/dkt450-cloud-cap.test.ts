@@ -230,7 +230,7 @@ describe('DKT-450 weekly cloud money cap', () => {
     expect((await post('/agent/dispatches/dp_raise/claim', { runner_id: 'runner' })).status).toBe(
       409,
     );
-    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=1 WHERE id='wm_box'").run();
+    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=2 WHERE id='wm_box'").run();
     expect((await post('/agent/dispatches/dp_raise/claim', { runner_id: 'runner' })).status).toBe(
       200,
     );
@@ -266,7 +266,7 @@ describe('DKT-450 weekly cloud money cap', () => {
     expect(pass().waits).toContainEqual(
       expect.objectContaining({ item_id: 'RCP-4', reason: 'Weekly cloud cap reached ($0.25)' }),
     );
-    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=0.50 WHERE id='wm_box'").run();
+    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=2 WHERE id='wm_box'").run();
     expect(pass().starts).toContainEqual(
       expect.objectContaining({ item_id: 'RCP-4', machine_id: 'wm_box' }),
     );
@@ -306,7 +306,7 @@ describe('DKT-450 weekly cloud money cap', () => {
   });
 
   it('checks a parked deleted-box wake in its transaction while SSH starts pass freely', async () => {
-    box('wm_box');
+    box('wm_box', 1.5);
     sql()
       .prepare(
         "INSERT INTO worker_machines (id,name,kind,config_json,slots,sort) VALUES ('wm_ssh','SSH','ssh','{}',10,1)",
@@ -339,6 +339,7 @@ describe('DKT-450 weekly cloud money cap', () => {
         })
       ).status,
     ).toBe(200);
+    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=1 WHERE id='wm_box'").run();
     expect(
       (await post('/agent/dispatches/dp_wake/state', { state: 'starting' }, lease)).status,
     ).toBe(409);
@@ -346,7 +347,7 @@ describe('DKT-450 weekly cloud money cap', () => {
     expect((await post('/agent/dispatches/dp_ssh/claim', { runner_id: 'runner' })).status).toBe(
       200,
     );
-    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=1.25 WHERE id='wm_box'").run();
+    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=1.40625 WHERE id='wm_box'").run();
     expect(
       (await post('/agent/dispatches/dp_wake/state', { state: 'starting' }, lease)).status,
     ).toBe(200);
@@ -578,7 +579,7 @@ describe('DKT-450 weekly cloud money cap', () => {
 
   it('does not bring a deleted box from last week back into the cap after a wake', async () => {
     s.clock.current = new Date('2026-12-13T23:59:59.000Z');
-    box('wm_box');
+    box('wm_box', 2);
     ticket('RCP-2');
     ticket('RCP-3');
     dispatch('dp_old', 'RCP-2', 'wm_box');
@@ -610,7 +611,7 @@ describe('DKT-450 weekly cloud money cap', () => {
     const body = (await s.request('/api/workers').then((r) => r.json())) as {
       weekly_provider_costs: { cost_usd: number }[];
     };
-    expect(body.weekly_provider_costs[0]?.cost_usd).toBe(0.5);
+    expect(body.weekly_provider_costs[0]?.cost_usd).toBe(2);
   });
 
   it('keeps an ended worker and its cost in its Done epic group', async () => {
@@ -779,7 +780,7 @@ describe('DKT-450 weekly cloud money cap', () => {
     expect(refused.body.error?.message).toBe('Set an hourly price for Unpriced');
   });
 
-  it('counts at least one hour for a box deleted this week after starting last week', async () => {
+  it('counts no current hours for a box deleted at Monday midnight', async () => {
     box('wm_box');
     ticket('RCP-2');
     dispatch('dp_week', 'RCP-2', 'wm_box');
@@ -812,10 +813,10 @@ describe('DKT-450 weekly cloud money cap', () => {
     const body = (await s.request('/api/workers').then((r) => r.json())) as {
       weekly_provider_costs: { cost_usd: number }[];
     };
-    expect(body.weekly_provider_costs[0]?.cost_usd).toBe(0.25);
+    expect(body.weekly_provider_costs[0]?.cost_usd).toBe(0);
   });
 
-  it('does not charge a requeued dispatch for its deleted box from an older week', async () => {
+  it('uses the older box for expected hours without rebilling its deleted generation', async () => {
     s.clock.current = new Date('2026-12-21T11:00:00.000Z');
     box('wm_box');
     ticket('RCP-2');
@@ -832,7 +833,7 @@ describe('DKT-450 weekly cloud money cap', () => {
     const body = (await s.request('/api/workers').then((r) => r.json())) as {
       weekly_provider_costs: { cost_usd: number }[];
     };
-    expect(body.weekly_provider_costs[0]?.cost_usd).toBe(0.25);
+    expect(body.weekly_provider_costs[0]?.cost_usd).toBe(1);
   });
 
   it('admits only one of two new box starts in one dispatcher pass', () => {

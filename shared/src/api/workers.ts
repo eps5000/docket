@@ -298,6 +298,34 @@ export const workersRoutes = {
             until: z.string().nullable().optional(),
           }),
         ),
+        insights: z
+          .array(
+            z.discriminatedUnion('kind', [
+              z.object({
+                kind: z.literal('over_budget'),
+                provider: z.string(),
+                amount: z.number(),
+                workers: z.array(z.string()),
+              }),
+              z.object({
+                kind: z.literal('strays'),
+                provider: z.string(),
+                machine_id: z.string(),
+                count: z.number(),
+                hourly_cost_usd: z.number().nullable(),
+              }),
+              z.object({
+                kind: z.literal('unusual_week'),
+                provider: z.string(),
+                this_week: z.number(),
+                usual_week: z.number(),
+                ratio: z.number(),
+                boxes_this_week: z.number(),
+                usual_boxes: z.number(),
+              }),
+            ]),
+          )
+          .optional(),
         /**
          * DKT-701: each box whose worker ended, was lost or is parked (after 15 minutes, or at once
          * with the runner's notice) and that isn't reported deleted; this Docket's boxes only.
@@ -320,6 +348,7 @@ export const workersRoutes = {
               /** The provider as its machine card names it, when the box is that machine's. */
               provider_name: z.string().nullable(),
               hourly_price_usd: z.number().nullable(),
+              provider_delete_at: z.string().nullable().optional(),
               finding: z
                 .enum(['work_not_on_origin', 'work_unreadable', 'delete_failed'])
                 .nullable(),
