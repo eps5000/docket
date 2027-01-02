@@ -50,6 +50,24 @@ describe('Orca host projection', () => {
     expect(JSON.stringify(records)).not.toContain('private text');
   });
 
+  it('keeps local presence when Orca omits only remote hosts', () => {
+    const agents = [raw(), raw({ hostId: 'remote' }), raw({ state: 'idle' })];
+    const hostScope = { omittedHostIds: ['a', 'b', 'c'] };
+    expect(source.projectWorkingAgents(reply(agents, { hostScope }), now.toISOString())).toEqual([
+      expect.objectContaining({ session, item: 'GF-346', path }),
+    ]);
+  });
+
+  it.each([{ ids: ['local'] }, { ids: ['remote', 'local'] }, { ids: 'remote' }, { ids: [null] }])(
+    'rejects missing local coverage or malformed omissions (%j)',
+    ({ ids }) => {
+      const hostScope = { omittedHostIds: ids };
+      expect(() =>
+        source.projectWorkingAgents(reply([raw()], { hostScope }), now.toISOString()),
+      ).toThrow('incomplete');
+    },
+  );
+
   it('drops idle, remote, ambiguous and titleless agents; incomplete lists fail', () => {
     expect(
       source.projectWorkingAgents(
