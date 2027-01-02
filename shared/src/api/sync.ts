@@ -168,6 +168,11 @@ export const githubPrRecord = z.strictObject({
    */
   additions: z.number().int().min(0).nullable().optional(),
   deletions: z.number().int().min(0).nullable().optional(),
+  /** Mergify command reply ID, separate from time spent in the queue. */
+  queue_request_cancelled: z
+    .string()
+    .regex(/^[A-Za-z0-9_=-]{1,128}$/)
+    .optional(),
   queue_events: z.array(githubPrQueueEvent).max(GITHUB_PR_QUEUE_EVENTS_MAX).nullable().optional(),
 });
 export type GithubPrRecord = z.infer<typeof githubPrRecord>;
