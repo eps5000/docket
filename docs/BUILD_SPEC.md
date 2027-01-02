@@ -340,7 +340,7 @@ A06, H05. **The rule: never show more certainty than the data supports.** A sign
 - **report:** a tool call that names the run but arrives from a different session.
 - **relayed:** a parent run reporting on a child's behalf.
 
-The optional host collector reads Orca's working-chat list every 30 seconds. It sends no chat text. Only one current chat whose ticket key, client and worktree path uniquely match an open lead counts as presence; its observation expires after `LIVE_WINDOW`. A normal report does not erase that observation. Incomplete or failed reads add no presence.
+The optional host collector reads Orca's working-chat list every 30 seconds. It sends no chat text. Only one current chat whose ticket key, client and worktree path uniquely match an open lead counts as presence; its observation expires after `LIVE_WINDOW`. A normal report does not erase that observation. Only local chats count, so omitted remote hosts do not invalidate the local list. Failed, truncated or oversized reads, malformed host omissions and lists omitting the local host add no presence.
 
 | Displayed | Condition |
 |---|---|

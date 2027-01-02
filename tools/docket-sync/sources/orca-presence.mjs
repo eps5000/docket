@@ -30,11 +30,15 @@ export function orcaExecutable(env = process.env) {
 }
 
 export function projectWorkingAgents(reply, observedAt) {
+  // Only local chats can match. Missing remote hosts cannot hide a second local match.
+  const omitted = reply?.result?.hostScope?.omittedHostIds;
   if (
     reply?.ok !== true ||
     reply.result?.truncated !== false ||
     !Array.isArray(reply.result.agents) ||
-    reply.result.hostScope?.omittedHostIds?.length
+    (omitted !== undefined &&
+      (!Array.isArray(omitted) ||
+        omitted.some((id) => typeof id !== 'string' || !id.trim() || id === 'local')))
   ) {
     throw Object.assign(new Error('Orca list incomplete'), { code: 'orca_incomplete' });
   }
