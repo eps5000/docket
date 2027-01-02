@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-844 adds optional github_queue_cancellation to bootstrap and optional queue_request_cancelled to GitHub PR records. Helpers omit the comment ID unless the server advertises support. Existing queue events retain their meaning.",
+  "sources": ["api/read.ts", "api/sync.ts"]
+}

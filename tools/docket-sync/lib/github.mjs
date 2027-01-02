@@ -57,6 +57,7 @@ export const MAX_QUEUE_EVENTS = 50;
 const QUEUED_LABEL = 'queued';
 
 const FIELDS = `number title state isDraft headRefName headRefOid baseRefName author{login} mergedBy{login} createdAt updatedAt mergedAt mergeCommit{oid} body
+comments(last:20){nodes{id createdAt author{__typename login} body}}
 commits(last:1){nodes{commit{statusCheckRollup{state}}}}
 additions deletions timelineItems(first:${MAX_QUEUE_EVENTS},itemTypes:[LABELED_EVENT,UNLABELED_EVENT,ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT]){pageInfo{hasNextPage} nodes{__typename ...on LabeledEvent{createdAt label{name}} ...on UnlabeledEvent{createdAt label{name}} ...on AddedToMergeQueueEvent{createdAt} ...on RemovedFromMergeQueueEvent{createdAt}}}`;
 
@@ -146,8 +147,31 @@ export function queueFacts(pr) {
   return { additions: pr.additions, deletions: pr.deletions, queue_events: events };
 }
 
+// Mergify also posts a status summary. Only its command reply identifies a
+// cancellation once. A subsequent request or queue transition supersedes it.
+function pendingCancellation(pr, events) {
+  if (pr.state !== 'OPEN' || !Array.isArray(pr.comments?.nodes)) return {};
+  for (const comment of pr.comments.nodes.slice().reverse()) {
+    const body = comment?.body ?? '';
+    if (/^@mergifyio\s+(?:re)?queue\b/im.test(body)) return {};
+    if (
+      comment?.author?.__typename !== 'Bot' ||
+      !/^mergify(?:\[bot\])?$/i.test(comment.author.login)
+    )
+      continue;
+    if (!/^> `(?:re)?queue`\s+#### (?:🛑 )?The queue request has been cancelled\b/i.test(body))
+      continue;
+    const at = Date.parse(comment.createdAt);
+    if (!comment.id || !Number.isFinite(at) || events?.some((event) => Date.parse(event.at) >= at))
+      return {};
+    return { queue_request_cancelled: comment.id };
+  }
+  return {};
+}
+
 /** One PR as Docket receives it. The body stays here. */
 export function toRecord(repo, pr, defaultBranch = null) {
+  const facts = queueFacts(pr);
   const merger = pr.mergedBy?.login;
   // A queue bot's mergeCommit can be a draft that never became a main head.
   // Unknown merger identity also leaves delivery unknown until a batch maps it.
@@ -176,7 +200,8 @@ export function toRecord(repo, pr, defaultBranch = null) {
       directMerge && /^[0-9a-f]{40}$/i.test(pr.mergeCommit?.oid ?? '')
         ? pr.mergeCommit.oid.toLowerCase()
         : null,
-    ...queueFacts(pr),
+    ...facts,
+    ...pendingCancellation(pr, facts.queue_events),
     ...(defaultBranch && pr.baseRefName
       ? {
           base_branch: String(pr.baseRefName).slice(0, 255),

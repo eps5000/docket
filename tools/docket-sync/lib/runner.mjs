@@ -85,7 +85,8 @@ export function forServer(record, source, capabilities) {
     capabilities.githubCiFields &&
     capabilities.githubDeliveryCi &&
     capabilities.githubDecisionMain &&
-    capabilities.githubQueueFacts
+    capabilities.githubQueueFacts &&
+    (record.queue_request_cancelled === undefined || capabilities.githubQueueCancellation)
   )
     return record;
   const {
@@ -96,10 +97,14 @@ export function forServer(record, source, capabilities) {
     additions,
     deletions,
     queue_events,
+    queue_request_cancelled,
     ...pr
   } = record;
   return {
     ...pr,
+    ...(capabilities.githubQueueCancellation && queue_request_cancelled !== undefined
+      ? { queue_request_cancelled }
+      : {}),
     // DKT-366: all three or none (null in all three means not collected).
     ...(capabilities.githubQueueFacts &&
     additions !== undefined &&
