@@ -1133,12 +1133,19 @@ const githubHandler: SyncHandler<GithubRecord> = {
       const prChanged = queueChanged || rowChanged;
       const links = linksFor(record, lookup);
       const linksChanged = storeLinks(w, prId, canonical, links, touched);
-      if (prChanged || linksChanged) counts.changed += 1;
+      // A comment can change without changing the head or any stored PR field.
+      const cancellation =
+        links.primary &&
+        record.state === 'open' &&
+        !record.merged_at &&
+        record.queue_request_cancelled &&
+        alertPrFailure(w, links.primary, canonical, 'cancelled', record.queue_request_cancelled);
+      if (prChanged || linksChanged || cancellation) counts.changed += 1;
       if (prChanged) {
         if (links.primary && record.state !== 'merged' && !record.merged_at) {
           if (rowChanged === 'failed' && record.state === 'open')
             alertPrFailure(w, links.primary, canonical, 'checks');
-          if (typeof queueChanged === 'string')
+          if (typeof queueChanged === 'string' && !record.queue_request_cancelled)
             alertPrFailure(
               w,
               links.primary,

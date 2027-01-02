@@ -542,10 +542,15 @@ export function alertPrFailure(
   w: WriteContext,
   itemId: string,
   pr: GithubPrRecord,
-  kind: 'checks' | 'queue' | 'push',
-  exitAt?: string,
+  kind: 'checks' | 'queue' | 'push' | 'cancelled',
+  factId?: string,
 ) {
-  const key = JSON.stringify([pr.repo, pr.number, exitAt ? 'queue' : kind, exitAt ?? pr.head_sha]);
+  const key = JSON.stringify([
+    pr.repo,
+    pr.number,
+    kind === 'push' ? 'queue' : kind,
+    factId ?? pr.head_sha,
+  ]);
   if (
     w.db.sqlite
       .prepare(
@@ -553,7 +558,7 @@ export function alertPrFailure(
       )
       .get(itemId, key)
   )
-    return;
+    return false;
   const item = requireItem(w.db, itemId);
   const lead = activeLead(w.db, itemId);
   const dispatch =
@@ -566,9 +571,11 @@ export function alertPrFailure(
   const reason =
     kind === 'checks'
       ? 'checks failed'
-      : kind === 'push'
-        ? 'has new commits and is no longer queued'
-        : 'left the merge queue without merging';
+      : kind === 'cancelled'
+        ? 'is no longer queued because the queue request was cancelled'
+        : kind === 'push'
+          ? 'has new commits and is no longer queued'
+          : 'left the merge queue without merging';
   const action =
     kind === 'checks'
       ? 'investigate before retrying'
@@ -583,4 +590,5 @@ export function alertPrFailure(
     summary: text,
     data: { text, to: lead ? 'worker' : 'producer', pr_failure: key },
   });
+  return true;
 }

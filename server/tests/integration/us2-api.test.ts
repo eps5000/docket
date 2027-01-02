@@ -101,6 +101,7 @@ describe('GET /api/bootstrap', () => {
       github_delivery_ci: true,
       github_decision_main_position: true,
       github_queue_facts: true,
+      github_queue_cancellation: true,
       github_deployments: true,
       github_rate_facts: true,
       usage_run_metadata: true,
